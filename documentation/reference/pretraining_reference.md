@@ -86,7 +86,7 @@ Should you launch the Open Images pretraining of a size, use the `configuration_
 - An Open Images image can hold hundreds of boxes, so the anchor matching takes the boxes in chunks (`MAXIMUM_ANCHOR_OVERLAPS` in `target_assignment.py`). Matched in one pass, they took up to tens of GB and grew with the most crowded image met.
 - Alone on the Spark, a Small step at batch 16 takes about 0.85 s (18.9 images per second). The anchor matching is compiled on the GPU; it took a fifth of the step before (1.05 s). The backbone takes most of what is left. Two runs share the GPU: Small and Medium side by side got about 6 images per second each.
 - Levels 3 to 7 (strides 8, 16, 32, 64, 64), 3 anchor scales and 5 ratios (0.25 to 4) per level.
-- Adam at 1e-3, constant until stopped (`number_iterations: 1e10`), moving average 0.9998.
+- Adam at 2e-4 for S and M (lowered from 1e-3 on 2026-11-28, after about 29,500 iterations), 1e-3 in the L file, constant until stopped (`number_iterations: 1e10`), moving average 0.9998.
 - Test on `validation_test_20000/` every 5,000 iterations, MLflow on, runs in `open_images_experiments/<size>/`.
 - Blocks 1 to 6 come from the last averaged checkpoint of the ImageNet run of the same size, in `imagenet_experiments/<size>/`. Until the Large run exists, `check_configuration.py --check_paths` refuses the Large file.
 
