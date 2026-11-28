@@ -61,8 +61,8 @@ ExperimentConfiguration:
     tracking_uri: null
     # MLflow experiment, null for the task name ("object_detection").
     experiment_name: null
-  # Base learning rate, 1e-3 kept by stage 1 of the detection benchmark.
-  learning_rate: 1.0e-3
+  # Base learning rate, lowered on 2026-11-28 to 2e-4 from the 1e-3 of the detection benchmark (stage 1).
+  learning_rate: 2.0e-4
   # Lets a resumed run train on a changed labels.json (the previous data.json kept as data_until_iteration_<n>.json);
   # False refuses it, a new run (run_name_suffix) being needed. A moved data folder with the same labels resumes.
   allow_data_change_on_resume: false
