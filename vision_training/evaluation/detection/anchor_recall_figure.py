@@ -24,9 +24,9 @@ from vision_training.trainers.metric_tracking import MetricTracker
 FIGURE_FONT_FOLDER = Path("/usr/share/fonts/opentype/inter")
 FIGURE_FONT_FAMILIES = ["Inter", "DejaVu Sans"]
 
-# Width of every column in figure inches: the size name, its pixels and area share, the count, then every recall
+# Width of every column in figure inches: the size name, its pixels and side share, the count, then every recall
 NAME_COLUMN_WIDTH = 1.6
-TEXT_COLUMN_WIDTHS = {"Pixels": 1.2, "Area": 1.45, "Count": 1.15}
+TEXT_COLUMN_WIDTHS = {"Pixels": 1.2, "Share Of Side": 1.65, "Count": 1.15}
 RECALL_COLUMN_WIDTH = 1.05
 ROW_HEIGHT = 0.62
 

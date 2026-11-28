@@ -27,7 +27,7 @@ ExperimentConfiguration:
   # Validation interval in iterations: 0 never, 1 every iteration, N every Nth.
   validation_iteration_ratio: 25
   # Test evaluation at every weight_saving_iterations checkpoint: mask and box mAP on the whole test split (mask mAP@0.5
-  # of the area method compares checkpoints), at network input or original resolution (see original_resolution).
+  # of all the objects compares checkpoints), at network input or original resolution (see original_resolution).
   evaluation:
     # Reports every class: mask and box AP and recall tables (console, Results.txt), AP@0.5 in TensorBoard, confusion
     # matrix. False: mean average precisions only; CSV and JSON files always saved.

@@ -27,7 +27,8 @@ This table lists what changed since the examples were recorded. The 5000-iterati
 | `Detector.nms_criterion: "distance_iou"` with exponent 0.6 (DIoU-NMS, https://arxiv.org/abs/1911.08287, `check_nms_criterion_configuration()`) | `"iou"` |
 | `RegionProposal.proposal_selection: "per_level"` in the object detection configurations (`"joint"` in instance segmentation) | `"joint"` |
 | Learning rate 1e-3, `background_iou_threshold.min: 0.1`, `Neck.type: "feature_pyramid"`, chosen by the detection benchmark (`documentation/architecture_benchmarking/object_detection_experiment_plan.md`) | 2e-4, 0.1, `"none"` (the 5000-iteration run: minimum 0.0) |
-| Five object sizes relative to the image side (Step 4.14) instead of the COCO small, medium and large: `Object Side` and `Pixels` columns, `By Size/under_1_16` scalars, `average_precision_50_under_1_16` columns. Anchor recall of the training and test splits at the first launch only, in `anchor_recall.csv` and `anchor_recall.png` (Step 2.21) | `Small (< 32²)`, `Medium (32² to 96²)`, `Large (>= 96²)`, also in the 5000-iteration run (Steps 4.7, 4.11, 4.13 to 4.15) |
+| One average precision method, the area under the interpolated curve (`/area` scalars), and one `Mean Average Precision` table for all the objects and the five sizes (Steps 4.10, 4.13) | three methods, so three times as many mAP scalars (Steps 4.7, 4.13) |
+| Five object sizes relative to the image side (Step 4.14) instead of the COCO small, medium and large: `Extra Small` to `Extra Large` rows with `Objects`, `Pixels` and `Share Of Side` columns, `By Size/under_1_16` scalars, `average_precision_50_under_1_16` columns. Anchor recall of the training and test splits at the first launch only, in `anchor_recall.csv` and `anchor_recall.png` (Step 2.21) | `Small (< 32²)`, `Medium (32² to 96²)`, `Large (>= 96²)`, also in the 5000-iteration run (Steps 4.7, 4.11, 4.13 to 4.15) |
 
 The current synthetic configuration trains at 512 pixels on the instance segmentation dataset (blocks of 16 and 32 filters, two anchor scales per level, batch size 64, 2000 iterations, augmentation probabilities 0.25, 0.5 for flips). `Read This First` describes it. The configuration of Stages 1 and 2 matches `vision_training/configurations/object_detection/configuration_example.yaml` (same backbone, levels and heads, at 1024 pixels).
 
@@ -60,7 +61,7 @@ logits [64, 128, 36] · offsets [64, 128, 36, 4] ─► detection losses: cross 
      or 0.5 deployed), DIoU-NMS 0.5 per class, top 100
 final_detection_boxes [B, 100, 4], _scores [B, 100], _labels [B, 100] · number_detections [B]
    ▼
-evaluate_detections ─► mAP@0.5 / 0.75 / 0.95 / [0.5:0.95] x area, 11, 101 point · by size · mAR · AP per class
+evaluate_detections ─► mAP@0.5 / 0.75 / 0.95 / [0.5:0.95] (area) · by size · mAR · AP per class
                        headline mAP@0.5/area · proposal recall · class thresholds · confusion matrix
 ```
 
@@ -144,7 +145,7 @@ Suppose a detection run behaves unexpectedly: these behaviours are the first to 
 - The synthetic configuration stops at 2000 iterations, where few detections reach 0.5. In the DET tutorials run, `mAP@0.5/area` is 12.47 % at iteration 1000 (no detection reaching 0.5) and 37.81 % at 2000.
 - Small objects get few anchors: the finest level has a stride of 32 and anchors of 32 and 64 pixels. Block 5 gives a foreground anchor to 8.11 % of the 150,120 training objects under 1/16 of the side (under 32 pixels at 512) of the current dataset. The tutorials run adds block 4 (stride 16, anchors of 16 and 32 pixels): 43.99 %, and its 5,778 test objects under 32 pixels reach `mAP@0.5` 71.25 % at iteration 5000 (80.09 % from 32 to 96 pixels, 73.17 % above, the COCO sizes of that evaluation).
 - With `"joint"` (the run of Stages 3 to 5, audit M3), 166.9 of the 250 proposals per image come from block 5 (Step 4.15). `"per_level"` still ranks all levels together in its last top-k, so it reserves no slots: in the tutorials run, 238.7 of 250 come from block 4, its finest level.
-- The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` and the 101-point values are not those of pycocotools (`match_detections_to_ground_truth()`, audit L6).
+- The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` is not that of pycocotools (`match_detections_to_ground_truth()`, audit L6).
 - A head or block whose first convolution changes the channel count adds no residual shortcut with 2 layers (`ConvolutionBlock.count_residual_additions()`): the heads of blocks 6 and 7 of Stage 1 (128 to 64 channels, no neck). The feature pyramid of `configuration_example.yaml` gives them 64 channels, so they add it.
 
 ## Table of Contents
@@ -489,21 +490,22 @@ With `diagnosis_modes.compute_anchor_coverage: { activated: True, iou_threshold:
 
 **Example output: the first launch** (the console, then the training table of `anchor_recall.png`)
 ```text
-Anchor Recall Of The 703 879 Training Objects: 64.04 % In All Levels, 8.11 % For The Smallest Objects (Under 1/16)
-Anchor Recall Of The 109 928 Test Objects: 64.24 % In All Levels, 8.52 % For The Smallest Objects (Under 1/16)
+Anchor Recall Of The 703 879 Training Objects: 64.04 % In All Levels, 8.11 % For The Smallest Objects (Extra Small)
+Anchor Recall Of The 109 928 Test Objects: 64.24 % In All Levels, 8.52 % For The Smallest Objects (Extra Small)
 Anchor recall of every object size: <run>/anchor_recall.png
 
 Anchor Recall Of The Training Objects
- Object Side         Pixels             Area    Count   Block 5   Block 6   Block 7   All Levels
-─────────────────────────────────────────────────────────────────────────────────────────────────
- All Objects                                   703879   22.89 %   25.76 %   41.15 %      64.04 %
- Under 1/16            < 32         < 0.39 %   150120    8.11 %    0.00 %    0.00 %       8.11 %
- 1/16 to 1/8       32 to 64   0.39 to 1.56 %   143890   51.12 %    9.57 %    0.00 %      51.12 %
- 1/8 to 1/4       64 to 128   1.56 to 6.25 %   174260   43.28 %   50.38 %   38.84 %      82.12 %
- 1/4 to 1/2      128 to 256     6.25 to 25 %   178644    0.00 %   44.64 %   94.14 %      94.14 %
- 1/2 and above       >= 256          >= 25 %    56965    0.00 %    0.00 %   94.41 %      94.41 %
+  Objects             Pixels      Share Of Side      Count     Block 5     Block 6     Block 7     All Levels
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  All Objects                                       703879     22.89 %     25.76 %     41.15 %        64.04 %
+
+  Extra Small           < 32           < 6.25 %     150120      8.11 %      0.00 %      0.00 %         8.11 %
+  Small             32 to 64     6.25 to 12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
+  Medium           64 to 128       12.5 to 25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
+  Large           128 to 256         25 to 50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
+  Extra Large         >= 256            >= 50 %      56965      0.00 %      0.00 %     94.41 %        94.41 %
 ```
-Block 5 (anchors of 32 and 64 pixels) covers half of the objects from 1/16 to 1/8, but 8.11 % of those under 1/16. Blocks 6 and 7 cover 94 % of the objects from 1/4 up. The test split gives close shares. A second launch prints `Anchor recall measured at the first launch of the run: <run>/anchor_recall.png` instead.
+Block 5 (anchors of 32 and 64 pixels) covers half of the Small objects (1/16 to 1/8 of the side), but 8.11 % of the Extra Small ones. Blocks 6 and 7 cover 94 % of the Large and Extra Large objects (1/4 of the side and up). The test split gives close shares. A second launch prints `Anchor recall measured at the first launch of the run: <run>/anchor_recall.png` instead.
 
 ---
 
@@ -816,7 +818,7 @@ EMA/Samples/test_014285.png: "6 ground truth boxes | 2 detections with score >= 
 The averaged weights return fewer detections at the deployment threshold (32,506 against 40,479 on the test split, Step 4.13), although their mAP is higher.
 
 ### Step 4.7 — `compute_evaluation_results()`
-`summarise_average_precisions()` runs `evaluate_detections()` (mAP with three methods, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `class_metrics.csv` gets the class rows (Step 4.11), and `save_error_analysis()` saves the class thresholds and the confusion matrix (Step 4.12). Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
+`summarise_average_precisions()` runs `evaluate_detections()` (mAP of all the objects, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `class_metrics.csv` gets the class rows (Step 4.11), and `save_error_analysis()` saves the class thresholds and the confusion matrix (Step 4.12). Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
 
 **Example: the results of iteration 5000**
 ```text
@@ -830,7 +832,7 @@ scalars           = 52: {'mAP@0.5/area': 0.7151, 'mAP@0.75/area': 0.6451, 'mAP@0
 Current results also hold `percent_metrics = ['mAP@0.5/area']`, so the best checkpoint line writes it as a percentage (Step 5.5). The `percent_columns` of every table are written `71.51 %`; files and `scalars` stay between 0 and 1.
 
 ### Step 4.8 — `gather_class_detections()` → `find_best_ground_truth()`
-For every foreground class, once for all thresholds and methods: the detections of the class sorted by decreasing score, the best IoU of each with a same-class ground truth box of its image (0 when none), and the class's ground truth count.
+For every foreground class, once for all thresholds and sizes: the detections of the class sorted by decreasing score, the best IoU of each with a same-class ground truth box of its image (0 when none), and the class's ground truth count.
 
 **Example: the class with the most detections, iteration 12 of the CPU run**
 ```text
@@ -843,27 +845,19 @@ class 9 (octagon): 2000 detections, 7 ground truths
 At one IoU threshold, detections are visited by decreasing score. A detection is a true positive when its best ground truth reaches the threshold and was not taken by a more confident one, a false positive otherwise (the PASCAL VOC rule). Every detection is one point of the precision-recall curve. In the example, octagon at 0.5 has 0 true positives of 2000 detections.
 
 ### Step 4.10 — `compute_average_precision()` + `compute_mean_average_precision()`
-This table gives the three methods that summarise a class curve.
-
-| Method | Average precision |
-|---|---|
-| `area` | area under the curve, every precision raised to the best precision at a higher recall (PASCAL VOC 2010 and later) |
-| `11_point` | mean interpolated precision at recalls 0, 0.1, ..., 1 (PASCAL VOC 2007) |
-| `101_point` | the same at 101 recall levels (COCO) |
+To turn a class curve into one number, `compute_average_precision()` takes the area under it, every precision raised to the best precision at a higher recall (PASCAL VOC 2010 and later, `AVERAGE_PRECISION_METHOD = "area"`).
 
 The mAP is the mean over the classes with ground truth boxes, at 0.5, 0.75, 0.95 and averaged over 0.50, 0.55, ..., 0.95 (`mAP@[0.5:0.95]`), with the same four values per class. The matching is the PASCAL VOC rule at every threshold, unlike pycocotools (see Pitfalls).
 
 **Example: iteration 5000**
 ```text
-area:      mAP@0.5 71.51 %   mAP@0.75 64.51 %   mAP@0.95 0.21 %   mAP@[0.5:0.95] 51.60 %
-11_point:  mAP@0.5 68.78 %   mAP@0.75 63.51 %   mAP@0.95 1.12 %   mAP@[0.5:0.95] 50.77 %
-101_point: mAP@0.5 71.32 %   mAP@0.75 64.36 %   mAP@0.95 0.30 %   mAP@[0.5:0.95] 51.52 %
-octagon (area): AP@0.5 51.44 %   AP@0.75 48.96 %   AP@0.95 0.41 %   AP@[0.5:0.95] 39.56 %
+all objects: mAP@0.5 71.51 %   mAP@0.75 64.51 %   mAP@0.95 0.21 %   mAP@[0.5:0.95] 51.60 %
+octagon:     AP@0.5 51.44 %    AP@0.75 48.96 %    AP@0.95 0.41 %    AP@[0.5:0.95] 39.56 %
 ```
-The three methods agree within 3 points. The 11-point values are lower at 0.5 and higher at 0.95, since recall 0 weighs a whole eleventh. The drop to 0.21 % at 0.95 shows boxes mostly well placed but almost never tight enough.
+The drop to 0.21 % at 0.95 shows boxes mostly well placed but almost never tight enough.
 
 ### Step 4.11 — `build_class_average_precision_rows()` + `write_class_metrics_file()`
-Every foreground class gets its area average precisions, then the AP@0.5 and AP@[0.5:0.95] of every size (Step 4.14, empty without objects of the size), then the threshold reaching the target precision and its recall (Step 4.12, empty when never reached). Then come `recall_50` and `recall_75`: the share of the class's ground truths matched by any kept detection at IoU 0.5 and 0.75 (the per-class `mAR`), each with the bounds of its exact (Clopper-Pearson) 95 % interval (`compute_clopper_pearson_intervals()` of `vision_training/evaluation/recall_intervals.py`). The file is written whatever the per-class report.
+Every foreground class gets its average precisions, then the AP@0.5 and AP@[0.5:0.95] of every size (Step 4.14, empty without objects of the size), then the threshold reaching the target precision and its recall (Step 4.12, empty when never reached). Then come `recall_50` and `recall_75`: the share of the class's ground truths matched by any kept detection at IoU 0.5 and 0.75 (the per-class `mAR`), each with the bounds of its exact (Clopper-Pearson) 95 % interval (`compute_clopper_pearson_intervals()` of `vision_training/evaluation/recall_intervals.py`). The file is written whatever the per-class report.
 
 **Example: `Evaluation/Iteration_5000/class_metrics.csv`** (the hexagon has no small test object; the rhombus never reaches precision 0.99)
 ```text
@@ -902,25 +896,25 @@ The diagonal shows over 3,000 right detections for the square, circle, rectangle
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
 The report block lists the tables of Steps 4.10, 4.14, 4.15 and 4.11, then, with `per_class_report`, the `Per Class Recall` table (`build_recall_interval_table()`): the ground truths of every class, `Recall @0.5` and `Recall @0.75`, each with `95 % Lower` and `95 % Upper`, worst first.
 
-**Example output: the block of iteration 5000** (shortened; the same text, without the file lines, goes to `Results.txt`)
+**Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14; the same text, without the file lines, goes to `Results.txt`)
 ```text
 Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ──────────────────────────────────────────────────────────────────
   Confusion Matrix : score >= 0.50, IoU >= 0.5 (boxes), 34213 right, 3228 wrong class, 3038 false positives, 32241
   missed
   Sample Images : 8 fixed test images
 
-  Mean Average Precision
-   Method      mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
-  ────────────────────────────────────────────────────────────
-   Area        71.51 %    64.51 %     0.21 %          51.60 %
-   ...
-  The mAP@0.5 of the area method compares the checkpoints of the run.
+  Mean Average Precision                                (sizes: Step 4.14)
+    Objects             Pixels      Share Of Side     Count     mAP@0.5     mAP@0.75     mAP@0.95     mAP@[0.5:0.95]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    All Objects                                       69682     71.51 %      64.51 %       0.21 %            51.60 %
 
-  Mean Average Precision By Object Size (Area)          (Step 4.14)
+    ...
+  The mAP@0.5 of all the objects compares the checkpoints of the run. ...
+
   Mean Average Recall                                   (Step 4.14)
   Proposal Recall                                       (Step 4.15)
 
-  Per Class Average Precision (Area)
+  Per Class Average Precision
                    Ground                                                 Threshold    Recall
    Class           Truths    AP@0.5   AP@0.75   AP@0.95   AP@[0.5:0.95]     @ P99 %   @ P99 %
   ────────────────────────────────────────────────────────────────────────────────────────────
@@ -949,12 +943,12 @@ MLflow: 154 metrics, among them test/best_mAP_at_0.5/area (0.7151 at step 5000);
 ```
 `sanitise_metric_name()` writes `@` as `_at_`, drops brackets and writes `:` as `-` (`mAP@[0.5:0.95]/area` becomes `mAP_at_0.5-0.95/area`); `metric_names.json` keeps the originals. `best_` follows the headline metric only. `update_evaluation_curves()` then prints `Evaluation Curves : <run>/evaluation_curves.png` and sends `evaluation_summary.csv` and `evaluation_curves.png` to the MLflow run.
 
-### Step 4.14 — `select_object_size_detections()` + `build_object_size_table()`
-`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: under 1/16, 1/16 to 1/8, 1/8 to 1/4, 1/4 to 1/2, 1/2 and above. So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The table adds each size in pixels of the network input (`Pixels`: at 512, under 32, 32 to 64, 64 to 128, 128 to 256, 256 and above). A size without objects shows `—` and gives no scalar. The scalars are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
+### Step 4.14 — `select_object_size_detections()` + `build_mean_average_precision_table()`
+`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The `Mean Average Precision` table gives all the objects in its first row, then, after an empty line, one row per size with its sides in pixels of the network input (`Pixels`: at 512, under 32, 32 to 64, 64 to 128, 128 to 256, 256 and above), as a share of the input side (`Share Of Side`: under 6.25 %, 6.25 to 12.5 %, 12.5 to 25 %, 25 to 50 %, 50 % and above) and its `Count` of objects. A size without objects shows `—` and gives no scalar. The scalars are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
 
-`build_average_recall_table()` then gives the `Mean Average Recall` table: the share of objects found by any kept detection, at IoU 0.5, 0.75, 0.95 and over 0.5:0.95, averaged over the classes. A low mAP with a high recall means objects are found but scored below false positives; a low recall means they are not found. Its scalars are `mAR@<threshold>/<group>`, the group being `all` or a size.
+`build_average_recall_table()` then gives the `Mean Average Recall` table, with the same rows and columns: the share of objects found by any kept detection, at IoU 0.5, 0.75, 0.95 and over 0.5:0.95, averaged over the classes. A low mAP with a high recall means objects are found but scored below false positives; a low recall means they are not found. Its scalars are `mAR@<threshold>/<group>`, the group being `all` or a size.
 
-**Example output: iteration 5000**, printed with the COCO sizes of that day (the generator of that run drew no shape under 64 pixels, so the 184 small objects are mostly hidden shapes). The current tables start with `Object Side` (or `Objects Of`) and `Pixels`, then one row per relative size.
+**Example output: iteration 5000**, printed with the COCO sizes of that day (the generator of that run drew no shape under 64 pixels, so the 184 small objects are mostly hidden shapes). The current tables have the layout of Step 4.13: an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`.
 ```text
   Mean Average Precision By Object Size (Area)
    Object Size           Objects   mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
@@ -976,7 +970,7 @@ Objects under 32 pixels reach 1.55 %: only 10.3 % of the 1,254 such training obj
 ### Step 4.15 — `accumulate_proposal_recall()` + `save_proposal_recall()`
 The anchor recall (Step 2.21) measures what the anchors allow; the proposal recall measures what the trained region proposal network gives the heads. `accumulate_proposal_recall()` keeps, for every test object, its best IoU with the valid proposals of Step 4.3 (`valid_proposal_mask`), overall and per level. `summarise_proposal_recall()` gives the share of objects reaching 0.5 and 0.7 (`PROPOSAL_RECALL_THRESHOLDS`) for all objects, every size and every block alone, with the mean proposals per image. The rows go to `proposal_recall.csv` and the scalars (`Proposal Recall@0.5/<group>`, ...) to TensorBoard and MLflow.
 
-**Example output: the table of iteration 5000**, with the COCO sizes of that day (the current table adds a `Pixels` column and one row per relative size)
+**Example output: the table of iteration 5000**, with the COCO sizes and the layout of that day (the current table has the `Objects`, `Pixels`, `Share Of Side` and `Count` columns of Step 4.14 and one row per relative size, empty lines between all the objects, the sizes and the blocks, no count on the block rows, and the proposals per image with one decimal, empty for the sizes)
 ```text
   Proposal Recall
                                                            Proposals

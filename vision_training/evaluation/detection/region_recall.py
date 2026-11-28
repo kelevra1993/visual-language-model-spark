@@ -23,9 +23,10 @@ from typing import Any, Dict, List, Optional
 from vision_training.core.contracts import EvaluationTable
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset, select_image_objects
 from vision_training.data.preprocessing import preprocess_boxes
-from vision_training.evaluation.detection.object_sizes import (OBJECT_SIZE_NAMES, compute_box_areas,
-                                                              compute_side_shares, describe_object_size_area_shares,
-                                                              describe_object_size_pixels, describe_object_size_side,
+from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, OBJECT_SIZE_NAMES,
+                                                              SIZE_TABLE_COLUMN_SPACING, build_object_size_cells,
+                                                              build_object_size_columns, compute_box_areas,
+                                                              compute_side_shares, describe_object_size_side,
                                                               is_in_object_size)
 from vision_training.models.detection.anchors import Anchors
 from vision_training.models.detection.box_operations import get_intersection_over_union
@@ -33,10 +34,6 @@ from vision_training.models.detection.box_operations import get_intersection_ove
 # Intersection over union thresholds of the proposal recall: the one of the headline mAP@0.5, and a stricter one
 # telling whether the proposals are close enough for the detection heads to refine them into precise boxes
 PROPOSAL_RECALL_THRESHOLDS = [0.5, 0.7]
-
-# Key and displayed name of the group of all the objects, before the object sizes
-ALL_OBJECTS_GROUP = "all"
-ALL_OBJECTS_NAME = "All Objects"
 
 
 def gather_object_boxes(dataset: CocoDetectionDataset, progress_description: Optional[str] = None) -> torch.Tensor:
@@ -126,9 +123,10 @@ def summarise_anchor_recall(best_anchor_overlaps: Dict[int, torch.Tensor], objec
     Organises the anchor recall of a split, the training and test splits at the first launch of a detection run or
     every split in the 'compute_anchor_coverage' diagnosis mode: the share of the objects with an anchor overlapping
     them by at least the threshold in every level and in all the levels together (the region proposal network assigns
-    the objects to the anchors of all the levels at once), for all the objects and every object size (its side as a
-    share of the input side, in pixels and as a share of the input area), as the rows of anchor_recall.csv and as the
-    table of the console and of anchor_recall.png, its recalls written as percentages coloured from red to green.
+    the objects to the anchors of all the levels at once), for all the objects and every object size (its sides in
+    pixels and as a share of the input side), as the rows of anchor_recall.csv and as the table of the console and of
+    anchor_recall.png, its recalls written as percentages coloured from red to green, all the objects an empty line
+    above the sizes.
 
     Args:
         best_anchor_overlaps (Dict[int, torch.Tensor]): The [N] best anchor overlap of every object in every level
@@ -156,31 +154,30 @@ def summarise_anchor_recall(best_anchor_overlaps: Dict[int, torch.Tensor], objec
         best_overlaps=all_level_overlaps, side_shares=side_shares,
         intersection_over_union_threshold=intersection_over_union_threshold)
 
-    # One row per group of objects, in the file and in the table, every size with its sides in pixels and its share
-    # of the input area
+    # One row per group of objects, in the file and in the table, every size with its sides in pixels and as a share
+    # of the input side
     rows, table_rows = [], []
-    for group, group_name in [(ALL_OBJECTS_GROUP, ALL_OBJECTS_NAME)] + list(OBJECT_SIZE_NAMES.items()):
+    for group in [ALL_OBJECTS_GROUP, *OBJECT_SIZE_NAMES]:
         rows.append({"objects": group, "count": level_recalls["all_levels"][group]["objects"]})
         rows[-1].update({f"recall_{level_key}": recalls[group]["recall"]
                          for level_key, recalls in level_recalls.items()})
-        size_cells = (["", ""] if group == ALL_OBJECTS_GROUP else [
-            describe_object_size_pixels(object_size=group, image_side=image_side),
-            describe_object_size_area_shares(object_size=group)])
-        table_rows.append([group_name] + size_cells + [rows[-1]["count"]] + [
+        table_rows.append(build_object_size_cells(object_size=group, image_side=image_side) + [rows[-1]["count"]] + [
             recalls[group]["recall"] for recalls in level_recalls.values()])
 
     # The recall of every level and of all of them written as percentages coloured from red to green, the objects
-    # of every group as a count
-    columns = ["Object Side", "Pixels", "Area", "Count"] + [f"Block {level}" for level in levels] + ["All Levels"]
+    # of every group as a count, all the objects an empty line above the sizes
+    recall_columns = [f"Block {level}" for level in levels] + ["All Levels"]
+    columns = build_object_size_columns(image_side=image_side) + ["Count"] + recall_columns
     size_description = describe_object_size_side(area_name="box", resolution_name="network input",
                                                  image_side=image_side)
     table: EvaluationTable = {
         "title": f"Anchor Recall Of The {split_name} Objects", "columns": columns, "rows": table_rows,
-        "sort_column": None, "per_class": False, "percent_columns": columns[4:], "graded_columns": columns[4:],
+        "sort_column": None, "per_class": False, "percent_columns": recall_columns, "graded_columns": recall_columns,
+        "section_breaks": [1], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
         "legend": f"Share of the objects whose best anchor overlaps them by at least "
-                  f"{intersection_over_union_threshold:g} ({threshold_setting}). {size_description} "
-                  f"Area: the share of the input area. An object under RegionProposal.foreground_iou_threshold.min "
-                  f"in every level only gets its single best anchor as foreground. — : no object of the size."}
+                  f"{intersection_over_union_threshold:g} ({threshold_setting}). {size_description} An object under "
+                  f"RegionProposal.foreground_iou_threshold.min in every level only gets its single best anchor as "
+                  f"foreground. — : no object of the size."}
     return {"rows": rows, "table": table}
 
 
@@ -264,20 +261,16 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
     all_proposal_recalls = {threshold: compute_group_recalls(
         best_overlaps=best_overlaps[:, 0], side_shares=side_shares, intersection_over_union_threshold=threshold)
         for threshold in PROPOSAL_RECALL_THRESHOLDS}
-    group_names = [(ALL_OBJECTS_GROUP, ALL_OBJECTS_NAME)] + list(OBJECT_SIZE_NAMES.items())
+    group_names = [ALL_OBJECTS_GROUP, *OBJECT_SIZE_NAMES]
     rows = [{"group": group, "objects": all_proposal_recalls[0.5][group]["objects"],
              "recall_50": all_proposal_recalls[0.5][group]["recall"],
              "recall_70": all_proposal_recalls[0.7][group]["recall"],
              "proposals_per_image": sum(level_proposals_per_image.values()) if group == ALL_OBJECTS_GROUP else None}
-            for group, _ in group_names]
-    row_names = [group_name for _, group_name in group_names]
-    size_description = describe_object_size_side(area_name="box", resolution_name="network input",
-                                                 image_side=image_side)
-    row_pixels = ["" if group == ALL_OBJECTS_GROUP else describe_object_size_pixels(object_size=group,
-                                                                                    image_side=image_side)
-                  for group, _ in group_names]
+            for group in group_names]
+    row_cells = [build_object_size_cells(object_size=group, image_side=image_side) + [row["objects"]]
+                 for group, row in zip(group_names, rows, strict=True)]
 
-    # Recall of all the objects with the proposals of every level alone
+    # Recall of all the objects with the proposals of every level alone, its objects being those of the first row
     for level_index, level in enumerate(levels):
         level_recalls = {threshold: compute_group_recalls(
             best_overlaps=best_overlaps[:, 1 + level_index], side_shares=side_shares,
@@ -285,8 +278,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
         rows.append({"group": f"block_{level}", "objects": level_recalls[0.5]["objects"],
                      "recall_50": level_recalls[0.5]["recall"], "recall_70": level_recalls[0.7]["recall"],
                      "proposals_per_image": level_proposals_per_image[level]})
-        row_names.append(f"Block {level} Proposals")
-        row_pixels.append("")
+        row_cells.append([f"Block {level} Proposals"] + [""] * (len(row_cells[0]) - 1))
 
     # Scalars of every row, the proposals per image only where they are counted
     scalars = {}
@@ -296,14 +288,21 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
             if row[column_name] is not None:
                 scalars[f"{scalar_name}/{row['group']}"] = row[column_name]
 
-    # The recalls written as percentages, the objects and the proposals per image as counts
+    # The recalls written as percentages, the objects as a count and the proposals per image with one decimal (left
+    # empty for the sizes, which take all the proposals); all the objects, the sizes and the blocks are separated by
+    # an empty line
+    size_description = describe_object_size_side(area_name="box", resolution_name="network input",
+                                                 image_side=image_side)
     table: EvaluationTable = {
         "title": "Proposal Recall",
-        "columns": ["Objects", "Pixels", "Count", "Recall@0.5", "Recall@0.7", "Proposals\nPer Image"],
-        "rows": [[row_name, pixels, row["objects"], row["recall_50"], row["recall_70"], row["proposals_per_image"]]
-                 for row_name, pixels, row in zip(row_names, row_pixels, rows, strict=True)],
+        "columns": build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.7",
+                                                                       "Proposals\nPer Image"],
+        "rows": [cells + [row["recall_50"], row["recall_70"],
+                          "" if row["proposals_per_image"] is None else f"{row['proposals_per_image']:.1f}"]
+                 for cells, row in zip(row_cells, rows, strict=True)],
         "sort_column": None, "per_class": False, "percent_columns": ["Recall@0.5", "Recall@0.7"],
+        "section_breaks": [1, 1 + len(OBJECT_SIZE_NAMES)], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
         "legend": f"Share of the test objects overlapped by a proposal of the region proposal network by at least "
-                  f"the IoU. {size_description} A block row keeps the proposals of that block only. — : no "
-                  f"object of the size."}
+                  f"the IoU. {size_description} A block row keeps the proposals of that block only, for all the "
+                  f"objects. — : no object of the size."}
     return {"rows": rows, "table": table, "scalars": scalars}

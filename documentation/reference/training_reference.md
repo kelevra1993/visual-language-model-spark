@@ -232,7 +232,7 @@ Look for objects with few positive anchors (anchor scales or ratios too far from
 Suppose a detector misses objects of one size: `ExperimentConfiguration.diagnosis_modes.compute_anchor_coverage: { activated: True, iou_threshold: 0.5 }` (DET, INS) prints, per split, level and object size, the share of objects whose best anchor overlaps them by at least `iou_threshold`, then exits.
 - Splits are read from their annotations, no image loaded.
 - The best anchor is the grid anchor nearest the object centre for every shape, computed exactly on the CPU.
-- Sizes are the side of an object as a share of the input side, in bins that double from under 1/16 to 1/2 and above ([object sizes](metrics_reference.md#ap-and-map-by-object-size)). `Pixels` and `Area` give each bin at this input.
+- Sizes are the side of an object as a share of the input side, in bins that double from Extra Small (under 1/16) to Extra Large (1/2 and above) ([object sizes](metrics_reference.md#ap-and-map-by-object-size)). `Pixels` gives each bin at this input, `Share Of Side` in percent of the input side.
 - Recalls are coloured from red (0 %) to green (100 %).
 - It writes no file. The first launch of a run measures the training and test splits at `RegionProposal.foreground_iou_threshold.min` into `anchor_recall.csv` and `anchor_recall.png` ([Anchor Recall](metrics_reference.md#anchor-recall)).
 
@@ -241,7 +241,7 @@ The figure shows the console on the synthetic shapes.
 <p align="center">
   <img src="../../README/anchor_coverage.png" width="100%" />
 </p>
-<p align="center"><em>On <code>object_detection/configuration_synthetic_shapes.yaml</code>, the anchors of blocks 5, 6 and 7 cover 64.04 % of the training objects, but 8.11 % of those under 1/16 of the side.</em></p>
+<p align="center"><em>On <code>object_detection/configuration_synthetic_shapes.yaml</code>, the anchors of blocks 5, 6 and 7 cover 64.04 % of the training objects, but 8.11 % of the Extra Small ones (under 1/16 of the side).</em></p>
 
 Read the `All Levels` column size by size. An object under `RegionProposal.foreground_iou_threshold.min` in every level gets only its single best anchor as foreground. Small objects ask for smaller scales on a finer level, large ones for a larger scale, elongated ones for other `aspect_ratios`. The three splits should give close shares.
 

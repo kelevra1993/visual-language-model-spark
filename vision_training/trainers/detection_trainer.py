@@ -104,7 +104,7 @@ def describe_anchor_recall(rows: List[Dict[str, Any]], split_name: str) -> str:
 
     Returns:
         str: The line, e.g. "Anchor Recall Of The 703 879 Training Objects: 64.04 % In All Levels, 8.11 % For The
-            Smallest Objects (Under 1/16)", without the smallest objects for a split without objects.
+            Smallest Objects (Extra Small)", without the smallest objects for a split without objects.
     """
     all_objects_row = rows[0]
     line = (f"Anchor Recall Of The {MetricTracker.format_grouped_number(value=all_objects_row['count'])} {split_name} "
@@ -857,12 +857,11 @@ class DetectionTrainer(CocoSplitTrainer):
 
     def compute_evaluation_results(self, accumulator: Dict[str, Any], iteration: int) -> EvaluationResults:
         """
-        Computes the mean average precision of the test split with the three average precision methods (the area
-        method being the headline one, its mAP@0.5 comparing the checkpoints), the mean average precision of every
-        object size, the mean average recall of all the objects and of every size, the average precisions of every
-        class, the score threshold of every class reaching the target precision and the proposal recall, and organises
-        them for the report: the tables of the methods, of the object sizes, of the mean average recall and of the
-        proposal recall, always shown, and the per-class table (shown with the per-class report, worst
+        Computes the mean average precision of the test split of all the objects (its mAP@0.5 comparing the
+        checkpoints) and of every object size, the mean average recall of all the objects and of every size, the average
+        precisions of every class, the score threshold of every class reaching the target precision and the proposal
+        recall, and organises them for the report: the tables of the mean average precision, of the mean average recall
+        and of the proposal recall, always shown, and the per-class table (shown with the per-class report, worst
         AP@0.5 first), with the same values as TensorBoard scalars (the AP@0.5 of every class only with the per-class
         report). The average precisions and thresholds of every class are saved to class_metrics.csv, the proposal
         recall to proposal_recall.csv, the thresholds to class_thresholds.json and the confusion matrix to
@@ -900,7 +899,7 @@ class DetectionTrainer(CocoSplitTrainer):
         files.update(error_analysis["files"])
 
         # Tables always shown first, the per-class table and the per-class recall table last
-        tables = [summary["tables"]["methods"], summary["tables"]["sizes"], summary["tables"]["recalls"],
+        tables = [summary["tables"]["precisions"], summary["tables"]["recalls"],
                   proposal_recall["table"], summary["tables"]["classes"], summary["tables"]["class_recalls"]]
         return {"evaluated_samples": f"{len(accumulator['detections'])} Test Images", "metrics": {},
                 "notes": error_analysis["notes"], "tables": tables,

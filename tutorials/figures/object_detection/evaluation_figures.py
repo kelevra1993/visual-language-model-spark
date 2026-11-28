@@ -389,10 +389,6 @@ def write_report_listings(results_path: Path, iteration: int, output_folder: Pat
                 write_listing(lines=table_lines, output_path=output_folder / file_name)
             table_name = file_name.split(".")[0].split("_")[1]
             table_rows = parse_table_rows(table_lines=table_lines)
-
-            # Number of rows of the methods table, one per method computing the mAP
-            if table_name == "methods":
-                facts[f"report.{weights_name}.method_count"] = len(table_rows)
             for row_label, values in table_rows.items():
                 row_key = name_report_row(row_label=row_label)
                 for value_index, value in enumerate(values):

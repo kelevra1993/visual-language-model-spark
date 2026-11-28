@@ -1,11 +1,11 @@
 """
 Mean average precision of the object detection, instance segmentation and keypoint detection tasks: matching of the
 detections to the ground truths by their boxes, their masks or their object keypoint similarity, precision-recall
-curves and average precision (area, 11 or 101 points) over the overlap thresholds, for all the objects and for the
+curves and average precision (the area under the curve) over the overlap thresholds, for all the objects and for the
 five object sizes relative to the image (object_sizes.py), the recall of all the detections at the same thresholds
 (mean average recall), and the score threshold of every class reaching a target precision at an overlap of 0.5. The
 thresholds 0.5 to 0.95 are those of COCO, but the matching is the PASCAL VOC rule (match_detections_to_ground_truth),
-kept on purpose, so the mAP@[0.5:0.95] and the 101-point values are not those of pycocotools. As in pycocotools, the
+kept on purpose, so the mAP@[0.5:0.95] values are not those of pycocotools. As in pycocotools, the
 detections found on the objects the evaluation ignores (the keypoint objects without labelled keypoint) are neither
 true nor false positives. Used by the detection, instance segmentation and keypoint trainers to evaluate a checkpoint
 on the test split, whose report is built by average_precision_report.py.
@@ -20,8 +20,9 @@ from vision_training.evaluation.detection.object_sizes import (OBJECT_SIZE_SIDE_
                                                               compute_side_shares, is_in_object_size)
 from vision_training.models.detection.box_operations import get_intersection_over_union
 
-# Methods computing the average precision from a precision-recall curve
-AVERAGE_PRECISION_METHODS = ["area", "11_point", "101_point"]
+# Method computing the average precision from a precision-recall curve, the area under the curve, which keys the results
+# of evaluate_detections and ends the names of the mAP scalars ('mAP@0.5/area'), as in the runs evaluated before
+AVERAGE_PRECISION_METHOD = "area"
 
 # Intersection over union thresholds of the mAP@[0.5:0.95], those of COCO from 0.50 to 0.95 in steps of 0.05, at which
 # the detections are matched with the PASCAL VOC rule (match_detections_to_ground_truth)
@@ -183,61 +184,35 @@ def compute_precision_recall(true_positive_flags: torch.Tensor, number_ground_tr
     return precisions, recalls
 
 
-def compute_average_precision(precisions: torch.Tensor, recalls: torch.Tensor, method: str) -> float:
+def compute_average_precision(precisions: torch.Tensor, recalls: torch.Tensor) -> float:
     """
-    Summarises the precision-recall curve of a class into its average precision, with one of the three usual
-    definitions: the area under the curve ('area', PASCAL VOC 2010 and later), or the mean of the interpolated
-    precision at 11 ('11_point', PASCAL VOC 2007) or 101 ('101_point', the interpolation of COCO) equally spaced
-    recall levels, the curve coming from the PASCAL VOC matching whatever the method.
+    Summarises the precision-recall curve of a class into its average precision, the area under the curve made
+    monotonic (PASCAL VOC 2010 and later), the curve coming from the PASCAL VOC matching.
 
     Args:
         precisions (torch.Tensor): The [D] precisions, from compute_precision_recall.
         recalls (torch.Tensor): The [D] non-decreasing recalls, from compute_precision_recall.
-        method (str): 'area', '11_point' or '101_point'.
 
     Returns:
         float: The average precision, within [0, 1], 0 when there is no detection.
-
-    Raises:
-        ValueError: If the method is not one of AVERAGE_PRECISION_METHODS.
     """
-    if method not in AVERAGE_PRECISION_METHODS:
-        raise ValueError(f"Unknown average precision method {method!r}, expected one of {AVERAGE_PRECISION_METHODS}.")
     if len(precisions) == 0:
         return 0.0
 
-    if method == "area":
-        # Add the boundary points of the curve, at recall 0 and recall 1, both with precision 0
-        extended_recalls = torch.cat(tensors=[torch.tensor([0.0], dtype=torch.float64), recalls,
-                                              torch.tensor([1.0], dtype=torch.float64)])
-        extended_precisions = torch.cat(tensors=[torch.tensor([0.0], dtype=torch.float64), precisions,
-                                                 torch.tensor([0.0], dtype=torch.float64)])
+    # Add the boundary points of the curve, at recall 0 and recall 1, both with precision 0
+    extended_recalls = torch.cat(tensors=[torch.tensor([0.0], dtype=torch.float64), recalls,
+                                          torch.tensor([1.0], dtype=torch.float64)])
+    extended_precisions = torch.cat(tensors=[torch.tensor([0.0], dtype=torch.float64), precisions,
+                                             torch.tensor([0.0], dtype=torch.float64)])
 
-        # Remove the zigzag of the curve, every precision becomes the maximum precision on its right
-        extended_precisions = torch.flip(input=torch.cummax(input=torch.flip(input=extended_precisions, dims=[0]),
-                                                            dim=0).values, dims=[0])
+    # Remove the zigzag of the curve, every precision becomes the maximum precision on its right
+    extended_precisions = torch.flip(input=torch.cummax(input=torch.flip(input=extended_precisions, dims=[0]),
+                                                        dim=0).values, dims=[0])
 
-        # Sum the rectangles found where the recall changes, of width the recall step and height the precision
-        change_indices = torch.nonzero(input=extended_recalls[1:] != extended_recalls[:-1]).flatten()
-        return float(torch.sum((extended_recalls[change_indices + 1] - extended_recalls[change_indices]) *
-                               extended_precisions[change_indices + 1]))
-
-    # Equally spaced recall levels, computed as exact fractions so that a level such as 0.8 equals a recall of 4 / 5
-    number_points = 11 if method == "11_point" else 101
-    recall_levels = torch.arange(end=number_points, dtype=torch.float64) / (number_points - 1)
-
-    # The interpolated precision of a level is the maximum precision at a recall greater than or equal to it, and 0
-    # beyond the maximum recall reached. The recalls being non-decreasing, these recalls are the ones from the first
-    # point reaching the level onwards, whose maximum precision is the envelope of the curve at that point
-    envelope_precisions = torch.flip(input=torch.cummax(input=torch.flip(input=precisions, dims=[0]), dim=0).values,
-                                     dims=[0])
-    first_point_indices = torch.searchsorted(sorted_sequence=recalls.to(dtype=torch.float64), input=recall_levels,
-                                             side="left")
-
-    # A level beyond the maximum recall gets the index after the last point, which reads an appended precision of 0
-    envelope_precisions = torch.cat(tensors=[envelope_precisions, torch.zeros(size=(1,), dtype=precisions.dtype)])
-    interpolated_precisions = envelope_precisions[first_point_indices].tolist()
-    return sum(interpolated_precisions) / number_points
+    # Sum the rectangles found where the recall changes, of width the recall step and height the precision
+    change_indices = torch.nonzero(input=extended_recalls[1:] != extended_recalls[:-1]).flatten()
+    return float(torch.sum((extended_recalls[change_indices + 1] - extended_recalls[change_indices]) *
+                           extended_precisions[change_indices + 1]))
 
 
 def gather_class_detections(detections: List[Dict[str, torch.Tensor]], ground_truths: List[Dict[str, torch.Tensor]],
@@ -369,7 +344,7 @@ def match_class_detections(class_detections: Dict[int, Dict[str, Any]],
                            intersection_over_union_threshold: float) -> Dict[int, Dict[str, torch.Tensor]]:
     """
     Marks the detections of every class as true positives, false positives or ignored detections at one intersection
-    over union threshold, once for the three average precision methods, the object sizes and the score thresholds,
+    over union threshold, once for all the objects, the object sizes and the score thresholds,
     since the matching depends on the threshold only.
 
     Args:
@@ -429,7 +404,7 @@ def select_object_size_detections(gathered: Dict[str, Any], true_positive_flags:
 
 def compute_mean_average_precision(class_detections: Dict[int, Dict[str, Any]],
                                    class_matches: Dict[int, Dict[str, torch.Tensor]],
-                                   intersection_over_union_threshold: float, method: str,
+                                   intersection_over_union_threshold: float,
                                    object_size: Optional[str] = None) -> Dict[str, Any]:
     """
     Computes the average precision of every class at one intersection over union threshold and their mean, the mAP,
@@ -444,7 +419,6 @@ def compute_mean_average_precision(class_detections: Dict[int, Dict[str, Any]],
         class_matches (Dict[int, Dict[str, torch.Tensor]]): The true positive and ignored flags of the detections of
             every class at the threshold, from match_class_detections.
         intersection_over_union_threshold (float): The minimum overlap for a detection to find its object.
-        method (str): 'area', '11_point' or '101_point'.
         object_size (Optional[str]): One of OBJECT_SIZE_SIDE_SHARES for the objects of one size, None for all of them.
             Defaults to None.
 
@@ -469,11 +443,10 @@ def compute_mean_average_precision(class_detections: Dict[int, Dict[str, Any]],
         if number_ground_truth == 0:
             continue
 
-        # Precision-recall curve of the class, summarised by the method, and the recall of all its detections
+        # Precision-recall curve of the class, summarised by the area under it, and the recall of all its detections
         precisions, recalls = compute_precision_recall(true_positive_flags=true_positive_flags,
                                                        number_ground_truth=number_ground_truth)
-        class_average_precisions[class_label] = compute_average_precision(precisions=precisions, recalls=recalls,
-                                                                          method=method)
+        class_average_precisions[class_label] = compute_average_precision(precisions=precisions, recalls=recalls)
         class_recalls[class_label] = float(true_positive_flags.sum()) / number_ground_truth
 
     mean_average_precision = (sum(class_average_precisions.values()) / len(class_average_precisions)
@@ -518,11 +491,10 @@ def find_class_score_thresholds(class_detections: Dict[int, Dict[str, Any]],
 
 def summarise_thresholds(threshold_results: Dict[float, Dict[str, Any]]) -> Dict[str, Any]:
     """
-    Summarises the average precisions of one method and the recalls of all the detections at the ten intersection
-    over union thresholds, for all the objects or for the objects of one size: the mAP and the mAR at 0.5, at 0.75, at
-    0.95 and their mean over the ten thresholds of COCO (with the PASCAL VOC matching), and the same four values for
-    every class with ground truth (the same classes have ground truth at every threshold). The recalls do not depend
-    on the method.
+    Summarises the average precisions and the recalls of all the detections at the ten intersection over union
+    thresholds, for all the objects or for the objects of one size: the mAP and the mAR at 0.5, at 0.75, at 0.95 and
+    their mean over the ten thresholds of COCO (with the PASCAL VOC matching), and the same four values for every class
+    with ground truth (the same classes have ground truth at every threshold).
 
     Args:
         threshold_results (Dict[float, Dict[str, Any]]): The results of compute_mean_average_precision at every
@@ -558,12 +530,12 @@ def evaluate_detections(detections: List[Dict[str, torch.Tensor]], ground_truths
                         target_precision: Optional[float] = None) -> Dict[str, Dict[Any, Any]]:
     """
     Evaluates the detections of a whole test split, as reported by the Trainer at every evaluated checkpoint: with
-    every average precision method, the mAP at an intersection over union of 0.5 (PASCAL VOC), at 0.75, at 0.95, and
-    averaged over the thresholds 0.5 to 0.95 (those of COCO, every threshold matched with the PASCAL VOC rule of
+    the area under the precision-recall curves, the mAP at an intersection over union of 0.5 (PASCAL VOC), at 0.75, at
+    0.95, and averaged over the thresholds 0.5 to 0.95 (those of COCO, every threshold matched with the PASCAL VOC rule of
     match_detections_to_ground_truth), plus the average precision of every class at the same thresholds and the
     number of ground truth boxes of every class, for the per-class report, and the same values for the objects of
     every size relative to the image (object_sizes.py, see select_object_size_detections), each with the recall of
-    all the detections at the same thresholds, the mean average recall (the same for every method). The detections are
+    all the detections at the same thresholds, the mean average recall. The detections are
     compared with the ground truths by their boxes, by their masks for the mask AP of the instance segmentation, or by
     the object keypoint similarity of their keypoints for the keypoint detection, in place of the intersection over
     union. With a precision, the score threshold of every class reaching it is added (find_class_score_thresholds),
@@ -585,40 +557,38 @@ def evaluate_detections(detections: List[Dict[str, torch.Tensor]], ground_truths
             thresholds. Defaults to None.
 
     Returns:
-        Dict[str, Dict[Any, Any]]: For every method, its 'mAP@0.5', 'mAP@0.75', 'mAP@0.95' and 'mAP@[0.5:0.95]', the
-            average precision of every class with ground truth at 0.5, at 0.75, at 0.95 and averaged over 0.5 to 0.95
+        Dict[str, Dict[Any, Any]]: Under AVERAGE_PRECISION_METHOD ('area'), the 'mAP@0.5', 'mAP@0.75', 'mAP@0.95' and
+            'mAP@[0.5:0.95]', the average precision of every class with ground truth at 0.5, at 0.75, at 0.95 and averaged over 0.5 to 0.95
             ('class_AP@0.5', 'class_AP@0.75', 'class_AP@0.95', 'class_AP@[0.5:0.95]'), the same values for the recall
             ('mAR@0.5' to 'class_AR@[0.5:0.95]'), the 'class_ground_truths' boxes of every foreground class, and the
             same values for every object size under 'sizes' (their mAPs and mARs None when no object has the size);
             with a target precision, the 'class_score_thresholds' of every foreground class.
     """
-    # Gather the detections and best matches of every foreground class once, for all thresholds and methods
+    # Gather the detections and best matches of every foreground class once, for all thresholds and sizes
     class_detections = {class_label: gather_class_detections(detections=detections, ground_truths=ground_truths,
                                                              class_label=class_label, overlap_type=overlap_type)
                         for class_label in range(1, number_classes)}
 
-    # Match the detections once per threshold, for every method, size and the score thresholds
+    # Match the detections once per threshold, for all the objects, every size and the score thresholds
     threshold_matches = {threshold: match_class_detections(class_detections=class_detections,
                                                            intersection_over_union_threshold=threshold)
                          for threshold in INTERSECTION_OVER_UNION_THRESHOLDS}
 
-    results = {}
-    for method in AVERAGE_PRECISION_METHODS:
-        # All the objects, then the objects of every size, a size without object giving no mAP and no mAR
-        results[method] = summarise_thresholds(threshold_results={threshold: compute_mean_average_precision(
+    # All the objects, then the objects of every size, a size without object giving no mAP and no mAR
+    method_results = summarise_thresholds(threshold_results={threshold: compute_mean_average_precision(
+        class_detections=class_detections, class_matches=threshold_matches[threshold],
+        intersection_over_union_threshold=threshold) for threshold in INTERSECTION_OVER_UNION_THRESHOLDS})
+    method_results["sizes"] = {}
+    for object_size in OBJECT_SIZE_SIDE_SHARES:
+        size_results = summarise_thresholds(threshold_results={threshold: compute_mean_average_precision(
             class_detections=class_detections, class_matches=threshold_matches[threshold],
-            intersection_over_union_threshold=threshold, method=method)
+            intersection_over_union_threshold=threshold, object_size=object_size)
             for threshold in INTERSECTION_OVER_UNION_THRESHOLDS})
-        results[method]["sizes"] = {}
-        for object_size in OBJECT_SIZE_SIDE_SHARES:
-            size_results = summarise_thresholds(threshold_results={threshold: compute_mean_average_precision(
-                class_detections=class_detections, class_matches=threshold_matches[threshold],
-                intersection_over_union_threshold=threshold, method=method, object_size=object_size)
-                for threshold in INTERSECTION_OVER_UNION_THRESHOLDS})
-            if not size_results["class_AP@0.5"]:
-                size_results.update({f"m{metric_name}@{threshold_name}": None for _, _, metric_name in
-                                     SUMMARISED_METRICS for threshold_name in ["0.5", "0.75", "0.95", "[0.5:0.95]"]})
-            results[method]["sizes"][object_size] = size_results
+        if not size_results["class_AP@0.5"]:
+            size_results.update({f"m{metric_name}@{threshold_name}": None for _, _, metric_name in
+                                 SUMMARISED_METRICS for threshold_name in ["0.5", "0.75", "0.95", "[0.5:0.95]"]})
+        method_results["sizes"][object_size] = size_results
+    results = {AVERAGE_PRECISION_METHOD: method_results}
 
     # Score threshold of every class reaching the target precision, for the deployment
     if target_precision is not None:

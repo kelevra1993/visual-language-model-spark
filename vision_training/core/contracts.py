@@ -72,7 +72,11 @@ class EvaluationTable(TypedDict):
     legend is written below it. The percent columns hold rates between 0 and 1 written as percentages ("94.03 %"),
     their cells staying raw so that the sort is unchanged; the columns of counts, ranks, thresholds or errors are left
     out of them and keep their values. The graded columns, among the percent columns, colour their rates in the console
-    from red (0) to green (1), for the tables read at a glance such as the anchor recall.
+    from red (0) to green (1), for the tables read at a glance such as the anchor recall. The section breaks are the
+    indices of the rows (in stored order, for a table without sort column) before which an empty line separates the
+    groups of rows, e.g. all the objects, the object sizes and the detection levels of the recall tables, and the column
+    spacing is the number of padding spaces between two columns besides the one of the column separator, 2 when it is
+    not given.
     """
     title: str
     columns: List[str]
@@ -82,6 +86,8 @@ class EvaluationTable(TypedDict):
     legend: str
     percent_columns: List[str]
     graded_columns: NotRequired[List[str]]
+    section_breaks: NotRequired[List[int]]
+    column_spacing: NotRequired[int]
 
 
 class EvaluationResults(TypedDict):

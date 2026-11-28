@@ -362,7 +362,9 @@ def build_table_renderable(table: EvaluationTable) -> Table:
     the report narrows its first column down to 12 characters, so that the long names are cut rather than the headers
     and values of the wider percent columns. Every text goes through rich Text, so that a class name such as '[unk]' is
     never read as console markup. The title is written on its own line by build_report_renderables, since a rich table
-    title wraps at the width of a narrow table.
+    title wraps at the width of a narrow table. The 'section_breaks' of a table add an empty line before their rows,
+    and its 'column_spacing' sets the padding spaces between two columns (2 by default, beside the one space of the
+    column separator).
 
     Args:
         table (EvaluationTable): The table.
@@ -371,8 +373,8 @@ def build_table_renderable(table: EvaluationTable) -> Table:
         Table: The rich table.
 
     Raises:
-        ValueError: If a percent column is not one of the columns of the table, or a graded column not one of its
-            percent columns.
+        ValueError: If a percent column is not one of the columns of the table, a graded column not one of its percent
+            columns, or a table with section breaks has a sort column, its rows then not shown in stored order.
     """
     unknown_columns = [column for column in table["percent_columns"] if column not in table["columns"]]
     if unknown_columns:
@@ -383,9 +385,17 @@ def build_table_renderable(table: EvaluationTable) -> Table:
     if ungraded_columns:
         raise ValueError(f"Expected the graded columns of the table '{table['title']}' to be among its percent columns "
                          f"{table['percent_columns']}, got {ungraded_columns}.")
+    section_breaks = table["section_breaks"] if "section_breaks" in table else []
+    if section_breaks and table["sort_column"] is not None:
+        raise ValueError(f"Expected the table '{table['title']}' with section breaks to keep its stored order, got the "
+                         f"sort column {table['sort_column']!r}.")
     percent_column_flags = [column in table["percent_columns"] for column in table["columns"]]
     graded_column_flags = [column in graded_columns for column in table["columns"]]
-    renderable = Table(box=box.SIMPLE_HEAD, show_edge=False, header_style=TABLE_HEADER_STYLE)
+
+    # Spaces between two columns split between the right padding of a column and the left padding of the next one
+    column_spacing = table["column_spacing"] if "column_spacing" in table else 2
+    renderable = Table(box=box.SIMPLE_HEAD, show_edge=False, header_style=TABLE_HEADER_STYLE,
+                       padding=(0, column_spacing - column_spacing // 2, 0, column_spacing // 2))
     for column_index, column_name in enumerate(table["columns"]):
         if column_index == 0:
             renderable.add_column(header=Text(text=column_name), justify="left", no_wrap=True, overflow="ellipsis",
@@ -393,9 +403,11 @@ def build_table_renderable(table: EvaluationTable) -> Table:
         else:
             renderable.add_column(header=Text(text=column_name), justify="right", no_wrap=True)
     # Rows in display order, the cells of the percent columns written as percentages, those of the graded columns
-    # coloured by their rate
+    # coloured by their rate, an empty line before every section break
     ordered_rows = order_table_rows(table=table)
-    for row in ordered_rows:
+    for row_index, row in enumerate(ordered_rows):
+        if row_index in section_breaks:
+            renderable.add_row(*[Text(text="") for _ in table["columns"]])
         renderable.add_row(*[Text(text=format_report_value(value=cell, in_percent=in_percent),
                                   style=grade_rate_style(rate=cell) if graded else "")
                              for cell, in_percent, graded in zip(row, percent_column_flags, graded_column_flags)])

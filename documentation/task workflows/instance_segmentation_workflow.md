@@ -118,7 +118,7 @@ Whenever a run is launched or a checkpoint evaluated, the table below lists what
 | before the first iteration | `Input_Samples/` with `samples.json`: first 10 images of every loader with their masks, training ones augmented (`training_reference.md`, Run Folder) |
 | every evaluation | `Evaluation/evaluation_summary.csv` (one row per checkpoint, `ema_` columns) and `evaluation_curves.png` |
 | every `weight_saving_iterations` checkpoint | `Evaluation/Iteration_<n>/`: `class_metrics.csv` (box and `mask_` columns, Step 4.8), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (matched by mask IoU 0.5), `proposal_recall.csv`, `Samples/`, `Errors/` with `error_dumps`, the same in `EMA/` |
-| `Results.txt` | one report per evaluation (two with EMA), eleven tables (Step 4.7) |
+| `Results.txt` | one report per evaluation (two with EMA), nine tables (Step 4.7) |
 | TensorBoard | `Train`: total loss, five losses, learning rate; `Test` and `Test_EMA`: 126 evaluation scalars for 20 classes, 8 samples, confusion matrix |
 
 The two runs this document quotes give the results below at their last checkpoint.
@@ -133,7 +133,7 @@ The tutorial run is the synthetic configuration plus the benchmark detection set
 ### Pitfalls
 - **2000 iterations is too short.** In the tutorial run, `Mask mAP@0.5/area` is 15.01 % at 1000 (147 of 27,448 test objects found at the deployment threshold) and 40.96 % at 2000; samples show masks at 6000.
 - **Thin parts are lost at strict IoU.** Masks are 28 x 28 in their box, pooled from strides 32 and 64 (16 to 64 in the tutorial run). There the star has mask AP@0.5 96.68 % but AP@0.75 61.89 %, against box AP@0.75 90.30 %; mask `mAP@0.95` is 1.69 %. The image branch of design A gained 7.19 points of mask mAP@[0.5:0.95] (stage 3b).
-- **Mask and box size tables hold different objects.** Sizes are mask areas in mask tables and box areas in box tables: 8,080 test objects under 32 pixels by mask area against 5,778 by box area, 9,227 from 96 pixels against 12,034 (tutorial run, iteration 6000, COCO sizes).
+- **Mask and box size rows hold different objects.** Sizes are mask areas in mask tables and box areas in box tables: 8,080 test objects under 32 pixels by mask area against 5,778 by box area, 9,227 from 96 pixels against 12,034 (tutorial run, iteration 6000, COCO sizes).
 - **The export returns box-frame probabilities.** `detection_masks` are 28 x 28 inside each box. The client pastes them with `paste_instance_masks()` and applies `MaskHead.inference.mask_threshold` itself. The boxes are already clipped to the window of the image sent with it, and the mask predicted in the clipped box, so the client restores them with `restore_boxes_to_original_image()` and pastes the masks there (Export section of `documentation/reference/tools_reference.md`). Letterbox by the input contract (`preprocessing.json`): BGR, `keep_ratio` to 512, bilinear, padding 0 centred, NCHW, values 0 to 255, and the window of `compute_image_window()`.
 - **Each level trains its own head.** A head learns only from its level's positives; the export runs every head on all detections. `MaskHead.shared: True` gives one head (same `mask_head` and level channels), as `RegionProposal.shared` and `Detector.shared` do for the other heads. In the tutorial run, 238.4 of 250 proposals per image come from block 4 (`proposal_recall.csv`).
 - **Vanished masks drop their object.** An object whose mask vanishes at the network resolution leaves the targets and the evaluation, but stays with `evaluation.original_resolution: True`.
@@ -509,16 +509,17 @@ The anchor recall of DET (`object_detection_workflow.md`, Step 2.21), on the box
 
 **Example output: the first launch of the synthetic configuration on the dataset of 2026-11-27** (training table of `anchor_recall.png`)
 ```text
-Anchor Recall Of The 703 879 Training Objects: 64.04 % In All Levels, 8.11 % For The Smallest Objects (Under 1/16)
-Anchor Recall Of The 109 928 Test Objects: 64.24 % In All Levels, 8.52 % For The Smallest Objects (Under 1/16)
+Anchor Recall Of The 703 879 Training Objects: 64.04 % In All Levels, 8.11 % For The Smallest Objects (Extra Small)
+Anchor Recall Of The 109 928 Test Objects: 64.24 % In All Levels, 8.52 % For The Smallest Objects (Extra Small)
 
- Object Side         Pixels             Area    Count   Block 5   Block 6   Block 7   All Levels
- All Objects                                   703879   22.89 %   25.76 %   41.15 %      64.04 %
- Under 1/16            < 32         < 0.39 %   150120    8.11 %    0.00 %    0.00 %       8.11 %
- 1/16 to 1/8       32 to 64   0.39 to 1.56 %   143890   51.12 %    9.57 %    0.00 %      51.12 %
- 1/8 to 1/4       64 to 128   1.56 to 6.25 %   174260   43.28 %   50.38 %   38.84 %      82.12 %
- 1/4 to 1/2      128 to 256     6.25 to 25 %   178644    0.00 %   44.64 %   94.14 %      94.14 %
- 1/2 and above       >= 256          >= 25 %    56965    0.00 %    0.00 %   94.41 %      94.41 %
+  Objects             Pixels      Share Of Side      Count     Block 5     Block 6     Block 7     All Levels
+  All Objects                                       703879     22.89 %     25.76 %     41.15 %        64.04 %
+
+  Extra Small           < 32           < 6.25 %     150120      8.11 %      0.00 %      0.00 %         8.11 %
+  Small             32 to 64     6.25 to 12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
+  Medium           64 to 128       12.5 to 25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
+  Large           128 to 256         25 to 50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
+  Extra Large         >= 256            >= 50 %      56965      0.00 %      0.00 %     94.41 %        94.41 %
 ```
 Both splits are saved in `anchor_recall.csv` (recalls between 0 and 1) and drawn in `anchor_recall.png`, then sent to MLflow. Here the boxes of the segmentations equal the annotation boxes, so the recalls are those of DET. Later launches keep both files.
 
@@ -711,7 +712,7 @@ The run folder then holds `Evaluation/Iteration_500/` to `Iteration_5000/` (with
 
 > Steps 4.6 to 4.10 and the progress bars of Step 4.1 come from the 5000-iteration run of Stage 3, mostly iteration 5000 on the whole test split (20,000 images, 69,682 objects), with `per_class_report: True`, 8 samples, `score_threshold: 0.05`, `target_precision: 0.99`, error images off, MLflow on. Every multiple of 500 is evaluated with the trained and the averaged weights. Steps 4.1 to 4.5 come from checkpoint 12 of the CPU run, on its test batch of images 2 and 7 (20 test images, 66 objects).
 >
-> These outputs predate the per-class recall intervals (2026-11-01): the `recall_50` to `recall_75_upper` columns (and `mask_` ones) and the `Mask Per Class Recall` and `Box Per Class Recall` tables (Steps 4.7 and 4.8).
+> These outputs predate the per-class recall intervals (2026-11-01): the `recall_50` to `recall_75_upper` columns (and `mask_` ones) and the `Mask Per Class Recall` and `Box Per Class Recall` tables (Steps 4.7 and 4.8). They also predate the single average precision method, the area (2026-11-28): every mAP then had three versions, so the scalar counts of Step 4.10 are higher than those of the current code.
 
 ### Step 4.1 — `run_test_evaluation()` → `evaluation_context()`
 The evaluation loop of every task (`classification_workflow.md`, Step 4.1). The `evaluation_context()` of DET lowers the score threshold to `evaluation.score_threshold` and restores the deployment one afterwards.
@@ -795,40 +796,36 @@ Both weights miss the two nonagons. Star tips come out rounded and the thin end 
 
 ### Step 4.7 — `compute_evaluation_results()`
 The DET evaluation runs twice on the same detections, as the list below shows.
-- `summarise_average_precisions(overlap_type="masks", title_prefix="Mask", name_prefix="Mask ", column_prefix="mask_")`: mask mAP, matched by mask IoU, three methods, sizes by **mask area** (`select_object_size_detections()` reads `mask_areas`).
+- `summarise_average_precisions(overlap_type="masks", title_prefix="Mask", name_prefix="Mask ", column_prefix="mask_")`: mask mAP, matched by mask IoU, sizes by **mask area** (`select_object_size_detections()` reads `mask_areas`).
 - `summarise_average_precisions(overlap_type="boxes", title_prefix="Box")`: box mAP, sizes by box area, comparable with DET runs.
 
-Then `save_proposal_recall()` (`object_detection_workflow.md`, Step 4.15), `write_class_metrics_file()` (Step 4.8) and `save_error_analysis()` with thresholds of the **mask** APs (Step 4.9). The report holds eleven tables in this order: mask mAP by method, by size, box mAP by method, by size, mask mAR, box mAR (`object_detection_workflow.md`, Step 4.14), proposal recall, mask per class, `Mask Per Class Recall`, box per class, `Box Per Class Recall` (recall at 0.5 and 0.75 with a 95 % interval, Steps 4.11 and 4.13 of that file). With `evaluation.original_resolution`, boxes are restored, masks pasted at the original size and ground truth taken from the original annotations.
+Then `save_proposal_recall()` (`object_detection_workflow.md`, Step 4.15), `write_class_metrics_file()` (Step 4.8) and `save_error_analysis()` with thresholds of the **mask** APs (Step 4.9). The report holds nine tables in this order: mask mAP (all the objects, then every size), box mAP, mask mAR, box mAR (`object_detection_workflow.md`, Step 4.14), proposal recall, mask per class, `Mask Per Class Recall`, box per class, `Box Per Class Recall` (recall at 0.5 and 0.75 with a 95 % interval, Steps 4.11 and 4.13 of that file). With `evaluation.original_resolution`, boxes are restored, masks pasted at the original size and ground truth taken from the original annotations.
 
 Checkpoints are compared on `Mask mAP@0.5/area`, also in `percent_metrics` so the best checkpoint line shows a percentage (Step 5.5). The `percent_columns` of every table print rates as `63.72 %`; counts, thresholds and proposals per image keep their values, and files and scalars stay between 0 and 1.
 
-**Example: the report of iteration 5000** (shortened; the same text without file lines goes to `Results.txt`)
+**Example: the report of iteration 5000** (shortened, the mean average precision tables written in their current layout without the size rows, which used the COCO sizes of that time; the same text without file lines goes to `Results.txt`)
 ```text
 Iteration 5000 · 20000 Test Images · 2026-10-24 17:48 ──────────────────────────────────────────────────────────────────
   Confusion Matrix : score >= 0.50, IoU >= 0.5 (masks), 32850 right, 8650 wrong class, 3549 false positives, 28182
   missed
 
   Mask Mean Average Precision
-   Method      mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
-  ────────────────────────────────────────────────────────────
-   Area        63.72 %    54.67 %     1.57 %          46.91 %
-   ...
+    Objects             Pixels      Share Of Side     Count     mAP@0.5     mAP@0.75     mAP@0.95     mAP@[0.5:0.95]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    All Objects                                       69682     63.72 %      54.67 %       1.57 %            46.91 %
 
-  Mask Mean Average Precision By Object Size (Area)
-   Object Size           Objects   mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
-  ────────────────────────────────────────────────────────────────────────────────
-   Small (< 32²)             911    5.37 %     3.79 %     0.00 %           3.24 %
-   Medium (32² to 96²)     50627   63.44 %    54.02 %     1.60 %          46.16 %
-   Large (>= 96²)          18144   62.29 %    56.33 %     2.06 %          47.58 %
+    ...
+  The mask mAP@0.5 of all the objects compares the checkpoints of the run. ...
 
   Box Mean Average Precision
-   Method      mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
-  ────────────────────────────────────────────────────────────
-   Area        64.04 %    58.18 %     0.16 %          46.08 %
-   ...
-  ... box by size, mask and box mean average recall, proposal recall (Step 4.8)
+    Objects             Pixels      Share Of Side     Count     mAP@0.5     mAP@0.75     mAP@0.95     mAP@[0.5:0.95]
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    All Objects                                       69682     64.04 %      58.18 %       0.16 %            46.08 %
 
-  Mask Per Class Average Precision (Area)
+    ...
+  ... mask and box mean average recall, proposal recall (Step 4.8)
+
+  Mask Per Class Average Precision
                    Ground                                                 Threshold    Recall
    Class           Truths    AP@0.5   AP@0.75   AP@0.95   AP@[0.5:0.95]     @ P99 %   @ P99 %
   ────────────────────────────────────────────────────────────────────────────────────────────
@@ -840,7 +837,7 @@ Iteration 5000 · 20000 Test Images · 2026-10-24 17:48 ────────
    star              3549   97.29 %   30.22 %    0.00 %         48.31 %      0.8004   91.91 %
    annulus           3461   97.69 %   81.02 %    0.00 %         66.44 %      0.7104   92.40 %
 
-  Box Per Class Average Precision (Area)
+  Box Per Class Average Precision
    ...
    star              3549   98.11 %   89.34 %    0.01 %         66.11 %
   - Results : Results.txt
@@ -984,7 +981,7 @@ Iteration 5000 · 200 Test Images · 2026-10-25 07:23 ────────�
   Confusion Matrix : score >= 0.50, IoU >= 0.5 (masks), 310 right, 96 wrong class, 45 false positives, 303 missed
   Error Images : 421 in 53 folders, at most 100000 per folder
   Sample Images : 8 fixed test images
-  Mask Mean Average Precision   Area   62.87 %    52.94 %     1.29 %          45.78 %
-  Box Mean Average Precision    Area   62.87 %    57.95 %     0.63 %          46.37 %
+  Mask Mean Average Precision   All Objects   62.87 %    52.94 %     1.29 %          45.78 %
+  Box Mean Average Precision    All Objects   62.87 %    57.95 %     0.63 %          46.37 %
 ```
 The averaged weights of the same checkpoint find 321 objects right with 31 of the wrong class, against 310 and 96 for the trained weights.

@@ -145,15 +145,14 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert averaged_weights_results is None
     assert results["headline_metric"] == "mAP@0.5/area" and results["headline_metric"] in results["scalars"]
 
-    # Report of the two evaluations, with the table of the methods and the per-class table
+    # Report of the two evaluations, with the mean average precision table and the per-class table
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
     assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [
         (4, "4 Test Images"), (5, "4 Test Images")]
-    assert [table["title"] for table in results["tables"]] == ["Mean Average Precision",
-                                                              "Mean Average Precision By Object Size (Area)",
-                                                              "Mean Average Recall", "Proposal Recall",
-                                                              "Per Class Average Precision (Area)", "Per Class Recall"]
-    assert "Per Class Average Precision (Area)" in results_blocks[1]["text"]
+    assert [table["title"] for table in results["tables"]] == ["Mean Average Precision", "Mean Average Recall",
+                                                              "Proposal Recall", "Per Class Average Precision",
+                                                              "Per Class Recall"]
+    assert "Per Class Average Precision" in results_blocks[1]["text"]
     assert "Proposal Recall" in results_blocks[1]["text"]
     assert all(scalar_name.startswith("AP@0.5/") for scalar_name in results["class_scalars"])
     assert {"Proposal Recall@0.5/all", "Proposal Recall@0.7/block_5", "Proposals Per Image/all"} <= set(
@@ -164,8 +163,9 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     # The rates of every table written as percentages in Results.txt, the headline mAP@0.5 in the best checkpoint line
     assert results["percent_metrics"] == ["mAP@0.5/area"]
     assert all(table["percent_columns"] for table in results["tables"])
-    area_row = next(line for line in results_blocks[1]["text"].splitlines() if line.strip().startswith("Area"))
-    assert re.fullmatch(pattern=r"\s+Area(\s+\d+\.\d{2} %){4}", string=area_row)
+    all_objects_row = next(line for line in results_blocks[1]["text"].splitlines()
+                           if line.strip().startswith("All Objects"))
+    assert re.fullmatch(pattern=r"\s+All Objects\s+\d+(\s+\d+\.\d{2} %){4}\s*", string=all_objects_row)
 
     # The ground truth boxes of every class sum to the boxes of the test images, with the average precisions of every
     # object size before the thresholds

@@ -42,8 +42,8 @@ MASK_OVERLAP_REFERENCE_PIXELS = 1024 * 1024
 # per object (the region overlapping its object the least, where the cropping of the target matters most)
 MAXIMUM_MASK_TARGET_REGIONS = 8
 
-# Legends of the tables of the methods, the mask mAP@0.5 comparing the checkpoints
-MASK_TABLE_LEGEND = "The mask mAP@0.5 of the area method compares the checkpoints of the run."
+# First sentences of the legends of the mean average precision tables, the mask mAP@0.5 comparing the checkpoints
+MASK_TABLE_LEGEND = "The mask mAP@0.5 of all the objects compares the checkpoints of the run."
 BOX_TABLE_LEGEND = "Box average precisions of the same detections, comparable with the object detection runs."
 
 
@@ -420,12 +420,12 @@ class InstanceSegmentationTrainer(DetectionTrainer):
 
     def compute_evaluation_results(self, accumulator: Dict[str, Any], iteration: int) -> EvaluationResults:
         """
-        Computes the mask and box mean average precisions of the test split with the three average precision methods
-        and for every object size (by mask and by box area), the mask and box mean average recalls, the mask mAP@0.5 of
-        the area method comparing the checkpoints, the score threshold of every class reaching the target precision
-        with the masks and the proposal recall, and organises them for the report: the mask tables then the box tables
-        (methods and object sizes always shown, then the mean average recalls and the proposal recall, classes with the
-        per-class report, the thresholds in the mask table), the box scalars under the names of the object detection
+        Computes the mask and box mean average precisions of the test split for all the objects and for every object
+        size (by mask and by box area), the mask and box mean average recalls, the mask mAP@0.5 of all the objects
+        comparing the checkpoints, the score threshold of every class reaching the target precision with the masks and
+        the proposal recall, and organises them for the report: the mask tables then the box tables (mean average
+        precisions always shown, then the mean average recalls and the proposal recall, classes with the per-class
+        report, the thresholds in the mask table), the box scalars under the names of the object detection
         and the mask scalars under 'Mask' names. The box and mask average precisions and the thresholds of every class
         are saved together to class_metrics.csv in '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', with the proposal
         recall (proposal_recall.csv), the class thresholds, the confusion matrix and the error images of the detection
@@ -467,10 +467,10 @@ class InstanceSegmentationTrainer(DetectionTrainer):
                                                   class_score_thresholds=mask_summary["class_score_thresholds"])
         files.update(error_analysis["files"])
 
-        # Tables of the methods and object sizes first, then the mean average recalls and the proposal recall, then the
+        # Tables of the mean average precisions first, then the mean average recalls and the proposal recall, then the
         # per-class tables, each followed by its per-class recall table, the masks before the boxes
-        tables = [mask_summary["tables"]["methods"], mask_summary["tables"]["sizes"], box_summary["tables"]["methods"],
-                  box_summary["tables"]["sizes"], mask_summary["tables"]["recalls"], box_summary["tables"]["recalls"],
+        tables = [mask_summary["tables"]["precisions"], box_summary["tables"]["precisions"],
+                  mask_summary["tables"]["recalls"], box_summary["tables"]["recalls"],
                   proposal_recall["table"], mask_summary["tables"]["classes"], mask_summary["tables"]["class_recalls"],
                   box_summary["tables"]["classes"], box_summary["tables"]["class_recalls"]]
         return {"evaluated_samples": f"{len(accumulator['detections'])} Test Images", "metrics": {},

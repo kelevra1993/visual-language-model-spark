@@ -1,18 +1,18 @@
 """
 Tables and per-class rows of the evaluation reports of the object detection, instance segmentation and keypoint
-detection tasks: the mean average precisions of the three average precision methods, those of the five object sizes
-relative to the image (area method, object_sizes.py) and the mean average recalls of all the objects and of every
-size, always shown, and the average precisions of every class (area method, at an intersection over union of 0.5,
-0.75, 0.95 and 0.5 to 0.95, with its ground truth boxes, those of every object size, the recall of all its detections
-at 0.5 and 0.75 with its exact confidence interval, and the score threshold reaching the target precision with the
-recall it keeps), as the rows of class_metrics.csv and as the per-class table and per-class recall table of the
-report. The tables write the
-average precisions, recalls and interval bounds as percentages ("94.03 %") and the target precision as "99 %", the
-object counts and score thresholds keeping their values, and class_metrics.csv and the scalars stay between 0 and 1.
-summarise_average_precisions evaluates the detections of the test split and gathers all of them with their TensorBoard
-scalars. The instance segmentation reports the box and the mask average precisions and recalls with the same
-builders, told apart by a title prefix and a column prefix, and the keypoint detection its average precisions on the
-object keypoint similarity. Used by the detection, instance segmentation and keypoint trainers.
+detection tasks: the mean average precisions and the mean average recalls of all the objects and of the five object
+sizes relative to the image (object_sizes.py), always shown, and the average precisions of every class (at an
+intersection over union of 0.5, 0.75, 0.95 and 0.5 to 0.95, with its ground truth boxes, those of every object size,
+the recall of all its detections at 0.5 and 0.75 with its exact confidence interval, and the score threshold reaching
+the target precision with the recall it keeps), as the rows of class_metrics.csv and as the per-class table and
+per-class recall table of the report. Every average precision is the area under the precision-recall curve
+(mean_average_precision.py). The tables write the average precisions, recalls and interval bounds as percentages
+("94.03 %") and the target precision as "99 %", the object counts and score thresholds keeping their values, and
+class_metrics.csv and the scalars stay between 0 and 1. summarise_average_precisions evaluates the detections of the
+test split and gathers all of them with their TensorBoard scalars. The instance segmentation reports the box and the
+mask average precisions and recalls with the same builders, told apart by a title prefix and a column prefix, and the
+keypoint detection its average precisions on the object keypoint similarity. Used by the detection, instance
+segmentation and keypoint trainers.
 """
 
 import numpy as np
@@ -22,22 +22,20 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import EvaluationTable
 from vision_training.evaluation.classification.class_metrics_report import write_target_precision
-from vision_training.evaluation.detection.mean_average_precision import AVERAGE_PRECISION_METHODS, evaluate_detections
-from vision_training.evaluation.detection.object_sizes import (OBJECT_SIZE_NAMES, describe_object_size_pixels,
-                                                              describe_object_size_side)
+from vision_training.evaluation.detection.mean_average_precision import AVERAGE_PRECISION_METHOD, evaluate_detections
+from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, OBJECT_SIZE_NAMES,
+                                                              SIZE_TABLE_COLUMN_SPACING, build_object_size_cells,
+                                                              build_object_size_columns, describe_object_size_side)
 from vision_training.evaluation.recall_intervals import (CLOPPER_PEARSON_DESCRIPTION, RECALL_TABLE_TITLE,
                                                          build_recall_interval_table,
                                                          compute_clopper_pearson_intervals)
 
-# Displayed name of every average precision method, the area method being the headline one
-AVERAGE_PRECISION_METHOD_NAMES = {"area": "Area", "11_point": "11 Point", "101_point": "101 Point"}
-
 # Name of the per-class table of the report and of its sort column, the worst classes being shown first
-CLASS_TABLE_TITLE = "Per Class Average Precision (Area)"
+CLASS_TABLE_TITLE = "Per Class Average Precision"
 CLASS_TABLE_SORT_COLUMN = "AP@0.5"
 
-# Legend of the table of the methods whose mAP compares the checkpoints of the run
-HEADLINE_LEGEND = "The mAP@0.5 of the area method compares the checkpoints of the run."
+# Legend of the mean average precision table, naming the mAP that compares the checkpoints of the run
+HEADLINE_LEGEND = "The mAP@0.5 of all the objects compares the checkpoints of the run."
 
 # Recalls of every class written to class_metrics.csv with their exact interval over its ground truths: the column of
 # the recall of all the detections at an overlap, the per-class result it is read from, and its name in the table
@@ -59,77 +57,72 @@ def add_title_prefix(title: str, title_prefix: str) -> str:
     return f"{title_prefix} {title}" if title_prefix else title
 
 
-def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "",
-                                       legend: Optional[str] = None) -> EvaluationTable:
+def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: List[str], title: str, legend: str,
+                           image_side: Optional[float]) -> EvaluationTable:
     """
-    Builds the table of the mean average precisions of an evaluated checkpoint, shown whatever the per-class report:
-    one row per average precision method, with its mAP at an intersection over union of 0.5 (PASCAL VOC), 0.75, 0.95
-    and averaged over 0.5 to 0.95 (the thresholds of COCO, with the PASCAL VOC matching of mean_average_precision.py),
-    written as percentages.
+    Builds a table of the mean average precisions or recalls of an evaluated checkpoint for all the objects then for
+    every object size, an empty line apart, shown whatever the per-class report: every row describes its objects (size
+    name, sides in pixels at a network input and as a share of the image side) with their count and their metrics at
+    an intersection over union of 0.5, 0.75, 0.95 and averaged over 0.5 to 0.95, written as percentages, a size without
+    object having none.
 
     Args:
-        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections, keyed by method.
+        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections.
+        metric_names (List[str]): The metrics of the columns, the mAP or the mAR at the four thresholds.
+        title (str): The title of the table, with its prefix.
+        legend (str): The legend of the table.
+        image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every size in
+            pixels, None for the evaluation at the original resolution, whose images have their own sizes.
+
+    Returns:
+        EvaluationTable: The table, all the objects in its first row and the five sizes after a section break.
+    """
+    method_results = results[AVERAGE_PRECISION_METHOD]
+    group_results = [(ALL_OBJECTS_GROUP, method_results)] + [(object_size, method_results["sizes"][object_size])
+                                                             for object_size in OBJECT_SIZE_NAMES]
+    rows = [build_object_size_cells(object_size=group, image_side=image_side) +
+            [sum(group_result["class_ground_truths"].values())] +
+            [group_result[metric_name] for metric_name in metric_names] for group, group_result in group_results]
+
+    # The metrics written as percentages, the objects of every group as a count
+    columns = build_object_size_columns(image_side=image_side) + ["Count"] + metric_names
+    return {"title": title, "columns": columns, "rows": rows, "sort_column": None, "per_class": False,
+            "percent_columns": list(metric_names), "legend": legend, "section_breaks": [1],
+            "column_spacing": SIZE_TABLE_COLUMN_SPACING}
+
+
+def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "",
+                                       legend: Optional[str] = None, area_name: str = "box",
+                                       resolution_name: str = "network input",
+                                       image_side: Optional[float] = None) -> EvaluationTable:
+    """
+    Builds the table of the mean average precisions of an evaluated checkpoint, shown whatever the per-class report:
+    the mAP of all the objects, whose mAP@0.5 compares the checkpoints, then that of every object size, telling whether
+    the detector misses the objects of one size, at an intersection over union of 0.5 (PASCAL VOC), 0.75, 0.95 and
+    averaged over 0.5 to 0.95 (the thresholds of COCO, with the PASCAL VOC matching of mean_average_precision.py).
+
+    Args:
+        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections.
         title_prefix (str): The prefix of the title ("Box", "Mask"), empty for the object detection. Defaults to "".
         legend (Optional[str]): The legend naming the mAP that compares the checkpoints, None for HEADLINE_LEGEND.
             Defaults to None.
-
-    Returns:
-        EvaluationTable: The table of the methods.
-    """
-    rows = [[AVERAGE_PRECISION_METHOD_NAMES[method], results[method]["mAP@0.5"], results[method]["mAP@0.75"],
-             results[method]["mAP@0.95"], results[method]["mAP@[0.5:0.95]"]] for method in AVERAGE_PRECISION_METHODS]
-    # Every column but the method holds a mean average precision, written as a percentage
-    columns = ["Method", "mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]
-    return {"title": add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix), "columns": columns,
-            "rows": rows, "sort_column": None, "per_class": False, "percent_columns": columns[1:],
-            "legend": HEADLINE_LEGEND if legend is None else legend}
-
-
-def build_object_size_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "", area_name: str = "box",
-                            resolution_name: str = "network input",
-                            image_side: Optional[float] = None) -> EvaluationTable:
-    """
-    Builds the table of the mean average precisions of the five object sizes of an evaluated checkpoint with the area
-    method, shown whatever the per-class report, telling whether the detector misses the objects of one size: one
-    row per size (its side as a share of the side of the image, and in pixels at a network input), with its objects
-    and its mAP at an intersection over union of 0.5, 0.75, 0.95 and averaged over 0.5 to 0.95, written as
-    percentages.
-
-    Args:
-        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections, keyed by method.
-        title_prefix (str): The prefix of the title ("Box", "Mask"), empty for the object detection. Defaults to "".
         area_name (str): The area measuring the objects, "box", or "mask" for the mask average precisions. Defaults
             to "box".
         resolution_name (str): The resolution of the pixels measuring the objects, "network input", or "original
             image" for the instance segmentation evaluated at the original resolution. Defaults to "network input".
         image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every size in
-            pixels, None for the evaluation at the original resolution, whose images have their own sizes.
-            Defaults to None.
+            pixels, None for the evaluation at the original resolution. Defaults to None.
 
     Returns:
-        EvaluationTable: The table of the object sizes.
+        EvaluationTable: The table of the mean average precisions.
     """
-    # One row per size, with its sides in pixels when every image is a network input of the same side
-    size_results = results["area"]["sizes"]
-    rows = []
-    for object_size, size_name in OBJECT_SIZE_NAMES.items():
-        pixel_cells = [] if image_side is None else [describe_object_size_pixels(object_size=object_size,
-                                                                                 image_side=image_side)]
-        rows.append([size_name] + pixel_cells + [
-            sum(size_results[object_size]["class_ground_truths"].values()), size_results[object_size]["mAP@0.5"],
-            size_results[object_size]["mAP@0.75"], size_results[object_size]["mAP@0.95"],
-            size_results[object_size]["mAP@[0.5:0.95]"]])
-
-    # The mean average precisions written as percentages, the objects of every size as a count
-    columns = (["Object Side"] + ([] if image_side is None else ["Pixels"]) +
-               ["Objects", "mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"])
     size_description = describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
                                                  image_side=image_side)
-    return {"title": add_title_prefix(title="Mean Average Precision By Object Size (Area)", title_prefix=title_prefix),
-            "columns": columns, "rows": rows, "sort_column": None, "per_class": False,
-            "percent_columns": columns[-4:],
-            "legend": f"{size_description} The objects of the other sizes and the detections finding them are "
-                      f"ignored. — : no object of the size."}
+    return build_size_group_table(
+        results=results, metric_names=["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"],
+        title=add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix), image_side=image_side,
+        legend=f"{HEADLINE_LEGEND if legend is None else legend} {size_description} A size row ignores the objects of "
+               f"the other sizes and the detections finding them. — : no object of the size.")
 
 
 def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "", area_name: str = "box",
@@ -137,13 +130,12 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
                                image_side: Optional[float] = None) -> EvaluationTable:
     """
     Builds the table of the mean average recalls of an evaluated checkpoint, shown whatever the per-class report,
-    telling how many objects the detector finds at all, whatever the score of the detections: one row for all the
-    objects then one per size (with its sides in pixels at a network input), with its objects and the recall of all
-    the detections at an intersection over union of 0.5, 0.75, 0.95 and averaged over 0.5 to 0.95, averaged over the
-    classes (the recalls do not depend on the method), written as percentages.
+    telling how many objects the detector finds at all, whatever the score of the detections: the recall of all the
+    detections of all the objects then of every object size at an intersection over union of 0.5, 0.75, 0.95 and
+    averaged over 0.5 to 0.95, averaged over the classes.
 
     Args:
-        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections, keyed by method.
+        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections.
         title_prefix (str): The prefix of the title ("Box", "Mask"), empty for the object detection. Defaults to "".
         area_name (str): The area measuring the objects, "box", or "mask" for the mask recalls. Defaults to "box".
         resolution_name (str): The resolution of the pixels measuring the objects, "network input", or "original
@@ -154,35 +146,19 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
     Returns:
         EvaluationTable: The table of the mean average recalls.
     """
-    # All the objects, then every object size, a size without object having no recall
-    area_results = results["area"]
-    group_results = [("All", None, area_results)] + [(size_name, object_size, area_results["sizes"][object_size])
-                                                     for object_size, size_name in OBJECT_SIZE_NAMES.items()]
-    rows = []
-    for group_name, object_size, group_result in group_results:
-        # Sides of the size in pixels when every image is a network input of the same side, none for all the objects
-        pixel_cells = [] if image_side is None else [
-            "" if object_size is None else describe_object_size_pixels(object_size=object_size, image_side=image_side)]
-        rows.append([group_name] + pixel_cells + [
-            sum(group_result["class_ground_truths"].values()), group_result["mAR@0.5"], group_result["mAR@0.75"],
-            group_result["mAR@0.95"], group_result["mAR@[0.5:0.95]"]])
-
-    # The mean average recalls written as percentages, the objects of every group as a count
-    columns = (["Objects Of"] + ([] if image_side is None else ["Pixels"]) +
-               ["Objects", "mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"])
     size_description = describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
                                                  image_side=image_side)
-    return {"title": add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix), "columns": columns,
-            "rows": rows, "sort_column": None, "per_class": False, "percent_columns": columns[-4:],
-            "legend": f"Objects found by any detection kept for the evaluation, averaged over the classes. "
-                      f"{size_description} — : no object of the size."}
+    return build_size_group_table(
+        results=results, metric_names=["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"],
+        title=add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix), image_side=image_side,
+        legend=f"Objects found by any detection kept for the evaluation, averaged over the classes. "
+               f"{size_description} — : no object of the size.")
 
 
 def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class_names: Dict[int, str],
                                        column_prefix: str = "") -> List[Dict[str, Any]]:
     """
-    Gathers the average precisions of every foreground class of an evaluated checkpoint with the area method, in class
-    index order, for the per-class metrics file and the per-class table: its ground truth boxes and its average
+    Gathers the average precisions of every foreground class of an evaluated checkpoint, in class index order, for the per-class metrics file and the per-class table: its ground truth boxes and its average
     precision at 0.5, 0.75, 0.95 and averaged over 0.5 to 0.95 (None for a class without ground truth, which has no
     recall), its average precision at 0.5 and averaged over 0.5 to 0.95 for the objects of every size (None without
     object of the size), the recall of all its detections at an overlap of 0.5 and 0.75 with the bounds of its exact
@@ -191,8 +167,8 @@ def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class
     threshold columns are not prefixed: the instance segmentation computes them on the masks only.
 
     Args:
-        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections, keyed by method, with the
-            'class_score_thresholds' when they were evaluated with a target precision.
+        results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections, with the 'class_score_thresholds'
+            when they were evaluated with a target precision.
         class_names (Dict[int, str]): The name of every class index.
         column_prefix (str): The prefix of the average precision and recall columns ("mask_" for the mask average
             precisions and recalls), empty for the object detection. Defaults to "".
@@ -205,7 +181,7 @@ def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class
             'recall_50_upper', 'recall_75', 'recall_75_lower' and 'recall_75_upper', and with the thresholds
             'threshold_at_target_precision' and 'recall_at_target_precision'.
     """
-    area_results = results["area"]
+    area_results = results[AVERAGE_PRECISION_METHOD]
     class_rows = []
     for class_index in sorted(area_results["class_ground_truths"]):
         class_rows.append({"class_index": class_index, "class": class_names[class_index],
@@ -255,7 +231,7 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
     """
     Builds the per-class table of the report of an evaluated checkpoint, shown with the per-class report and sorted by
     ascending AP@0.5 so that the worst classes come first: the ground truth boxes of every class and its average
-    precisions with the area method, a class without ground truth being listed last, and with a target precision the
+    precisions, a class without ground truth being listed last, and with a target precision the
     score threshold reaching it with the recall it keeps. The average precisions and the recall are written as
     percentages and the target precision as "99 %", the ground truths and the score threshold keeping their values.
 
@@ -301,9 +277,9 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
     """
     Computes the average precisions of the test split with one overlap (the boxes, the masks of the instance
     segmentation or the object keypoint similarity of the keypoint detection) and organises them for the report: the
-    tables of the methods, of the object sizes and of the mean average recall and the per-class table, the rows of
-    class_metrics.csv, the mean average precisions of every method, those of every object size (area method) and the
-    mean average recalls of all the objects and of every size as TensorBoard scalars, to follow them over the training,
+    tables of the mean average precision and of the mean average recall (all the objects then every object size) and
+    the per-class table, the rows of class_metrics.csv, the mean average precisions of all the objects and of every
+    object size and the mean average recalls of all the objects and of every size as TensorBoard scalars, to follow them over the training,
     and the AP@0.5 of every class for the per-class report. The objects are sized by their mask area for the masks and
     by their box area otherwise, at the resolution of the evaluated objects. With a target precision, the score
     threshold of every class reaching it joins the class rows and the per-class table. The tables write the rates as
@@ -321,8 +297,8 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
         name_prefix (str): The prefix of the scalar names ("Mask ", "OKS "). Defaults to "".
         column_prefix (str): The prefix of the average precision columns of the class rows ("mask_", "oks_").
             Defaults to "".
-        legend (Optional[str]): The legend of the table of the methods, None for the one naming its mAP@0.5 as the
-            metric comparing the checkpoints. Defaults to None.
+        legend (Optional[str]): The first sentence of the legend of the mean average precision table, None for the
+            one naming its mAP@0.5 of all the objects as the metric comparing the checkpoints. Defaults to None.
         target_precision (Optional[float]): The precision of the class thresholds, None for no thresholds (the box
             average precisions of the instance segmentation, the keypoint detection). Defaults to None.
         resolution_name (str): The resolution of the pixels measuring the objects, "network input", or "original
@@ -331,42 +307,41 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
             size in pixels to the size tables, None for the evaluation at the original resolution. Defaults to None.
 
     Returns:
-        Dict[str, Any]: The 'class_rows', the 'tables' ('methods', 'sizes', 'recalls', 'classes' and the per-class
-            recall table 'class_recalls'), the 'scalars',
-            the 'class_scalars' and the 'class_score_thresholds' of every foreground class (None without target
-            precision).
+        Dict[str, Any]: The 'class_rows', the 'tables' ('precisions', 'recalls', 'classes' and the per-class recall
+            table 'class_recalls'), the 'scalars', the 'class_scalars' and the 'class_score_thresholds' of every
+            foreground class (None without target precision).
     """
     results = evaluate_detections(detections=detections, ground_truths=ground_truths, number_classes=number_classes,
                                   overlap_type=overlap_type, target_precision=target_precision)
+    method_results = results[AVERAGE_PRECISION_METHOD]
     class_rows = build_class_average_precision_rows(results=results, class_names=class_names,
                                                     column_prefix=column_prefix)
 
-    # The mean average precisions of every method, and the AP@0.5 of every class for the per-class report
-    scalars = {}
-    for method in AVERAGE_PRECISION_METHODS:
-        for metric_name in ["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]:
-            scalars[f"{name_prefix}{metric_name}/{method}"] = results[method][metric_name]
+    # The mean average precisions under the names of the runs evaluated before ('mAP@0.5/area'), and the AP@0.5 of
+    # every class for the per-class report
+    scalars = {f"{name_prefix}{metric_name}/{AVERAGE_PRECISION_METHOD}": method_results[metric_name]
+               for metric_name in ["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]}
     class_scalars = {f"{name_prefix}AP@0.5/{class_names[class_index]}": average_precision
-                     for class_index, average_precision in results["area"]["class_AP@0.5"].items()}
+                     for class_index, average_precision in method_results["class_AP@0.5"].items()}
 
-    # The mean average precisions of every object size with the area method, a size without objects having none
+    # The mean average precisions of every object size, a size without objects having none
     for object_size in OBJECT_SIZE_NAMES:
         for metric_name in ["mAP@0.5", "mAP@[0.5:0.95]"]:
-            size_mean_average_precision = results["area"]["sizes"][object_size][metric_name]
+            size_mean_average_precision = method_results["sizes"][object_size][metric_name]
             if size_mean_average_precision is not None:
                 scalars[f"{name_prefix}{metric_name} By Size/{object_size}"] = size_mean_average_precision
 
-    # The mean average recalls of all the objects and of every object size, the same for every method
-    for group_name, group_results in [("all", results["area"]), *results["area"]["sizes"].items()]:
+    # The mean average recalls of all the objects and of every object size
+    for group_name, group_results in [(ALL_OBJECTS_GROUP, method_results), *method_results["sizes"].items()]:
         for metric_name in ["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"]:
             if group_results[metric_name] is not None:
                 scalars[f"{name_prefix}{metric_name}/{group_name}"] = group_results[metric_name]
 
     # Objects measured by their mask area, or their box area for the boxes and the keypoints
     area_name = "mask" if overlap_type == "masks" else "box"
-    tables = {"methods": build_mean_average_precision_table(results=results, title_prefix=title_prefix, legend=legend),
-              "sizes": build_object_size_table(results=results, title_prefix=title_prefix, area_name=area_name,
-                                               resolution_name=resolution_name, image_side=image_side),
+    tables = {"precisions": build_mean_average_precision_table(results=results, title_prefix=title_prefix,
+                                                               legend=legend, area_name=area_name,
+                                                               resolution_name=resolution_name, image_side=image_side),
               "recalls": build_average_recall_table(results=results, title_prefix=title_prefix, area_name=area_name,
                                                     resolution_name=resolution_name, image_side=image_side),
               "classes": build_class_average_precision_table(class_rows=class_rows, title_prefix=title_prefix,

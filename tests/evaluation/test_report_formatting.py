@@ -3,8 +3,8 @@ Tests of vision_training/evaluation/report_formatting.py: the formatting of the 
 percentages of the texts read by a person ("94.03 %", "99 %", "+0.52 points"), and the block of the report rendered as
 plain text for Results.txt (header, metrics, notes, the per-class table worst first with its legend, width, class
 names kept as text, the rates listed by the task written as percentages and the other values with 4 decimals, the
-headline metric outside the grid allowed among the percent metrics), and the rates of the graded columns coloured
-from red to green in the console only.
+headline metric outside the grid allowed among the percent metrics), the rates of the graded columns coloured from
+red to green in the console only, and the empty lines of the section breaks and the spaces of the column spacing.
 """
 
 import math
@@ -227,3 +227,43 @@ def test_graded_columns_colour_their_rates_from_red_to_green() -> None:
     # A graded column must be a percent column, whose cells hold rates
     with pytest.raises(ValueError, match="graded columns"):
         build_table_renderable(table={**table, "graded_columns": ["Count"]})
+
+
+def measure_count_gap(table: EvaluationTable) -> int:
+    """
+    Measures the spaces between the name 'All Objects' and the count after it on the rendered line of a two-column
+    table, for the column spacing test.
+
+    Args:
+        table (EvaluationTable): The table, whose first row is 'All Objects' with a one-digit count.
+
+    Returns:
+        int: The number of spaces between the name and the count.
+    """
+    lines = render_report_text(renderables=build_table_renderables(table=table)).splitlines()
+    row_end = next(line for line in lines if "All Objects" in line).split("All Objects")[1]
+    return len(row_end) - len(row_end.lstrip(" "))
+
+
+def test_section_breaks_and_column_spacing() -> None:
+    """
+    Verifies that the section breaks of a table add an empty line before their rows (the groups of the size tables),
+    that the column spacing widens the gap between two columns from the default 2 spaces, and that a sorted table
+    with section breaks is refused, its rows no longer being in the stored order the breaks refer to.
+    """
+    table: EvaluationTable = {"title": "Recall", "columns": ["Objects", "Count"],
+                              "rows": [["All Objects", 3], ["Small", 1], ["Large", 2], ["Block 3", 3]],
+                              "sort_column": None, "per_class": False, "legend": "", "percent_columns": [],
+                              "section_breaks": [1, 3]}
+    lines = render_report_text(renderables=build_table_renderables(table=table)).splitlines()
+    first_row_index = next(index for index, line in enumerate(lines) if "All Objects" in line)
+    assert [line.split()[0] if line.strip() else "" for line in lines[first_row_index:first_row_index + 6]] == [
+        "All", "", "Small", "Large", "", "Block"]
+
+    # The gap between the first column and the right-aligned counts (the column separator, then 4 spaces of the
+    # 'Count' header) follows the column spacing, 2 by default
+    assert measure_count_gap(table={**table, "section_breaks": []}) == 2 + 1 + 4
+    assert measure_count_gap(table={**table, "section_breaks": [], "column_spacing": 6}) == 6 + 1 + 4
+
+    with pytest.raises(ValueError, match="section breaks"):
+        build_table_renderable(table={**table, "sort_column": "Count"})

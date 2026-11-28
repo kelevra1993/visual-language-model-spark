@@ -73,16 +73,15 @@ scenes:
     page: diagram
     title: "The report of a checkpoint"
     code_reference: "vision_training/evaluation/detection/average_precision_report.py · summarise_average_precisions"
-    # The overlaps of the columns of the report (mAP@0.5, @0.75, @0.95), the names of the eleven and hundred and one
-    # point methods, and the sixteenth, eighth and half of the image side bounding the object sizes
-    # (OBJECT_SIZE_SIDE_SHARES of object_sizes.py)
-    literal_numbers: ["0.5", "0.75", "0.95", "101", eleven, hundred, sixteenth, eighth, half]
+    # The overlaps of the columns of the report (mAP@0.5, @0.75, @0.95), and the sixteenth, eighth and half of the
+    # image side bounding the object sizes (OBJECT_SIZE_SIDE_SHARES of object_sizes.py)
+    literal_numbers: ["0.5", "0.75", "0.95", sixteenth, eighth, half]
     elements:
       - {type: text, position: [30, 20], text: "Results.txt · {{object_detection.report.trained.header}}", font: diagram_bold}
       - type: listing
         box: [30, 60, 900, 220]
         font: diagram_monospace_small
-        source: {file: "figures:object_detection/listings/results_methods.txt", start: "Mean Average", end: "101 Point"}
+        source: {file: "figures:object_detection/listings/results_methods.txt", start: "Mean Average", end: "^ Area"}
         highlights:
           - {match: "^ Area", sentences: [1, 2]}
           - {match: "Method", sentences: [0]}
@@ -100,10 +99,10 @@ scenes:
         source: {file: "figures:object_detection/listings/results_recall.txt", start: "Mean Average", end: "and above"}
         highlights:
           - {match: "^ All|^ Under", sentences: [4]}
-      - {type: box, box: [1180, 70, 1740, 270], text: "PASCAL VOC matching at every IoU:\nmAP@[0.5:0.95] and 101 points\nare not those of pycocotools", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1180, 70, 1740, 270], text: "PASCAL VOC matching at every IoU:\nmAP@[0.5:0.95] is not\nthe one of pycocotools", font: diagram_small, outline: red, appear: 2, highlight: [2]}
     narration:
-      - "Every evaluated checkpoint appends its report to the results file; the mAP is computed with {{object_detection.report.trained.method_count:words}} methods, the area under the interpolated curve, eleven points and a hundred and one points."
-      - "At iteration {{object_detection.run.checkpoint_iteration:words}} the area method gives {{object_detection.report.trained.methods.area.0:percent}} at an overlap of 0.5, {{object_detection.report.trained.methods.area.1:percent}} at 0.75, and {{object_detection.report.trained.methods.area.2:percent}} at 0.95: the boxes are rarely that tight."
+      - "Every evaluated checkpoint appends its report to the results file; the mAP is the area under the interpolated precision-recall curve."
+      - "At iteration {{object_detection.run.checkpoint_iteration:words}} the mAP is {{object_detection.report.trained.methods.area.0:percent}} at an overlap of 0.5, {{object_detection.report.trained.methods.area.1:percent}} at 0.75, and {{object_detection.report.trained.methods.area.2:percent}} at 0.95: the boxes are rarely that tight."
       - "The matching follows the PASCAL VOC rule at every threshold, so the average from 0.5 to 0.95, {{object_detection.report.trained.methods.area.3:percent}}, is not the number of the official COCO tools, which match a detection to the best ground truth still free."
       - "The sizes take the side of an object as a share of the image side, and both ends are the weakest: {{object_detection.report.trained.sizes.under_1_16.1:percent}} under a sixteenth, {{object_detection.report.trained.sizes.1_2_and_above.1:percent}} from half the side, against {{object_detection.report.trained.sizes.1_16_to_1_8.1:percent}} from a sixteenth to an eighth."
       - "The mean average recall counts the objects found at all: {{object_detection.report.trained.recall.all.1:percent}} at 0.5, but {{object_detection.report.trained.recall.under_1_16.1:percent}} under a sixteenth of the side; if, for instance, you see a low mAP with a high recall, good boxes are ranked below false positives."

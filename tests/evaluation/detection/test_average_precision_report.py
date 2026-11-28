@@ -106,7 +106,8 @@ def test_box_and_mask_tables_are_told_apart_by_their_prefixes() -> None:
     mask_table = build_mean_average_precision_table(results=results, title_prefix="Mask")
     box_table = build_mean_average_precision_table(results=results, title_prefix="Box", legend="Mask mAP@0.5 instead.")
     assert mask_table["title"] == "Mask Mean Average Precision" and box_table["title"] == "Box Mean Average Precision"
-    assert box_table["legend"] == "Mask mAP@0.5 instead." and mask_table["legend"].startswith("The mAP@0.5")
+    assert box_table["legend"].startswith("Mask mAP@0.5 instead. Object size:")
+    assert mask_table["legend"].startswith("The mAP@0.5 of all the objects")
 
     # Box and mask rows of the same classes merged into one row per class
     box_rows = build_class_average_precision_rows(results=results, class_names=class_names)
@@ -122,7 +123,7 @@ def test_box_and_mask_tables_are_told_apart_by_their_prefixes() -> None:
 
     mask_class_table = build_class_average_precision_table(class_rows=merged_rows, title_prefix="Mask",
                                                            column_prefix="mask_")
-    assert mask_class_table["title"] == "Mask Per Class Average Precision (Area)"
+    assert mask_class_table["title"] == "Mask Per Class Average Precision"
     assert mask_class_table["rows"][0] == ["square", 1, 1.0, 1.0, 1.0, 1.0]
 
 
@@ -139,9 +140,8 @@ def test_tables_write_the_rates_as_percentages() -> None:
                                            class_names=CLASS_NAMES, target_precision=0.99)
     tables = summary["tables"]
 
-    # Every rate column in percent, the method, the object counts, the ground truths and the threshold kept as they are
-    assert tables["methods"]["percent_columns"] == ["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]
-    assert tables["sizes"]["percent_columns"] == ["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]
+    # Every rate column in percent, the object counts, the ground truths and the threshold kept as they are
+    assert tables["precisions"]["percent_columns"] == ["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"]
     assert tables["recalls"]["percent_columns"] == ["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"]
     assert tables["classes"]["columns"][-2:] == ["Threshold\n@ P99 %", "Recall\n@ P99 %"]
     assert tables["classes"]["percent_columns"] == ["AP@0.5", "AP@0.75", "AP@0.95", "AP@[0.5:0.95]",
@@ -157,7 +157,8 @@ def test_tables_write_the_rates_as_percentages() -> None:
                                   "percent_metrics": ["mAP@0.5/area"]}
     lines = render_report_text(renderables=build_report_renderables(
         results=results, iteration=4, timestamp="2026-11-15 12:00", per_class_report=True)).splitlines()
-    assert next(line for line in lines if line.startswith("   Area")).split()[1:] == ["50.00", "%"] * 4
+    assert next(line for line in lines if line.strip().startswith("All Objects")).split()[2:] == (
+        ["2"] + ["50.00", "%"] * 4)
     square_rows = [line.split()[1:] for line in lines if line.startswith("   square")]
     assert square_rows == [["1"] + ["100.00", "%"] * 4 + ["0.9000", "100.00", "%"],
                            ["1", "100.00", "%", "2.50", "%", "100.00", "%", "100.00", "%", "2.50", "%", "100.00", "%"]]
@@ -171,20 +172,23 @@ def test_tables_write_the_rates_as_percentages() -> None:
 
 def test_size_tables_give_the_pixels_of_every_size_at_a_network_input() -> None:
     """
-    Verifies that the object size and mean average recall tables add the sides of every size in pixels when the images
-    are network inputs of one side, the row of all the objects leaving it empty, the legend naming that side, and that
-    the evaluation at the original resolution keeps the side shares only; the scalars name every size by its key.
+    Verifies that the mean average precision and recall tables list all the objects then every size, an empty line
+    apart, with the sides of every size in pixels when the images are network inputs of one side and as a share of the
+    image side, the row of all the objects leaving them empty, the legend naming that side, and that the evaluation at
+    the original resolution keeps the side shares only; the scalars name every size by its key.
     """
     detections, ground_truths = build_two_class_image()
     summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths, number_classes=4,
                                            class_names=CLASS_NAMES, image_side=200.0)
-    sizes_table, recalls_table = summary["tables"]["sizes"], summary["tables"]["recalls"]
-    assert sizes_table["columns"] == ["Object Side", "Pixels", "Objects", "mAP@0.5", "mAP@0.75", "mAP@0.95",
-                                      "mAP@[0.5:0.95]"]
-    assert [row[:3] for row in sizes_table["rows"]] == [
-        ["Under 1/16", "< 12.5", 2], ["1/16 to 1/8", "12.5 to 25", 0], ["1/8 to 1/4", "25 to 50", 0],
-        ["1/4 to 1/2", "50 to 100", 0], ["1/2 and above", ">= 100", 0]]
-    assert recalls_table["rows"][0][:3] == ["All", "", 2] and "(200 pixels)" in sizes_table["legend"]
+    precisions_table, recalls_table = summary["tables"]["precisions"], summary["tables"]["recalls"]
+    assert precisions_table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "mAP@0.5", "mAP@0.75",
+                                           "mAP@0.95", "mAP@[0.5:0.95]"]
+    assert [row[:4] for row in precisions_table["rows"]] == [
+        ["All Objects", "", "", 2], ["Extra Small", "< 12.5", "< 6.25 %", 2],
+        ["Small", "12.5 to 25", "6.25 to 12.5 %", 0], ["Medium", "25 to 50", "12.5 to 25 %", 0],
+        ["Large", "50 to 100", "25 to 50 %", 0], ["Extra Large", ">= 100", ">= 50 %", 0]]
+    assert precisions_table["section_breaks"] == [1] and recalls_table["section_breaks"] == [1]
+    assert recalls_table["rows"][0][:4] == ["All Objects", "", "", 2] and "(200 pixels)" in precisions_table["legend"]
     assert summary["scalars"]["mAP@0.5 By Size/under_1_16"] == 0.5
     assert "mAP@0.5 By Size/1_16_to_1_8" not in summary["scalars"]
 
@@ -192,5 +196,5 @@ def test_size_tables_give_the_pixels_of_every_size_at_a_network_input() -> None:
     original_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths,
                                                     number_classes=4, class_names=CLASS_NAMES,
                                                     resolution_name="original image")
-    assert "Pixels" not in original_summary["tables"]["sizes"]["columns"]
+    assert original_summary["tables"]["precisions"]["columns"][:3] == ["Objects", "Share Of Side", "Count"]
     assert "original image (the square root of its area)" in original_summary["tables"]["recalls"]["legend"]
