@@ -71,15 +71,16 @@ def test_anchor_recall_rows_and_table() -> None:
         {"objects": "1_2_and_above", **empty_recalls}]
 
     # The table shows the same values under the displayed names, the levels in block order, every size with its
-    # sides in pixels of the 400 pixel input and its share of the input area
+    # sides in pixels of the 400 pixel input and as a share of the input side, all the objects an empty line above
     table = anchor_recall["table"]
     assert table["title"] == "Anchor Recall Of The Validation Objects"
-    assert table["columns"] == ["Object Side", "Pixels", "Area", "Count", "Block 3", "Block 4", "All Levels"]
+    assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Block 3", "Block 4", "All Levels"]
     assert table["rows"][0] == ["All Objects", "", "", 2, 0.5, 0.5, 1.0]
     assert [row[:3] for row in table["rows"][1:]] == [
-        ["Under 1/16", "< 25", "< 0.39 %"], ["1/16 to 1/8", "25 to 50", "0.39 to 1.56 %"],
-        ["1/8 to 1/4", "50 to 100", "1.56 to 6.25 %"], ["1/4 to 1/2", "100 to 200", "6.25 to 25 %"],
-        ["1/2 and above", ">= 200", ">= 25 %"]]
+        ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25 to 50", "6.25 to 12.5 %"],
+        ["Medium", "50 to 100", "12.5 to 25 %"], ["Large", "100 to 200", "25 to 50 %"],
+        ["Extra Large", ">= 200", ">= 50 %"]]
+    assert table["section_breaks"] == [1]
     assert "0.7 (ExperimentConfiguration.diagnosis_modes.compute_anchor_coverage)" in table["legend"]
     assert "(400 pixels)" in table["legend"]
     assert not table["per_class"]
@@ -88,7 +89,7 @@ def test_anchor_recall_rows_and_table() -> None:
     assert table["percent_columns"] == ["Block 3", "Block 4", "All Levels"]
     assert table["graded_columns"] == table["percent_columns"]
     table_lines = render_report_text(renderables=build_table_renderables(table=table)).splitlines()
-    assert next(line for line in table_lines if line.startswith(" All Objects")).split()[2:] == [
+    assert next(line for line in table_lines if line.strip().startswith("All Objects")).split()[2:] == [
         "2", "50.00", "%", "50.00", "%", "100.00", "%"]
 
 
@@ -147,16 +148,23 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
     assert "Proposal Recall@0.5/1_16_to_1_8" not in scalars and "Proposals Per Image/under_1_16" not in scalars
     table = proposal_recall["table"]
     assert table["title"] == "Proposal Recall" and not table["per_class"]
-    assert [row[:2] for row in table["rows"]] == [
-        ["All Objects", ""], ["Under 1/16", "< 25"], ["1/16 to 1/8", "25 to 50"], ["1/8 to 1/4", "50 to 100"],
-        ["1/4 to 1/2", "100 to 200"], ["1/2 and above", ">= 200"], ["Block 3 Proposals", ""],
-        ["Block 4 Proposals", ""]]
+    assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Recall@0.5", "Recall@0.7",
+                                "Proposals\nPer Image"]
+    assert [row[:3] for row in table["rows"]] == [
+        ["All Objects", "", ""], ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25 to 50", "6.25 to 12.5 %"],
+        ["Medium", "50 to 100", "12.5 to 25 %"], ["Large", "100 to 200", "25 to 50 %"],
+        ["Extra Large", ">= 200", ">= 50 %"], ["Block 3 Proposals", "", ""], ["Block 4 Proposals", "", ""]]
+    assert table["section_breaks"] == [1, 6]
 
-    # The recalls of the report written as percentages, the objects and the proposals per image as counts
+    # The recalls of the report written as percentages, the objects as a count, the proposals per image with one
+    # decimal, left empty for the sizes, and an empty line between all the objects, the sizes and the blocks
     assert table["percent_columns"] == ["Recall@0.5", "Recall@0.7"]
+    assert [row[-1] for row in table["rows"]] == ["1.0", "", "", "", "", "", "0.7", "0.3"]
     table_lines = render_report_text(renderables=build_table_renderables(table=table)).splitlines()
-    assert next(line for line in table_lines if line.startswith(" All Objects")).split()[2:] == [
-        "3", "66.67", "%", "33.33", "%", "1.0000"]
+    all_objects_index = next(index for index, line in enumerate(table_lines) if line.strip().startswith("All Objects"))
+    assert table_lines[all_objects_index].split()[2:] == ["3", "66.67", "%", "33.33", "%", "1.0"]
+    assert table_lines[all_objects_index + 1].strip() == "" and table_lines[all_objects_index + 7].strip() == ""
+    assert table_lines[all_objects_index + 8].strip().startswith("Block 3 Proposals")
 
 
 def test_instance_segmentation_object_boxes_come_from_the_segmentation(tmp_path: Path) -> None:

@@ -219,18 +219,16 @@ Before any precision or recall is counted, each detection is declared right or w
 Duplicates lower the precision. A box below the threshold counts twice, as a false positive and a missed object.
 
 ### Precision-Recall Curve And Average Precision Of A Class
-If one wishes to judge a detector of one class across all thresholds at once, use this curve and its area (`compute_average_precision`). Each detection, in score order, adds one point. Three summaries are printed:
-- `Area` (PASCAL VOC 2010, the headline): the area under the envelope of the curve.
-- `11 Point` (VOC 2007) and `101 Point` (COCO): the mean envelope precision at 11 or 101 recalls.
+If one wishes to judge a detector of one class across all thresholds at once, use this curve and its area (`compute_average_precision`). Each detection, in score order, adds one point. The AP is the area under the envelope of the curve (PASCAL VOC 2010), every precision raised to the best precision at a higher recall.
 
 A class without ground truth has no AP ("—") and is left out of every mean. The animation matches eight detections to five circles.
 
 <p align="center">
   <img src="../../README/metrics_detection_matching.gif" width="90%" />
 </p>
-<p align="center"><em>Greedy matching at IoU 0.5 (green true positive, red false positive, orange duplicate): area 63.43 %, 11 point 66.75 %, 101 point 63.79 %.</em></p>
+<p align="center"><em>Greedy matching at IoU 0.5 (green true positive, red false positive, orange duplicate): AP 63.43 %.</em></p>
 
-The `Per Class Average Precision (Area)` table lists each class's AP at 0.5, 0.75, 0.95 and 0.5 to 0.95, worst first, with its [threshold at a target precision](#threshold-and-recall-at-a-target-precision). A class with high recall and low AP is found but ranked among false positives.
+The `Per Class Average Precision` table lists each class's AP at 0.5, 0.75, 0.95 and 0.5 to 0.95, worst first, with its [threshold at a target precision](#threshold-and-recall-at-a-target-precision). A class with high recall and low AP is found but ranked among false positives.
 
 ### mAP@0.5, mAP@0.75, mAP@0.95 And mAP@[0.5:0.95]
 To be able to tell whether a detector also draws tight boxes, read its mAP at several IoU thresholds: the mean AP over the classes with ground truth. `evaluate_detections` matches at ten thresholds from 0.50 to 0.95, averaged into mAP@[0.5:0.95]. `mAP@0.5/area` picks the best checkpoint.
@@ -245,7 +243,7 @@ The figure shows the eight toy detections judged at each threshold.
 mAP@0.5 measures finding and classifying; the gap to mAP@0.75 measures localisation. With VOC matching, mAP@[0.5:0.95] is not the COCO number.
 
 ### AP And mAP By Object Size
-In case you suspect the detector of missing only small objects, read the mAP per size. The five sizes are relative to the image (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`). The object side is the square root of its box area (mask area for the mask mAP), taken as a share of the image side. The bins double: under 1/16, 1/16 to 1/8, 1/8 to 1/4, 1/4 to 1/2, 1/2 and above. So an object keeps its size whatever `Data.image_settings.size`. The `Pixels` column gives each bin at the network input: at 512 pixels, under 32, 32 to 64, 64 to 128, 128 to 256, 256 and above. A weak size points at its levels and anchors; read the `Objects` column first.
+In case you suspect the detector of missing only small objects, read the mAP per size. The five sizes are relative to the image (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`). The object side is the square root of its box area (mask area for the mask mAP), taken as a share of the image side. The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. The sizes are the rows of the `Mean Average Precision` table, after its `All Objects` row. `Share Of Side` gives each bin in percent of the image side (under 6.25 % to 50 % and above). `Pixels` gives it at the network input: at 512 pixels, under 32, 32 to 64, 64 to 128, 128 to 256, 256 and above. A weak size points at its levels and anchors; read the `Count` column first.
 
 ### Mean Average Recall
 Should you need to know whether objects are found at all, whatever the score, read the mAR: the recall of each class averaged, at each threshold, overall and per size. A high mAR with a low mAP means objects found but ranked below false positives. A low mAR is to be compared with the [proposal recall](#proposal-recall).
@@ -285,7 +283,7 @@ The next figure is the `anchor_recall.png` of the synthetic shapes detection con
 <p align="center">
   <img src="../../README/metrics_detection_anchor_recall_figure.png" width="80%" />
 </p>
-<p align="center"><em>Block 5, the finest level, gives an anchor to 8.11 % of the 150 120 training objects under 1/16 of the side; blocks 6 and 7 to none of them.</em></p>
+<p align="center"><em>Block 5, the finest level, gives an anchor to 8.11 % of the 150 120 Extra Small training objects (under 1/16 of the side); blocks 6 and 7 to none of them.</em></p>
 
 ### Mask IoU And Mask mAP
 Whenever an instance segmentation run is evaluated, its detections are scored by masks and by boxes. The mask IoU is the pixels in both masks over the pixels in either, after pasting the 28 x 28 masks into their boxes. The mask mAP uses the same matching and thresholds. `Mask mAP@0.5/area` picks the best checkpoint.

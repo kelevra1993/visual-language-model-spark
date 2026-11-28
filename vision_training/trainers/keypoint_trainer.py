@@ -308,12 +308,11 @@ class KeypointTrainer(CocoSplitTrainer):
 
     def compute_evaluation_results(self, accumulator: Dict[str, Any], iteration: int) -> EvaluationResults:
         """
-        Computes the average precisions of the test split on the object keypoint similarity of the objects found with
-        the three average precision methods (the area method being the headline one, its mAP@0.5 comparing the
-        checkpoints), of every object size and of every class, with the mean average recalls, and the keypoint accuracy
+        Computes the average precisions of the test split on the object keypoint similarity of the objects found, of
+        all the objects (its mAP@0.5 comparing the checkpoints), of every object size and of every class, with the mean average recalls, and the keypoint accuracy
         of the ground truth objects matched to the objects found (matched objects, PCK, mean OKS and mean pixel error)
-        of all the keypoints, of every class and of every keypoint of every class. The tables of the methods, object
-        sizes and recalls are always shown, the per-class and per-keypoint tables with the per-class report. The class
+        of all the keypoints, of every class and of every keypoint of every class. The tables of the mean average
+        precisions and recalls are always shown, the per-class and per-keypoint tables with the per-class report. The class
         rows of both are saved to class_metrics.csv and the keypoint rows to keypoint_metrics.csv in the evaluation
         folder of the checkpoint, '<run>/[Checkpoint_]Evaluation/Iteration_<n>/'. The report writes the rates as
         percentages (the matched objects, PCK and mean OKS of the grid, the average precisions, recalls and keypoint
@@ -357,10 +356,9 @@ class KeypointTrainer(CocoSplitTrainer):
                                                               evaluation_folder=evaluation_folder,
                                                               file_name=KEYPOINT_METRICS_FILE_NAME)}
 
-        # Tables of the methods, object sizes and recalls first, then the per-class (with the per-class recall) and
+        # Tables of the mean average precisions and recalls first, then the per-class (with the per-class recall) and
         # per-keypoint tables
-        tables = [average_precision_summary["tables"]["methods"], average_precision_summary["tables"]["sizes"],
-                  average_precision_summary["tables"]["recalls"], average_precision_summary["tables"]["classes"],
+        tables = [average_precision_summary["tables"]["precisions"], average_precision_summary["tables"]["recalls"], average_precision_summary["tables"]["classes"],
                   average_precision_summary["tables"]["class_recalls"], accuracy_summary["tables"]["classes"],
                   accuracy_summary["tables"]["keypoints"]]
         return {"evaluated_samples": f"{len(accumulator['images'])} Test {self.SAMPLE_NAME}",

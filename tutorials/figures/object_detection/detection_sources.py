@@ -79,6 +79,11 @@ OBJECT_SIZE_SPOKEN_NAMES = {"under_1_16": "under a sixteenth of the image side",
                             "1_4_to_1_2": "from a quarter to half the image side",
                             "1_2_and_above": "from half the image side"}
 
+# Label of every relative object size in the reports of the run snapshots, written before the sizes were named
+# (OBJECT_SIZE_NAMES), so that their size rows are still recognised
+REPORT_OBJECT_SIZE_LABELS = {"under_1_16": "Under 1/16", "1_16_to_1_8": "1/16 to 1/8", "1_8_to_1_4": "1/8 to 1/4",
+                             "1_4_to_1_2": "1/4 to 1/2", "1_2_and_above": "1/2 and above"}
+
 # Value of a row of a Results.txt table: a number, followed by the percent sign of the reports when it is a rate written
 # as a percentage ("78.64 %", the reports written since the percentages; "0.7864" before them), or the dash of a missing
 # value; and a row of a table, its label then its values after at least two spaces
@@ -418,9 +423,10 @@ def parse_table_rows(table_lines: List[str]) -> Dict[str, List[str]]:
 def name_report_row(row_label: str) -> str:
     """
     Gives the key of a row of a Results.txt table in the names of the facts: the key of its relative object size in
-    OBJECT_SIZE_NAMES of object_sizes.py (e.g. "1_16_to_1_8" for "1/16 to 1/8   32 to 64", the pixels of the size
-    being part of the label for parse_table_rows), or the first word of any other label in lower case (e.g. "area",
-    "all"), so that the facts of the size rows keep names without slashes.
+    OBJECT_SIZE_NAMES of object_sizes.py, by its name or by its label in the reports of the run snapshots
+    (REPORT_OBJECT_SIZE_LABELS, e.g. "1_16_to_1_8" for "1/16 to 1/8   32 to 64", the pixels of the size being part of
+    the label for parse_table_rows), or the first word of any other label in lower case (e.g. "area", "all"), so that
+    the facts of the size rows keep names without slashes.
 
     Args:
         row_label (str): The label of the row (parse_table_rows).
@@ -428,9 +434,10 @@ def name_report_row(row_label: str) -> str:
     Returns:
         str: The key of the row.
     """
-    for size_key, size_name in OBJECT_SIZE_NAMES.items():
-        if row_label == size_name or row_label.startswith(f"{size_name} "):
-            return size_key
+    for size_key in OBJECT_SIZE_NAMES:
+        for size_label in [OBJECT_SIZE_NAMES[size_key], REPORT_OBJECT_SIZE_LABELS[size_key]]:
+            if row_label == size_label or row_label.startswith(f"{size_label} "):
+                return size_key
     return row_label.split(" ")[0].lower()
 
 

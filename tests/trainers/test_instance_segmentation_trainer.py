@@ -159,18 +159,18 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     results, averaged_weights_results = trainer.run_test_evaluation(iteration=5)
     assert averaged_weights_results is None
     assert results["headline_metric"] == "Mask mAP@0.5/area" and results["headline_metric"] in results["scalars"]
-    assert {"mAP@0.5/area", "Mask mAP@[0.5:0.95]/101_point"} <= set(results["scalars"])
+    assert {"mAP@0.5/area", "Mask mAP@[0.5:0.95]/area"} <= set(results["scalars"])
+    assert not any(scalar_name.endswith(("/11_point", "/101_point")) for scalar_name in results["scalars"])
 
     # Report of the two evaluations, with the mask then box tables, the mean average recalls and the proposal recall
     # before the per-class tables
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
     assert [block["iteration"] for block in results_blocks] == [4, 5]
     assert [table["title"] for table in results["tables"]] == [
-        "Mask Mean Average Precision", "Mask Mean Average Precision By Object Size (Area)",
-        "Box Mean Average Precision", "Box Mean Average Precision By Object Size (Area)", "Mask Mean Average Recall",
-        "Box Mean Average Recall", "Proposal Recall", "Mask Per Class Average Precision (Area)",
-        "Mask Per Class Recall", "Box Per Class Average Precision (Area)", "Box Per Class Recall"]
-    assert "Mask Per Class Average Precision (Area)" in results_blocks[1]["text"]
+        "Mask Mean Average Precision", "Box Mean Average Precision", "Mask Mean Average Recall",
+        "Box Mean Average Recall", "Proposal Recall", "Mask Per Class Average Precision", "Mask Per Class Recall",
+        "Box Per Class Average Precision", "Box Per Class Recall"]
+    assert "Mask Per Class Average Precision" in results_blocks[1]["text"]
     assert all(scalar_name.startswith(("AP@0.5/", "Mask AP@0.5/")) for scalar_name in results["class_scalars"])
     assert any(scalar_name.startswith("Mask mAP@0.5 By Size/") for scalar_name in results["scalars"])
     assert {"mAR@0.5/all", "Mask mAR@[0.5:0.95]/all"} <= set(results["scalars"])
@@ -180,9 +180,10 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     # line
     assert results["percent_metrics"] == ["Mask mAP@0.5/area"]
     assert all(table["percent_columns"] for table in results["tables"])
-    area_rows = [line for line in results_blocks[1]["text"].splitlines() if line.strip().startswith("Area")]
-    assert len(area_rows) == 2 and all(re.fullmatch(pattern=r"\s+Area(\s+\d+\.\d{2} %){4}", string=area_row)
-                                       for area_row in area_rows)
+    all_object_rows = [line for line in results_blocks[1]["text"].splitlines()
+                       if line.strip().startswith("All Objects")]
+    assert sum(re.fullmatch(pattern=r"\s+All Objects\s+\d+(\s+\d+\.\d{2} %){4}\s*", string=row) is not None
+               for row in all_object_rows) == 4
 
     # Box and mask average precisions and recalls of every class, the ground truth objects summing to those of the test
     # images, counted by their labels since the test samples of the synthetic configuration carry instance index maps
@@ -204,10 +205,11 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert [class_row["class"] for class_row in class_rows] == list(SHAPE_CATEGORIES)
 
     # Every object has one size, by mask area for the mask table and by box area for the box table, each size with
-    # its sides in pixels of the network input
-    for size_table in [results["tables"][1], results["tables"][3]]:
-        assert size_table["columns"][:3] == ["Object Side", "Pixels", "Objects"]
-        assert sum(row[2] for row in size_table["rows"]) == number_objects
+    # its sides in pixels of the network input and as a share of its side, after the row of all the objects
+    for precision_table in [results["tables"][0], results["tables"][1]]:
+        assert precision_table["columns"][:4] == ["Objects", "Pixels", "Share Of Side", "Count"]
+        assert precision_table["rows"][0][3] == number_objects
+        assert sum(row[3] for row in precision_table["rows"][1:]) == number_objects
 
     # Anchor recall of the training and test objects written at the first launch, like the object detection
     assert (trainer.experiment_folder / "anchor_recall.csv").is_file()

@@ -120,14 +120,14 @@ scenes:
       - type: listing
         box: [30, 30, 1000, 230]
         font: diagram_monospace_small
-        source: {file: "figures:instance_segmentation/listings/results_mask_methods.txt"}
+        source: {file: "figures:instance_segmentation/listings/results_mask_methods.txt", end: "^ Area"}
         highlights:
           - {match: "^ Area", sentences: [0, 2]}
       - type: listing
         box: [30, 290, 1000, 490]
         font: diagram_monospace_small
         appear: 1
-        source: {file: "figures:instance_segmentation/listings/results_box_methods.txt"}
+        source: {file: "figures:instance_segmentation/listings/results_box_methods.txt", end: "^ Area"}
         highlights:
           - {match: "^ Area", sentences: [1, 2]}
       - {type: box, box: [1080, 60, 1740, 200], text: "headline: Mask mAP@0.5/area\nclass thresholds and confusion\nmatrix on the masks", font: diagram_small, outline: magenta}

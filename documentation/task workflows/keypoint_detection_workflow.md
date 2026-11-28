@@ -664,7 +664,7 @@ iteration 60, whole split:   Matched Objects 0.0111   PCK@0.05 0.0017   Mean OKS
 At iteration 60 only a hollow trapezoid was matched, with 1 of its 8 keypoints found (√5 = 2.24 pixels away) and an OKS of 0.1223. These outputs predate 2026-10-25, when any OKS above 0 matched; with the minimum of 0.5 that object is missed and the three rates are 0. Iteration 2000 gives Matched Objects 100.00 %, PCK@0.05 94.57 %, Mean OKS 93.37 % and a mean error of 6.1648 pixels.
 
 ### Step 4.8 — `summarise_average_precisions(overlap_type="keypoints")`
-The average precision of `object_detection_workflow.md` on the OKS instead of the box IoU (`title_prefix="OKS"`, `name_prefix="OKS "`, `column_prefix="oks_"`): three methods at OKS 0.5, 0.75, 0.95 and 0.5 to 0.95, the five object sizes relative to the network input (`object_detection_workflow.md`, Step 4.14), the mean average recall, per-class APs, and the OKS recall of every class at 0.5 and 0.75 with its exact (Clopper-Pearson) 95 % interval (`object_detection_workflow.md`, Step 4.11). Objects are taken by decreasing score; each is a true positive when its OKS with its best ground truth reaches the threshold and no more confident object took it. As in pycocotools, a non-true-positive is ignored when an object without labelled keypoint reaches the threshold with it (`ignored_overlaps`) and is a crowd or still free (`find_free_ignored_object()`): a crowd takes any number, another object only one.
+The average precision of `object_detection_workflow.md` on the OKS instead of the box IoU (`title_prefix="OKS"`, `name_prefix="OKS "`, `column_prefix="oks_"`): the area under the precision-recall curve at OKS 0.5, 0.75, 0.95 and 0.5 to 0.95, the five object sizes relative to the network input (`object_detection_workflow.md`, Step 4.14), the mean average recall, per-class APs, and the OKS recall of every class at 0.5 and 0.75 with its exact (Clopper-Pearson) 95 % interval (`object_detection_workflow.md`, Step 4.11). Objects are taken by decreasing score; each is a true positive when its OKS with its best ground truth reaches the threshold and no more confident object took it. As in pycocotools, a non-true-positive is ignored when an object without labelled keypoint reaches the threshold with it (`ignored_overlaps`) and is a crowd or still free (`find_free_ignored_object()`): a crowd takes any number, another object only one.
 ```text
 iteration 2000:  OKS mAP@0.5/area 0.9417   OKS mAP@0.75/area 0.9099   OKS mAP@0.95/area 0.7966   OKS mAP@[0.5:0.95]/area 0.8960
 ```
@@ -682,9 +682,9 @@ class_index,class,keypoint,labelled,found,percentage_correct_keypoints,mean_erro
 No test object is under 32 pixels, so the `_small` columns of that time are empty. The current columns are `_under_1_16` to `_1_2_and_above`.
 
 ### Step 4.10 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The headline metric is `KEYPOINT_HEADLINE_METRIC` = `OKS mAP@0.5/area`. The report gives the keypoint accuracy, then the tables of methods, sizes and recalls, then with the per-class report the per-class APs, `OKS Per Class Recall`, and the accuracy per class and per keypoint. Rates are written as percentages (`report_formatting.py`); counts and the mean error (4 decimals) keep their values.
+The headline metric is `KEYPOINT_HEADLINE_METRIC` = `OKS mAP@0.5/area`. The report gives the keypoint accuracy, then the `OKS Mean Average Precision` table (all the objects, then every size) and the recalls, then with the per-class report the per-class APs, `OKS Per Class Recall`, and the accuracy per class and per keypoint. Rates are written as percentages (`report_formatting.py`); counts and the mean error (4 decimals) keep their values.
 
-**Example: the report of iteration 60** (shortened, with the COCO sizes of that time; the current size table starts with `Object Side` and `Pixels`, then one row per relative size)
+**Example: the report of iteration 60** (shortened, with the COCO sizes and the layout of that time; the current `OKS Mean Average Precision` table has an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`)
 ```text
 Iteration 60 · 30 Test Images · 2026-10-18 00:24 ───────────────────────────────────────────────────────────────────────
   Matched Objects   1.11 %   PCK@0.05                       0.17 %
@@ -699,7 +699,7 @@ Iteration 60 · 30 Test Images · 2026-10-18 00:24 ─────────�
 
 The table below compares the four evaluations of the run with iteration 2000 of the GPU run on the same images.
 
-| Checkpoint | Matched Objects | PCK@0.05 | Mean OKS | Mean Error (pixels) | OKS mAP@0.5 (area) | OKS mAP@0.75 | OKS mAP@0.95 | OKS mAP@[0.5:0.95] |
+| Checkpoint | Matched Objects | PCK@0.05 | Mean OKS | Mean Error (pixels) | OKS mAP@0.5 | OKS mAP@0.75 | OKS mAP@0.95 | OKS mAP@[0.5:0.95] |
 |---|---|---|---|---|---|---|---|---|
 | Iteration 30 | 0.00 % | 0.00 % | 0.00 % | — | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 | Iteration 30, EMA Weights | 0.00 % | 0.00 % | 0.00 % | — | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
@@ -737,7 +737,7 @@ MLflow Run Created In The Experiment 'keypoint_detection' : 8974fb1c8f1541aaa07b
 ```
 
 ### Step 5.5 — `summarise_checkpoint_evaluations()`
-Checkpoints are ranked on the OKS mAP@0.5 (area), for the trained and the averaged weights. Here the four tie at 0.
+Checkpoints are ranked on the OKS mAP@0.5 (`OKS mAP@0.5/area`), for the trained and the averaged weights. Here the four tie at 0.
 ```text
 Evaluation Summary Of 4 Checkpoints : evaluation_summary.csv
   - Best Checkpoint : iterations 60, 45, 30, 15 tie (OKS mAP@0.5/area 0.00 %)

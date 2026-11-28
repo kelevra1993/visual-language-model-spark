@@ -12,7 +12,7 @@ the recalls of the anchors and of the proposals (region_recall.py).
 import math
 import torch
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 # Range of every object size on the side of the object as a share of the side of the image, the lower bound included
 # and the upper excluded, the sides doubling from one size to the next
@@ -20,9 +20,18 @@ OBJECT_SIZE_SIDE_SHARES = {"under_1_16": (0.0, 1.0 / 16.0), "1_16_to_1_8": (1.0 
                            "1_8_to_1_4": (1.0 / 8.0, 1.0 / 4.0), "1_4_to_1_2": (1.0 / 4.0, 1.0 / 2.0),
                            "1_2_and_above": (1.0 / 2.0, math.inf)}
 
-# Displayed name of every object size, its range of side shares
-OBJECT_SIZE_NAMES = {"under_1_16": "Under 1/16", "1_16_to_1_8": "1/16 to 1/8", "1_8_to_1_4": "1/8 to 1/4",
-                     "1_4_to_1_2": "1/4 to 1/2", "1_2_and_above": "1/2 and above"}
+# Displayed name of every object size, the tables writing its sides in pixels and as a share of the image side next to
+# it; the names are relative to the image, not the 32 and 96 pixels of the COCO small, medium and large objects
+OBJECT_SIZE_NAMES = {"under_1_16": "Extra Small", "1_16_to_1_8": "Small", "1_8_to_1_4": "Medium", "1_4_to_1_2": "Large",
+                     "1_2_and_above": "Extra Large"}
+
+# Key and displayed name of the group of all the objects, the first row of the size tables, before the object sizes
+ALL_OBJECTS_GROUP = "all"
+ALL_OBJECTS_NAME = "All Objects"
+
+# Spaces between two columns of the size tables (average precision, average recall, anchor and proposal recall), wider
+# than the 2 of the other tables so that the size name, pixels and side share columns read apart
+SIZE_TABLE_COLUMN_SPACING = 4
 
 
 def compute_box_areas(boxes: torch.Tensor) -> torch.Tensor:
@@ -90,7 +99,7 @@ def format_size_range(lower_bound: float, upper_bound: float, unit: str) -> str:
     Args:
         lower_bound (float): The lower bound, 0 for a range open below.
         upper_bound (float): The upper bound, infinite for a range open above.
-        unit (str): The unit written after the numbers, e.g. "" for pixels or " %" for area shares.
+        unit (str): The unit written after the numbers, e.g. "" for pixels or " %" for side shares.
 
     Returns:
         str: The range, e.g. "< 32", "32 to 64" or ">= 256".
@@ -122,8 +131,8 @@ def describe_object_size_pixels(object_size: str, image_side: float) -> str:
 
 def describe_object_size_side(area_name: str, resolution_name: str, image_side: Optional[float]) -> str:
     """
-    Writes how the object sizes are measured, for the legends of the anchor recall, proposal recall and average
-    precision tables.
+    Writes how the object sizes are measured, for the legends of the anchor recall, proposal recall, average precision
+    and average recall tables.
 
     Args:
         area_name (str): The area measuring the objects, "box" or "mask".
@@ -132,28 +141,66 @@ def describe_object_size_side(area_name: str, resolution_name: str, image_side: 
             None when every image has its own (the original images).
 
     Returns:
-        str: The sentences of the legend, e.g. "Object side: the square root of the box area as a share of the side of
-            the network input (512 pixels); Pixels: that side at this input."
+        str: The sentences of the legend, e.g. "Object size: the side of the object (the square root of its box area)
+            as a share of the side of the network input (512 pixels), not the COCO sizes; Pixels: that side at this
+            input."
     """
+    share_sentence = (f"Object size: the side of the object (the square root of its {area_name} area) as a share of "
+                      f"the side of the {resolution_name}")
     if image_side is None:
-        return (f"Object side: the square root of the {area_name} area as a share of the side of the {resolution_name} "
-                f"(the square root of its area).")
-    return (f"Object side: the square root of the {area_name} area as a share of the side of the {resolution_name} "
-            f"({image_side:g} pixels); Pixels: that side at this input.")
+        return f"{share_sentence} (the square root of its area), not the COCO sizes."
+    return f"{share_sentence} ({image_side:g} pixels), not the COCO sizes; Pixels: that side at this input."
 
 
-def describe_object_size_area_shares(object_size: str) -> str:
+def describe_object_size_side_shares(object_size: str) -> str:
     """
-    Writes the share of the image area the objects of a size cover, the square of their side shares, for the tables
-    of the anchor recall and of the average precision.
+    Writes the side of the objects of a size as a share of the image side in percent, the measure the size is defined
+    on, for the 'Share Of Side' column of the anchor recall, proposal recall, average precision and average recall
+    tables.
 
     Args:
         object_size (str): One of OBJECT_SIZE_SIDE_SHARES.
 
     Returns:
-        str: The range of area shares in percent, e.g. "0.39 to 1.56 %".
+        str: The range of side shares in percent, e.g. "6.25 to 12.5 %".
     """
     lower_share, upper_share = OBJECT_SIZE_SIDE_SHARES[object_size]
-    return format_size_range(lower_bound=round(100.0 * lower_share ** 2, 2),
-                             upper_bound=100.0 * upper_share ** 2 if math.isinf(upper_share) else round(
-                                 100.0 * upper_share ** 2, 2), unit=" %")
+    return format_size_range(lower_bound=round(100.0 * lower_share, 2),
+                             upper_bound=100.0 * upper_share if math.isinf(upper_share) else round(
+                                 100.0 * upper_share, 2), unit=" %")
+
+
+def build_object_size_columns(image_side: Optional[float]) -> List[str]:
+    """
+    Gives the columns describing the objects of a row of the size tables (average precision, average recall, anchor and
+    proposal recall): the name of the size, its sides in pixels when every image is a network input of the same side,
+    and its sides as a share of the image side, followed in every table by the count of its objects.
+
+    Args:
+        image_side (Optional[float]): The side of the network input in pixels, None for the evaluation at the original
+            resolution, whose images have their own sizes and whose tables have no pixel column.
+
+    Returns:
+        List[str]: The column names, e.g. ["Objects", "Pixels", "Share Of Side"].
+    """
+    return ["Objects"] + ([] if image_side is None else ["Pixels"]) + ["Share Of Side"]
+
+
+def build_object_size_cells(object_size: str, image_side: Optional[float]) -> List[str]:
+    """
+    Writes the cells describing the objects of a row of the size tables, under the columns of
+    build_object_size_columns: the name of the size (ALL_OBJECTS_NAME for the group of all the objects, whose sides are
+    left empty), its sides in pixels when the image side is given, and its sides as a share of the image side.
+
+    Args:
+        object_size (str): ALL_OBJECTS_GROUP or one of OBJECT_SIZE_SIDE_SHARES.
+        image_side (Optional[float]): The side of the network input in pixels, None for no pixel cell.
+
+    Returns:
+        List[str]: The cells, e.g. ["Small", "32 to 64", "6.25 to 12.5 %"].
+    """
+    if object_size == ALL_OBJECTS_GROUP:
+        return [ALL_OBJECTS_NAME] + ([] if image_side is None else [""]) + [""]
+    pixel_cells = [] if image_side is None else [describe_object_size_pixels(object_size=object_size,
+                                                                             image_side=image_side)]
+    return [OBJECT_SIZE_NAMES[object_size]] + pixel_cells + [describe_object_size_side_shares(object_size=object_size)]
