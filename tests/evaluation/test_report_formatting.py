@@ -105,16 +105,17 @@ def test_percentages_follow_the_research_reports() -> None:
 
 def test_averaged_weights_block_opens_with_a_dashed_rule() -> None:
     """
-    Verifies that the block of the averaged (EMA) weights opens with an empty line and one dashed rule holding its
-    header, a gentler break than the two double lines of a new iteration, and that the notes of a block are an empty
-    line apart.
+    Verifies that the block of the averaged (EMA) weights opens with an empty line and three dashed rules, the last
+    one holding its header, told apart from the three double lines of a new iteration, and that the notes of a block
+    are an empty line apart.
     """
     results = build_results(tables=[], percent_metrics=[])
     results["notes"] = ["Confusion Matrix Of The Exported Detector", "Error Images : 1 in 1 class pairs"]
     lines = render_report_text(renderables=build_report_renderables(
         results=results, iteration=4, timestamp="2026-10-04 14:32", per_class_report=True,
         averaged_weights=True)).splitlines()
-    assert lines[0] == "" and lines[1].startswith("Iteration 4 · 6 Test Images · 2026-10-04 14:32 ╌")
+    assert lines[0] == "" and set(lines[1]) == set(lines[2]) == {"╌"}
+    assert lines[3].startswith("Iteration 4 · 6 Test Images · 2026-10-04 14:32 ╌")
     assert "═" not in "\n".join(lines)
     note_index = next(index for index, line in enumerate(lines) if "Confusion Matrix" in line)
     assert lines[note_index + 1] == "" and "Error Images" in lines[note_index + 2]
@@ -131,10 +132,10 @@ def test_report_block_is_rendered_as_plain_text() -> None:
     lines = render_block(results=build_results(tables=[table], percent_metrics=[]))
     text = "\n".join(lines)
 
-    # A new iteration opens with an empty line and two double lines, the header written in the second
-    assert lines[0] == "" and set(lines[1]) == {"═"} and len(lines[1]) == REPORT_WIDTH
-    assert lines[2].startswith("Iteration 4 · 6 Test Images · 2026-10-04 14:32 ═")
-    assert "Accuracy" in lines[3] and "0.8333" in lines[3] and "Balanced Accuracy" in lines[3]
+    # A new iteration opens with an empty line and three double lines, the header written in the third
+    assert lines[0] == "" and set(lines[1]) == set(lines[2]) == {"═"} and len(lines[1]) == REPORT_WIDTH
+    assert lines[3].startswith("Iteration 4 · 6 Test Images · 2026-10-04 14:32 ═")
+    assert "Accuracy" in lines[4] and "0.8333" in lines[4] and "Balanced Accuracy" in lines[4]
     assert "Error Images : 1 in 1 class pairs, at most 1 per pair" in text
     assert "Per Class Metrics" in text and "Worst F1 first." in text
     table_rows = [line.split()[0] for line in lines if line.strip().startswith(("circle", "[unk]", "aaa"))]
@@ -155,8 +156,8 @@ def test_percent_metrics_and_columns_are_written_as_percentages() -> None:
     text = "\n".join(lines)
 
     # Rates of the grid in percent, the value that is not a rate with 4 decimals
-    assert "83.33 %" in lines[3] and "75.00 %" in lines[3] and "0.8333" not in text
-    assert "72.22 %" in lines[4] and "12.5000" in lines[4]
+    assert "83.33 %" in lines[4] and "75.00 %" in lines[4] and "0.8333" not in text
+    assert "72.22 %" in lines[5] and "12.5000" in lines[5]
 
     # Per-class rows worst F1 first, the samples as integers and the F1 in percent
     table_rows = [line.split() for line in lines if line.strip().startswith(("circle", "square", "star"))]
@@ -198,7 +199,7 @@ def test_headline_metric_outside_the_grid_may_be_a_percent_metric() -> None:
     results = {**build_results(tables=[], percent_metrics=["Accuracy", "OKS mAP@0.5/area"]),
                "headline_metric": "OKS mAP@0.5/area"}
     lines = render_block(results=results)
-    assert "83.33 %" in lines[3] and "0.7500" in lines[3] and "OKS mAP@0.5/area" not in "\n".join(lines)
+    assert "83.33 %" in lines[4] and "0.7500" in lines[4] and "OKS mAP@0.5/area" not in "\n".join(lines)
 
     # A scalar outside the grid that is not the headline metric stops the report
     with pytest.raises(ValueError, match="headline metric 'OKS mAP@0.5/area'"):
