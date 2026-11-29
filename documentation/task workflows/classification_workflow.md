@@ -1379,7 +1379,8 @@ The results go to four places.
 
 The block of iteration 2000 of the README run (2026-11-19, error images off, tables cut) is below; the same text, without the links, goes to `Results.txt`. The CPU run's blocks show `Top-2 Accuracy` and an `Error Images : 160 in 8 class pairs, at most 20 per pair` note.
 ```text
-Iteration 2000 · 50000 Test Images · 2026-11-19 20:20 ──────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 2000 · 50000 Test Images · 2026-11-19 20:20 ══════════════════════════════════════════════════════════════════
   Accuracy        81.76 %   Balanced Accuracy         81.65 %
   Macro F1        81.11 %   Top-5 Accuracy            99.12 %
   Macro ROC AUC   99.42 %   Macro Average Precision   86.51 %
@@ -1558,7 +1559,8 @@ The block of iteration 9 on the 300 images and the folder tree below predate the
 ----------------------------------------------------------------------------------------------------------
 Evaluating : file:///.../runs/CLS_IN-KAR-64_..._MC9/Weights/Iteration_9/model_000009.pt
 ----------------------------------------------------------------------------------------------------------
-Iteration 9 · 300 Test Images · 2026-10-09 09:53 ─────────────────────────────────────────────────
+══════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 9 · 300 Test Images · 2026-10-09 09:53 ═════════════════════════════════════════════════
   Accuracy   11.33 %   Balanced Accuracy   11.11 %
   Macro F1   2.26 %    Top-2 Accuracy      21.33 %
   Error Images : 160 in 8 class pairs, at most 20 per pair

@@ -406,7 +406,7 @@ def test_report_writes_the_nearest_neighbour_rates_as_percentages(tmp_path: Path
                                                                     timestamp="2026-11-15 12:00",
                                                                     per_class_report=True)).splitlines()
     text = "\n".join(lines)
-    assert re.search(pattern=expected_grid_pattern, string=lines[1]) is not None
+    assert re.search(pattern=expected_grid_pattern, string=lines[3]) is not None
     assert [" ".join(line.split()) for line in lines if line.strip().startswith("circle")] == expected_circle_rows
     assert f"{results['metrics']['Effective Rank']:.4f}" in text and ("%" in text) == bool(expected_percent_metrics)
 

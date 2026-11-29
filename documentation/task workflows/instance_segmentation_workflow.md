@@ -805,7 +805,8 @@ Checkpoints are compared on `Mask mAP@0.5/area`, also in `percent_metrics` so th
 
 **Example: the report of iteration 5000** (shortened, the mean average precision tables written in their current layout without the size rows, which used the COCO sizes of that time; the same text without file lines goes to `Results.txt`)
 ```text
-Iteration 5000 · 20000 Test Images · 2026-10-24 17:48 ──────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 5000 · 20000 Test Images · 2026-10-24 17:48 ══════════════════════════════════════════════════════════════════
   Confusion Matrix Of The Exported Detector
     Kept: score >= 0.50 for every class
     Matched: IoU >= 0.5 on the masks
@@ -979,7 +980,8 @@ The 200 images tell the same story as the whole split (Step 4.7): the trained we
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
 **Example output: the start of the report of iteration 5000 on the 200 images**
 ```text
-Iteration 5000 · 200 Test Images · 2026-10-25 07:23 ─────────────────────────────────────────────────────────────────
+═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 5000 · 200 Test Images · 2026-10-25 07:23 ═════════════════════════════════════════════════════════════════
   Confusion Matrix Of The Exported Detector
     Kept: score >= 0.50 for every class
     Matched: IoU >= 0.5 on the masks

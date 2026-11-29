@@ -807,7 +807,8 @@ Each time a checkpoint is evaluated, its block goes to the console and `Results.
 
 **Example output: the block of iteration 12** (also appended to `Results.txt`; the file names at the end are clickable links)
 ```text
-Iteration 12 · 1000 Test Images · 2026-10-23 02:19 ─────────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 12 · 1000 Test Images · 2026-10-23 02:19 ═════════════════════════════════════════════════════════════════════
   k-NN Accuracy                       12.10 %   k-NN Balanced Accuracy   11.65 %
   k-NN Macro F1                       11.13 %   Effective Rank           1.0458
   Representation Standard Deviation   0.0008

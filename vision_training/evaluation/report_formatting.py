@@ -74,6 +74,12 @@ TABLE_TITLE_STYLE = "bold"
 TABLE_HEADER_STYLE = "bold"
 LEGEND_STYLE = "dim"
 
+# Characters of the rules opening a block of the report: a double line twice for the trained weights of a new
+# iteration, the strong break between two iterations, and a dashed line for the averaged (EMA) weights of the same
+# iteration, a gentler break; both blocks start after an empty line
+ITERATION_RULE_CHARACTERS = "═"
+AVERAGED_WEIGHTS_RULE_CHARACTERS = "╌"
+
 # Style of the cells of the highlighted rows of a table outside its graded columns (whose rates keep their grade colour
 # and only turn bold), e.g. the row of all the objects of the size tables
 HIGHLIGHTED_ROW_STYLE = "bold green"
@@ -495,32 +501,47 @@ def build_note_renderable(note: str) -> Text:
     return styled_note
 
 
-def build_report_renderables(results: EvaluationResults, iteration: int, timestamp: str,
-                             per_class_report: bool) -> List[RenderableType]:
+def build_report_renderables(results: EvaluationResults, iteration: int, timestamp: str, per_class_report: bool,
+                             averaged_weights: bool = False) -> List[RenderableType]:
     """
-    Builds the block of the report of an evaluated checkpoint, printed in the console and written to Results.txt: the
-    header rule, then indented below it the grid of the global metrics, the notes (e.g. the error images) and the tables
-    of the task with their legends, the per-class tables only with the per-class report.
+    Builds the block of the report of an evaluated checkpoint, printed in the console and written to Results.txt: an
+    empty line and the header rule, then indented below it the grid of the global metrics, the notes (e.g. the
+    confusion matrix and the error images, an empty line apart) and the tables of the task with their legends, the
+    per-class tables only with the per-class report. The block of the trained weights opens a new iteration with two
+    double lines (ITERATION_RULE_CHARACTERS), the strongest break of the report, and the block of the averaged (EMA)
+    weights of the same iteration with a dashed line (AVERAGED_WEIGHTS_RULE_CHARACTERS), so that the reader sees where
+    an iteration and its averaged weights start, in the console and in Results.txt alike.
 
     Args:
         results (EvaluationResults): The results of the evaluation, computed by the task.
         iteration (int): The training iteration of the evaluated checkpoint.
         timestamp (str): The time of the evaluation, in TIMESTAMP_FORMAT.
         per_class_report (bool): Whether the per-class tables are shown.
+        averaged_weights (bool): Whether the block reports the averaged (EMA) weights rather than the trained ones.
+            Defaults to False.
 
     Returns:
         List[RenderableType]: The parts of the block, in order.
     """
     header = build_report_header(iteration=iteration, evaluated_samples=results["evaluated_samples"],
                                  timestamp=timestamp)
-    renderables: List[RenderableType] = [Rule(title=Text(text=header, style=HEADER_STYLE), align="left")]
+    header_text = Text(text=header, style=HEADER_STYLE)
+    if averaged_weights:
+        renderables: List[RenderableType] = [Text(text=" "), Rule(title=header_text, align="left", style=HEADER_STYLE,
+                                                                  characters=AVERAGED_WEIGHTS_RULE_CHARACTERS)]
+    else:
+        renderables = [Text(text=" "), Rule(style=HEADER_STYLE, characters=ITERATION_RULE_CHARACTERS),
+                       Rule(title=header_text, align="left", style=HEADER_STYLE, characters=ITERATION_RULE_CHARACTERS)]
     content: List[RenderableType] = []
 
-    # Global metrics and notes
+    # Global metrics and notes, every note an empty line apart from the one before it
     if results["metrics"]:
         content.append(build_metrics_grid(metrics=results["metrics"], percent_metrics=results["percent_metrics"],
                                           headline_metric=results["headline_metric"]))
-    content += [build_note_renderable(note=note) for note in results["notes"]]
+    for note_index, note in enumerate(results["notes"]):
+        if note_index > 0:
+            content.append(Text(text=" "))
+        content.append(build_note_renderable(note=note))
 
     # Tables, separated from what comes before them by an empty line, each with its title above it and its legend
     # below it

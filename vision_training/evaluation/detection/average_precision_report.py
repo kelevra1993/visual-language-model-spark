@@ -266,7 +266,7 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
                   f"{written_precision} is never reached.")
     return {"title": add_title_prefix(title=CLASS_TABLE_TITLE, title_prefix=title_prefix), "columns": columns,
             "rows": rows, "sort_column": CLASS_TABLE_SORT_COLUMN, "per_class": True,
-            "percent_columns": percent_columns, "legend": legend}
+            "percent_columns": percent_columns, "graded_columns": list(percent_columns), "legend": legend}
 
 
 def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
