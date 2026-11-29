@@ -94,7 +94,8 @@ def is_in_object_size(side_shares: torch.Tensor, object_size: str) -> torch.Tens
 
 def format_size_range(lower_bound: float, upper_bound: float, unit: str) -> str:
     """
-    Writes a range of an object size for the tables of the reports, an open lower or upper end written with its sign.
+    Writes a range of an object size for the tables of the reports, an open lower or upper end written with its sign,
+    a closed range with a dash and no spaces so that the size columns stay narrow.
 
     Args:
         lower_bound (float): The lower bound, 0 for a range open below.
@@ -102,13 +103,13 @@ def format_size_range(lower_bound: float, upper_bound: float, unit: str) -> str:
         unit (str): The unit written after the numbers, e.g. "" for pixels or " %" for side shares.
 
     Returns:
-        str: The range, e.g. "< 32", "32 to 64" or ">= 256".
+        str: The range, e.g. "< 32", "32-64" or ">= 256".
     """
     if lower_bound == 0.0:
         return f"< {upper_bound:g}{unit}"
     if math.isinf(upper_bound):
         return f">= {lower_bound:g}{unit}"
-    return f"{lower_bound:g} to {upper_bound:g}{unit}"
+    return f"{lower_bound:g}-{upper_bound:g}{unit}"
 
 
 def describe_object_size_pixels(object_size: str, image_side: float) -> str:
@@ -132,7 +133,8 @@ def describe_object_size_pixels(object_size: str, image_side: float) -> str:
 def describe_object_size_side(area_name: str, resolution_name: str, image_side: Optional[float]) -> str:
     """
     Writes how the object sizes are measured, for the legends of the anchor recall, proposal recall, average precision
-    and average recall tables.
+    and average recall tables, one sentence per line: the object size, then, with a shared image side, the meaning of
+    the Pixels column.
 
     Args:
         area_name (str): The area measuring the objects, "box" or "mask".
@@ -141,15 +143,13 @@ def describe_object_size_side(area_name: str, resolution_name: str, image_side: 
             None when every image has its own (the original images).
 
     Returns:
-        str: The sentences of the legend, e.g. "Object size: the side of the object (the square root of its box area)
-            as a share of the side of the network input (512 pixels), not the COCO sizes; Pixels: that side at this
-            input."
+        str: The lines of the legend, e.g. "Object size: square root of the box area, as a share of the network input
+            side (512 pixels)." and "Pixels: that side at this input."
     """
-    share_sentence = (f"Object size: the side of the object (the square root of its {area_name} area) as a share of "
-                      f"the side of the {resolution_name}")
+    share_sentence = f"Object size: square root of the {area_name} area, as a share of the {resolution_name} side"
     if image_side is None:
-        return f"{share_sentence} (the square root of its area), not the COCO sizes."
-    return f"{share_sentence} ({image_side:g} pixels), not the COCO sizes; Pixels: that side at this input."
+        return f"{share_sentence}."
+    return f"{share_sentence} ({image_side:g} pixels).\nPixels: that side at this input."
 
 
 def describe_object_size_side_shares(object_size: str) -> str:

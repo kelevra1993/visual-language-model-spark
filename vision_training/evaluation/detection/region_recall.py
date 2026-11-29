@@ -174,10 +174,10 @@ def summarise_anchor_recall(best_anchor_overlaps: Dict[int, torch.Tensor], objec
         "title": f"Anchor Recall Of The {split_name} Objects", "columns": columns, "rows": table_rows,
         "sort_column": None, "per_class": False, "percent_columns": recall_columns, "graded_columns": recall_columns,
         "section_breaks": [1], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
-        "legend": f"Share of the objects whose best anchor overlaps them by at least "
-                  f"{intersection_over_union_threshold:g} ({threshold_setting}). {size_description} An object under "
-                  f"RegionProposal.foreground_iou_threshold.min in every level only gets its single best anchor as "
-                  f"foreground. — : no object of the size."}
+        "legend": "\n".join([f"Share of the objects whose best anchor overlaps them by at least "
+                             f"{intersection_over_union_threshold:g} ({threshold_setting}).", size_description,
+                             "An object under RegionProposal.foreground_iou_threshold.min in every level only gets its "
+                             "single best anchor as foreground.", "— : no object of the size."])}
     return {"rows": rows, "table": table}
 
 
@@ -302,7 +302,8 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
                  for cells, row in zip(row_cells, rows, strict=True)],
         "sort_column": None, "per_class": False, "percent_columns": ["Recall@0.5", "Recall@0.7"],
         "section_breaks": [1, 1 + len(OBJECT_SIZE_NAMES)], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
-        "legend": f"Share of the test objects overlapped by a proposal of the region proposal network by at least "
-                  f"the IoU. {size_description} A block row keeps the proposals of that block only, for all the "
-                  f"objects. — : no object of the size."}
+        "legend": "\n".join(["Share of the test objects overlapped by a proposal of the region proposal network by "
+                             "at least the IoU.", size_description,
+                             "A block row keeps the proposals of that block only, for all the objects.",
+                             "— : no object of the size."])}
     return {"rows": rows, "table": table, "scalars": scalars}

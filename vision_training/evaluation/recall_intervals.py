@@ -255,8 +255,8 @@ def build_recall_interval_table(class_rows: List[Dict[str, Any]], support_key: s
         interval_description (str): How the intervals are computed, written in the legend
             (CLOPPER_PEARSON_DESCRIPTION or describe_bootstrap_interval).
         title (str): The title of the table. Defaults to RECALL_TABLE_TITLE.
-        legend_introduction (str): The sentences put before the legend, describing the recalls, e.g. the overlaps of
-            the detection tasks. Defaults to "".
+        legend_introduction (str): The first line of the legend, describing the recalls, e.g. the overlaps of the
+            detection tasks, empty for none. Defaults to "".
         in_percent (bool): Whether the recalls and their bounds are written as percentages. Defaults to False.
 
     Returns:
@@ -279,7 +279,11 @@ def build_recall_interval_table(class_rows: List[Dict[str, Any]], support_key: s
                     class_row[f"{recall_key}_upper"] if has_samples else None]
         rows.append(row)
     first_recall_name = recall_columns[0][1].replace("\n", " ")
-    legend = (f"{legend_introduction}Worst {first_recall_name} first, ties in class order. {level_name} Lower and "
-              f"Upper : {interval_description}. — : no {support_column.lower()} of the class.")
+    # One sentence per legend line, the introduction first when there is one
+    legend_lines = [legend_introduction.strip()] if legend_introduction.strip() else []
+    legend_lines += [f"Worst {first_recall_name} first, ties in class order.",
+                     f"{level_name} Lower and Upper : {interval_description}.",
+                     f"— : no {support_column.lower()} of the class."]
+    legend = "\n".join(legend_lines)
     return {"title": title, "columns": columns, "rows": rows, "sort_column": recall_columns[0][1], "per_class": True,
             "legend": legend, "percent_columns": columns[2:] if in_percent else []}

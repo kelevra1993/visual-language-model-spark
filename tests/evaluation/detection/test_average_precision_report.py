@@ -96,8 +96,8 @@ def test_class_average_precision_rows_and_table() -> None:
 
 def test_box_and_mask_tables_are_told_apart_by_their_prefixes() -> None:
     """
-    Verifies that the title prefixes name the box and mask tables, that the legend can name another mAP comparing the
-    checkpoints, and that the mask rows of the column prefix merge with the box rows of the same classes and feed the
+    Verifies that the title prefixes name the box and mask tables, that the legend can start with a line naming the
+    outputs of the table, one sentence per line, and that the mask rows of the column prefix merge with the box rows of the same classes and feed the
     mask per-class table, the object detection titles and columns staying unprefixed.
     """
     results = get_two_class_results()
@@ -106,8 +106,10 @@ def test_box_and_mask_tables_are_told_apart_by_their_prefixes() -> None:
     mask_table = build_mean_average_precision_table(results=results, title_prefix="Mask")
     box_table = build_mean_average_precision_table(results=results, title_prefix="Box", legend="Mask mAP@0.5 instead.")
     assert mask_table["title"] == "Mask Mean Average Precision" and box_table["title"] == "Box Mean Average Precision"
-    assert box_table["legend"].startswith("Mask mAP@0.5 instead. Object size:")
-    assert mask_table["legend"].startswith("The mAP@0.5 of all the objects")
+    assert box_table["legend"].split("\n") == [
+        "Mask mAP@0.5 instead.", "Object size: square root of the box area, as a share of the network input side.",
+        "A size row ignores the other sizes and the detections finding them.", "— : no object of the size."]
+    assert mask_table["legend"].startswith("Object size:")
 
     # Box and mask rows of the same classes merged into one row per class
     box_rows = build_class_average_precision_rows(results=results, class_names=class_names)
@@ -185,8 +187,8 @@ def test_size_tables_give_the_pixels_of_every_size_at_a_network_input() -> None:
                                            "mAP@0.95", "mAP@[0.5:0.95]"]
     assert [row[:4] for row in precisions_table["rows"]] == [
         ["All Objects", "", "", 2], ["Extra Small", "< 12.5", "< 6.25 %", 2],
-        ["Small", "12.5 to 25", "6.25 to 12.5 %", 0], ["Medium", "25 to 50", "12.5 to 25 %", 0],
-        ["Large", "50 to 100", "25 to 50 %", 0], ["Extra Large", ">= 100", ">= 50 %", 0]]
+        ["Small", "12.5-25", "6.25-12.5 %", 0], ["Medium", "25-50", "12.5-25 %", 0],
+        ["Large", "50-100", "25-50 %", 0], ["Extra Large", ">= 100", ">= 50 %", 0]]
     assert precisions_table["section_breaks"] == [1] and recalls_table["section_breaks"] == [1]
     assert recalls_table["rows"][0][:4] == ["All Objects", "", "", 2] and "(200 pixels)" in precisions_table["legend"]
     assert summary["scalars"]["mAP@0.5 By Size/under_1_16"] == 0.5
@@ -197,4 +199,4 @@ def test_size_tables_give_the_pixels_of_every_size_at_a_network_input() -> None:
                                                     number_classes=4, class_names=CLASS_NAMES,
                                                     resolution_name="original image")
     assert original_summary["tables"]["precisions"]["columns"][:3] == ["Objects", "Share Of Side", "Count"]
-    assert "original image (the square root of its area)" in original_summary["tables"]["recalls"]["legend"]
+    assert "as a share of the original image side." in original_summary["tables"]["recalls"]["legend"]

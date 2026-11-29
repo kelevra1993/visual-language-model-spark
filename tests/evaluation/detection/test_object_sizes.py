@@ -65,15 +65,15 @@ def test_size_texts_of_the_tables() -> None:
     of the image side of every size in percent, and the legend sentence with and without a shared image side.
     """
     assert [describe_object_size_pixels(object_size=object_size, image_side=512.0)
-            for object_size in OBJECT_SIZE_SIDE_SHARES] == ["< 32", "32 to 64", "64 to 128", "128 to 256", ">= 256"]
-    assert describe_object_size_pixels(object_size="1_16_to_1_8", image_side=600.0) == "37.5 to 75"
+            for object_size in OBJECT_SIZE_SIDE_SHARES] == ["< 32", "32-64", "64-128", "128-256", ">= 256"]
+    assert describe_object_size_pixels(object_size="1_16_to_1_8", image_side=600.0) == "37.5-75"
     assert [describe_object_size_side_shares(object_size=object_size) for object_size in OBJECT_SIZE_SIDE_SHARES] == [
-        "< 6.25 %", "6.25 to 12.5 %", "12.5 to 25 %", "25 to 50 %", ">= 50 %"]
+        "< 6.25 %", "6.25-12.5 %", "12.5-25 %", "25-50 %", ">= 50 %"]
     assert describe_object_size_side(area_name="mask", resolution_name="network input", image_side=512.0) == (
-        "Object size: the side of the object (the square root of its mask area) as a share of the side of the network "
-        "input (512 pixels), not the COCO sizes; Pixels: that side at this input.")
-    assert describe_object_size_side(area_name="box", resolution_name="original image", image_side=None).endswith(
-        "side of the original image (the square root of its area), not the COCO sizes.")
+        "Object size: square root of the mask area, as a share of the network input side (512 pixels).\nPixels: that "
+        "side at this input.")
+    assert describe_object_size_side(area_name="box", resolution_name="original image", image_side=None) == (
+        "Object size: square root of the box area, as a share of the original image side.")
 
 
 def test_size_cells_of_the_tables() -> None:
@@ -84,8 +84,8 @@ def test_size_cells_of_the_tables() -> None:
     """
     assert build_object_size_columns(image_side=512.0) == ["Objects", "Pixels", "Share Of Side"]
     assert build_object_size_columns(image_side=None) == ["Objects", "Share Of Side"]
-    assert build_object_size_cells(object_size="1_16_to_1_8", image_side=512.0) == ["Small", "32 to 64",
-                                                                                    "6.25 to 12.5 %"]
+    assert build_object_size_cells(object_size="1_16_to_1_8", image_side=512.0) == ["Small", "32-64",
+                                                                                    "6.25-12.5 %"]
     assert build_object_size_cells(object_size="1_2_and_above", image_side=None) == ["Extra Large", ">= 50 %"]
     assert build_object_size_cells(object_size=ALL_OBJECTS_GROUP, image_side=512.0) == ["All Objects", "", ""]
     assert list(OBJECT_SIZE_NAMES.values()) == ["Extra Small", "Small", "Medium", "Large", "Extra Large"]

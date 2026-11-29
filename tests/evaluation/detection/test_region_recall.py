@@ -77,8 +77,8 @@ def test_anchor_recall_rows_and_table() -> None:
     assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Block 3", "Block 4", "All Levels"]
     assert table["rows"][0] == ["All Objects", "", "", 2, 0.5, 0.5, 1.0]
     assert [row[:3] for row in table["rows"][1:]] == [
-        ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25 to 50", "6.25 to 12.5 %"],
-        ["Medium", "50 to 100", "12.5 to 25 %"], ["Large", "100 to 200", "25 to 50 %"],
+        ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25-50", "6.25-12.5 %"],
+        ["Medium", "50-100", "12.5-25 %"], ["Large", "100-200", "25-50 %"],
         ["Extra Large", ">= 200", ">= 50 %"]]
     assert table["section_breaks"] == [1]
     assert "0.7 (ExperimentConfiguration.diagnosis_modes.compute_anchor_coverage)" in table["legend"]
@@ -151,8 +151,8 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
     assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Recall@0.5", "Recall@0.7",
                                 "Proposals\nPer Image"]
     assert [row[:3] for row in table["rows"]] == [
-        ["All Objects", "", ""], ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25 to 50", "6.25 to 12.5 %"],
-        ["Medium", "50 to 100", "12.5 to 25 %"], ["Large", "100 to 200", "25 to 50 %"],
+        ["All Objects", "", ""], ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25-50", "6.25-12.5 %"],
+        ["Medium", "50-100", "12.5-25 %"], ["Large", "100-200", "25-50 %"],
         ["Extra Large", ">= 200", ">= 50 %"], ["Block 3 Proposals", "", ""], ["Block 4 Proposals", "", ""]]
     assert table["section_breaks"] == [1, 6]
 

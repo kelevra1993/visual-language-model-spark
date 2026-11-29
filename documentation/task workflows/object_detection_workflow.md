@@ -501,9 +501,9 @@ Anchor Recall Of The Training Objects
   All Objects                                       703879     22.89 %     25.76 %     41.15 %        64.04 %
 
   Extra Small           < 32           < 6.25 %     150120      8.11 %      0.00 %      0.00 %         8.11 %
-  Small             32 to 64     6.25 to 12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
-  Medium           64 to 128       12.5 to 25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
-  Large           128 to 256         25 to 50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
+  Small                32-64        6.25-12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
+  Medium              64-128          12.5-25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
+  Large              128-256            25-50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
   Extra Large         >= 256            >= 50 %      56965      0.00 %      0.00 %     94.41 %        94.41 %
 ```
 Block 5 (anchors of 32 and 64 pixels) covers half of the Small objects (1/16 to 1/8 of the side), but 8.11 % of the Extra Small ones. Blocks 6 and 7 cover 94 % of the Large and Extra Large objects (1/4 of the side and up). The test split gives close shares. A second launch prints `Anchor recall measured at the first launch of the run: <run>/anchor_recall.png` instead.
@@ -910,7 +910,10 @@ Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ────────
     All Objects                                       69682     71.51 %      64.51 %       0.21 %            51.60 %
 
     ...
-  The mAP@0.5 of all the objects compares the checkpoints of the run. ...
+  Object size: square root of the box area, as a share of the network input side (512 pixels).
+  Pixels: that side at this input.
+  A size row ignores the other sizes and the detections finding them.
+  — : no object of the size.
 
   Mean Average Recall                                   (Step 4.14)
   Proposal Recall                                       (Step 4.15)
@@ -945,7 +948,7 @@ MLflow: 154 metrics, among them test/best_mAP_at_0.5/area (0.7151 at step 5000);
 `sanitise_metric_name()` writes `@` as `_at_`, drops brackets and writes `:` as `-` (`mAP@[0.5:0.95]/area` becomes `mAP_at_0.5-0.95/area`); `metric_names.json` keeps the originals. `best_` follows the headline metric only. `update_evaluation_curves()` then prints `Evaluation Curves : <run>/evaluation_curves.png` and sends `evaluation_summary.csv` and `evaluation_curves.png` to the MLflow run.
 
 ### Step 4.14 — `select_object_size_detections()` + `build_mean_average_precision_table()`
-`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The `Mean Average Precision` table gives all the objects in its first row, then, after an empty line, one row per size with its sides in pixels of the network input (`Pixels`: at 512, under 32, 32 to 64, 64 to 128, 128 to 256, 256 and above), as a share of the input side (`Share Of Side`: under 6.25 %, 6.25 to 12.5 %, 12.5 to 25 %, 25 to 50 %, 50 % and above) and its `Count` of objects. A size without objects shows `—` and gives no scalar. The scalars are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
+`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The `Mean Average Precision` table gives all the objects in its first row, then, after an empty line, one row per size with its sides in pixels of the network input (`Pixels`: at 512, `< 32`, `32-64`, `64-128`, `128-256`, `>= 256`), as a share of the input side (`Share Of Side`: `< 6.25 %`, `6.25-12.5 %`, `12.5-25 %`, `25-50 %`, `>= 50 %`) and its `Count` of objects. A size without objects shows `—` and gives no scalar. The scalars are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
 
 `build_average_recall_table()` then gives the `Mean Average Recall` table, with the same rows and columns: the share of objects found by any kept detection, at IoU 0.5, 0.75, 0.95 and over 0.5:0.95, averaged over the classes. A low mAP with a high recall means objects are found but scored below false positives; a low recall means they are not found. Its scalars are `mAR@<threshold>/<group>`, the group being `all` or a size.
 
