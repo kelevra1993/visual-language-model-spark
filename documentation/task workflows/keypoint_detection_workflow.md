@@ -686,7 +686,8 @@ The headline metric is `KEYPOINT_HEADLINE_METRIC` = `OKS mAP@0.5/area`. The repo
 
 **Example: the report of iteration 60** (shortened, with the COCO sizes and the layout of that time; the current `OKS Mean Average Precision` table has an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`)
 ```text
-Iteration 60 · 30 Test Images · 2026-10-18 00:24 ───────────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 60 · 30 Test Images · 2026-10-18 00:24 ═══════════════════════════════════════════════════════════════════════
   Matched Objects   1.11 %   PCK@0.05                       0.17 %
   Mean OKS          0.14 %   Mean Keypoint Error (pixels)   2.2361
 
@@ -754,7 +755,8 @@ Every checkpoint is loaded with its moving average and evaluated as in Stage 4, 
 ```text
 Evaluating : model_000060.pt
 Test Evaluation Iteration 60: 100%|██████████| 2/2 [00:17<00:00,  8.61s/it]
-Iteration 60 · 30 Test Images · 2026-10-18 00:25 ──────────────────────────────────────────────
+═══════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 60 · 30 Test Images · 2026-10-18 00:25 ══════════════════════════════════════════════
 Test Evaluation Iteration 60 (EMA Weights): 100%|██████████| 2/2 [00:17<00:00,  8.60s/it]
 ```
 

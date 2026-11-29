@@ -306,7 +306,8 @@ To find your way in a keypoint report, start from the object keypoint similarity
 Every evaluation of the keypoint tutorial run opens with these four values:
 
 ```text
-Iteration 6000 · 1024 Test Images · 2026-11-19 07:28 ──────────────────────────────────
+═══════════════════════════════════════════════════════════════════════════════════════
+Iteration 6000 · 1024 Test Images · 2026-11-19 07:28 ══════════════════════════════════
   Matched Objects   97.32 %   PCK@0.05                       93.47 %
   Mean OKS          92.99 %   Mean Keypoint Error (pixels)   4.7397
 ```

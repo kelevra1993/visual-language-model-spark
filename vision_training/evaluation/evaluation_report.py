@@ -50,7 +50,7 @@ def write_class_metrics_file(class_rows: List[Dict[str, Any]], evaluation_folder
 
 
 def report_evaluation_results(results: EvaluationResults, iteration: int, test_writer: SummaryWriter,
-                              results_path: Path, per_class_report: bool) -> None:
+                              results_path: Path, per_class_report: bool, averaged_weights: bool = False) -> None:
     """
     Reports the evaluation of a saved checkpoint on the test split, for every task: the global scalars and the sample
     images are written to the Test TensorBoard writer to follow them over the training, with the scalars and images of
@@ -66,6 +66,8 @@ def report_evaluation_results(results: EvaluationResults, iteration: int, test_w
         results_path (Path): The Results.txt file of the run.
         per_class_report (bool): Whether the per-class outputs (tables, scalars and images of every class) are
             reported, or only the global ones.
+        averaged_weights (bool): Whether the results are those of the averaged (EMA) weights, whose block opens with
+            a gentler rule than the trained weights of a new iteration (build_report_renderables). Defaults to False.
     """
     # Curves followed over the training: the global scalars and the sample images, and with the per-class report the
     # scalars of every class and the per-class images (e.g. the confusion matrix)
@@ -83,12 +85,13 @@ def report_evaluation_results(results: EvaluationResults, iteration: int, test_w
     # Block of this checkpoint, appended to the results file of the run as plain text and printed in colour
     renderables = build_report_renderables(results=results, iteration=iteration,
                                            timestamp=datetime.now().strftime(TIMESTAMP_FORMAT),
-                                           per_class_report=per_class_report)
+                                           per_class_report=per_class_report, averaged_weights=averaged_weights)
     with open(file=results_path, mode="a", encoding="utf-8") as results_file:
         results_file.write(render_report_text(renderables=renderables) + "\n")
     print_report(renderables=renderables)
 
-    # Links to the results file and to the files saved by the task
+    # Links to the results file and to the files saved by the task, an empty line below the last legend
+    print()
     print_color(color="green", output=f"Results : {format_path_link(path=results_path)}", indent=1)
     for file_name, file_path in results["files"].items():
         print_color(color="green", output=f"{file_name} : {format_path_link(path=file_path)}", indent=1)

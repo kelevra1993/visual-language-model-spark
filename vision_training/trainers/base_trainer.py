@@ -3202,7 +3202,8 @@ class BaseTrainer(ABC):
             test_writer = self.test_writer
         report_evaluation_results(results=results, iteration=iteration, test_writer=test_writer,
                                   results_path=Path(self.experiment_folder) / "Results.txt",
-                                  per_class_report=self.per_class_report)
+                                  per_class_report=self.per_class_report,
+                                  averaged_weights=self.evaluating_averaged_weights)
         self.track_evaluation(iteration=iteration, results=results)
         self.update_evaluation_curves(iteration=iteration, results=results)
 
@@ -3250,6 +3251,8 @@ class BaseTrainer(ABC):
                             in_percent=results["headline_metric"] in results["percent_metrics"],
                             moving_average_decay=moving_average_decay)
         print_color(color="green", output=f"Evaluation Curves : {format_path_link(path=figure_path)}", indent=1)
+        # An empty line between the file links and what follows (the evaluation of the averaged weights, the training)
+        print()
 
         # Both files sent to the MLflow run, at its root next to Results.txt
         self.experiment_tracker.log_artifact(file_path=summary_path, artifact_folder=None)

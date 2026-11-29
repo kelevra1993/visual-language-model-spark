@@ -899,7 +899,8 @@ The report block lists the tables of Steps 4.10, 4.14, 4.15 and 4.11, then, with
 
 **Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14; the same text, without the file lines, goes to `Results.txt`)
 ```text
-Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ──────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ══════════════════════════════════════════════════════════════════
   Confusion Matrix Of The Exported Detector
     Kept: score >= 0.50 for every class
     Matched: IoU >= 0.5 on the boxes

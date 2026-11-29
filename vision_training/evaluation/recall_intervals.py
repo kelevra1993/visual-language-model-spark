@@ -285,5 +285,7 @@ def build_recall_interval_table(class_rows: List[Dict[str, Any]], support_key: s
                      f"{level_name} Lower and Upper : {interval_description}.",
                      f"— : no {support_column.lower()} of the class."]
     legend = "\n".join(legend_lines)
+    # The recalls and their bounds, written as percentages, coloured from red to green
+    percent_columns = columns[2:] if in_percent else []
     return {"title": title, "columns": columns, "rows": rows, "sort_column": recall_columns[0][1], "per_class": True,
-            "legend": legend, "percent_columns": columns[2:] if in_percent else []}
+            "legend": legend, "percent_columns": percent_columns, "graded_columns": list(percent_columns)}

@@ -663,7 +663,8 @@ The per-class table sorts classes by IoU, worst first. `build_recall_interval_ta
 ### Step 4.14 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
 **Example output: the block of iteration 12** (also appended to `Results.txt`)
 ```text
-Iteration 12 · 200 Test Images · 2026-10-09 10:04 ──────────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 12 · 200 Test Images · 2026-10-09 10:04 ══════════════════════════════════════════════════════════════════════
   Mean IoU            7.90 %    Mean Dice                9.39 %
   Mean Boundary IoU   1.95 %    Mean Boundary F1         6.08 %
   Pixel Accuracy      72.22 %   Frequency Weighted IoU   67.48 %
@@ -731,7 +732,8 @@ The current summary also has `Macro ROC AUC` and `Macro Average Precision` after
 ```text
 Evaluating : model_000012.pt
 ...
-Iteration 12 · 40 Test Images · 2026-10-09 10:04 ───────────────────────────────────────────────────────────────────────
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 12 · 40 Test Images · 2026-10-09 10:04 ═══════════════════════════════════════════════════════════════════════
   Mean IoU            7.13 %    Mean Dice                8.98 %
   Pixel Accuracy      64.28 %   Frequency Weighted IoU   59.74 %
   ...
