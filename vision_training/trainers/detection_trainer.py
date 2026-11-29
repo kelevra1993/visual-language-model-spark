@@ -30,6 +30,7 @@ from vision_training.core.contracts import SAMPLE_IDENTIFIERS_KEY, DetectionBatc
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
 from vision_training.data.loaders import get_detection_dataloaders
 from vision_training.data.preprocessing import compute_image_window, restore_boxes_to_original_image
+from vision_training.evaluation.classification.class_metrics_report import write_target_precision
 from vision_training.evaluation.classification.confusion_matrix import (save_confusion_matrix_image,
                                                                         save_confusion_matrix_table)
 from vision_training.evaluation.detection.anchor_recall_figure import draw_anchor_recall_figure
@@ -1090,12 +1091,22 @@ class DetectionTrainer(CocoSplitTrainer):
                       f"IoU >= {MATCHING_INTERSECTION_OVER_UNION_THRESHOLD:g}", background_index=BACKGROUND_CLASS_INDEX,
                 in_percent=True)
 
-        # Outcomes of the detections of the deployed detector
+        # Outcomes of the detections of the deployed detector, one line for the kept detections, one for their
+        # matching and one for the counts, under the title of the note
         outcomes = summarise_confusion_matrix(confusion_matrix=confusion_matrix)
-        notes.append(f"Confusion Matrix : {threshold_text.lower()}, IoU >= "
-                     f"{MATCHING_INTERSECTION_OVER_UNION_THRESHOLD:g} ({self.MATCHING_OVERLAP_TYPE}), "
-                     f"{outcomes['right']} right, {outcomes['wrong_class']} wrong class, {outcomes['false_positives']} "
-                     f"false positives, {outcomes['missed']} missed")
+        default_threshold = f"{self.deployment_score_threshold:.2f}"
+        kept_line = (f"Kept: score >= {default_threshold} for every class" if number_class_thresholds == 0 else
+                     f"Kept: score >= the class threshold for {number_class_thresholds} of "
+                     f"{len(class_score_thresholds)} classes (precision "
+                     f"{write_target_precision(target_precision=self.target_precision, in_percent=True)} reached), "
+                     f">= {default_threshold} for the others")
+        format_count = MetricTracker.format_grouped_number
+        notes.append("\n".join([
+            "Confusion Matrix Of The Exported Detector", f"  {kept_line}",
+            f"  Matched: IoU >= {MATCHING_INTERSECTION_OVER_UNION_THRESHOLD:g} on the {self.MATCHING_OVERLAP_TYPE}",
+            f"  Right {format_count(value=outcomes['right'])} · Wrong Class "
+            f"{format_count(value=outcomes['wrong_class'])} · False Positives "
+            f"{format_count(value=outcomes['false_positives'])} · Missed {format_count(value=outcomes['missed'])}"]))
 
         # Number of error images and their folder when some were saved
         if self.error_dumps_configuration["activated"]:

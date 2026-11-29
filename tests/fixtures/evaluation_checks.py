@@ -247,9 +247,9 @@ def check_detection_error_analysis(evaluation_folder: Path, results: Dict[str, A
     counts = np.array(object=[[int(count) for count in matrix_row[1:]] for matrix_row in matrix_rows[1:]])
     assert counts[0, 0] == 0 and int(counts[1:].sum()) == number_objects
     right, found = int(np.trace(counts[1:, 1:])), int(counts[1:, 1:].sum())
-    assert any(note.startswith("Confusion Matrix : ") and note.endswith(
-        f"{right} right, {found - right} wrong class, {int(counts[0].sum())} false positives, "
-        f"{int(counts[:, 0].sum())} missed") for note in results["notes"])
+    assert any(note.startswith("Confusion Matrix Of The Exported Detector\n  Kept: score >= ") and note.endswith(
+        f"\n  Right {right:,} · Wrong Class {found - right:,} · False Positives {int(counts[0].sum()):,} · Missed "
+        f"{int(counts[:, 0].sum()):,}".replace(",", " ")) for note in results["notes"])
 
     # Threshold of every foreground class, or None
     class_thresholds = json.loads(s=(evaluation_folder / "class_thresholds.json").read_text())
