@@ -74,11 +74,12 @@ TABLE_TITLE_STYLE = "bold"
 TABLE_HEADER_STYLE = "bold"
 LEGEND_STYLE = "dim"
 
-# Characters of the rules opening a block of the report: a double line twice for the trained weights of a new
-# iteration, the strong break between two iterations, and a dashed line for the averaged (EMA) weights of the same
-# iteration, a gentler break; both blocks start after an empty line
+# Characters of the three rules opening a block of the report (BLOCK_RULE_COUNT, the header in the last one): double
+# lines for the trained weights of a new iteration, the strong break between two iterations, and dashed lines for the
+# averaged (EMA) weights of the same iteration; both blocks start after an empty line
 ITERATION_RULE_CHARACTERS = "═"
 AVERAGED_WEIGHTS_RULE_CHARACTERS = "╌"
+BLOCK_RULE_COUNT = 3
 
 # Style of the cells of the highlighted rows of a table outside its graded columns (whose rates keep their grade colour
 # and only turn bold), e.g. the row of all the objects of the size tables
@@ -507,10 +508,11 @@ def build_report_renderables(results: EvaluationResults, iteration: int, timesta
     Builds the block of the report of an evaluated checkpoint, printed in the console and written to Results.txt: an
     empty line and the header rule, then indented below it the grid of the global metrics, the notes (e.g. the
     confusion matrix and the error images, an empty line apart) and the tables of the task with their legends, the
-    per-class tables only with the per-class report. The block of the trained weights opens a new iteration with two
+    per-class tables only with the per-class report. The block of the trained weights opens a new iteration with three
     double lines (ITERATION_RULE_CHARACTERS), the strongest break of the report, and the block of the averaged (EMA)
-    weights of the same iteration with a dashed line (AVERAGED_WEIGHTS_RULE_CHARACTERS), so that the reader sees where
-    an iteration and its averaged weights start, in the console and in Results.txt alike.
+    weights of the same iteration with three dashed lines (AVERAGED_WEIGHTS_RULE_CHARACTERS), the header in the last
+    one, so that the reader sees where an iteration and its averaged weights start, in the console and in Results.txt
+    alike.
 
     Args:
         results (EvaluationResults): The results of the evaluation, computed by the task.
@@ -525,13 +527,12 @@ def build_report_renderables(results: EvaluationResults, iteration: int, timesta
     """
     header = build_report_header(iteration=iteration, evaluated_samples=results["evaluated_samples"],
                                  timestamp=timestamp)
-    header_text = Text(text=header, style=HEADER_STYLE)
-    if averaged_weights:
-        renderables: List[RenderableType] = [Text(text=" "), Rule(title=header_text, align="left", style=HEADER_STYLE,
-                                                                  characters=AVERAGED_WEIGHTS_RULE_CHARACTERS)]
-    else:
-        renderables = [Text(text=" "), Rule(style=HEADER_STYLE, characters=ITERATION_RULE_CHARACTERS),
-                       Rule(title=header_text, align="left", style=HEADER_STYLE, characters=ITERATION_RULE_CHARACTERS)]
+    # An empty line, then the rules of the kind of weights, the header written in the last one
+    rule_characters = AVERAGED_WEIGHTS_RULE_CHARACTERS if averaged_weights else ITERATION_RULE_CHARACTERS
+    renderables: List[RenderableType] = [Text(text=" ")]
+    renderables += [Rule(style=HEADER_STYLE, characters=rule_characters) for _ in range(BLOCK_RULE_COUNT - 1)]
+    renderables.append(Rule(title=Text(text=header, style=HEADER_STYLE), align="left", style=HEADER_STYLE,
+                            characters=rule_characters))
     content: List[RenderableType] = []
 
     # Global metrics and notes, every note an empty line apart from the one before it
