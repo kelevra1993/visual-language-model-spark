@@ -832,7 +832,7 @@ scalars           = 52: {'mAP@0.5/area': 0.7151, 'mAP@0.75/area': 0.6451, 'mAP@0
 Current results also hold `percent_metrics = ['mAP@0.5/area']`, so the best checkpoint line writes it as a percentage (Step 5.5). The `percent_columns` of every table are written `71.51 %`; files and `scalars` stay between 0 and 1.
 
 ### Step 4.8 — `gather_class_detections()` → `find_best_ground_truth()`
-For every foreground class, once for all thresholds and sizes: the detections of the class sorted by decreasing score, the best IoU of each with a same-class ground truth box of its image (0 when none), and the class's ground truth count.
+To serve every threshold and size, this runs once, for all the foreground classes together. `pair_detections_with_ground_truths()` lists every pair of a detection and a ground truth box of the same image. `find_best_ground_truth()` keeps the best IoU of each detection with a box of its own class (0 when none, the first box on a tie). The detections of every class are then sorted by decreasing score, and the ground truth boxes of every class counted. No loop runs over the classes or the images: with the 601 classes of Open Images, a loop per class and image took 10 to 15 minutes on the 20,000 test images.
 
 **Example: the class with the most detections, iteration 12 of the CPU run**
 ```text
@@ -842,7 +842,7 @@ class 9 (octagon): 2000 detections, 7 ground truths
 ```
 
 ### Step 4.9 — `match_detections_to_ground_truth()` + `compute_precision_recall()`
-At one IoU threshold, detections are visited by decreasing score. A detection is a true positive when its best ground truth reaches the threshold and was not taken by a more confident one, a false positive otherwise (the PASCAL VOC rule). Every detection is one point of the precision-recall curve. In the example, octagon at 0.5 has 0 true positives of 2000 detections.
+At one IoU threshold, detections are taken by decreasing score. A detection is a true positive when its best ground truth reaches the threshold and was not taken by a more confident one, a false positive otherwise (the PASCAL VOC rule). The first detection of every best ground truth takes it, found without a loop over the detections. Every detection is one point of the precision-recall curve. In the example, octagon at 0.5 has 0 true positives of 2000 detections.
 
 ### Step 4.10 — `compute_average_precision()` + `compute_mean_average_precision()`
 To turn a class curve into one number, `compute_average_precision()` takes the area under it, every precision raised to the best precision at a higher recall (PASCAL VOC 2010 and later, `AVERAGE_PRECISION_METHOD = "area"`).

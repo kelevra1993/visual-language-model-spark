@@ -3,8 +3,9 @@ Tests of vision_training/evaluation/detection/mean_average_precision.py on a wor
 average precision of the worked example, the per-class average precisions and ground truths, wrong-class detections,
 the mean over the COCO overlap thresholds, the score threshold of every class, the mask average precision of the
 instance segmentation, the average precision of the five object sizes relative to the image (their bounds included
-below, an object changing size with the image) and the mean average recall of all the objects and of every
-size.
+below, an object changing size with the image), the mean average recall of all the objects and of every size, the
+best ground truth of every detection gathered for all the classes at once (its own class only, the first on a tie)
+and the PASCAL VOC matching giving every object to its most confident detection.
 """
 
 import pytest
@@ -13,7 +14,8 @@ import torch
 from typing import Any, Dict, List
 
 from vision_training.evaluation.detection.mean_average_precision import (compute_precision_recall,
-                                                                         evaluate_detections, gather_class_detections)
+                                                                         evaluate_detections, gather_class_detections,
+                                                                         match_detections_to_ground_truth)
 from vision_training.evaluation.detection.object_sizes import compute_box_areas
 from vision_training.models.detection.box_operations import get_intersection_over_union
 from vision_training.models.instance_segmentation.mask_operations import compute_mask_intersection_over_union
@@ -281,5 +283,55 @@ def test_mask_average_precision_equals_box_average_precision_for_box_masks() -> 
     assert 0.0 < box_results["area"]["mAP@0.5"] < 1.0
 
     with pytest.raises(ValueError, match="Unknown overlap type"):
-        gather_class_detections(detections=detections, ground_truths=ground_truths, class_label=1,
+        gather_class_detections(detections=detections, ground_truths=ground_truths, number_classes=3,
                                 overlap_type="polygons")
+
+    # A matrix without a row per detection and a column per ground truth of its image is refused
+    detections[1]["mask_overlaps"] = detections[1]["mask_overlaps"][:, :4]
+    with pytest.raises(ValueError, match="'mask_overlaps' of image 1 to have the shape"):
+        gather_class_detections(detections=detections, ground_truths=ground_truths, number_classes=3,
+                                overlap_type="masks")
+
+
+def test_best_ground_truth_of_every_class_gathered_at_once() -> None:
+    """
+    Verifies the detections gathered for all the classes at once: a detection takes the best ground truth of its own
+    class in its image even when an object of another class overlaps it as much, the first object of the class on a
+    tie (its index counted within the objects of the class in the image), an overlap of 0 and no object without
+    object of its class in the image, and the background detections are left out. Every class keeps its detections by
+    decreasing score, those of equal score in the order of the images, and counts its objects.
+    """
+    ground_truths = [make_ground_truth(boxes=[[0, 0, 10, 10], [0, 0, 10, 10], [0, 0, 10, 10], [20, 20, 30, 30]],
+                                       labels=[2, 1, 1, 1]),
+                     make_ground_truth(boxes=[], labels=[])]
+    detections = [make_detections(boxes=[[0, 0, 10, 10], [20, 20, 30, 30], [0, 0, 10, 10], [0, 0, 10, 5]],
+                                  scores=[0.6, 0.9, 0.7, 0.8], labels=[1, 2, 3, 0]),
+                  make_detections(boxes=[[0, 0, 10, 10]], scores=[0.6], labels=[1])]
+
+    gathered = gather_class_detections(detections=detections, ground_truths=ground_truths, number_classes=4)
+    assert list(gathered) == [1, 2, 3]
+    assert gathered[1]["image_indices"].tolist() == [0, 1]
+    assert gathered[1]["best_intersection_over_union"].tolist() == [1.0, 0.0]
+    assert gathered[1]["best_ground_truth_indices"].tolist() == [0, -1]
+    assert gathered[1]["best_ground_truth_side_shares"].tolist() == [pytest.approx(expected=10.0 / IMAGE_SIDE), -1.0]
+    assert gathered[2]["best_intersection_over_union"].tolist() == [0.0]
+    assert gathered[2]["best_ground_truth_indices"].tolist() == [0]
+    assert gathered[3]["best_ground_truth_indices"].tolist() == [-1]
+    assert [gathered[class_label]["number_ground_truth"] for class_label in [1, 2, 3]] == [3, 1, 0]
+
+
+def test_matching_gives_every_object_to_its_most_confident_detection() -> None:
+    """
+    Verifies the PASCAL VOC matching of detections sorted by decreasing score: the first detection reaching an object
+    takes it, a later one with the same best object is a false positive, a detection below the threshold too, and a
+    detection finding no free object is ignored when an object without labelled keypoint of its image reaches the
+    threshold, not when it stays below.
+    """
+    true_positive_flags, ignored_flags = match_detections_to_ground_truth(
+        detection_image_indices=torch.tensor(data=[0, 0, 1, 0, 1]),
+        best_intersection_over_union=torch.tensor(data=[0.9, 0.8, 0.7, 0.95, 0.3], dtype=torch.float64),
+        best_ground_truth_indices=torch.tensor(data=[0, 0, 0, 1, 0]),
+        ignored_candidates={1: [(0.6, 0)], 4: [(0.4, 0)]}, ignored_crowds={0: [False], 1: [False]},
+        intersection_over_union_threshold=0.5)
+    assert true_positive_flags.tolist() == [True, False, True, True, False]
+    assert ignored_flags.tolist() == [False, True, False, False, False]

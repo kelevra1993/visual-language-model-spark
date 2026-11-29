@@ -41,40 +41,105 @@ SUMMARISED_METRICS = [("mean_average_precision", "class_average_precisions", "AP
                       ("mean_recall", "class_recalls", "AR")]
 
 
-def find_best_ground_truth(overlap_matrices: List[torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+def pair_detections_with_ground_truths(detection_image_indices: torch.Tensor,
+                                       ground_truths_per_image: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
     """
-    Finds, for every detection of a class, the ground truth of the same class and the same image that overlaps it the
-    most, from the overlap matrix of every image (box or mask intersection over union). This best match does not
-    depend on the intersection over union threshold nor on which ground truths are already matched, so it is computed
-    once per class and reused by the matching at every threshold.
+    Lists every pair of a detection and a ground truth of the same image, for all the images at once, so that
+    gather_class_detections compares the detections with the ground truths of their image without a loop over the
+    images: detection by detection, and within a detection in the order of the ground truths of its image, which is
+    the order of the overlap matrix of every image read row by row, one image after the other.
 
     Args:
-        overlap_matrices (List[torch.Tensor]): The [D_i, G_i] intersection over union of the detections and ground
-            truths of the class in every image.
+        detection_image_indices (torch.Tensor): The [N] image index of every detection of all the images, the
+            detections of an image one after the other and the images in order.
+        ground_truths_per_image (torch.Tensor): The [I] number of ground truths of every image.
 
     Returns:
-        Tuple[torch.Tensor, torch.Tensor]: The intersection over union with the best ground truth (0 when the image
-            has none) and the index of that ground truth within the ground truths of the class in its image (-1 when
-            the image has none), for the detections of every image one after the other.
+        Tuple[torch.Tensor, torch.Tensor]: The [P] index of the detection and the [P] index of the ground truth (among
+            the ground truths of all the images, one image after the other) of every pair.
     """
-    best_intersection_over_union, best_ground_truth_indices = [], []
+    ground_truth_starts = torch.cumsum(input=ground_truths_per_image, dim=0) - ground_truths_per_image
+    pairs_per_detection = ground_truths_per_image[detection_image_indices]
+    pair_detection_indices = torch.repeat_interleave(input=torch.arange(end=len(detection_image_indices)),
+                                                     repeats=pairs_per_detection)
 
-    # Best ground truth of every detection within its own image
-    for overlap_matrix in overlap_matrices:
-        overlap_matrix = overlap_matrix.to(dtype=torch.float64)
-        if overlap_matrix.shape[1] == 0:
-            best_intersection_over_union.append(torch.zeros(size=(overlap_matrix.shape[0],), dtype=torch.float64))
-            best_ground_truth_indices.append(torch.full(size=(overlap_matrix.shape[0],), fill_value=-1,
-                                                        dtype=torch.int64))
-            continue
-        image_best_overlaps, image_best_indices = overlap_matrix.max(dim=1)
-        best_intersection_over_union.append(image_best_overlaps)
-        best_ground_truth_indices.append(image_best_indices)
+    # Rank of every pair among the pairs of its detection, which is the index of its ground truth within the image
+    pair_starts = torch.cumsum(input=pairs_per_detection, dim=0) - pairs_per_detection
+    pair_offsets = torch.arange(end=len(pair_detection_indices)) - pair_starts[pair_detection_indices]
+    pair_ground_truth_indices = ground_truth_starts[detection_image_indices[pair_detection_indices]] + pair_offsets
+    return pair_detection_indices, pair_ground_truth_indices
 
-    # Keep the [0] layout without images
-    if len(overlap_matrices) == 0:
-        return torch.zeros(size=(0,), dtype=torch.float64), torch.zeros(size=(0,), dtype=torch.int64)
-    return torch.cat(tensors=best_intersection_over_union), torch.cat(tensors=best_ground_truth_indices)
+
+def find_best_ground_truth(pair_detection_indices: torch.Tensor, pair_ground_truth_indices: torch.Tensor,
+                           pair_overlaps: torch.Tensor, number_detections: int,
+                           number_ground_truths: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    """
+    Finds, for every detection, the ground truth of its own class and image that overlaps it the most, from the
+    overlaps of the pairs of a detection and a ground truth of the same class and image (box or mask intersection over
+    union, or object keypoint similarity), for all the images at once. This best match does not depend on the threshold
+    nor on which ground truths are already matched, so gather_class_detections computes it once and the matching reuses
+    it at every threshold. On a tie, the first ground truth of the image wins.
+
+    Args:
+        pair_detection_indices (torch.Tensor): The [P] detection of every pair.
+        pair_ground_truth_indices (torch.Tensor): The [P] ground truth of every pair, among those of all the images.
+        pair_overlaps (torch.Tensor): The [P] float64 overlap of every pair.
+        number_detections (int): The number of detections of all the images.
+        number_ground_truths (int): The number of ground truths of all the images.
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor]: For every detection, the float64 overlap with its best ground truth (0 when
+            its image has none of its class) and the index of that ground truth among those of all the images (-1 when
+            its image has none of its class).
+    """
+    best_overlaps = torch.full(size=(number_detections,), fill_value=-torch.inf, dtype=torch.float64).scatter_reduce(
+        dim=0, index=pair_detection_indices, src=pair_overlaps, reduce="amax")
+
+    # The first ground truth reaching the best overlap of its detection, the ground truths keeping the order of the
+    # images, a detection without pair keeping the index past the last ground truth
+    is_best_pair = pair_overlaps == best_overlaps[pair_detection_indices]
+    best_ground_truth_indices = torch.full(size=(number_detections,), fill_value=number_ground_truths,
+                                           dtype=torch.int64).scatter_reduce(
+        dim=0, index=pair_detection_indices[is_best_pair], src=pair_ground_truth_indices[is_best_pair], reduce="amin")
+
+    # Detections without ground truth of their class in their image get an overlap of 0 and no index
+    has_best_ground_truth = best_ground_truth_indices < number_ground_truths
+    best_overlaps = torch.where(has_best_ground_truth, best_overlaps, torch.zeros_like(input=best_overlaps))
+    best_ground_truth_indices = torch.where(has_best_ground_truth, best_ground_truth_indices,
+                                            torch.full_like(input=best_ground_truth_indices, fill_value=-1))
+    return best_overlaps, best_ground_truth_indices
+
+
+def rank_ground_truths_within_class(ground_truth_image_indices: torch.Tensor,
+                                    ground_truth_labels: torch.Tensor) -> torch.Tensor:
+    """
+    Gives the rank of every ground truth among the ground truths of its class in its image, in the order of the image,
+    the index under which match_detections_to_ground_truth and the object sizes know the best ground truth of a
+    detection (gather_class_detections).
+
+    Args:
+        ground_truth_image_indices (torch.Tensor): The [M] image index of every ground truth of all the images.
+        ground_truth_labels (torch.Tensor): The [M] class index of every ground truth.
+
+    Returns:
+        torch.Tensor: The [M] int64 rank of every ground truth within its class and image, from 0.
+    """
+    if len(ground_truth_labels) == 0:
+        return torch.zeros(size=(0,), dtype=torch.int64)
+
+    # Ground truths grouped by image and class, in their order within a group (stable sort)
+    group_keys = ground_truth_image_indices * (int(ground_truth_labels.max()) + 1) + ground_truth_labels
+    order = torch.argsort(input=group_keys, stable=True)
+    sorted_keys = group_keys[order]
+
+    # Rank within a group: the distance to the first ground truth of the group
+    positions = torch.arange(end=len(order))
+    starts_group = torch.cat(tensors=[torch.tensor(data=[True]), sorted_keys[1:] != sorted_keys[:-1]])
+    group_starts = torch.cummax(input=torch.where(starts_group, positions, torch.zeros_like(input=positions)),
+                                dim=0).values
+    ranks = torch.empty_like(input=order)
+    ranks[order] = positions - group_starts
+    return ranks
 
 
 def find_free_ignored_object(candidates: List[Tuple[float, int]], image_crowds: List[bool],
@@ -91,7 +156,8 @@ def find_free_ignored_object(candidates: List[Tuple[float, int]], image_crowds: 
     Args:
         candidates (List[Tuple[float, int]]): The overlap and index of every ignored object the detection overlaps, by
             decreasing overlap then decreasing index (gather_class_detections).
-        image_crowds (List[bool]): Whether every ignored object of the class in the image of the detection is a crowd.
+        image_crowds (List[bool]): Whether every ignored object of the class in the image of the detection is a crowd,
+            in the order of these objects.
         taken_ignored_objects (Set[Tuple[int, int]]): The image and index of the ignored objects already taken.
         image_index (int): The image of the detection.
         intersection_over_union_threshold (float): The minimum overlap for a detection to find its object.
@@ -122,7 +188,9 @@ def match_detections_to_ground_truth(detection_image_indices: torch.Tensor, best
     not taken yet that still reaches the threshold; this VOC rule is kept on purpose at every threshold, the COCO
     thresholds of mAP@[0.5:0.95] included. As in pycocotools, a detection that is not a true positive is ignored,
     neither true nor false positive, when an ignored object (a keypoint object without labelled keypoint) reaching the
-    threshold takes it (find_free_ignored_object).
+    threshold takes it (find_free_ignored_object). The true positives are found without a loop over the detections:
+    the most confident detection reaching every ground truth is the first of the detections sharing that best ground
+    truth, the detections being sorted; only the detections overlapping an ignored object are visited one by one.
 
     Args:
         detection_image_indices (torch.Tensor): The [D] image index of every detection, sorted by decreasing score.
@@ -131,34 +199,46 @@ def match_detections_to_ground_truth(detection_image_indices: torch.Tensor, best
         best_ground_truth_indices (torch.Tensor): The [D] index of the best ground truth within its image, -1 if none.
         ignored_candidates (Dict[int, List[Tuple[float, int]]]): For the position of every detection overlapping an
             ignored object, the overlap and index of these objects by decreasing overlap (gather_class_detections).
-        ignored_crowds (List[List[bool]]): Whether every ignored object of the class in every image is a crowd.
+        ignored_crowds (Dict[int, List[bool]]): For every image holding ignored objects of the class, whether each of
+            them is a crowd.
         intersection_over_union_threshold (float): The minimum overlap for a detection to find its object.
 
     Returns:
         Tuple[torch.Tensor, torch.Tensor]: The [D] boolean true positive flags and ignored flags, in the same order as
             the detections.
     """
-    true_positive_flags = torch.zeros(size=(len(detection_image_indices),), dtype=torch.bool)
-    ignored_flags = torch.zeros(size=(len(detection_image_indices),), dtype=torch.bool)
-    matched_ground_truths, taken_ignored_objects = set(), set()
+    number_detections = len(detection_image_indices)
+    true_positive_flags = torch.zeros(size=(number_detections,), dtype=torch.bool)
+    ignored_flags = torch.zeros(size=(number_detections,), dtype=torch.bool)
 
-    # Detections are visited in decreasing score order, so the most confident one takes each ground truth
-    candidate_flags = (best_intersection_over_union >= intersection_over_union_threshold).tolist()
-    for detection_index, (image_index, ground_truth_index, is_candidate) in enumerate(
-            zip(detection_image_indices.tolist(), best_ground_truth_indices.tolist(), candidate_flags)):
-        if is_candidate and (image_index, ground_truth_index) not in matched_ground_truths:
-            true_positive_flags[detection_index] = True
-            matched_ground_truths.add((image_index, ground_truth_index))
+    # The detections reaching their best ground truth, keyed by that ground truth (its image and its index, -1 being
+    # shifted to 0), the first of every key in the score order taking it
+    candidate_flags = best_intersection_over_union >= intersection_over_union_threshold
+    candidate_positions = torch.nonzero(input=candidate_flags).flatten()
+    if len(candidate_positions) > 0:
+        indices_per_image = int(best_ground_truth_indices.max()) + 2
+        candidate_keys = (detection_image_indices[candidate_positions] * indices_per_image +
+                          best_ground_truth_indices[candidate_positions] + 1)
+        _, key_indices = torch.unique(input=candidate_keys, return_inverse=True)
+        first_positions = torch.full(size=(int(key_indices.max()) + 1,), fill_value=number_detections,
+                                     dtype=torch.int64).scatter_reduce(dim=0, index=key_indices,
+                                                                       src=candidate_positions, reduce="amin")
+        true_positive_flags[first_positions] = True
 
-        # A detection finding no free ground truth is ignored when a crowd or a free ignored object takes it
-        elif detection_index in ignored_candidates:
-            ignored_index = find_free_ignored_object(
-                candidates=ignored_candidates[detection_index], image_crowds=ignored_crowds[image_index],
-                taken_ignored_objects=taken_ignored_objects, image_index=image_index,
-                intersection_over_union_threshold=intersection_over_union_threshold)
-            if ignored_index >= 0:
-                ignored_flags[detection_index] = True
-                taken_ignored_objects.add((image_index, ignored_index))
+    # A detection finding no free ground truth is ignored when a crowd or a free ignored object takes it, the most
+    # confident detection first
+    taken_ignored_objects = set()
+    for detection_index in sorted(ignored_candidates):
+        if bool(true_positive_flags[detection_index]):
+            continue
+        image_index = int(detection_image_indices[detection_index])
+        ignored_index = find_free_ignored_object(
+            candidates=ignored_candidates[detection_index], image_crowds=ignored_crowds[image_index],
+            taken_ignored_objects=taken_ignored_objects, image_index=image_index,
+            intersection_over_union_threshold=intersection_over_union_threshold)
+        if ignored_index >= 0:
+            ignored_flags[detection_index] = True
+            taken_ignored_objects.add((image_index, ignored_index))
 
     return true_positive_flags, ignored_flags
 
@@ -215,20 +295,132 @@ def compute_average_precision(precisions: torch.Tensor, recalls: torch.Tensor) -
                            extended_precisions[change_indices + 1]))
 
 
-def gather_class_detections(detections: List[Dict[str, torch.Tensor]], ground_truths: List[Dict[str, torch.Tensor]],
-                            class_label: int, overlap_type: str = "boxes") -> Dict[str, Any]:
+def measure_object_areas(detections: List[Dict[str, torch.Tensor]], ground_truths: List[Dict[str, torch.Tensor]],
+                         overlap_type: str) -> Tuple[torch.Tensor, torch.Tensor]:
     """
-    Gathers the detections of one class over all images, sorted by decreasing score, with their best matching ground
-    truth, and counts the ground truths of that class: everything the average precision of the class needs,
-    independently of the intersection over union threshold. The detections and ground truths are compared by their
-    boxes (object detection, and the box AP of the instance segmentation), by their masks (mask AP of the instance
-    segmentation) or by the object keypoint similarity of their keypoints (keypoint detection), the last two overlaps
-    being computed beforehand by the trainer. The sizes of the detections, of their best ground truth and of every
-    ground truth (mask areas for the masks, box areas otherwise, as side shares of their image, compute_side_shares)
-    are kept for the average precision by object size.
-    The ground truths may also list objects the evaluation ignores (the keypoint objects without labelled keypoint),
-    with which the detections have their own overlaps: the ignored objects every detection overlaps are kept by
-    decreasing overlap, for match_detections_to_ground_truth, and these objects are not counted.
+    Gives the areas sizing every detection and every ground truth of all the images, for the average precision by
+    object size (gather_class_detections): the mask areas computed beforehand by the instance segmentation trainer for
+    the masks, the box areas otherwise.
+
+    Args:
+        detections (List[Dict[str, torch.Tensor]]): The detections of every image (see gather_class_detections).
+        ground_truths (List[Dict[str, torch.Tensor]]): The ground truths of every image (see gather_class_detections).
+        overlap_type (str): "boxes", "masks" or "keypoints".
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor]: The [N] float64 areas of the detections and the [M] float64 areas of the
+            ground truths, one image after the other, in squared pixels.
+    """
+    if overlap_type == "masks":
+        return (torch.cat(tensors=[detection["mask_areas"] for detection in detections]).to(dtype=torch.float64),
+                torch.cat(tensors=[ground_truth["mask_areas"] for ground_truth in ground_truths]).to(
+                    dtype=torch.float64))
+    return (compute_box_areas(boxes=torch.cat(tensors=[detection["boxes"] for detection in detections]).to(
+                dtype=torch.float64)),
+            compute_box_areas(boxes=torch.cat(tensors=[ground_truth["boxes"] for ground_truth in ground_truths]).to(
+                dtype=torch.float64)))
+
+
+def measure_pair_overlaps(detections: List[Dict[str, torch.Tensor]], ground_truths: List[Dict[str, torch.Tensor]],
+                          overlap_type: str, pair_detection_indices: torch.Tensor,
+                          pair_ground_truth_indices: torch.Tensor, kept_pairs: torch.Tensor) -> torch.Tensor:
+    """
+    Gives the overlaps of the kept pairs of a detection and a ground truth of the same image (those of the same class,
+    gather_class_detections): the box intersection over union of the pair (object detection, and the box AP of the
+    instance segmentation), or the mask overlap or object keypoint similarity the instance segmentation or keypoint
+    trainer computed beforehand for every detection and ground truth of an image, read from its matrix.
+
+    Args:
+        detections (List[Dict[str, torch.Tensor]]): The detections of every image (see gather_class_detections).
+        ground_truths (List[Dict[str, torch.Tensor]]): The ground truths of every image (see gather_class_detections).
+        overlap_type (str): "boxes", "masks" or "keypoints".
+        pair_detection_indices (torch.Tensor): The [P] detection of every pair (pair_detections_with_ground_truths).
+        pair_ground_truth_indices (torch.Tensor): The [P] ground truth of every pair.
+        kept_pairs (torch.Tensor): The [P] booleans of the pairs to measure.
+
+    Returns:
+        torch.Tensor: The [K] float64 overlaps of the kept pairs, in their order.
+
+    Raises:
+        ValueError: If the overlap matrix of an image does not have a row per detection and a column per ground truth.
+    """
+    if overlap_type == "boxes":
+        detection_boxes = torch.cat(tensors=[detection["boxes"] for detection in detections]).to(dtype=torch.float64)
+        ground_truth_boxes = torch.cat(tensors=[ground_truth["boxes"] for ground_truth in ground_truths]).to(
+            dtype=torch.float64)
+        return get_intersection_over_union(
+            boxes_1=detection_boxes[pair_detection_indices[kept_pairs]].unsqueeze(dim=1),
+            boxes_2=ground_truth_boxes[pair_ground_truth_indices[kept_pairs]].unsqueeze(dim=1)).flatten()
+
+    # The matrices of the images read row by row, one image after the other, follow the order of the pairs
+    matrix_name = "mask_overlaps" if overlap_type == "masks" else "keypoint_overlaps"
+    for image_index, (detection, ground_truth) in enumerate(zip(detections, ground_truths, strict=True)):
+        expected_shape = (len(detection["labels"]), len(ground_truth["labels"]))
+        if tuple(detection[matrix_name].shape) != expected_shape:
+            raise ValueError(f"Expected the '{matrix_name}' of image {image_index} to have the shape {expected_shape} "
+                             f"(detections, ground truths), got {tuple(detection[matrix_name].shape)}.")
+    return torch.cat(tensors=[detection[matrix_name].reshape(-1) for detection in detections]).to(
+        dtype=torch.float64)[kept_pairs]
+
+
+def gather_ignored_candidates(detection: Dict[str, torch.Tensor], ground_truth: Dict[str, torch.Tensor],
+                              image_index: int, class_positions: torch.Tensor,
+                              ignored_candidates: Dict[int, Dict[int, List[Tuple[float, int]]]],
+                              ignored_crowds: Dict[int, Dict[int, List[bool]]]) -> None:
+    """
+    Adds the objects of one image the evaluation ignores (the keypoint objects without labelled keypoint) to the
+    gathered detections of their class, for match_detections_to_ground_truth: the crowd flags of the ignored objects of
+    every class in the image, and, for every detection of the class overlapping some of them, their overlap and index
+    within the ignored objects of the class in the image, by decreasing overlap then decreasing index, under the
+    position of the detection in the score order of its class.
+
+    Args:
+        detection (Dict[str, torch.Tensor]): The detection 'labels' [D] and 'ignored_overlaps' [D, U] of the image.
+        ground_truth (Dict[str, torch.Tensor]): The 'ignored_labels' [U] and 'ignored_crowds' [U] of the image.
+        image_index (int): The index of the image.
+        class_positions (torch.Tensor): The [D] position of every detection of the image in the score order of its
+            class, -1 for a detection out of the foreground classes.
+        ignored_candidates (Dict[int, Dict[int, List[Tuple[float, int]]]]): The candidates of every foreground class,
+            filled in place.
+        ignored_crowds (Dict[int, Dict[int, List[bool]]]): The crowd flags of every foreground class by image, filled
+            in place.
+    """
+    for class_label in torch.unique(input=ground_truth["ignored_labels"]).tolist():
+        # Ignored objects of a class out of the foreground classes are never matched
+        if class_label not in ignored_candidates:
+            continue
+        ignored_mask = ground_truth["ignored_labels"] == class_label
+        ignored_crowds[class_label][image_index] = ground_truth["ignored_crowds"][ignored_mask].tolist()
+
+        # Ignored objects of the class overlapped by every detection of the class, by decreasing overlap
+        class_mask = detection["labels"] == class_label
+        class_overlaps = detection["ignored_overlaps"][class_mask][:, ignored_mask].to(dtype=torch.float64)
+        for position, overlaps in zip(class_positions[class_mask].tolist(), class_overlaps.tolist(), strict=True):
+            candidates = sorted([(overlap, ignored_index) for ignored_index, overlap in enumerate(overlaps)
+                                 if overlap > 0], reverse=True)
+            if candidates:
+                ignored_candidates[class_label][position] = candidates
+
+
+def gather_class_detections(detections: List[Dict[str, torch.Tensor]], ground_truths: List[Dict[str, torch.Tensor]],
+                            number_classes: int, overlap_type: str = "boxes") -> Dict[int, Dict[str, Any]]:
+    """
+    Gathers the detections of every foreground class over all images, sorted by decreasing score, with their best
+    matching ground truth, and counts the ground truths of every class: everything the average precision of a class
+    needs, independently of the intersection over union threshold. All the classes and images are gathered at once,
+    from the pairs of a detection and a ground truth of the same class and image (pair_detections_with_ground_truths,
+    find_best_ground_truth), without a loop over the classes or the images, which took 10 to 15 minutes on the 20,000
+    test images of Open Images and its 601 classes. The detections and ground truths are compared by their boxes (object detection, and
+    the box AP of the instance segmentation), by their masks (mask AP of the instance segmentation) or by the object
+    keypoint similarity of their keypoints (keypoint detection), the last two overlaps being computed beforehand by the
+    trainer (measure_pair_overlaps). The sizes of the detections, of their best ground truth and of every ground truth
+    (mask areas for the masks, box areas otherwise, as side shares of their image, compute_side_shares) are kept for
+    the average precision by object size. Within a class, the detections of equal score keep the order of the images
+    and of the detections of an image, and the ground truths that order too. The ground truths may also list objects
+    the evaluation ignores (the keypoint objects without labelled keypoint), with which the detections have their own
+    overlaps: the ignored objects every detection overlaps are kept by decreasing overlap, for
+    match_detections_to_ground_truth, and these objects are not counted (gather_ignored_candidates). Detections and
+    ground truths of a class out of 1 to number_classes - 1 are left out.
 
     Args:
         detections (List[Dict[str, torch.Tensor]]): For every image, its detection 'boxes' [N, 4], 'scores' [N] and
@@ -240,15 +432,16 @@ def gather_class_detections(detections: List[Dict[str, torch.Tensor]], ground_tr
             'labels' [M], the 'image_area' of the image the boxes are in (network input or original image), for the
             masks the 'mask_areas' [M] of the ground truth masks, and the 'ignored_labels' [U] and 'ignored_crowds'
             [U] of its ignored objects when the task has them (keypoint detection).
-        class_label (int): The class index.
+        number_classes (int): The number of classes, background (index 0) included.
         overlap_type (str): "boxes", "masks" or "keypoints". Defaults to "boxes".
 
     Returns:
-        Dict[str, Any]: The sorted 'scores', 'image_indices', 'best_intersection_over_union',
-            'best_ground_truth_indices', 'detection_side_shares' and 'best_ground_truth_side_shares' (-1 without ground
-            truth in the image) of the detections, the 'ignored_candidates' (for the position in the score order of
+        Dict[int, Dict[str, Any]]: For every foreground class index, the sorted 'scores', 'image_indices',
+            'best_intersection_over_union', 'best_ground_truth_indices' (within the ground truths of the class in the
+            image, -1 without any), 'detection_side_shares' and 'best_ground_truth_side_shares' (-1 without ground
+            truth in the image) of its detections, the 'ignored_candidates' (for the position in the score order of
             every detection overlapping an ignored object, the overlap and index of these objects by decreasing
-            overlap), the 'ignored_crowds' of the ignored objects of the class in every image, the
+            overlap), the 'ignored_crowds' of the ignored objects of the class in every image holding some, the
             'ground_truth_side_shares' and the 'number_ground_truth' of the class.
 
     Raises:
@@ -257,87 +450,96 @@ def gather_class_detections(detections: List[Dict[str, torch.Tensor]], ground_tr
     if overlap_type not in OVERLAP_TYPES:
         raise ValueError(f"Unknown overlap type {overlap_type!r}, expected one of {OVERLAP_TYPES}.")
 
-    # Overlap matrix of the detections and ground truths of the class in every image, with their scores, images and
-    # areas
-    image_indices, scores, overlap_matrices = [], [], []
-    detection_areas, ground_truth_areas, ignored_matrices, ignored_crowds = [], [], [], []
-    detection_side_shares, ground_truth_side_shares = [], []
-    for image_index, (detection, ground_truth) in enumerate(zip(detections, ground_truths, strict=True)):
-        class_mask = detection["labels"] == class_label
-        ground_truth_mask = ground_truth["labels"] == class_label
+    # Detections and ground truths of all the images one after the other, with the image of every one of them
+    detection_labels = torch.cat(tensors=[detection["labels"] for detection in detections]).to(dtype=torch.int64)
+    ground_truth_labels = torch.cat(tensors=[ground_truth["labels"] for ground_truth in ground_truths]).to(
+        dtype=torch.int64)
+    image_indices = torch.arange(end=len(detections))
+    detection_image_indices = torch.repeat_interleave(input=image_indices, repeats=torch.tensor(
+        data=[len(detection["labels"]) for detection in detections], dtype=torch.int64))
+    ground_truths_per_image = torch.tensor(data=[len(ground_truth["labels"]) for ground_truth in ground_truths],
+                                           dtype=torch.int64)
+    ground_truth_image_indices = torch.repeat_interleave(input=image_indices, repeats=ground_truths_per_image)
 
-        # Overlaps with the ignored objects of the class and their crowd flags, none for the tasks without them
-        if "ignored_labels" in ground_truth:
-            ignored_mask = ground_truth["ignored_labels"] == class_label
-            ignored_matrices.append(detection["ignored_overlaps"][class_mask][:, ignored_mask].to(dtype=torch.float64))
-            ignored_crowds.append(ground_truth["ignored_crowds"][ignored_mask].tolist())
-        else:
-            ignored_matrices.append(torch.zeros(size=(int(class_mask.sum()), 0), dtype=torch.float64))
-            ignored_crowds.append([])
-        if overlap_type == "boxes":
-            overlap_matrices.append(get_intersection_over_union(
-                boxes_1=detection["boxes"][class_mask].to(dtype=torch.float64),
-                boxes_2=ground_truth["boxes"][ground_truth_mask].to(dtype=torch.float64)))
-            detection_areas.append(compute_box_areas(boxes=detection["boxes"][class_mask].to(dtype=torch.float64)))
-            ground_truth_areas.append(compute_box_areas(
-                boxes=ground_truth["boxes"][ground_truth_mask].to(dtype=torch.float64)))
-        elif overlap_type == "masks":
-            overlap_matrices.append(detection["mask_overlaps"][class_mask][:, ground_truth_mask])
-            detection_areas.append(detection["mask_areas"][class_mask].to(dtype=torch.float64))
-            ground_truth_areas.append(ground_truth["mask_areas"][ground_truth_mask].to(dtype=torch.float64))
-        else:
-            # Object keypoint similarity of the keypoints, the objects being sized by their boxes
-            overlap_matrices.append(detection["keypoint_overlaps"][class_mask][:, ground_truth_mask].to(
-                dtype=torch.float64))
-            detection_areas.append(compute_box_areas(boxes=detection["boxes"][class_mask].to(dtype=torch.float64)))
-            ground_truth_areas.append(compute_box_areas(
-                boxes=ground_truth["boxes"][ground_truth_mask].to(dtype=torch.float64)))
-        scores.append(detection["scores"][class_mask].to(dtype=torch.float64))
+    # Best ground truth of its class and image of every detection, from the pairs of the same class and image
+    pair_detection_indices, pair_ground_truth_indices = pair_detections_with_ground_truths(
+        detection_image_indices=detection_image_indices, ground_truths_per_image=ground_truths_per_image)
+    same_class_pairs = detection_labels[pair_detection_indices] == ground_truth_labels[pair_ground_truth_indices]
+    pair_overlaps = measure_pair_overlaps(detections=detections, ground_truths=ground_truths, overlap_type=overlap_type,
+                                          pair_detection_indices=pair_detection_indices,
+                                          pair_ground_truth_indices=pair_ground_truth_indices,
+                                          kept_pairs=same_class_pairs)
+    best_overlaps, best_ground_truth_indices = find_best_ground_truth(
+        pair_detection_indices=pair_detection_indices[same_class_pairs],
+        pair_ground_truth_indices=pair_ground_truth_indices[same_class_pairs], pair_overlaps=pair_overlaps,
+        number_detections=len(detection_labels), number_ground_truths=len(ground_truth_labels))
+    has_best_ground_truth = best_ground_truth_indices >= 0
+    ground_truth_class_ranks = rank_ground_truths_within_class(ground_truth_image_indices=ground_truth_image_indices,
+                                                               ground_truth_labels=ground_truth_labels)
 
-        # Sizes of the detections and ground truths of the image, their side as a share of the side of the image
-        detection_side_shares.append(compute_side_shares(areas=detection_areas[-1],
-                                                         image_areas=float(ground_truth["image_area"])))
-        ground_truth_side_shares.append(compute_side_shares(areas=ground_truth_areas[-1],
-                                                            image_areas=float(ground_truth["image_area"])))
-        image_indices.append(torch.full(size=(int(class_mask.sum()),), fill_value=image_index, dtype=torch.int64))
+    # Sizes as the side of the object over the side of its image, the best ground truth of a detection without ground
+    # truth of its class in its image having -1
+    image_areas = torch.tensor(data=[float(ground_truth["image_area"]) for ground_truth in ground_truths],
+                               dtype=torch.float64)
+    detection_areas, ground_truth_areas = measure_object_areas(detections=detections, ground_truths=ground_truths,
+                                                               overlap_type=overlap_type)
+    ground_truth_side_shares = compute_side_shares(areas=ground_truth_areas,
+                                                   image_areas=image_areas[ground_truth_image_indices])
+    best_ground_truth_side_shares = torch.full_like(input=best_overlaps, fill_value=-1.0)
+    best_ground_truth_side_shares[has_best_ground_truth] = ground_truth_side_shares[
+        best_ground_truth_indices[has_best_ground_truth]]
+    detection_values = {
+        "scores": torch.cat(tensors=[detection["scores"] for detection in detections]).to(dtype=torch.float64),
+        "image_indices": detection_image_indices, "best_intersection_over_union": best_overlaps,
+        "best_ground_truth_indices": torch.where(has_best_ground_truth, ground_truth_class_ranks[
+            best_ground_truth_indices.clamp(min=0)], torch.full_like(input=best_ground_truth_indices, fill_value=-1)),
+        "detection_side_shares": compute_side_shares(areas=detection_areas,
+                                                     image_areas=image_areas[detection_image_indices]),
+        "best_ground_truth_side_shares": best_ground_truth_side_shares}
 
-    # Best ground truth of every detection, then the detections sorted by decreasing score, the order in which they
-    # take their ground truth
-    best_intersection_over_union, best_ground_truth_indices = find_best_ground_truth(overlap_matrices=overlap_matrices)
-    scores, image_indices = torch.cat(tensors=scores), torch.cat(tensors=image_indices)
-    sorted_indices = torch.argsort(input=scores, descending=True, stable=True)
+    # Detections grouped by class, by decreasing score within a class (a stable sort by score then by class, which
+    # keeps the order of the images on equal scores), the classes out of the foreground ones left out
+    score_order = torch.argsort(input=detection_values["scores"], descending=True, stable=True)
+    order = score_order[torch.argsort(input=detection_labels[score_order], stable=True)]
+    order = order[(detection_labels[order] >= 1) & (detection_labels[order] < number_classes)]
+    class_counts = torch.bincount(input=detection_labels[order], minlength=number_classes)
+    class_columns = {column_name: values[order].split(split_size=class_counts[1:].tolist())
+                     for column_name, values in detection_values.items()}
 
-    # Size of the best ground truth of every detection, found among the ground truths of the class of its image, -1
-    # for a detection in an image without ground truth of the class
-    ground_truth_offsets = torch.tensor(data=[0] + [len(side_shares) for side_shares in ground_truth_side_shares],
-                                        dtype=torch.int64).cumsum(dim=0)[:-1]
-    all_ground_truth_side_shares = torch.cat(tensors=ground_truth_side_shares + [
-        torch.zeros(size=(1,), dtype=torch.float64)])
-    best_ground_truth_positions = (ground_truth_offsets[image_indices] + best_ground_truth_indices).clamp(min=0)
-    best_ground_truth_side_shares = torch.where(best_ground_truth_indices >= 0, all_ground_truth_side_shares[
-        best_ground_truth_positions], torch.full_like(input=best_intersection_over_union, fill_value=-1.0))
+    # Ground truths grouped by class, in the order of the images
+    ground_truth_order = torch.argsort(input=ground_truth_labels, stable=True)
+    ground_truth_order = ground_truth_order[(ground_truth_labels[ground_truth_order] >= 1) &
+                                            (ground_truth_labels[ground_truth_order] < number_classes)]
+    ground_truth_counts = torch.bincount(input=ground_truth_labels[ground_truth_order], minlength=number_classes)
+    class_ground_truth_side_shares = ground_truth_side_shares[ground_truth_order].split(
+        split_size=ground_truth_counts[1:].tolist())
 
-    # Ignored objects overlapped by every detection, by decreasing overlap, under the position of the detection in the
-    # score order, the images without ignored object of the class being skipped
-    sorted_positions = torch.empty_like(input=sorted_indices)
-    sorted_positions[sorted_indices] = torch.arange(end=len(sorted_indices), dtype=sorted_indices.dtype)
-    ignored_candidates, detection_offset = {}, 0
-    for ignored_matrix in ignored_matrices:
-        if ignored_matrix.shape[1] > 0:
-            for row_index, overlaps in enumerate(ignored_matrix.tolist()):
-                candidates = sorted([(overlap, ignored_index) for ignored_index, overlap in enumerate(overlaps)
-                                     if overlap > 0], reverse=True)
-                if candidates:
-                    ignored_candidates[int(sorted_positions[detection_offset + row_index])] = candidates
-        detection_offset += ignored_matrix.shape[0]
-    return {"scores": scores[sorted_indices], "image_indices": image_indices[sorted_indices],
-            "best_intersection_over_union": best_intersection_over_union[sorted_indices],
-            "best_ground_truth_indices": best_ground_truth_indices[sorted_indices],
-            "detection_side_shares": torch.cat(tensors=detection_side_shares)[sorted_indices],
-            "best_ground_truth_side_shares": best_ground_truth_side_shares[sorted_indices],
-            "ignored_candidates": ignored_candidates, "ignored_crowds": ignored_crowds,
-            "ground_truth_side_shares": all_ground_truth_side_shares[:-1],
-            "number_ground_truth": len(all_ground_truth_side_shares) - 1}
+    # Ignored objects of the images holding some, keyed by the position of the detections in the score order of their
+    # class
+    ignored_candidates = {class_label: {} for class_label in range(1, number_classes)}
+    ignored_crowds = {class_label: {} for class_label in range(1, number_classes)}
+    images_with_ignored_objects = [image_index for image_index, ground_truth in enumerate(ground_truths)
+                                   if "ignored_labels" in ground_truth and len(ground_truth["ignored_labels"]) > 0]
+    if images_with_ignored_objects:
+        class_positions = torch.full(size=(len(detection_labels),), fill_value=-1, dtype=torch.int64)
+        class_starts = torch.cumsum(input=class_counts, dim=0) - class_counts
+        class_positions[order] = torch.arange(end=len(order)) - class_starts[detection_labels[order]]
+        image_starts = torch.searchsorted(sorted_sequence=detection_image_indices,
+                                          input=torch.arange(end=len(detections) + 1)).tolist()
+        for image_index in images_with_ignored_objects:
+            gather_ignored_candidates(detection=detections[image_index], ground_truth=ground_truths[image_index],
+                                      image_index=image_index,
+                                      class_positions=class_positions[image_starts[image_index]:
+                                                                      image_starts[image_index + 1]],
+                                      ignored_candidates=ignored_candidates, ignored_crowds=ignored_crowds)
+
+    return {class_label: {**{column_name: class_values[class_label - 1]
+                             for column_name, class_values in class_columns.items()},
+                          "ignored_candidates": ignored_candidates[class_label],
+                          "ignored_crowds": ignored_crowds[class_label],
+                          "ground_truth_side_shares": class_ground_truth_side_shares[class_label - 1],
+                          "number_ground_truth": int(ground_truth_counts[class_label])}
+            for class_label in range(1, number_classes)}
 
 
 def match_class_detections(class_detections: Dict[int, Dict[str, Any]],
@@ -565,9 +767,8 @@ def evaluate_detections(detections: List[Dict[str, torch.Tensor]], ground_truths
             with a target precision, the 'class_score_thresholds' of every foreground class.
     """
     # Gather the detections and best matches of every foreground class once, for all thresholds and sizes
-    class_detections = {class_label: gather_class_detections(detections=detections, ground_truths=ground_truths,
-                                                             class_label=class_label, overlap_type=overlap_type)
-                        for class_label in range(1, number_classes)}
+    class_detections = gather_class_detections(detections=detections, ground_truths=ground_truths,
+                                               number_classes=number_classes, overlap_type=overlap_type)
 
     # Match the detections once per threshold, for all the objects, every size and the score thresholds
     threshold_matches = {threshold: match_class_detections(class_detections=class_detections,
