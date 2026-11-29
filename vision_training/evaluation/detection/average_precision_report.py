@@ -34,9 +34,6 @@ from vision_training.evaluation.recall_intervals import (CLOPPER_PEARSON_DESCRIP
 CLASS_TABLE_TITLE = "Per Class Average Precision"
 CLASS_TABLE_SORT_COLUMN = "AP@0.5"
 
-# Legend of the mean average precision table, naming the mAP that compares the checkpoints of the run
-HEADLINE_LEGEND = "The mAP@0.5 of all the objects compares the checkpoints of the run."
-
 # Recalls of every class written to class_metrics.csv with their exact interval over its ground truths: the column of
 # the recall of all the detections at an overlap, the per-class result it is read from, and its name in the table
 CLASS_RECALL_COLUMNS = [("recall_50", "class_AR@0.5", "Recall\n@0.5"), ("recall_75", "class_AR@0.75", "Recall\n@0.75")]
@@ -104,8 +101,8 @@ def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title
     Args:
         results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections.
         title_prefix (str): The prefix of the title ("Box", "Mask"), empty for the object detection. Defaults to "".
-        legend (Optional[str]): The legend naming the mAP that compares the checkpoints, None for HEADLINE_LEGEND.
-            Defaults to None.
+        legend (Optional[str]): A first legend line naming the outputs of the table (the masks or boxes of the
+            instance segmentation), None for none (the object detection). Defaults to None.
         area_name (str): The area measuring the objects, "box", or "mask" for the mask average precisions. Defaults
             to "box".
         resolution_name (str): The resolution of the pixels measuring the objects, "network input", or "original
@@ -116,13 +113,16 @@ def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title
     Returns:
         EvaluationTable: The table of the mean average precisions.
     """
-    size_description = describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
-                                                 image_side=image_side)
+    # One short sentence per legend line, so that the legend reads line by line under the table
+    legend_lines = [] if legend is None else [legend]
+    legend_lines += [describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
+                                               image_side=image_side),
+                     "A size row ignores the other sizes and the detections finding them.",
+                     "— : no object of the size."]
     return build_size_group_table(
         results=results, metric_names=["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"],
         title=add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix), image_side=image_side,
-        legend=f"{HEADLINE_LEGEND if legend is None else legend} {size_description} A size row ignores the objects of "
-               f"the other sizes and the detections finding them. — : no object of the size.")
+        legend="\n".join(legend_lines))
 
 
 def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "", area_name: str = "box",
@@ -151,8 +151,8 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
     return build_size_group_table(
         results=results, metric_names=["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"],
         title=add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix), image_side=image_side,
-        legend=f"Objects found by any detection kept for the evaluation, averaged over the classes. "
-               f"{size_description} — : no object of the size.")
+        legend="\n".join(["Objects found by any detection kept for the evaluation, averaged over the classes.",
+                          size_description, "— : no object of the size."]))
 
 
 def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class_names: Dict[int, str],
@@ -249,7 +249,7 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
     rows = [[class_row["class"], class_row["ground_truths"], class_row[f"{column_prefix}average_precision_50"],
              class_row[f"{column_prefix}average_precision_75"], class_row[f"{column_prefix}average_precision_95"],
              class_row[f"{column_prefix}average_precision_50_95"]] for class_row in class_rows]
-    legend = "Worst AP@0.5 first, ties in class order. — : no ground truth box of the class."
+    legend = "Worst AP@0.5 first, ties in class order.\n— : no ground truth box of the class."
     # The average precisions written as percentages, the ground truths as a count
     percent_columns = columns[2:]
 
@@ -261,7 +261,7 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
         percent_columns.append(columns[-1])
         for row, class_row in zip(rows, class_rows, strict=True):
             row += [class_row["threshold_at_target_precision"], class_row["recall_at_target_precision"]]
-        legend = (f"Worst AP@0.5 first, ties in class order. — : no ground truth box of the class, or the precision "
+        legend = (f"Worst AP@0.5 first, ties in class order.\n— : no ground truth box of the class, or the precision "
                   f"{written_precision} is never reached.")
     return {"title": add_title_prefix(title=CLASS_TABLE_TITLE, title_prefix=title_prefix), "columns": columns,
             "rows": rows, "sort_column": CLASS_TABLE_SORT_COLUMN, "per_class": True,
@@ -297,8 +297,8 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
         name_prefix (str): The prefix of the scalar names ("Mask ", "OKS "). Defaults to "".
         column_prefix (str): The prefix of the average precision columns of the class rows ("mask_", "oks_").
             Defaults to "".
-        legend (Optional[str]): The first sentence of the legend of the mean average precision table, None for the
-            one naming its mAP@0.5 of all the objects as the metric comparing the checkpoints. Defaults to None.
+        legend (Optional[str]): The first line of the legend of the mean average precision table, None for none (the
+            object detection). Defaults to None.
         target_precision (Optional[float]): The precision of the class thresholds, None for no thresholds (the box
             average precisions of the instance segmentation, the keypoint detection). Defaults to None.
         resolution_name (str): The resolution of the pixels measuring the objects, "network input", or "original
@@ -354,6 +354,6 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
                   interval_description=CLOPPER_PEARSON_DESCRIPTION,
                   title=add_title_prefix(title=RECALL_TABLE_TITLE, title_prefix=title_prefix),
                   legend_introduction="Share of the ground truths matched by a detection at an overlap of 0.5 or "
-                                      "0.75, whatever its score. ", in_percent=True)}
+                                      "0.75, whatever its score.", in_percent=True)}
     return {"class_rows": class_rows, "tables": tables, "scalars": scalars, "class_scalars": class_scalars,
             "class_score_thresholds": results["class_score_thresholds"] if target_precision is not None else None}

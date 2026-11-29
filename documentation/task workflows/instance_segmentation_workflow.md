@@ -516,9 +516,9 @@ Anchor Recall Of The 109 928 Test Objects: 64.24 % In All Levels, 8.52 % For The
   All Objects                                       703879     22.89 %     25.76 %     41.15 %        64.04 %
 
   Extra Small           < 32           < 6.25 %     150120      8.11 %      0.00 %      0.00 %         8.11 %
-  Small             32 to 64     6.25 to 12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
-  Medium           64 to 128       12.5 to 25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
-  Large           128 to 256         25 to 50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
+  Small                32-64        6.25-12.5 %     143890     51.12 %      9.57 %      0.00 %        51.12 %
+  Medium              64-128          12.5-25 %     174260     43.28 %     50.38 %     38.84 %        82.12 %
+  Large              128-256            25-50 %     178644      0.00 %     44.64 %     94.14 %        94.14 %
   Extra Large         >= 256            >= 50 %      56965      0.00 %      0.00 %     94.41 %        94.41 %
 ```
 Both splits are saved in `anchor_recall.csv` (recalls between 0 and 1) and drawn in `anchor_recall.png`, then sent to MLflow. Here the boxes of the segmentations equal the annotation boxes, so the recalls are those of DET. Later launches keep both files.
