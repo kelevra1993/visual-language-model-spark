@@ -531,10 +531,11 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
     Verifies the 'ExperimentConfiguration.evaluation' settings of the object detection and instance segmentation
     tasks: the score threshold of the detections kept for the mean average precision and the precision targeted by
     the score threshold of every class must be probabilities, the evaluation score threshold must not exceed the
-    deployment one ('Detector.inference.score_threshold'), and the error images need a switch and a positive number of
-    images per folder. The evaluation replaces the score threshold of the detector by its own, then the confusion
-    matrix, the error images and the sample images keep the detections from the deployment threshold, so that they
-    show what the deployed detector returns, which they can only do from a lower or equal evaluation threshold.
+    deployment one ('Detector.inference.score_threshold'), the error images need a switch and a positive number of
+    images per folder, and the predictions file of the object detection ('save_predictions') a switch. The evaluation
+    replaces the score threshold of the detector by its own, then the confusion matrix, the error images and the
+    sample images keep the detections from the deployment threshold, so that they show what the deployed detector
+    returns, which they can only do from a lower or equal evaluation threshold.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -564,6 +565,12 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
                       f"matrix, the error images and the sample images keep the detections the deployed detector "
                       f"returns, from {inference_score_threshold}, which the evaluation must therefore keep too.")
     errors += check_error_dumps_configuration(experiment_configuration=experiment_configuration)
+
+    # Predictions file of every evaluation, a setting of the object detection only
+    if get_configuration_value(configuration=configuration, key_path="ExperimentConfiguration.task") == \
+            "object_detection":
+        errors += check_boolean_flags(configuration=configuration,
+                                      key_paths=["ExperimentConfiguration.evaluation.save_predictions"])
     return errors
 
 

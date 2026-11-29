@@ -27,7 +27,8 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `MaskHead`, `Data.instance_index_maps` | INS |
 | `evaluation.original_resolution` | INS, SEG |
 | `evaluation.target_precision`, `evaluation.error_dumps` | DET, INS, CLS, M2O, M2M, CMP, SEL (`target_precision` a list, the first the main target, for CLS, M2O, M2M, CMP) |
-| `ClassificationHead`, `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL |
+| `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
+| `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
 | `TemporalModel`, `Data.sequence_settings`, `Data.data_augmentation.independent_frames` and `shuffle_frames` | M2O, M2M, CMP, SEL |
 | `Fusion` | CMP |
@@ -158,7 +159,7 @@ The table lists every output, the tasks writing it and when.
 | `confusion_matrix.csv` | DET, INS, CLS multi-class, M2O, M2M, CMP, SEG, SEL | always, up to 1,000 classes |
 | `confusion_cells.csv`, the non-zero cells | CLS, M2O, M2M, CMP above 1,000 classes | always |
 | `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`, `precision_recall_thresholds.png` | tasks with these metrics | `per_class_report` |
-| `predictions.csv` (`selections.csv` for SEL) | CLS, M2O, M2M, CMP, SEL | `save_predictions` |
+| `predictions.csv` (`selections.csv` for SEL, `predictions.jsonl` for DET) | CLS, M2O, M2M, CMP, SEL, DET | `save_predictions` |
 | `Errors/<TRUE>-TO-<PREDICTED>/` (also `FALSE-POSITIVE/` and `MISSED/` for DET, INS; `<CLASS>/` for SEL) | DET, INS, CLS, M2O, M2M, CMP, SEL | `error_dumps.activated` |
 | `Samples/<sample>.png` (table below) | all | `number_sample_images` above 0 |
 | `Predicted_Masks/<image>.png` | SEG | `save_predicted_masks` |

@@ -7,7 +7,9 @@ checkpoints on the test split with the mean average precision and the mean avera
 object size) and the average precision of every class, the proposal recall, the score threshold of every class reaching
 the target precision, the confusion matrix and the error images of the detections the deployed detector returns, and the
 sample images of fixed test images with their true and detected boxes, every detection captioned with its overlap with
-the object it is matched to. The 'view_training_targets' diagnosis mode shows the anchors, proposals and sampled regions
+the object it is matched to, and, with 'evaluation.save_predictions', every detection of every test image restored to
+its original image in predictions.jsonl, so that other metrics can be computed later without running the model. The
+'view_training_targets' diagnosis mode shows the anchors, proposals and sampled regions
 of interest the losses are computed on for every training image, then exits. Registered for the object detection task
 in the task registry, and extended by the instance segmentation trainer.
 """
@@ -27,6 +29,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 from vision_training.core.contracts import SAMPLE_IDENTIFIERS_KEY, DetectionBatch, EvaluationResults
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
 from vision_training.data.loaders import get_detection_dataloaders
+from vision_training.data.preprocessing import compute_image_window, restore_boxes_to_original_image
 from vision_training.evaluation.classification.confusion_matrix import (save_confusion_matrix_image,
                                                                         save_confusion_matrix_table)
 from vision_training.evaluation.detection.anchor_recall_figure import draw_anchor_recall_figure
@@ -58,6 +61,12 @@ from vision_training.utilities.visualization import (TRAINING_TARGET_VIEWER_NAME
 ANCHOR_RECALL_FILE_NAME = "anchor_recall.csv"
 ANCHOR_RECALL_FIGURE_NAME = "anchor_recall.png"
 PROPOSAL_RECALL_FILE_NAME = "proposal_recall.csv"
+
+# File of the detections of every test image ('evaluation.save_predictions'), one JSON line per image, in the evaluation
+# folder of every checkpoint, with the decimals kept for the boxes (in original image pixels) and the scores
+PREDICTIONS_FILE_NAME = "predictions.jsonl"
+PREDICTION_BOX_DECIMALS = 2
+PREDICTION_SCORE_DECIMALS = 6
 
 # Splits whose anchor recall the first launch of a run measures and saves, with the setting giving their folder: the
 # objects the anchors are trained on, and those the evaluation scores
@@ -149,6 +158,10 @@ class DetectionTrainer(CocoSplitTrainer):
     # Whether the loaders give the binary mask of every object, for the instance segmentation subclass
     LOAD_INSTANCE_MASKS = False
 
+    # Whether the task reads 'evaluation.save_predictions' and writes the predictions file of its evaluations: the
+    # object detection only, the instance segmentation subclass having no such setting
+    WRITES_PREDICTIONS = True
+
     # Whether the test loader also gives the objects at the original resolution of the images, set by the instance
     # segmentation subclass from 'evaluation.original_resolution' to score its boxes and masks at that resolution
     original_resolution = False
@@ -185,6 +198,10 @@ class DetectionTrainer(CocoSplitTrainer):
         # Precision targeted by the score threshold of every class, and the error images of the evaluation
         self.target_precision = experiment_configuration["evaluation"]["target_precision"]
         self.error_dumps_configuration = experiment_configuration["evaluation"]["error_dumps"]
+
+        # Detections of every test image written to predictions.jsonl at every evaluation, for the object detection
+        self.save_predictions = (experiment_configuration["evaluation"]["save_predictions"] if self.WRITES_PREDICTIONS
+                                 else False)
         super().__init__(experiment_configuration=experiment_configuration, model_configuration=model_configuration,
                          configuration_path=configuration_path)
 
@@ -663,10 +680,10 @@ class DetectionTrainer(CocoSplitTrainer):
 
         Returns:
             Dict[str, Any]: The empty 'detections' and 'ground_truths' lists, the 'errors_folder' of the error images
-                and their empty 'error_counts' per folder, and the empty 'proposal_recall' accumulator of the detection
-                levels.
+                and their empty 'error_counts' per folder, the empty 'proposal_recall' accumulator of the detection
+                levels, and the empty 'predictions' list of the predictions file ('evaluation.save_predictions').
         """
-        return {"detections": [], "ground_truths": [],
+        return {"detections": [], "ground_truths": [], "predictions": [],
                 "errors_folder": self.get_evaluation_folder(iteration=iteration) / "Errors", "error_counts": {},
                 "proposal_recall": create_proposal_recall_accumulator(levels=list(self.model.get_level_anchors()),
                                                                        image_side=self.input_image_size)}
@@ -676,11 +693,12 @@ class DetectionTrainer(CocoSplitTrainer):
         """
         Keeps the valid detections and the ground truth of every kept image of a test batch on the CPU, both expressed
         in network input pixels (in original image pixels for the instance segmentation evaluated at the original
-        resolution), adds the overlaps of its objects with the proposals to the proposal recall, and, when the error
-        images are on, matches the detections reaching 'Detector.inference.score_threshold' to the objects of the
-        image at an overlap of 0.5 and saves the errors of the image as images, while the image is still in the batch.
-        The error images keep that threshold for every class, the class thresholds of the confusion matrix being found
-        once the whole split is evaluated (save_error_analysis).
+        resolution), adds the overlaps of its objects with the proposals to the proposal recall, keeps its detections
+        restored to the original image for the predictions file when 'evaluation.save_predictions' is on, and, when
+        the error images are on, matches the detections reaching 'Detector.inference.score_threshold' to the objects
+        of the image at an overlap of 0.5 and saves the errors of the image as images, while the image is still in the
+        batch. The error images keep that threshold for every class, the class thresholds of the confusion matrix being
+        found once the whole split is evaluated (save_error_analysis).
 
         Args:
             accumulator (Dict[str, Any]): The evaluation accumulator, its lists extended in place.
@@ -693,6 +711,11 @@ class DetectionTrainer(CocoSplitTrainer):
             ground_truth = self.gather_image_ground_truth(batch=batch, image_index=image_index)
             accumulator["detections"].append(detection)
             accumulator["ground_truths"].append(ground_truth)
+
+            # Detections of the image restored to the original image, for the predictions file
+            if self.save_predictions:
+                accumulator["predictions"].append(self.build_image_prediction(batch=batch, predictions=predictions,
+                                                                              image_index=image_index))
 
             # Best overlap of every object with the proposals given to the detection heads, on the device of the model
             accumulate_proposal_recall(proposal_accumulator=accumulator["proposal_recall"],
@@ -810,6 +833,86 @@ class DetectionTrainer(CocoSplitTrainer):
         return {"boxes": batch["bounding_boxes"][image_index].cpu(), "labels": batch["labels"][image_index].cpu(),
                 "image_area": float(image_height * image_width)}
 
+    def build_image_prediction(self, batch: Dict[str, Any], predictions: Dict[str, Any],
+                               image_index: int) -> Dict[str, Any]:
+        """
+        Gives the line of one test image in the predictions file of the evaluation ('evaluation.save_predictions'):
+        its labels.json entry (identifier, file name, width and height) and every detection the evaluation scores (from
+        'evaluation.score_threshold'), its box restored from the network input to the original image by undoing the
+        resizing and the padding of the preprocessing (restore_boxes_to_original_image), with its score and class, so
+        that the metrics of any score threshold, image group or comparison with other detectors can be computed later
+        from the file alone.
+
+        Args:
+            batch (Dict[str, Any]): The prepared test batch, with the 'sample_identifiers' and 'image_windows' of its
+                images.
+            predictions (Dict[str, Any]): The detector outputs.
+            image_index (int): The index of the image in the batch.
+
+        Returns:
+            Dict[str, Any]: The 'image_id', 'file_name', 'width' and 'height' of the image and its 'detections', each
+                with its [x1, y1, x2, y2] 'box' in original image pixels, its 'score', 'class_index' and 'class_name'.
+
+        Raises:
+            ValueError: If the labels.json entry has no width or height, or if they are not the size of the image the
+                loader read, its window in the network input then differing from the one of the batch (with
+                'keep_ratio' only: a stretched image fills the whole input whatever its size).
+        """
+        sample_identifier = int(batch[SAMPLE_IDENTIFIERS_KEY][image_index])
+        image_information = self.test_dataloader.dataset.get_image_information(sample_identifier=sample_identifier)
+        if "width" not in image_information or "height" not in image_information:
+            raise ValueError(f"The labels.json entry of the test image {image_information['file_name']} has no width "
+                             f"or height, which the predictions file needs to restore its detections to the image.")
+        image_width, image_height = int(image_information["width"]), int(image_information["height"])
+
+        # The window of the stated size must be the one the loader computed from the image read, so that the boxes are
+        # restored with the size of the image they were predicted on
+        image_settings = self.model_configuration["Data"]["image_settings"]
+        stated_window = compute_image_window(image_height=image_height, image_width=image_width,
+                                             image_size=image_settings["size"], keep_ratio=image_settings["keep_ratio"])
+        loader_window = batch["image_windows"][image_index].detach().cpu().numpy()
+        if not np.allclose(stated_window, loader_window):
+            raise ValueError(f"The labels.json size of the test image {image_information['file_name']} "
+                             f"({image_width} x {image_height}) is not the size of the image file: its window in the "
+                             f"network input would be {stated_window.tolist()}, the loader gave "
+                             f"{loader_window.tolist()}.")
+
+        # Valid detections of the image, their boxes brought back to the original image
+        number_detections = int(predictions["number_detections"][image_index])
+        network_boxes = predictions["final_detection_boxes"][image_index, :number_detections]
+        restored_boxes = restore_boxes_to_original_image(
+            bounding_boxes=network_boxes.detach().to(dtype=torch.float32).cpu().numpy(), image_width=image_width,
+            image_height=image_height, image_size=image_settings["size"], keep_ratio=image_settings["keep_ratio"])
+        scores = predictions["final_detection_scores"][image_index, :number_detections].detach().float().cpu().tolist()
+        labels = predictions["final_detection_labels"][image_index, :number_detections].detach().cpu().tolist()
+        detections = [{"box": [round(float(coordinate), PREDICTION_BOX_DECIMALS) for coordinate in box],
+                       "score": round(float(score), PREDICTION_SCORE_DECIMALS), "class_index": int(label),
+                       "class_name": self.class_names[int(label)]}
+                      for box, score, label in zip(restored_boxes, scores, labels)]
+        return {"image_id": sample_identifier, "file_name": image_information["file_name"], "width": image_width,
+                "height": image_height, "detections": detections}
+
+    def write_predictions_file(self, accumulator: Dict[str, Any], evaluation_folder: Path) -> Path:
+        """
+        Saves the detections of every evaluated test image to 'predictions.jsonl' in the evaluation folder of the
+        checkpoint, one JSON line per image in the order of the evaluation (build_image_prediction), so that recalls,
+        precisions and false detections at any score threshold, or a comparison with other detectors on the same
+        images, are computed later without running the model again.
+
+        Args:
+            accumulator (Dict[str, Any]): The evaluation accumulator, with the 'predictions' of every test image.
+            evaluation_folder (Path): The evaluation folder of the checkpoint,
+                '<run>/[Checkpoint_]Evaluation/Iteration_<n>/' ('EMA/' inside it for the averaged weights).
+
+        Returns:
+            Path: The written predictions file.
+        """
+        predictions_path = evaluation_folder / PREDICTIONS_FILE_NAME
+        with open(file=predictions_path, mode="w", encoding="utf-8") as predictions_file:
+            for image_prediction in accumulator["predictions"]:
+                predictions_file.write(json.dumps(obj=image_prediction) + "\n")
+        return predictions_path
+
     def dump_errors(self, accumulator: Dict[str, Any], batch: Dict[str, Any], predictions: Dict[str, Any],
                     image_index: int, matched_ground_truth_indices: torch.Tensor, detection_scores: torch.Tensor,
                     detection_labels: torch.Tensor, ground_truth_labels: torch.Tensor) -> None:
@@ -866,7 +969,8 @@ class DetectionTrainer(CocoSplitTrainer):
         report). The average precisions and thresholds of every class are saved to class_metrics.csv, the proposal
         recall to proposal_recall.csv, the thresholds to class_thresholds.json and the confusion matrix to
         confusion_matrix.csv in the evaluation folder of the checkpoint,
-        '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', whatever the per-class report (save_error_analysis). The
+        '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', whatever the per-class report (save_error_analysis), with the
+        detections of every test image in predictions.jsonl when 'evaluation.save_predictions' is on. The
         report writes the rates as percentages, the headline mAP@0.5 included in the best checkpoint line of the
         evaluation of several checkpoints, while the files and scalars keep them between 0 and 1.
 
@@ -892,6 +996,11 @@ class DetectionTrainer(CocoSplitTrainer):
         files = {"Class Metrics": write_class_metrics_file(class_rows=summary["class_rows"],
                                                            evaluation_folder=evaluation_folder),
                  "Proposal Recall": proposal_recall["file"]}
+
+        # Detections of every test image restored to the original image, when asked
+        if self.save_predictions:
+            files["Predictions"] = self.write_predictions_file(accumulator=accumulator,
+                                                               evaluation_folder=evaluation_folder)
 
         # Class thresholds, confusion matrix and error images of the detections of the deployed detector
         error_analysis = self.save_error_analysis(accumulator=accumulator, iteration=iteration,

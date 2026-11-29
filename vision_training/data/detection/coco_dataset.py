@@ -341,6 +341,21 @@ class CocoDetectionDataset(Dataset):
         image_information, _ = self.image_records.find_record(identifier=sample_identifier)
         return {"image": image_information['file_name']}
 
+    def get_image_information(self, sample_identifier: int) -> Dict[str, Any]:
+        """
+        Gives the labels.json entry of an evaluated image, read by the predictions file of the object detection
+        evaluation (DetectionTrainer.build_image_prediction), which names every image and restores its detections to
+        the original image from the width and height of the entry.
+
+        Args:
+            sample_identifier (int): The COCO identifier of the image, as given in the 'sample_identifiers' of a batch.
+
+        Returns:
+            Dict[str, Any]: The image entry of labels.json ('id', 'file_name', 'width', 'height', ...).
+        """
+        image_information, _ = self.image_records.find_record(identifier=sample_identifier)
+        return image_information
+
     def list_first_samples(self, number_samples: int) -> List[Tuple[int, int]]:
         """
         Lists the images of the smallest COCO identifiers, the input samples of the split written at the start of every

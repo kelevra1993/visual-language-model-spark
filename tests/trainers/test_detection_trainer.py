@@ -7,6 +7,7 @@ captioned with their overlap with the object the matching gives them.
 """
 
 import csv
+import json
 import numpy as np
 import pytest
 import re
@@ -14,8 +15,11 @@ import torch
 import yaml
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Dict
 from unittest.mock import patch
 
+from vision_training.data.preprocessing import compute_image_window, preprocess_boxes
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
 from vision_training.evaluation.classification.confusion_matrix import save_confusion_matrix_image
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
@@ -44,7 +48,8 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     Writes a copy of the synthetic shapes configuration adapted to a quick training smoke test: the generated
     dataset, 256 pixel images, the Native loader, batches of 2 images, a saving schedule that triggers an
     intermediate save, a save with test evaluation and a validation pass within a handful of iterations, the error
-    images of the evaluation, at most 2 per folder, and no moving average of the weights.
+    images of the evaluation, at most 2 per folder, the predictions file of every evaluation, and no moving average of
+    the weights.
 
     Args:
         temporary_directory (Path): The pytest temporary directory receiving the configuration and the experiments.
@@ -73,6 +78,8 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     # that the barely trained detector gives false positives and confusions next to its missed objects
     experiment_configuration["evaluation"]["error_dumps"] = {"activated": True,
                                                              "maximum_per_class_pair": SMOKE_MAXIMUM_ERROR_IMAGES}
+    # Detections of every test image written to predictions.jsonl at every evaluation
+    experiment_configuration["evaluation"]["save_predictions"] = True
     evaluation_score_threshold = experiment_configuration["evaluation"]["score_threshold"]
     configuration["Detector"]["inference"]["score_threshold"] = evaluation_score_threshold
 
@@ -195,6 +202,26 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert float(proposal_rows["all"]["proposals_per_image"]) == pytest.approx(expected=sum(
         float(proposal_rows[f"block_{level}"]["proposals_per_image"]) for level in [5, 6, 7]), abs=1e-5)
     assert results["files"]["Proposal Recall"].name == "proposal_recall.csv"
+
+    # Predictions file of every evaluation: one line per test image of labels.json, every detection from the
+    # evaluation threshold inside its image with the name of its class (the barely trained detector may detect nothing,
+    # the restored boxes being checked by test_predictions_file_restores_every_detection_to_its_original_image)
+    test_labels = json.loads((dataset_folder / "test" / "labels.json").read_text())
+    test_images = {image["id"]: image for image in test_labels["images"]}
+    for iteration in [4, 5]:
+        predictions_path = trainer.experiment_folder / "Evaluation" / f"Iteration_{iteration}" / "predictions.jsonl"
+        image_predictions = [json.loads(line) for line in predictions_path.read_text().splitlines()]
+        assert sorted(prediction["image_id"] for prediction in image_predictions) == sorted(test_images)
+        for prediction in image_predictions:
+            image = test_images[prediction["image_id"]]
+            assert (prediction["file_name"], prediction["width"], prediction["height"]) == (
+                image["file_name"], image["width"], image["height"])
+            for detection in prediction["detections"]:
+                x1, y1, x2, y2 = detection["box"]
+                assert 0 <= x1 <= x2 <= image["width"] and 0 <= y1 <= y2 <= image["height"]
+                assert detection["score"] >= trainer.evaluation_score_threshold - 1e-6
+                assert detection["class_name"] == trainer.class_names[detection["class_index"]]
+    assert results["files"]["Predictions"].name == "predictions.jsonl"
 
     # Anchor recall of the training and test objects, written to the run folder at the first launch, all the objects
     # then every size for each split, with the split folder and the threshold it was measured with
@@ -425,3 +452,112 @@ def test_confusion_matrix_keeps_the_detections_reaching_their_class_threshold() 
     confusion_matrix = trainer.build_deployed_confusion_matrix(
         accumulator=accumulator, class_score_thresholds={1: None, 2: None, 3: None})
     assert confusion_matrix.tolist() == [[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1]]
+
+
+class PredictionTestDataset:
+    """
+    Test dataset holding only the labels.json entries read by the predictions file, keyed by COCO identifier.
+    """
+
+    def __init__(self, image_entries: Dict[int, Dict[str, Any]]) -> None:
+        """
+        Keeps the labels.json entries of the test images.
+
+        Args:
+            image_entries (Dict[int, Dict[str, Any]]): The entry of every image, keyed by its COCO identifier.
+        """
+        self.image_entries = image_entries
+
+    def get_image_information(self, sample_identifier: int) -> Dict[str, Any]:
+        """
+        Gives the labels.json entry of an image, as CocoDetectionDataset.get_image_information.
+
+        Args:
+            sample_identifier (int): The COCO identifier of the image.
+
+        Returns:
+            Dict[str, Any]: The entry of the image.
+        """
+        return self.image_entries[sample_identifier]
+
+
+def build_prediction_test_trainer(image_entries: Dict[int, Dict[str, Any]], keep_ratio: bool) -> DetectionTrainer:
+    """
+    Builds a DetectionTrainer holding only the attributes read by the predictions file, without building the model: a
+    64 pixel network input, the class names of a circle and a square, and a test loader over the given entries.
+
+    Args:
+        image_entries (Dict[int, Dict[str, Any]]): The labels.json entry of every test image, keyed by identifier.
+        keep_ratio (bool): Whether the images are resized keeping their aspect ratio and padded to the square input.
+
+    Returns:
+        DetectionTrainer: The partial trainer.
+    """
+    trainer = DetectionTrainer.__new__(DetectionTrainer)
+    trainer.model_configuration = {"Data": {"image_settings": {"size": 64, "keep_ratio": keep_ratio}}}
+    trainer.class_names = {0: "background", 1: "circle", 2: "square"}
+    trainer.test_dataloader = SimpleNamespace(dataset=PredictionTestDataset(image_entries=image_entries))
+    return trainer
+
+
+@pytest.mark.parametrize(argnames="keep_ratio", argvalues=[True, False])
+def test_predictions_file_restores_every_detection_to_its_original_image(tmp_path: Path, keep_ratio: bool) -> None:
+    """
+    Verifies the predictions file of the evaluation on a 200 x 100 image whose two objects, mapped to the 64 pixel
+    network input as the loader maps them (letterboxed with keep_ratio, stretched without), are detected exactly: both
+    boxes come back in original image pixels with their scores and class names, the padding detection slot beyond the
+    valid ones is left out, a box overshooting the window is clipped to the image, the file holds one JSON line per
+    image in the evaluation order, and an image whose labels.json size is not that of the image the loader read is
+    refused when its letterbox window tells them apart (keep_ratio; a stretched image fills the input whatever its
+    size), as an entry without size.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        keep_ratio (bool): Whether the images are letterboxed or stretched to the network input.
+    """
+    original_boxes = np.array(object=[[20.0, 10.0, 120.0, 60.0], [150.0, 0.0, 200.0, 100.0]], dtype=np.float32)
+    network_boxes = preprocess_boxes(bounding_boxes=original_boxes, image_width=200, image_height=100, image_size=64,
+                                     keep_ratio=keep_ratio)
+    image_window = compute_image_window(image_height=100, image_width=200, image_size=64, keep_ratio=keep_ratio)
+
+    # Two valid detections, the second one overshooting the right side of the window by a network pixel, and a padding
+    # slot
+    overshooting_box = network_boxes[1].copy()
+    overshooting_box[2] += 1.0
+    predictions = {"number_detections": torch.tensor(data=[2]),
+                   "final_detection_boxes": torch.tensor(data=np.stack([network_boxes[0], overshooting_box,
+                                                                        np.zeros(shape=4)])[None], dtype=torch.float32),
+                   "final_detection_scores": torch.tensor(data=[[0.9, 0.3, 0.0]]),
+                   "final_detection_labels": torch.tensor(data=[[1, 2, 0]])}
+    batch = {"sample_identifiers": torch.tensor(data=[7]), "image_windows": torch.from_numpy(image_window[None])}
+    trainer = build_prediction_test_trainer(
+        image_entries={7: {"id": 7, "file_name": "truck/image.jpg", "width": 200, "height": 100}},
+        keep_ratio=keep_ratio)
+    image_prediction = trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)
+    assert {key: image_prediction[key] for key in ["image_id", "file_name", "width", "height"]} == {
+        "image_id": 7, "file_name": "truck/image.jpg", "width": 200, "height": 100}
+    assert [(detection["score"], detection["class_index"], detection["class_name"])
+            for detection in image_prediction["detections"]] == [(0.9, 1, "circle"), (0.3, 2, "square")]
+    restored_boxes = np.array([detection["box"] for detection in image_prediction["detections"]])
+    assert np.allclose(restored_boxes, original_boxes, atol=0.01)
+
+    # One JSON line per image in the evaluation order
+    predictions_path = trainer.write_predictions_file(
+        accumulator={"predictions": [image_prediction, {**image_prediction, "image_id": 3}]},
+        evaluation_folder=tmp_path)
+    assert predictions_path == tmp_path / "predictions.jsonl"
+    assert [json.loads(line)["image_id"] for line in predictions_path.read_text().splitlines()] == [7, 3]
+
+    # A labels.json size that is not the one of the image file is refused when the letterbox window tells them apart
+    if keep_ratio:
+        wrong_trainer = build_prediction_test_trainer(
+            image_entries={7: {"id": 7, "file_name": "truck/image.jpg", "width": 100, "height": 200}},
+            keep_ratio=keep_ratio)
+        with pytest.raises(expected_exception=ValueError, match=r"is not the size of the image file"):
+            wrong_trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)
+
+    # An entry without its size is refused
+    sizeless_trainer = build_prediction_test_trainer(image_entries={7: {"id": 7, "file_name": "truck/image.jpg"}},
+                                                     keep_ratio=keep_ratio)
+    with pytest.raises(expected_exception=ValueError, match=r"has no width or height"):
+        sizeless_trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)

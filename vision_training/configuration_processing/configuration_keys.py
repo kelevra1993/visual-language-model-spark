@@ -58,7 +58,7 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     "ExperimentConfiguration.evaluation.score_threshold": DETECTION_TASKS,
     **{f"ExperimentConfiguration.evaluation.{key_name}": DETECTION_TASKS + CLASSIFICATION_LIKE_TASKS for key_name in [
         "target_precision", "error_dumps.activated", "error_dumps.maximum_per_class_pair"]},
-    "ExperimentConfiguration.evaluation.save_predictions": CLASSIFICATION_LIKE_TASKS,
+    "ExperimentConfiguration.evaluation.save_predictions": CLASSIFICATION_LIKE_TASKS + ("object_detection",),
     "ExperimentConfiguration.evaluation.original_resolution": ("instance_segmentation", "semantic_segmentation"),
     "ExperimentConfiguration.evaluation.save_predicted_masks": ("semantic_segmentation",),
     "ExperimentConfiguration.evaluation.boundary_tolerance": ("semantic_segmentation",),

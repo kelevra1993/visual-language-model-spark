@@ -83,10 +83,11 @@ def apply_error_image_limit(experiment_configuration: Dict[str, Any],
 def apply_save_predictions(experiment_configuration: Dict[str, Any], save_predictions: Optional[bool]) -> None:
     """
     Turns on or off the file of the predictions of every evaluated sample, written in every evaluated iteration folder
-    ('predictions.csv' for CLS, M2O, M2M and CMP, 'selections.csv' for SEL), e.g. on for a kept classifier, whose
-    predictions.csv gives the chart of the groups seen and never seen in training of
-    scripts/evaluation/draw_report_figures.py. The tasks without the setting (detection, segmentation, keypoint
-    detection, self-supervised learning) are evaluated without it, a warning telling that it was skipped.
+    ('predictions.csv' for CLS, M2O, M2M and CMP, 'selections.csv' for SEL, 'predictions.jsonl' for DET), e.g. on for
+    a kept classifier, whose predictions.csv gives the chart of the groups seen and never seen in training of
+    scripts/evaluation/draw_report_figures.py, or for a detector whose detections are scored again at other score
+    thresholds. The tasks without the setting (instance segmentation, segmentation, keypoint detection,
+    self-supervised learning) are evaluated without it, a warning telling that it was skipped.
 
     Args:
         experiment_configuration (Dict[str, Any]): The loaded experiment configuration of the evaluated run, changed in
@@ -558,8 +559,9 @@ def parse_evaluation_arguments(arguments: List[str]) -> argparse.Namespace:
                              "its training run (default: the tracking.activated of the run).")
     parser.add_argument("--save_predictions", type=read_optional_boolean_argument, default=None,
                         metavar="{True,False}",
-                        help="Write predictions.csv (selections.csv for the frame selection) in every evaluated "
-                             "iteration folder (default: the evaluation.save_predictions of the run).")
+                        help="Write predictions.csv (selections.csv for the frame selection, predictions.jsonl for "
+                             "the object detection) in every evaluated iteration folder (default: the "
+                             "evaluation.save_predictions of the run).")
     # The error images and the class thresholds, skipped with a warning by the tasks without them
     parser.add_argument("--maximum_error_images_per_class_pair", type=read_optional_positive_integer_argument,
                         default=DEFAULT_EVALUATION_SETTINGS["maximum_error_images_per_class_pair"],

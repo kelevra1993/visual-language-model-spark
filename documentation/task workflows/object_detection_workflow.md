@@ -117,6 +117,7 @@ If one wishes to change what the detector learns or how it filters its outputs, 
 | `Detector.inference.score_threshold`, `maximum_detections`, `Detector.nms_iou_threshold` | 0.5, 100, 0.5 | post-processing of the deployed detector, the score threshold kept by the classes without a threshold in `class_thresholds.json`; the sample images and the error images use it for every class |
 | `Detector.nms_criterion`, `nms_distance_exponent` | `distance_iou`, 0.6 | final NMS: plain IoU (`iou`), or the IoU minus the normalized centre distance to the power of the exponent (DIoU-NMS); the run of Stages 3 to 5 ran `iou` |
 | `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.99 | detections kept for the mAP (refused above `Detector.inference.score_threshold`); precision of the class thresholds of `class_thresholds.json`, those of the confusion matrix and of the export |
+| `ExperimentConfiguration.evaluation.save_predictions` | `False` | `True` writes `predictions.jsonl` at every evaluation: every detection of every test image from `score_threshold`, restored to the original image (Step 4.7) |
 | `Optimization.loss_weights` | 1.0 for each of the four losses | weights in the total loss, the losses being tracked unweighted |
 | `Data.image_settings.size` | 512 | network input; the anchor scales must fit in it |
 
@@ -128,7 +129,7 @@ So that a run folder can be read without opening the code, this table lists the 
 | `anchor_recall.csv`, `anchor_recall.png` | first launch, again when the split folders or the threshold change | share of the training and test objects with a foreground anchor, per level and size, and its tables drawn (Step 2.21) |
 | `Input_Samples/` with `samples.json` | before the first iteration | the first 10 images of every loader as the network receives them (`training_reference.md`, Run Folder) |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | after every evaluation | one row per checkpoint (averaged weights in `ema_` columns), and its curves |
-| `Evaluation/Iteration_<n>/` | every `weight_saving_iterations` checkpoint | `class_metrics.csv` (Step 4.11), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (Step 4.12), `proposal_recall.csv` (Step 4.15), `Samples/<image>.png` (Step 4.6), `Errors/` with `error_dumps`, the same files in `EMA/` |
+| `Evaluation/Iteration_<n>/` | every `weight_saving_iterations` checkpoint | `class_metrics.csv` (Step 4.11), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (Step 4.12), `proposal_recall.csv` (Step 4.15), `Samples/<image>.png` (Step 4.6), `Errors/` with `error_dumps`, `predictions.jsonl` with `save_predictions` (Step 4.7), the same files in `EMA/` |
 | `Results.txt` | every evaluation | one block per evaluation, two with the moving average (Step 4.13) |
 | `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss, the four losses and the learning rate; the evaluation scalars (72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples and the confusion matrix |
 
@@ -212,7 +213,7 @@ main()                                    entry point of every task, --configura
 run_test_evaluation(iteration)  [STAGE 4]   once for the trained weights, again within use_averaged_weights() for EMA
 ├── for each test batch: predict_batch() -> postprocess_detections(); accumulate_evaluation_batch(); save_sample_images()
 ├── compute_evaluation_results() -> summarise_average_precisions() -> evaluate_detections(); save_proposal_recall(),
-│       write_class_metrics_file(), save_error_analysis()
+│       write_class_metrics_file(), save_error_analysis(), write_predictions_file() with save_predictions
 └── report_evaluation() -> report_evaluation_results() + track_evaluation() + update_evaluation_curves()
 
 scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]   evaluate_checkpoints() -> run_test_evaluation() per checkpoint
@@ -740,7 +741,7 @@ Test Evaluation Iteration 5000 (EMA Weights): 100%|█████████�
 The same batches took 21:32 and 01:26 on a GPU shared with other runs.
 
 ### Step 4.2 — `create_evaluation_accumulator()`
-It holds the detections and ground truth of every test image (on the CPU, in network input pixels), from which the confusion matrix is built once the class thresholds are found (Step 4.12), the error image folder and counts, and the `proposal_recall` accumulator (Step 4.15, `create_proposal_recall_accumulator()`, added after the example).
+It holds the detections and ground truth of every test image (on the CPU, in network input pixels), from which the confusion matrix is built once the class thresholds are found (Step 4.12), the error image folder and counts, the `proposal_recall` accumulator (Step 4.15, `create_proposal_recall_accumulator()`, added after the example), and the `predictions` list of the predictions file (Step 4.7, added after the example).
 
 **Example: the accumulator after iteration 12 of the CPU run**
 ```text
@@ -783,7 +784,7 @@ class probabilities of the first proposal of image 0: [0.1327, 0.0894, 0.0938, 0
 No class reaches 0.5, so the deployed detector returns nothing. At 0.05, every test image gets 100 `octagon` detections (Step 4.8).
 
 ### Step 4.5 — `accumulate_evaluation_batch()` → `match_kept_detections()` + `dump_errors()`
-For every image, the valid detections and ground truth are kept on the CPU for the mAP and the confusion matrix (Step 4.12). With error images, the detections reaching the deployment threshold are matched to the objects (`match_kept_detections()`), the matching of the confusion matrix:
+For every image, the valid detections and ground truth are kept on the CPU for the mAP and the confusion matrix (Step 4.12). With `save_predictions`, `build_image_prediction()` also keeps the line of the image in the predictions file (Step 4.7). With error images, the detections reaching the deployment threshold are matched to the objects (`match_kept_detections()`), the matching of the confusion matrix:
 - `compute_overlap_matrix()` gives the IoU of every detection with every object, whatever their classes;
 - `match_image_detections()` goes twice through the detections by decreasing score, each taking the free object it overlaps most, at least by 0.5: first among the objects of its class, then among the remaining objects of any class (the confusions);
 - each unmatched detection is a false positive, each unmatched object is missed.
@@ -818,7 +819,7 @@ EMA/Samples/test_014285.png: "6 ground truth boxes | 2 detections with score >= 
 The averaged weights return fewer detections at the deployment threshold (32,506 against 40,479 on the test split, Step 4.13), although their mAP is higher.
 
 ### Step 4.7 — `compute_evaluation_results()`
-`summarise_average_precisions()` runs `evaluate_detections()` (mAP of all the objects, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `class_metrics.csv` gets the class rows (Step 4.11), and `save_error_analysis()` saves the class thresholds and the confusion matrix (Step 4.12). Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
+`summarise_average_precisions()` runs `evaluate_detections()` (mAP of all the objects, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `class_metrics.csv` gets the class rows (Step 4.11), and `save_error_analysis()` saves the class thresholds and the confusion matrix (Step 4.12). With `save_predictions`, `write_predictions_file()` writes `predictions.jsonl` (`files['Predictions']`), one JSON line per test image: its `image_id`, `file_name`, `width` and `height` from `labels.json`, and every detection the mAP scores (from `evaluation.score_threshold`), its `box` restored to the original image by `restore_boxes_to_original_image()` (2 decimals), its `score` (6 decimals), `class_index` and `class_name`. `build_image_prediction()` refuses an image whose `labels.json` size gives another letterbox window than the one of the loader, and an entry without size. The file is not sent to MLflow. Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
 
 **Example: the results of iteration 5000**
 ```text
@@ -993,7 +994,7 @@ The anchor recall (Step 2.21) measures what the anchors allow; the proposal reca
 > The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the 20 checkpoints of the 5000-iteration run, with `iteration = "all"`, `batch_size = 64`, `track_evaluation = False` and a test folder of the first 200 test images (709 annotations). It took 59 minutes on a shared GPU. Step 5.4 comes from a tracked evaluation of the CPU run. They predate the per-class recall intervals.
 
 ### Step 5.1 — `scripts/evaluation/evaluate_checkpoint.py`
-The same script for every task (`classification_workflow.md`, Stage 5), with the arguments of [Run It](#run-it). `--save_predictions` is skipped with a warning, since detection writes no predictions file. `--target_precisions` takes one precision; a list is refused. The output goes to `Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split). To score a greedy-NMS run with DIoU-NMS, add `--nms_criterion distance_iou --nms_distance_exponent 0.6`: the output then goes to `<run>/Checkpoint_Evaluation_nms_distance_iou_0.6/` (`apply_nms_criterion()`). The default `--maximum_error_images_per_class_pair 100000` turns every error image on. The `pretrained` settings are turned off (`disable_pretrained_settings()`).
+The same script for every task (`classification_workflow.md`, Stage 5), with the arguments of [Run It](#run-it). `--save_predictions True` writes `predictions.jsonl` in every evaluated iteration folder (Step 4.7). `--target_precisions` takes one precision; a list is refused. The output goes to `Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split). To score a greedy-NMS run with DIoU-NMS, add `--nms_criterion distance_iou --nms_distance_exponent 0.6`: the output then goes to `<run>/Checkpoint_Evaluation_nms_distance_iou_0.6/` (`apply_nms_criterion()`). The default `--maximum_error_images_per_class_pair 100000` turns every error image on. The `pretrained` settings are turned off (`disable_pretrained_settings()`).
 
 ### Step 5.2 — trainer construction
 The trainer is built from the run's `training_configuration.yaml`, with the classes of its `label_dictionary.json` (`classification_workflow.md`, Step 5.2).
