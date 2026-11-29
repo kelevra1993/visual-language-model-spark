@@ -61,6 +61,9 @@ class InstanceSegmentationTrainer(DetectionTrainer):
     # masks, like the headline mask mAP
     MATCHING_OVERLAP_TYPE = "masks"
 
+    # No predictions file: the setting 'evaluation.save_predictions' belongs to the object detection only
+    WRITES_PREDICTIONS = False
+
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
                  configuration_path: str | Path) -> None:
         """

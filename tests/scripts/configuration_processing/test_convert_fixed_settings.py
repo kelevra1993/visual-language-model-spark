@@ -28,6 +28,7 @@ from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
+                                                                      EVALUATION_SAVE_PREDICTIONS_LINES,
                                                                       NECK_PRETRAINED_LINES, NECK_SECTION_TEXT,
                                                                       REGION_PROPOSAL_SHARED_LINES,
                                                                       add_required_sections, add_required_settings,
@@ -936,7 +937,7 @@ def test_conversion_adds_the_sharing_of_the_region_proposal_and_detection_heads(
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
-    assert (configuration_folder / "previous_configurations" / "run-1_before_shared_detection_heads.yaml").read_text(
+    assert (configuration_folder / "previous_configurations" / "run-1_before_save_predictions.yaml").read_text(
         encoding="utf-8") == original_text
 
 
@@ -1376,9 +1377,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'RegionProposal.shared' and 'Detector.shared' added after the neck
-    # block
-    assert DEFAULT_BACKUP_SUFFIX == "_before_shared_detection_heads"
+    # The default names the latest conversion, the 'evaluation.save_predictions' of the object detection
+    assert DEFAULT_BACKUP_SUFFIX == "_before_save_predictions"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1542,3 +1542,49 @@ def test_conversion_script_converts_the_folders_of_its_arguments(tmp_path: Path,
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == CONVERTED_CLASSIFICATION_TEXT
     assert (configuration_folder / "previous_configurations" / "run-1_before_test.yaml").read_text(
         encoding="utf-8") == original_text
+
+
+# Evaluation section of a run of a task given by its placeholder, written before the predictions file setting, with
+# the neck section of the detection tasks so that only the setting is added
+EVALUATION_SECTION_TEXT = """ExperimentConfiguration:
+  task: {task}
+  evaluation:
+    score_threshold: 0.05
+    target_precision: 0.9
+    error_dumps:
+      activated: False
+      maximum_per_class_pair: 20
+"""
+
+
+def test_conversion_adds_the_predictions_file_setting_to_the_object_detection_evaluation(tmp_path: Path) -> None:
+    """
+    Verifies that the conversion writes 'save_predictions: False' with its comment lines right after the target
+    precision of the evaluation of the object detection runs written before it, the instance segmentation, which has
+    no predictions file, getting nothing, and that the check refuses a converted file lacking the setting or turning
+    it on.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    original_text = EVALUATION_SECTION_TEXT.format(task="object_detection") + NECK_SECTION_TEXT
+    added_text = "".join(f"    {line}\n" for line in EVALUATION_SAVE_PREDICTIONS_LINES)
+    expected_text = original_text.replace("target_precision: 0.9\n", "target_precision: 0.9\n" + added_text)
+    converted_text = add_required_settings(configuration_text=original_text, task="object_detection",
+                                           configuration_path=configuration_path)
+    assert converted_text == expected_text
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task="object_detection",
+                            configuration_path=configuration_path) == []
+
+    # Conversions without the setting, or turning the predictions file on, are refused
+    for wrong_text in [original_text, expected_text.replace("save_predictions: False", "save_predictions: True")]:
+        with pytest.raises(expected_exception=ValueError,
+                           match=r"ExperimentConfiguration\.evaluation\.save_predictions\.$"):
+            check_conversion(original_text=original_text, converted_text=wrong_text, task="object_detection",
+                             configuration_path=configuration_path)
+
+    # The instance segmentation never gets it
+    instance_segmentation_text = EVALUATION_SECTION_TEXT.format(task="instance_segmentation") + NECK_SECTION_TEXT
+    assert add_required_settings(configuration_text=instance_segmentation_text, task="instance_segmentation",
+                                 configuration_path=configuration_path) == instance_segmentation_text

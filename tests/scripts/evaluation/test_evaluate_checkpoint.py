@@ -202,8 +202,9 @@ def test_error_image_limit_turns_the_error_images_on_or_is_skipped(capsys: pytes
 
 def test_save_predictions_replaces_the_experiment_one_or_is_skipped(capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies that save_predictions replaces the 'evaluation.save_predictions' of a classification run, None leaving it
-    untouched, and that a task without the setting (the detection) is evaluated without it, a warning telling it.
+    Verifies that save_predictions replaces the 'evaluation.save_predictions' of a classification run and of an object
+    detection run, None leaving it untouched, and that a task without the setting (the instance segmentation) is
+    evaluated without it, a warning telling it.
 
     Args:
         capsys (pytest.CaptureFixture): The pytest fixture capturing the printed warning.
@@ -215,10 +216,18 @@ def test_save_predictions_replaces_the_experiment_one_or_is_skipped(capsys: pyte
     apply_save_predictions(experiment_configuration=experiment_configuration, save_predictions=False)
     assert experiment_configuration["evaluation"]["save_predictions"] is False
 
-    # The detection writes no predictions file
+    # The object detection writes its predictions.jsonl when asked
     detection_configuration, _ = load_experiment_configuration(configuration_path=DETECTION_CONFIGURATION_PATH)
+    assert detection_configuration["evaluation"]["save_predictions"] is False
     apply_save_predictions(experiment_configuration=detection_configuration, save_predictions=True)
-    assert "save_predictions" not in detection_configuration["evaluation"]
+    assert detection_configuration["evaluation"]["save_predictions"] is True
+    assert capsys.readouterr().out == ""
+
+    # The instance segmentation writes no predictions file
+    instance_segmentation_configuration, _ = load_experiment_configuration(
+        configuration_path="vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml")
+    apply_save_predictions(experiment_configuration=instance_segmentation_configuration, save_predictions=True)
+    assert "save_predictions" not in instance_segmentation_configuration["evaluation"]
     assert "save_predictions is skipped" in capsys.readouterr().out
 
 

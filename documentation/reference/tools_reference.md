@@ -36,7 +36,7 @@ Whenever the checkpoints of a trained run must be judged again, on another split
 | `--test_data_folder` | another labelled split, written to `<run>/Checkpoint_Evaluation_split_<parent folder>_<split folder>/` so that two splits never mix |
 | `--batch_size` | the evaluation batch size, `128` by default |
 | `--track_evaluation` | `True` sends the evaluation to MLflow, in a run named `<run name>-evaluation` |
-| `--save_predictions` | `True` writes `predictions.csv` (CLS, M2O, M2M, CMP) or `selections.csv` (SEL) |
+| `--save_predictions` | `True` writes `predictions.csv` (CLS, M2O, M2M, CMP), `selections.csv` (SEL) or `predictions.jsonl` (DET) |
 | `--maximum_error_images_per_class_pair` | turns the error images on, at most this number per pair of classes, `100000` by default (not SEG, KPT, SSL) |
 | `--target_precisions` | one precision, or several such as `0.99 0.95 0.90`, targeted by the class thresholds |
 | `--nms_criterion`, `--nms_distance_exponent` | another final NMS for DET or INS, `iou` or `distance_iou`, written to `<run>/Checkpoint_Evaluation_nms_<criterion>[_<exponent>]/` |

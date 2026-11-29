@@ -200,12 +200,14 @@ def restore_boxes_to_original_image(bounding_boxes: np.ndarray, image_width: int
                                     image_size: int, keep_ratio: bool) -> np.ndarray:
     """
     Maps boxes predicted on the preprocessed network input back to the original image, the exact inverse of
-    'preprocess_boxes', clipped to the image. Called only by the evaluation of the instance segmentation at the original
+    'preprocess_boxes', clipped to the image. Called by the evaluation of the instance segmentation at the original
     resolution (InstanceSegmentationTrainer.restore_detection_boxes), which scores these boxes and pastes the masks of
-    the detections into them. The detectors already clip their boxes to the window of the image (compute_image_window),
-    so the clipping here only removes the rounding of the resized sides, at most half a network pixel. No inference code
-    of the repository calls it (deployment/run_inference.py measures the throughput only); a client of an exported
-    detector would, to report the detections in the coordinates of the images it was given.
+    the detections into them, and by the predictions file of the object detection evaluation
+    (DetectionTrainer.build_image_prediction), which writes them. The detectors already clip their boxes to the
+    window of the image (compute_image_window), so the clipping here only removes the rounding of the resized sides, at
+    most half a network pixel. No inference code of the repository calls it (deployment/run_inference.py measures the
+    throughput only); a client of an exported detector would, to report the detections in the coordinates of the
+    images it was given.
 
     Args:
         bounding_boxes (np.ndarray): The [N, 4] [x1, y1, x2, y2] boxes in network input pixels.

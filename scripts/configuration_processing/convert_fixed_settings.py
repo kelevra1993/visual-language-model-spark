@@ -18,7 +18,8 @@ classification-like tasks and the 'class_layers' flag of the 'pretrained' block 
 detection tasks, of the 'MaskHead' section of the instance segmentation and of the 'KeypointHead' section of the
 keypoint detection, True for heads transferred from another run, which loaded their class layers, False otherwise;
 the 'pretrained' block of the 'Neck' section of the detection tasks, a neck starting from random weights; the
-'shared' setting of the 'RegionProposal' and 'Detector' sections of the detection tasks, one head per level), and
+'shared' setting of the 'RegionProposal' and 'Detector' sections of the detection tasks, one head per level; the
+'save_predictions' setting of the 'evaluation' of the object detection, off), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -244,6 +245,13 @@ DIAGNOSIS_VIEW_TRAINING_TARGETS_LINES = [
     '# instance segmentation) with the last checkpoint if any. SPACE: next, ENTER: exit, no training nor run folder.',
     'view_training_targets: False']
 
+# Lines of the predictions file of the evaluation added to the 'evaluation' section of the object detection runs written
+# before it, off: the comment lines, then the setting
+EVALUATION_SAVE_PREDICTIONS_LINES = [
+    "# Saves 'predictions.jsonl' at every evaluation: every detection of every test image from score_threshold, its",
+    '# box in original image pixels, score and class, for other metrics later. Grows with images x detections.',
+    'save_predictions: False']
+
 # Settings a task now requires inside sections its files hold, added to the files of its runs written before them: the
 # tasks holding the setting, the setting it is written after (at its indentation), and its lines, whose value
 # reproduces those runs, or the lines of 'lines_when_set' for a file setting its 'key_path' to another value than null
@@ -300,7 +308,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                                             "after": "RegionProposal.proposal_selection",
                                             "lines": REGION_PROPOSAL_SHARED_LINES},
                   "Detector.shared": {"tasks": ["object_detection", "instance_segmentation"],
-                                      "after": "Detector.box_loss", "lines": DETECTOR_SHARED_LINES}}
+                                      "after": "Detector.box_loss", "lines": DETECTOR_SHARED_LINES},
+                  "ExperimentConfiguration.evaluation.save_predictions": {
+                      "tasks": ["object_detection"], "after": "ExperimentConfiguration.evaluation.target_precision",
+                      "lines": EVALUATION_SAVE_PREDICTIONS_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -335,8 +346,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # removal of the 'MaskHead.mask_scoring' on 2026-11-27, then '_before_neck_pretrained' for the 'Neck.pretrained' block
 # added on 2026-11-27, then '_before_view_training_targets' for the 'diagnosis_modes.view_training_targets' of the
 # detection tasks added on 2026-11-27, then '_before_shared_detection_heads' for the 'RegionProposal.shared' and
-# 'Detector.shared' of the detection tasks added on 2026-11-28
-DEFAULT_BACKUP_SUFFIX = "_before_shared_detection_heads"
+# 'Detector.shared' of the detection tasks added on 2026-11-28, then '_before_save_predictions' for the
+# 'evaluation.save_predictions' of the object detection added on 2026-11-29
+DEFAULT_BACKUP_SUFFIX = "_before_save_predictions"
 
 
 def get_indentation(line: str) -> int:

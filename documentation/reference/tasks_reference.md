@@ -196,6 +196,7 @@ DetectionLevels:
 - **Class thresholds**: `class_thresholds.json`, the threshold of every class reaching `target_precision`, built into the export.
 - **Confusion matrix** of the deployed detections (score from the threshold of their class, or `Detector.inference.score_threshold` for a class without one) at IoU 0.5, with a `background` row and column.
 - **Error images**: `Errors/FALSE-POSITIVE/<class>/`, `Errors/MISSED/<class>/` and `Errors/<TRUE>-TO-<PREDICTED>/`.
+- **Predictions file** (`save_predictions`): `predictions.jsonl`, one JSON line per test image with its `image_id`, `file_name`, `width` and `height` and every detection from `evaluation.score_threshold`: `box` `[x1, y1, x2, y2]` in original image pixels (2 decimals), `score` (6 decimals), `class_index` and `class_name`. Recalls, precisions and false detections at any score threshold are computed from it without running the model.
 
 ## Instance Segmentation (INS)
 Should you need a mask per object, INS is the DET detector with one mask head per level, as in Mask R-CNN ([He et al., 2017](https://arxiv.org/abs/1703.06870)).

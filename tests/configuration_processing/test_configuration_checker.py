@@ -279,6 +279,26 @@ def remove_view_training_targets(configuration: Dict[str, Any]) -> None:
     del configuration["ExperimentConfiguration"]["diagnosis_modes"]["view_training_targets"]
 
 
+def set_invalid_save_predictions(configuration: Dict[str, Any]) -> None:
+    """
+    Writes the switch of the predictions file of the object detection evaluation as text instead of a boolean.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["ExperimentConfiguration"]["evaluation"]["save_predictions"] = "True"
+
+
+def remove_save_predictions(configuration: Dict[str, Any]) -> None:
+    """
+    Removes the switch of the predictions file, as in an object detection configuration written before it.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    del configuration["ExperimentConfiguration"]["evaluation"]["save_predictions"]
+
+
 def share_the_detection_heads(configuration: Dict[str, Any]) -> None:
     """
     Shares one region proposal head and one detection head between the levels of the example configuration, which
@@ -418,6 +438,9 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
                                          "or False, got 'False'."]),
     (remove_view_training_targets, ["Missing configuration key "
                                     "'ExperimentConfiguration.diagnosis_modes.view_training_targets'."]),
+    (set_invalid_save_predictions, ["'ExperimentConfiguration.evaluation.save_predictions' must be True or False, "
+                                    "got 'True'."]),
+    (remove_save_predictions, ["Missing configuration key 'ExperimentConfiguration.evaluation.save_predictions'."]),
     (share_the_detection_heads_of_different_levels, [
         "'RegionProposal.shared' needs the same 'region_proposal' on every detection level, one head reading them all, "
         "got {'5': {'convolutions': [2, 64]}, '6': {'convolutions': [2, 64]}, '7': {'convolutions': [1, 64]}}.",
