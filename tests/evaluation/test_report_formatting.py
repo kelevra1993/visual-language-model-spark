@@ -4,7 +4,8 @@ percentages of the texts read by a person ("94.03 %", "99 %", "+0.52 points"), a
 plain text for Results.txt (header, metrics, notes, the per-class table worst first with its legend, width, class
 names kept as text, the rates listed by the task written as percentages and the other values with 4 decimals, the
 headline metric outside the grid allowed among the percent metrics), the rates of the graded columns coloured from
-red to green in the console only, and the empty lines of the section breaks and the spaces of the column spacing.
+red to green in the console only, the highlighted rows and the colour of the confusion matrix note, and the empty
+lines of the section breaks and the spaces of the column spacing.
 """
 
 import math
@@ -13,7 +14,9 @@ import pytest
 from typing import List
 
 from vision_training.core.contracts import EvaluationResults, EvaluationTable
-from vision_training.evaluation.report_formatting import (REPORT_WIDTH, build_report_renderables,
+from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, HIGHLIGHTED_ROW_STYLE,
+                                                          NOTE_STYLE, NOTE_STYLES_BY_TITLE, REPORT_WIDTH,
+                                                          build_note_renderable, build_report_renderables,
                                                           build_table_renderable, build_table_renderables,
                                                           format_file_value, format_percentage,
                                                           format_percentage_label, format_percentage_tick,
@@ -227,6 +230,31 @@ def test_graded_columns_colour_their_rates_from_red_to_green() -> None:
     # A graded column must be a percent column, whose cells hold rates
     with pytest.raises(ValueError, match="graded columns"):
         build_table_renderable(table={**table, "graded_columns": ["Count"]})
+
+
+def test_highlighted_rows_and_confusion_matrix_note_stand_apart() -> None:
+    """
+    Verifies that a highlighted row (all the objects of the size tables) is bold, its plain cells in
+    HIGHLIGHTED_ROW_STYLE and its graded rates keeping their colour, the other rows unchanged, that a sorted table
+    refuses highlighted rows, and that the confusion matrix note takes its own colour with a bold title while the other
+    notes keep NOTE_STYLE.
+    """
+    table: EvaluationTable = {"title": "Proposal Recall", "columns": ["Objects", "Count", "Recall@0.5"],
+                              "rows": [["All Objects", 4, 1.0], ["Small", 2, 0.0]], "sort_column": None,
+                              "per_class": False, "legend": "", "percent_columns": ["Recall@0.5"],
+                              "graded_columns": ["Recall@0.5"], "highlighted_rows": [0]}
+    columns = build_table_renderable(table=table).columns
+    assert [str(cell.style) for cell in columns[0].cells] == [HIGHLIGHTED_ROW_STYLE, ""]
+    assert [str(cell.style) for cell in columns[2].cells] == ["bold rgb(45,160,70)", "rgb(215,58,50)"]
+    with pytest.raises(ValueError, match="highlighted rows"):
+        build_table_renderable(table={**table, "sort_column": "Recall@0.5"})
+
+    # The confusion matrix note in its own colour, its title in bold, another note in the note style
+    confusion_note = build_note_renderable(note=f"{CONFUSION_MATRIX_NOTE_TITLE}\n  Matched: IoU >= 0.5 on the boxes")
+    assert str(confusion_note.style) == NOTE_STYLES_BY_TITLE[CONFUSION_MATRIX_NOTE_TITLE] != NOTE_STYLE
+    assert [(span.start, span.end, str(span.style)) for span in confusion_note.spans] == [
+        (0, len(CONFUSION_MATRIX_NOTE_TITLE), "bold")]
+    assert str(build_note_renderable(note="Sample Images : 8 fixed test images").style) == NOTE_STYLE
 
 
 def measure_count_gap(table: EvaluationTable) -> int:

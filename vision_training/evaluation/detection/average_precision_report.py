@@ -83,9 +83,10 @@ def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: Lis
 
     # The metrics written as percentages, the objects of every group as a count
     columns = build_object_size_columns(image_side=image_side) + ["Count"] + metric_names
+    # The metrics coloured from red to green, and the row of all the objects highlighted, read first
     return {"title": title, "columns": columns, "rows": rows, "sort_column": None, "per_class": False,
-            "percent_columns": list(metric_names), "legend": legend, "section_breaks": [1],
-            "column_spacing": SIZE_TABLE_COLUMN_SPACING}
+            "percent_columns": list(metric_names), "graded_columns": list(metric_names), "legend": legend,
+            "section_breaks": [1], "highlighted_rows": [0], "column_spacing": SIZE_TABLE_COLUMN_SPACING}
 
 
 def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "",

@@ -913,7 +913,7 @@ Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ────────
 
     ...
   Object size: square root of the box area, as a share of the network input side (512 pixels).
-  Pixels: that side at this input.
+  Pixels: that side at the 512 pixel input.
   A size row ignores the other sizes and the detections finding them.
   — : no object of the size.
 

@@ -74,6 +74,15 @@ TABLE_TITLE_STYLE = "bold"
 TABLE_HEADER_STYLE = "bold"
 LEGEND_STYLE = "dim"
 
+# Style of the cells of the highlighted rows of a table outside its graded columns (whose rates keep their grade colour
+# and only turn bold), e.g. the row of all the objects of the size tables
+HIGHLIGHTED_ROW_STYLE = "bold green"
+
+# Title (first line) of the confusion matrix note of the detection tasks, and the notes drawn in a style of their own,
+# found by their title, so that the confusion matrix stands apart from the other notes; its title is also bold
+CONFUSION_MATRIX_NOTE_TITLE = "Confusion Matrix Of The Exported Detector"
+NOTE_STYLES_BY_TITLE = {CONFUSION_MATRIX_NOTE_TITLE: "magenta"}
+
 
 def is_missing_value(value: Any) -> bool:
     """
@@ -364,7 +373,7 @@ def build_table_renderable(table: EvaluationTable) -> Table:
     never read as console markup. The title is written on its own line by build_report_renderables, since a rich table
     title wraps at the width of a narrow table. The 'section_breaks' of a table add an empty line before their rows,
     and its 'column_spacing' sets the padding spaces between two columns (2 by default, beside the one space of the
-    column separator).
+    column separator). Its 'highlighted_rows' are bold, in HIGHLIGHTED_ROW_STYLE outside the graded columns.
 
     Args:
         table (EvaluationTable): The table.
@@ -386,9 +395,10 @@ def build_table_renderable(table: EvaluationTable) -> Table:
         raise ValueError(f"Expected the graded columns of the table '{table['title']}' to be among its percent columns "
                          f"{table['percent_columns']}, got {ungraded_columns}.")
     section_breaks = table["section_breaks"] if "section_breaks" in table else []
-    if section_breaks and table["sort_column"] is not None:
-        raise ValueError(f"Expected the table '{table['title']}' with section breaks to keep its stored order, got the "
-                         f"sort column {table['sort_column']!r}.")
+    highlighted_rows = table["highlighted_rows"] if "highlighted_rows" in table else []
+    if (section_breaks or highlighted_rows) and table["sort_column"] is not None:
+        raise ValueError(f"Expected the table '{table['title']}' with section breaks or highlighted rows to keep its "
+                         f"stored order, got the sort column {table['sort_column']!r}.")
     percent_column_flags = [column in table["percent_columns"] for column in table["columns"]]
     graded_column_flags = [column in graded_columns for column in table["columns"]]
 
@@ -403,14 +413,20 @@ def build_table_renderable(table: EvaluationTable) -> Table:
         else:
             renderable.add_column(header=Text(text=column_name), justify="right", no_wrap=True)
     # Rows in display order, the cells of the percent columns written as percentages, those of the graded columns
-    # coloured by their rate, an empty line before every section break
+    # coloured by their rate, the highlighted rows in bold, an empty line before every section break
     ordered_rows = order_table_rows(table=table)
     for row_index, row in enumerate(ordered_rows):
         if row_index in section_breaks:
             renderable.add_row(*[Text(text="") for _ in table["columns"]])
-        renderable.add_row(*[Text(text=format_report_value(value=cell, in_percent=in_percent),
-                                  style=grade_rate_style(rate=cell) if graded else "")
-                             for cell, in_percent, graded in zip(row, percent_column_flags, graded_column_flags)])
+        highlighted = row_index in highlighted_rows
+        cell_texts = []
+        for cell, in_percent, graded in zip(row, percent_column_flags, graded_column_flags):
+            # A graded rate keeps its colour, bold in a highlighted row; the other cells of that row take its style
+            style = grade_rate_style(rate=cell) if graded else (HIGHLIGHTED_ROW_STYLE if highlighted else "")
+            if graded and highlighted:
+                style = f"bold {style}".strip()
+            cell_texts.append(Text(text=format_report_value(value=cell, in_percent=in_percent), style=style))
+        renderable.add_row(*cell_texts)
 
     # A table with percent columns wider than the room of the report gives the excess back from its first column, whose
     # long names are then cut with an ellipsis, instead of rich cutting every column evenly ("Precisi…", "30.76…"); the
@@ -459,6 +475,26 @@ def build_table_renderables(table: EvaluationTable) -> List[RenderableType]:
     return renderables
 
 
+def build_note_renderable(note: str) -> Text:
+    """
+    Styles one note of the report of an evaluated checkpoint (build_report_renderables): NOTE_STYLE, or the style of
+    its title in NOTE_STYLES_BY_TITLE with that title in bold, so that the confusion matrix of the detection tasks
+    reads apart from the error and sample image notes.
+
+    Args:
+        note (str): The note, its title on its first line.
+
+    Returns:
+        Text: The styled note.
+    """
+    title = note.split("\n")[0]
+    if title not in NOTE_STYLES_BY_TITLE:
+        return Text(text=note, style=NOTE_STYLE)
+    styled_note = Text(text=note, style=NOTE_STYLES_BY_TITLE[title])
+    styled_note.stylize(style="bold", start=0, end=len(title))
+    return styled_note
+
+
 def build_report_renderables(results: EvaluationResults, iteration: int, timestamp: str,
                              per_class_report: bool) -> List[RenderableType]:
     """
@@ -484,7 +520,7 @@ def build_report_renderables(results: EvaluationResults, iteration: int, timesta
     if results["metrics"]:
         content.append(build_metrics_grid(metrics=results["metrics"], percent_metrics=results["percent_metrics"],
                                           headline_metric=results["headline_metric"]))
-    content += [Text(text=note, style=NOTE_STYLE) for note in results["notes"]]
+    content += [build_note_renderable(note=note) for note in results["notes"]]
 
     # Tables, separated from what comes before them by an empty line, each with its title above it and its legend
     # below it
