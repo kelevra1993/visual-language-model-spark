@@ -806,8 +806,10 @@ Checkpoints are compared on `Mask mAP@0.5/area`, also in `percent_metrics` so th
 **Example: the report of iteration 5000** (shortened, the mean average precision tables written in their current layout without the size rows, which used the COCO sizes of that time; the same text without file lines goes to `Results.txt`)
 ```text
 Iteration 5000 · 20000 Test Images · 2026-10-24 17:48 ──────────────────────────────────────────────────────────────────
-  Confusion Matrix : score >= 0.50, IoU >= 0.5 (masks), 32850 right, 8650 wrong class, 3549 false positives, 28182
-  missed
+  Confusion Matrix Of The Exported Detector
+    Kept: score >= 0.50 for every class
+    Matched: IoU >= 0.5 on the masks
+    Right 32 850 · Wrong Class 8 650 · False Positives 3 549 · Missed 28 182
 
   Mask Mean Average Precision
     Objects             Pixels      Share Of Side     Count     mAP@0.5     mAP@0.75     mAP@0.95     mAP@[0.5:0.95]
@@ -978,7 +980,10 @@ The 200 images tell the same story as the whole split (Step 4.7): the trained we
 **Example output: the start of the report of iteration 5000 on the 200 images**
 ```text
 Iteration 5000 · 200 Test Images · 2026-10-25 07:23 ─────────────────────────────────────────────────────────────────
-  Confusion Matrix : score >= 0.50, IoU >= 0.5 (masks), 310 right, 96 wrong class, 45 false positives, 303 missed
+  Confusion Matrix Of The Exported Detector
+    Kept: score >= 0.50 for every class
+    Matched: IoU >= 0.5 on the masks
+    Right 310 · Wrong Class 96 · False Positives 45 · Missed 303
   Error Images : 421 in 53 folders, at most 100000 per folder
   Sample Images : 8 fixed test images
   Mask Mean Average Precision   All Objects   62.87 %    52.94 %     1.29 %          45.78 %

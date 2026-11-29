@@ -876,7 +876,7 @@ From the AP@0.5 matching, `find_score_threshold()` (shared with the classificati
 - `confusion_matrix.csv`, rows the true classes, columns the predicted ones, background first, built by `build_deployed_confusion_matrix()` from the detections the exported detector returns: those reaching the threshold of their class, or `Detector.inference.score_threshold` for a class without one, matched as in Step 4.5 and counted by `add_to_confusion_matrix()`;
 - with the per-class report, `confusion_matrix.png`, logged to TensorBoard (shares as `94.03 %`, cells of 0.65 inch per class, the background cell blank).
 
-The report gets a note counting the outcomes, `Confusion Matrix : score >= class thresholds (17 of 20), 0.50 otherwise, IoU >= 0.5 (boxes), ...`, and, with error images, a note counting them, `score >= 0.50 for every class`. At iteration 5000, 17 classes get a threshold and 3 never reach 0.99 (rhombus, kite, capsule). The trapezoid reaches 0.99 only above 0.4119, with a recall of 0.03 %; the plus_sign keeps 91.98 % above 0.6335.
+The report gets a note of four lines on the confusion matrix: its title, which detections are kept (`Kept: score >= the class threshold for 17 of 20 classes (precision 99 % reached), >= 0.50 for the others`), how they are matched (`Matched: IoU >= 0.5 on the boxes`) and the counts (`Right · Wrong Class · False Positives · Missed`, digits grouped by three). With error images, a second note counts them, `score >= 0.50 for every class`. At iteration 5000, 17 classes get a threshold and 3 never reach 0.99 (rhombus, kite, capsule). The trapezoid reaches 0.99 only above 0.4119, with a recall of 0.03 %; the plus_sign keeps 91.98 % above 0.6335.
 
 **Example: the files of iteration 5000** (shortened; the matrix of this run counts the detections reaching 0.5, the run being evaluated before the class thresholds of the matrix)
 ```text
@@ -900,8 +900,10 @@ The report block lists the tables of Steps 4.10, 4.14, 4.15 and 4.11, then, with
 **Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14; the same text, without the file lines, goes to `Results.txt`)
 ```text
 Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ──────────────────────────────────────────────────────────────────
-  Confusion Matrix : score >= 0.50, IoU >= 0.5 (boxes), 34213 right, 3228 wrong class, 3038 false positives, 32241
-  missed
+  Confusion Matrix Of The Exported Detector
+    Kept: score >= 0.50 for every class
+    Matched: IoU >= 0.5 on the boxes
+    Right 34 213 · Wrong Class 3 228 · False Positives 3 038 · Missed 32 241
   Sample Images : 8 fixed test images
 
   Mean Average Precision                                (sizes: Step 4.14)
