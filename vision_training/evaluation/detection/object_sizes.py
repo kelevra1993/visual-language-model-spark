@@ -144,12 +144,12 @@ def describe_object_size_side(area_name: str, resolution_name: str, image_side: 
 
     Returns:
         str: The lines of the legend, e.g. "Object size: square root of the box area, as a share of the network input
-            side (512 pixels)." and "Pixels: that side at this input."
+            side (512 pixels)." and "Pixels: that side at the 512 pixel input."
     """
     share_sentence = f"Object size: square root of the {area_name} area, as a share of the {resolution_name} side"
     if image_side is None:
         return f"{share_sentence}."
-    return f"{share_sentence} ({image_side:g} pixels).\nPixels: that side at this input."
+    return f"{share_sentence} ({image_side:g} pixels).\nPixels: that side at the {image_side:g} pixel input."
 
 
 def describe_object_size_side_shares(object_size: str) -> str:

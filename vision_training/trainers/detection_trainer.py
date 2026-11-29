@@ -46,7 +46,8 @@ from vision_training.evaluation.detection.region_recall import (
     accumulate_proposal_recall, compute_best_anchor_overlaps, create_proposal_recall_accumulator, gather_object_boxes,
     summarise_anchor_recall, summarise_proposal_recall)
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
-from vision_training.evaluation.report_formatting import build_table_renderables, format_report_value, print_report
+from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, build_table_renderables,
+                                                         format_report_value, print_report)
 from vision_training.models.detection.box_operations import get_intersection_over_union
 from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.trainers.coco_split_trainer import CocoSplitTrainer
@@ -1102,7 +1103,7 @@ class DetectionTrainer(CocoSplitTrainer):
                      f">= {default_threshold} for the others")
         format_count = MetricTracker.format_grouped_number
         notes.append("\n".join([
-            "Confusion Matrix Of The Exported Detector", f"  {kept_line}",
+            CONFUSION_MATRIX_NOTE_TITLE, f"  {kept_line}",
             f"  Matched: IoU >= {MATCHING_INTERSECTION_OVER_UNION_THRESHOLD:g} on the {self.MATCHING_OVERLAP_TYPE}",
             f"  Right {format_count(value=outcomes['right'])} · Wrong Class "
             f"{format_count(value=outcomes['wrong_class'])} · False Positives "

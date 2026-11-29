@@ -71,7 +71,7 @@ def test_size_texts_of_the_tables() -> None:
         "< 6.25 %", "6.25-12.5 %", "12.5-25 %", "25-50 %", ">= 50 %"]
     assert describe_object_size_side(area_name="mask", resolution_name="network input", image_side=512.0) == (
         "Object size: square root of the mask area, as a share of the network input side (512 pixels).\nPixels: that "
-        "side at this input.")
+        "side at the 512 pixel input.")
     assert describe_object_size_side(area_name="box", resolution_name="original image", image_side=None) == (
         "Object size: square root of the box area, as a share of the original image side.")
 

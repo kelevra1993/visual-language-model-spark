@@ -76,7 +76,9 @@ class EvaluationTable(TypedDict):
     indices of the rows (in stored order, for a table without sort column) before which an empty line separates the
     groups of rows, e.g. all the objects, the object sizes and the detection levels of the recall tables, and the column
     spacing is the number of padding spaces between two columns besides the one of the column separator, 2 when it is
-    not given.
+    not given. The highlighted rows (indices in stored order, e.g. all the objects of the size tables) are drawn in
+    bold in the console, their cells outside the graded columns in HIGHLIGHTED_ROW_STYLE, so that the eye finds them
+    first.
     """
     title: str
     columns: List[str]
@@ -88,6 +90,7 @@ class EvaluationTable(TypedDict):
     graded_columns: NotRequired[List[str]]
     section_breaks: NotRequired[List[int]]
     column_spacing: NotRequired[int]
+    highlighted_rows: NotRequired[List[int]]
 
 
 class EvaluationResults(TypedDict):
