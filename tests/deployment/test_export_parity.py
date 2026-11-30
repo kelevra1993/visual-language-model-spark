@@ -692,7 +692,9 @@ def test_summary_gives_every_row_against_the_eager_row(tmp_path: Path) -> None:
 def test_summary_of_a_detector_leaves_out_its_proposal_scalars(tmp_path: Path) -> None:
     """
     The metrics table of the summary of a detector leaves out its proposal scalars, which read 0 in every row as an
-    exported detector returns no proposal, and says so; the metrics table of another task keeps every scalar.
+    exported detector returns no proposal, and says so; the metrics table of another task keeps every scalar. A rate
+    of the eager row that a served row leaves undefined, such as a precision at a score without its detections, is
+    written "—" without change.
 
     Args:
         tmp_path (Path): The temporary folder of the test.
@@ -710,6 +712,10 @@ def test_summary_of_a_detector_leaves_out_its_proposal_scalars(tmp_path: Path) -
     assert "Proposal Recall@0.5/all" not in markdown and "Proposals Per Image/all |" not in markdown
     assert "- 2 proposal scalars left out" in markdown
     assert "| **Accuracy** | 90.00 % | 88.00 % | -2.00 points |" in markdown
+
+    # A precision by score the served row leaves undefined (no detection of that row at the score) is written "—"
+    summary["rows"][0]["scalars"]["Precision@Score/0.90"] = 0.5
+    assert "| Precision@Score/0.90 | 0.5000 | — | — |" in build_summary_markdown(summary=summary)
 
 
 @pytest.mark.parametrize(argnames=("use_averaged_weights", "task", "logit_temperature", "formats",

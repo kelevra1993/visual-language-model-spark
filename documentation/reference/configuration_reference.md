@@ -26,7 +26,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `DetectionLevels`, `Neck`, `RegionProposal`, `Detector`, `Optimization.loss_weights`, `evaluation.score_threshold`, `diagnosis_modes.compute_anchor_coverage`, `diagnosis_modes.view_training_targets` | DET, INS |
 | `MaskHead`, `Data.instance_index_maps` | INS |
 | `evaluation.original_resolution` | INS, SEG |
-| `evaluation.target_precision`, `evaluation.error_dumps` | DET, INS, CLS, M2O, M2M, CMP, SEL (`target_precision` a list, the first the main target, for CLS, M2O, M2M, CMP) |
+| `evaluation.target_precision`, `evaluation.error_dumps` | DET, INS, CLS, M2O, M2M, CMP, SEL (`target_precision` a list, the first the main target, for CLS, M2O, M2M, CMP; `null` for DET, INS: no class thresholds, every class at `Detector.inference.score_threshold`) |
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |

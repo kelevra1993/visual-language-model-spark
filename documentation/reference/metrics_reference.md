@@ -27,6 +27,7 @@ To find your way in this reference, the sections are:
   - [Mean Average Recall](#mean-average-recall)
   - [Per-Class Recall At IoU 0.5 And 0.75](#per-class-recall-at-iou-05-and-075)
   - [Detection Confusion Matrix](#detection-confusion-matrix)
+  - [Precision And Recall By Score](#precision-and-recall-by-score)
   - [Proposal Recall](#proposal-recall)
   - [Anchor Recall](#anchor-recall)
   - [Mask IoU And Mask mAP](#mask-iou-and-mask-map)
@@ -252,7 +253,7 @@ Should you need to know whether objects are found at all, whatever the score, re
 If you are looking for the share of each class found, with its uncertainty, read the `Per Class Recall` table (`recall_50`, `recall_75` and their [intervals](#recall-intervals)). A recall at 0.75 far below the one at 0.5 means a class found but poorly boxed.
 
 ### Detection Confusion Matrix
-Suppose the deployed detector keeps only the detections reaching the threshold of their class, from `class_thresholds.json`, or `Detector.inference.score_threshold` for a class without one: this matrix shows its outcomes there (`build_deployed_confusion_matrix` of `vision_training/trainers/detection_trainer.py`, `vision_training/evaluation/detection/detection_confusion.py`, IoU 0.5). False positives go to the `background` row, missed objects to the `background` column. With `error_dumps.activated`, images go to `Errors/FALSE-POSITIVE/<class>/`, `Errors/MISSED/<class>/` and `Errors/<TRUE>-TO-<PREDICTED>/`, at `Detector.inference.score_threshold` for every class, since the class thresholds are only known after the last batch.
+Suppose the deployed detector keeps only the detections reaching the threshold of their class, from `class_thresholds.json`, or `Detector.inference.score_threshold` for a class without one: this matrix shows its outcomes there (`build_confusion_matrices` of `vision_training/trainers/detection_trainer.py`, `vision_training/evaluation/detection/detection_confusion.py`, IoU 0.5). With `evaluation.target_precision: null` there are no class thresholds, and every class keeps `Detector.inference.score_threshold`. The `Kept` line of the note names that threshold with its value. False positives go to the `background` row, missed objects to the `background` column. With `error_dumps.activated`, images go to `Errors/FALSE-POSITIVE/<class>/`, `Errors/MISSED/<class>/` and `Errors/<TRUE>-TO-<PREDICTED>/`, at `Detector.inference.score_threshold` for every class, since the class thresholds are only known after the last batch.
 
 The figure shows the four outcomes on one toy image.
 
@@ -262,6 +263,14 @@ The figure shows the four outcomes on one toy image.
 <p align="center"><em>At threshold 0.50: 2 right, 1 wrong class, 2 false positives, 1 missed. Right: the AP@0.5 of the same detections from 0.05 (62.50 %).</em></p>
 
 Right + wrong class + missed equals the test objects. Many missed objects with a high mAR mean detections scored under the threshold.
+
+### Precision And Recall By Score
+If you are looking for the share of returned boxes that are right, read the `Precision And Recall By Score` table (`Mask` before it for the instance segmentation). The class thresholds are fitted on the test split, so the precision of the confusion matrix reaches the target by construction. This table keeps the detections of every class from the same score instead: 0.3, 0.5, 0.7, 0.9 (`PRECISION_SCORE_THRESHOLDS` of `detection_confusion.py`) and `Detector.inference.score_threshold`, whose row is marked `*` and highlighted. The scores under `evaluation.score_threshold` are left out.
+- Precision: right detections over kept detections (right, wrong class and false positives).
+- Recall: right detections over objects (right, wrong class and missed).
+- F1: their harmonic mean.
+
+The matching is that of the confusion matrix (IoU 0.5, the right class first). The rates are also the `Precision@Score/<score>`, `Recall@Score/<score>` and `F1@Score/<score>` scalars. `class_metrics.csv` holds the precision and recall of every class at `Detector.inference.score_threshold` (`precision_at_score_threshold`, `recall_at_score_threshold`). Read the table across checkpoints: unlike the class thresholds, its scores do not move with the test split.
 
 ### Proposal Recall
 After a change to the anchors or proposal settings, check that proposals still cover the test objects: Recall@0.5 and Recall@0.7 overall, per size and per block, in `proposal_recall.csv` (`vision_training/evaluation/detection/region_recall.py`). A proposal recall far above the [mean average recall](#mean-average-recall) points at the heads; a low one at anchors, proposal counts or selection.

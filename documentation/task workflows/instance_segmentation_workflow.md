@@ -107,7 +107,7 @@ Before changing the synthetic configuration, look at the keys below: they change
 | `ExperimentConfiguration.evaluation.original_resolution` | False | True scores boxes and masks on the original test images |
 | `Neck`, `RegionProposal`, `Detector`, `DetectionLevels.<level>.anchors` ... | `"none"`, `"joint"`, background min 0.0, `"iou"`, learning rate 2e-4 (DET: `"feature_pyramid"`, `"per_level"`, 0.1, `"distance_iou"` 0.6, 1e-3) | the detector (`object_detection_workflow.md`) |
 | `Detector.inference.score_threshold`, `maximum_detections` | 0.5, 100 | the deployed detections, each with its mask, at this threshold for the classes without a class threshold |
-| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.99 | detections kept for the mAP; precision of the class thresholds, on the mask APs, built into the export and the confusion matrix |
+| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.99 | detections kept for the mAP; precision of the class thresholds, on the mask APs, built into the export and the confusion matrix (`null`: no class thresholds, every class at `Detector.inference.score_threshold`) |
 
 ### What A Run Writes
 Whenever a run is launched or a checkpoint evaluated, the table below lists what reaches the run folder, TensorBoard and MLflow.
@@ -799,11 +799,11 @@ The DET evaluation runs twice on the same detections, as the list below shows.
 - `summarise_average_precisions(overlap_type="masks", title_prefix="Mask", name_prefix="Mask ", column_prefix="mask_")`: mask mAP, matched by mask IoU, sizes by **mask area** (`select_object_size_detections()` reads `mask_areas`).
 - `summarise_average_precisions(overlap_type="boxes", title_prefix="Box")`: box mAP, sizes by box area, comparable with DET runs.
 
-Then `save_proposal_recall()` (`object_detection_workflow.md`, Step 4.15), `write_class_metrics_file()` (Step 4.8) and `save_error_analysis()` with thresholds of the **mask** APs (Step 4.9). The report holds nine tables in this order: mask mAP (all the objects, then every size), box mAP, mask mAR, box mAR (`object_detection_workflow.md`, Step 4.14), proposal recall, mask per class, `Mask Per Class Recall`, box per class, `Box Per Class Recall` (recall at 0.5 and 0.75 with a 95 % interval, Steps 4.11 and 4.13 of that file). With `evaluation.original_resolution`, boxes are restored, masks pasted at the original size and ground truth taken from the original annotations.
+Then `save_proposal_recall()` (`object_detection_workflow.md`, Step 4.15), `save_error_analysis()` with thresholds of the **mask** APs (Step 4.9) and `write_class_metrics_file()` (Step 4.8). The report holds ten tables in this order: mask mAP (all the objects, then every size), box mAP, mask mAR, box mAR (`object_detection_workflow.md`, Step 4.14), `Mask Precision And Recall By Score` (Step 4.9), proposal recall, mask per class, `Mask Per Class Recall`, box per class, `Box Per Class Recall` (recall at 0.5 and 0.75 with a 95 % interval, Steps 4.11 and 4.13 of that file). With `evaluation.original_resolution`, boxes are restored, masks pasted at the original size and ground truth taken from the original annotations.
 
 Checkpoints are compared on `Mask mAP@0.5/area`, also in `percent_metrics` so the best checkpoint line shows a percentage (Step 5.5). The `percent_columns` of every table print rates as `63.72 %`; counts, thresholds and proposals per image keep their values, and files and scalars stay between 0 and 1.
 
-**Example: the report of iteration 5000** (shortened, the mean average precision tables written in their current layout without the size rows, which used the COCO sizes of that time; the same text without file lines goes to `Results.txt`)
+**Example: the report of iteration 5000** (shortened, the mean average precision tables written in their current layout without the size rows, which used the COCO sizes of that time, the Kept line recorded before it named `Detector.inference.score_threshold`; the same text without file lines goes to `Results.txt`)
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -865,7 +865,7 @@ So that the swing of the trained weights is visible, the table below compares th
 The trained mask mAP@0.5 rises at every evaluation to 4500, then falls at 5000. Polygons slip by one side: 2,053 hexagons found as pentagons and 1,803 heptagons as hexagons at 5000, against 450 and 402 at 4500. The hexagon mask AP@0.5 falls from 70.08 % to 35.08 %. The averaged weights rise at every evaluation (hexagon 86.38 % at 5000) and give the best checkpoint. With a constant learning rate of 0.0002 a single checkpoint can be caught in such a swing; the average smooths it.
 
 ### Step 4.8 — `write_class_metrics_file()`
-One row per class: the box columns of DET, the same with `mask_`, then the threshold and recall at the target precision (of the mask APs), 37 columns. `recall_50` to `recall_75_upper` (`object_detection_workflow.md`, Step 4.11) follow the box sizes; `mask_recall_50` to `mask_recall_75_upper` follow the mask sizes.
+One row per class: the box columns of DET, the same with `mask_`, then the threshold and recall at the target precision (of the mask APs, left out without target precision), then `mask_precision_at_score_threshold` and `mask_recall_at_score_threshold`, the precision and recall of the class from `Detector.inference.score_threshold`, matched on the masks (Step 4.9). `recall_50` to `recall_75_upper` (`object_detection_workflow.md`, Step 4.11) follow the box sizes; `mask_recall_50` to `mask_recall_75_upper` follow the mask sizes.
 
 **Example: `Evaluation/Iteration_5000/class_metrics.csv`** (first rows)
 ```text
@@ -889,7 +889,7 @@ block_7,69682,0.704400,0.500416,50.147950
 The proposals overlap 99.63 % of the test objects by 0.5, small ones excepted (66 of 184). The errors come from classification and masks, not from the proposals.
 
 ### Step 4.9 — `save_error_analysis()`
-The class thresholds and confusion matrix of DET (`object_detection_workflow.md`, Step 4.12), with thresholds from the mask APs and matches on masks (Step 4.5). The export builds these mask thresholds into the model, so the matrix counts the detections the exported model returns, matched on their masks as the mask AP. The example comes from a run evaluated when the matrix still counted the detections reaching 0.5.
+The class thresholds and confusion matrix of DET (`object_detection_workflow.md`, Step 4.12), with thresholds from the mask APs and matches on masks (Step 4.5). The export builds these mask thresholds into the model, so the matrix counts the detections the exported model returns, matched on their masks as the mask AP. The precision by score of DET follows, matched on the masks: the `Mask Precision And Recall By Score` table, the `Mask Precision@Score/<score>`, `Mask Recall@Score/<score>` and `Mask F1@Score/<score>` scalars and the `mask_` score columns of `class_metrics.csv`. The example comes from a run evaluated when the matrix still counted the detections reaching 0.5.
 
 **Example output: iteration 5000** (`class_thresholds.json` is indented, shortened here)
 ```text
@@ -979,7 +979,7 @@ The 200 images tell the same story as the whole split (Step 4.7): the trained we
 `<run>/Checkpoint_Evaluation/` then holds `evaluation_summary.csv`, `Iteration_250/` to `Iteration_5000/` (files of Steps 4.6 to 4.9 with `EMA/`), `Tensorboard/Test/` and `Test_EMA/`, `Results.txt` (40 reports) and the run files.
 
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
-**Example output: the start of the report of iteration 5000 on the 200 images**
+**Example output: the start of the report of iteration 5000 on the 200 images** (recorded before the Kept line named `Detector.inference.score_threshold`)
 ```text
 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

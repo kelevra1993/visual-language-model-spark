@@ -210,7 +210,7 @@ def draw_confusion_matrix_figure(evaluation_folder: Path, score_threshold: float
     """
     Draws the confusion matrix of the deployed detector from confusion_matrix.csv, its detections reaching the score
     threshold of their class (class_thresholds.json, the thresholds the export builds into the model) or the deployment
-    threshold for a class without one (DetectionTrainer.build_deployed_confusion_matrix), rows the true classes and
+    threshold for a class without one (DetectionTrainer.build_deployed_score_thresholds), rows the true classes and
     columns the predicted ones, the background first, every cell coloured by its share of its row and, for at most
     MATRIX_COUNTS_MAXIMUM_CLASSES classes, labelled with its count (too small to read beyond, as the matrices of the
     evaluation drop their shares), the background row (false positives) and column (missed objects) and the cell of

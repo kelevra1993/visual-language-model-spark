@@ -45,7 +45,7 @@ from vision_training.deployment.triton_server import (TritonServerError, load_se
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
 from vision_training.evaluation.evaluation_curves import (AVERAGED_WEIGHTS_COLUMN_PREFIX, ITERATION_COLUMN,
                                                           read_evaluation_summary)
-from vision_training.evaluation.report_formatting import format_points, format_report_value
+from vision_training.evaluation.report_formatting import MISSING_VALUE_TEXT, format_points, format_report_value
 from vision_training.models.model_transfer import disable_pretrained_settings
 from vision_training.models.segmentation.sliding_window import segment_image_by_tiles
 from vision_training.trainers.base_trainer import EVALUATION_FOLDER_NAME, BaseTrainer
@@ -753,10 +753,13 @@ def build_summary_markdown(summary: Dict[str, Any]) -> str:
         eager_value = eager_row["scalars"][metric_name]
         cells = [f"**{metric_name}**" if metric_name == summary["headline_metric"] else metric_name]
         for row in evaluated_rows:
-            value = row["scalars"][metric_name]
+            # A rate a row leaves undefined (the precision at a score without any detection of that row, in the
+            # precision by score of the detectors) is written "—", without change
+            value = row["scalars"][metric_name] if metric_name in row["scalars"] else None
             cells.append(format_report_value(value=value, in_percent=in_percent))
             if row["name"] != EAGER_ROW_NAME:
-                cells.append(format_metric_change(change=value - eager_value, in_percent=in_percent))
+                cells.append(MISSING_VALUE_TEXT if value is None else
+                             format_metric_change(change=value - eager_value, in_percent=in_percent))
         if reference_scalars:
             cells.append(format_report_value(value=reference_scalars.get(metric_name), in_percent=in_percent))
         lines.append("| " + " | ".join(cells) + " |")

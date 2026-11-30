@@ -213,7 +213,8 @@ main()                                    entry point of every task, --configura
 run_test_evaluation(iteration)  [STAGE 4]   once for the trained weights, again within use_averaged_weights() for EMA
 ├── for each test batch: predict_batch() -> postprocess_detections(); accumulate_evaluation_batch(); save_sample_images()
 ├── compute_evaluation_results() -> summarise_average_precisions() -> evaluate_detections(); save_proposal_recall(),
-│       write_class_metrics_file(), save_error_analysis(), write_predictions_file() with save_predictions
+│       save_error_analysis() (thresholds, confusion matrix, precision by score), write_class_metrics_file(),
+│       write_predictions_file() with save_predictions
 └── report_evaluation() -> report_evaluation_results() + track_evaluation() + update_evaluation_curves()
 
 scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]   evaluate_checkpoints() -> run_test_evaluation() per checkpoint
