@@ -4,7 +4,9 @@ launch a training with it (a continuous integration job, the step before a train
 and checked as a training loads it (prepare_experiment_configuration), its problems printed in the red list a training
 prints before it stops, or the name of the run folder it would train in (run_name.py) printed in green. With
 --check_paths, the data folders, the label mapping file and the pretrained runs a new training reads must exist too,
-the experiment folder being created by the training. Exits with 0 when every file is valid, 1 otherwise.
+the experiment folder being created by the training, and the published models of the repository it loads
+('pretrained_models/<name>') are downloaded as the training would download them. Exits with 0 when every file is
+valid, 1 otherwise.
 example :
 uv run python -m vision_training.check_configuration \
     --configuration_path="vision_training/configurations/classification/configuration_synthetic_shapes.yaml" \
@@ -23,6 +25,7 @@ from vision_training.configuration_processing.configuration_loader import (prepa
 from vision_training.configuration_processing.configuration_values import ConfigurationError
 from vision_training.configuration_processing.run_name import build_run_name
 from vision_training.data.data_record import DATA_RECORD_SPLITS
+from vision_training.models.pretrained_models import ensure_pretrained_models
 from vision_training.trainers.checkpointing import get_checkpoint_path
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
@@ -61,7 +64,9 @@ def parse_command_line() -> Tuple[List[Path], bool]:
                         help="Also require the paths a new training reads: the training, validation and test folders "
                              "with their labels.json and data folder (and masks folder for the semantic "
                              "segmentation), the label mapping file of the multi_class mode, and the run folder and "
-                             "checkpoint of every pretrained section. The experiment folder may not exist yet.")
+                             "checkpoint of every pretrained section, the published models of the repository "
+                             "(pretrained_models/<name>) being downloaded first. The experiment folder may not exist "
+                             "yet.")
     arguments = parser.parse_args()
     return ([configuration_path.expanduser().absolute() for configuration_path in arguments.configuration_path],
             arguments.check_paths)
@@ -142,7 +147,8 @@ def find_missing_pretrained_runs(model_configuration: Dict[str, Any]) -> List[st
     'pretrained.iteration', found as the transfer finds it (get_checkpoint_path: the iteration given, or when it is null
     the last one of the registry of the source run, else its newest complete checkpoint folder). A run resuming from its
     own checkpoint does not load them again, but whether the run will resume is not known here, so every source run is
-    required.
+    required. A published model of the repository ('pretrained_models/<name>') is first downloaded when it is missing
+    or older than the manifest (ensure_pretrained_models), a failed download being reported as its problem.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration, with the 'pretrained' settings of its
@@ -160,8 +166,16 @@ def find_missing_pretrained_runs(model_configuration: Dict[str, Any]) -> List[st
         if pretrained_configuration["experiment_folder"] is None:
             continue
 
-        # The source run folder, then the configuration the transfer compares with the new run
+        # A published model of the repository is downloaded first when it is missing or older than the manifest, as
+        # the training would download it
         key_path = f"{section_name}.pretrained.experiment_folder"
+        try:
+            ensure_pretrained_models(experiment_folders=[pretrained_configuration["experiment_folder"]])
+        except (FileNotFoundError, ValueError, OSError) as download_error:
+            errors.append(f"'{key_path}': {download_error}")
+            continue
+
+        # The source run folder, then the configuration the transfer compares with the new run
         source_folder = Path(pretrained_configuration["experiment_folder"])
         if not source_folder.is_dir():
             errors.append(f"'{key_path}' is not a folder : {format_path_link(path=source_folder)}")

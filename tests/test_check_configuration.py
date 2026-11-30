@@ -3,8 +3,10 @@ Tests of the command line check of configuration files, vision_training/check_co
 with 0 and prints the run name it would train under, an invalid file exits with 1 and prints its problems, every file
 of a call is reported, a file the loader cannot read (missing, unparsable, without its label mapping file) included,
 and --check_paths requires the split folders with their labels.json and data folder (masks folder for the semantic
-segmentation), the label mapping file and the pretrained runs with their checkpoint, never the experiment folder. The
-loader of the trainings keeps printing the same red list and exiting with 1, and the module runs with python -m.
+segmentation), the label mapping file and the pretrained runs with their checkpoint, never the experiment folder, the
+published models of the repository ('pretrained_models/<name>') being downloaded first, a misspelled name or a manifest
+without bucket being reported. The loader of the trainings keeps printing the same red list and exiting with 1, and the
+module runs with python -m.
 """
 
 import json
@@ -23,7 +25,10 @@ from vision_training.configuration_processing.configuration_loader import load_e
 from vision_training.configuration_processing.run_name import build_run_name
 from vision_training.data.label_mapping import write_run_label_dictionary
 from vision_training.models.model_transfer import TRANSFERABLE_COMPONENTS
+from vision_training.models.pretrained_models import write_manifest
 from vision_training.trainers.checkpointing import get_checkpoint_file, update_checkpoint_registry
+from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_BUCKET_NAME, move_models_folder,
+                                                      publish_to_local_bucket, serve_folder, write_classifier_run)
 
 # Repository root, the folder a pipeline runs the command from
 REPOSITORY_FOLDER = Path(__file__).absolute().parents[1]
@@ -42,6 +47,9 @@ IMAGE_SIZE_PROBLEM = "'Data.image_settings.size' (1000) must be a multiple of 64
 
 # Iteration of the checkpoint of the source runs written by the tests
 SOURCE_ITERATION = 2
+
+# Name of the published model of the repository named by the configurations of the tests
+PUBLISHED_MODEL_NAME = "shapes-classification-small"
 
 
 def write_configuration(source_path: Path, output_path: Path, settings: Dict[str, Any]) -> Path:
@@ -383,6 +391,51 @@ def test_check_paths_requires_the_pretrained_runs(tmp_path: Path, monkeypatch: p
         assert exit_code == 0 and "Run Name : " in printed_output
     else:
         assert exit_code == 1 and expected_problem in printed_output
+
+
+@pytest.mark.parametrize(argnames=("model_name", "bucket", "expected_problem"), argvalues=[
+    (PUBLISHED_MODEL_NAME, LOCAL_BUCKET_NAME, None),
+    ("shapes-clasification-small", LOCAL_BUCKET_NAME, "'shapes-clasification-small' is not a published pretrained "
+                                                      f"model (did you mean {PUBLISHED_MODEL_NAME}?)"),
+    (PUBLISHED_MODEL_NAME, None, "No bucket is set in pretrained_models/manifest.json yet")])
+def test_check_paths_downloads_the_published_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture, model_name: str,
+                                                    bucket: Optional[str], expected_problem: Optional[str]) -> None:
+    """
+    Verifies that --check_paths downloads a published model named 'pretrained_models/<name>' as a training would, the
+    file being valid once it is downloaded, and reports a misspelled name or a manifest without bucket as the problem
+    of the section.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the command line and moving the models folder.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        model_name (str): The name written in the configuration.
+        bucket (Optional[str]): The bucket of the manifest, None for a manifest without bucket.
+        expected_problem (Optional[str]): The start of the problem printed, None when the file is valid.
+    """
+    write_classifier_run(run_folder=tmp_path / "run")
+    model_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=PUBLISHED_MODEL_NAME,
+                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    split_settings = create_split_folders(dataset_folder=tmp_path / "dataset", folder_names=["data"])
+    configuration_path = write_configuration(
+        source_path=DETECTION_CONFIGURATION_PATH, output_path=tmp_path / "configuration.yaml",
+        settings={**split_settings, "Backbone.pretrained.experiment_folder": f"pretrained_models/{model_name}"})
+    with serve_folder(folder=tmp_path / "served") as storage_url:
+        models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
+                                           storage_url=storage_url)
+        write_manifest(manifest={"bucket": bucket, "models": {PUBLISHED_MODEL_NAME: model_entry}},
+                       manifest_path=models_folder / "manifest.json")
+        exit_code = run_check(monkeypatch=monkeypatch, arguments=[f"--configuration_path={configuration_path}",
+                                                                  "--check_paths"])
+
+    printed_output = capsys.readouterr().out
+    if expected_problem is None:
+        assert exit_code == 0 and "Run Name : " in printed_output
+        assert (models_folder / PUBLISHED_MODEL_NAME / "Weights" / "full-checkpoint").is_file()
+    else:
+        assert exit_code == 1 and f"'Backbone.pretrained.experiment_folder': {expected_problem}" in printed_output
+        assert not (models_folder / PUBLISHED_MODEL_NAME).exists()
 
 
 def test_checked_pretrained_sections_are_those_the_trainer_loads() -> None:

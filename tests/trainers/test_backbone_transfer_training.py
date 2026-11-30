@@ -5,11 +5,14 @@ correctly, and a shorter backbone initialises the first blocks of a deeper run, 
 fine-tuned at the multiplier, which a resume without the source run keeps. A classification head loaded without its
 class layer initialises a run of other classes, only its hidden layers being frozen or fine-tuned at the multiplier.
 The neck of a detection run initialises another detection run with its heads, frozen or fine-tuned at the multiplier
-in the last optimizer group, a run loading the heads behind a random neck being warned.
+in the last optimizer group, a run loading the heads behind a random neck being warned. A new run naming a published
+model of the repository ('pretrained_models/<name>') downloads it and starts from its averaged backbone, a resumed run
+never reading it again.
 """
 
 import copy
 import json
+import shutil
 import pytest
 import torch
 import yaml
@@ -21,7 +24,12 @@ from vision_training.configuration_processing.configuration_loader import load_e
 from vision_training.core.task_registry import get_trainer_class
 from vision_training.data.synthetic.create_synthetic_dataset import create_synthetic_dataset
 from vision_training.models.model_transfer import NORMALIZATION_LAYER_TYPES
+from vision_training.models.pretrained_models import write_manifest
 from vision_training.trainers.base_trainer import BaseTrainer
+from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY
+from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY
+from tests.fixtures.pretrained_model_fixtures import (LOCAL_BUCKET_NAME, move_models_folder, publish_to_local_bucket,
+                                                      serve_folder)
 
 # Synthetic configuration of every task of the transfer tests
 CONFIGURATIONS_FOLDER = Path(__file__).parents[2] / "vision_training" / "configurations"
@@ -52,6 +60,9 @@ DETECTION_TRANSFER_MASK_HEAD = {"roi_align_pool_size": 7, "convolutions": [1, 16
 # synthetic classifier, and the names of their tensors in the backbone state
 SHORTER_SOURCE_BLOCKS = 4
 LOADED_BLOCK_PREFIXES = tuple(f"convolution_blocks.{block_index}." for block_index in range(SHORTER_SOURCE_BLOCKS))
+
+# Name of the published model of the repository the new run of the published model test names
+PUBLISHED_MODEL_NAME = "shapes-classification-small"
 
 
 def build_transfer_trainer(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
@@ -518,3 +529,64 @@ def test_trained_neck_initialises_a_detection_run(tmp_path: Path, capsys: pytest
                            configuration_name="random_neck.yaml", task="object_detection")
     assert ("The Pretrained Detection Heads Were Trained Behind The Neck Of Their Source Run, But The Neck Of This Run "
             "Starts From Random Weights") in capsys.readouterr().out
+
+
+def test_published_model_is_downloaded_by_a_new_run_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies the published models through the trainers: a new run naming 'pretrained_models/<name>' downloads the
+    published model from the bucket (a local folder served over HTTP) and starts with the averaged backbone of its
+    source run, although it keeps no moving average itself, while resuming it neither downloads nor reads the model
+    again, its folder and the bucket being gone.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder of the repository.
+    """
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=TRANSFER_IMAGE_SIZE,
+                             split_sizes={"train": 8, "validation": 4, "test": 4}, maximum_objects=1,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+    no_transfer = {"experiment_folder": None, "iteration": None, "freeze": False, "learning_rate_multiplier": 1.0}
+
+    # Source run keeping a moving average, saved at iterations 2 and 3, published from its last checkpoint
+    source_trainer = build_transfer_trainer(temporary_directory=tmp_path, dataset_folder=dataset_folder,
+                                            number_iterations=3, pretrained_settings={"Backbone": no_transfer},
+                                            configuration_name="source.yaml", task="classification",
+                                            moving_average=True)
+    source_trainer.run_training_loop()
+    model_entry = publish_to_local_bucket(run_folder=source_trainer.experiment_folder,
+                                          model_name=PUBLISHED_MODEL_NAME, iteration=3,
+                                          served_folder=tmp_path / "served")
+    assert model_entry["weights"] == "averaged"
+    source_checkpoint = torch.load(f=source_trainer.weights_directory / "Iteration_3" / "model_000003.pt",
+                                   map_location="cpu", weights_only=True)
+    averaged_backbone_state = {
+        parameter_name[len("backbone."):]: parameter_value for parameter_name, parameter_value in
+        source_checkpoint[EXPONENTIAL_MOVING_AVERAGE_STATE_KEY][AVERAGED_MODEL_STATE_KEY].items()
+        if parameter_name.startswith("backbone.")}
+
+    # A new run naming the published model downloads it and starts from its averaged backbone
+    published_settings = {**no_transfer, "experiment_folder": f"pretrained_models/{PUBLISHED_MODEL_NAME}"}
+    with serve_folder(folder=tmp_path / "served") as storage_url:
+        models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
+                                           storage_url=storage_url)
+        write_manifest(manifest={"bucket": LOCAL_BUCKET_NAME, "models": {PUBLISHED_MODEL_NAME: model_entry}},
+                       manifest_path=models_folder / "manifest.json")
+        new_trainer = build_transfer_trainer(temporary_directory=tmp_path, dataset_folder=dataset_folder,
+                                             number_iterations=2,
+                                             pretrained_settings={"Backbone": published_settings},
+                                             configuration_name="published.yaml", task="classification")
+    assert new_trainer.pretrained_checkpoint_paths["Backbone"] == \
+        models_folder / PUBLISHED_MODEL_NAME / "Weights" / "Iteration_3" / "model_000003.pt"
+    for parameter_name, parameter_value in new_trainer.model.backbone.state_dict().items():
+        assert torch.equal(input=parameter_value.cpu(), other=averaged_backbone_state[parameter_name])
+    new_trainer.run_training_loop()
+
+    # Resuming the run reads its own checkpoint, the model folder and the bucket being gone
+    shutil.rmtree(path=models_folder / PUBLISHED_MODEL_NAME)
+    resumed_trainer = build_transfer_trainer(temporary_directory=tmp_path, dataset_folder=dataset_folder,
+                                             number_iterations=1,
+                                             pretrained_settings={"Backbone": published_settings},
+                                             configuration_name="published.yaml", task="classification")
+    assert resumed_trainer.start_iteration == 3 and resumed_trainer.pretrained_checkpoint_paths["Backbone"] is None
+    assert not (models_folder / PUBLISHED_MODEL_NAME).exists()

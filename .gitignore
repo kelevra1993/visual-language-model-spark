@@ -52,3 +52,7 @@ vision_training/configurations/self_supervised/imagenet_merged/
 # the paths of the experiments folder, whose folder names (hyperparameter_experiments, experiments, datasets) the rules
 # above would otherwise ignore
 !tutorials/run_snapshots/**
+# Pretrained models downloaded from the public bucket, only their manifest and README under version control
+pretrained_models/*
+!pretrained_models/manifest.json
+!pretrained_models/README.md

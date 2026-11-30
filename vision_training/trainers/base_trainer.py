@@ -63,6 +63,7 @@ from vision_training.models.model_transfer import (LOADED_BACKBONE_BLOCKS_METADA
                                                    freeze_normalization_parameters, get_component_name,
                                                    load_pretrained_component, load_segmentation_class_layers,
                                                    select_transferred_part, transfers_class_layers)
+from vision_training.models.pretrained_models import ensure_pretrained_models
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.checkpointing import (EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_last_checkpoint_iteration,
                                                     load_checkpoint, read_checkpoint_value, save_checkpoint)
@@ -982,7 +983,9 @@ class BaseTrainer(ABC):
         from the 'pretrained_backbone_blocks' of its last checkpoint for a resumed run, whose source run may be gone):
         only these blocks are frozen, their next blocks learning (see get_transferred_part). A classification,
         detection, mask or keypoint head loaded without its class layers ('pretrained.class_layer' or 'class_layers'
-        False) freezes its other layers only, its random class layers learning.
+        False) freezes its other layers only, its random class layers learning. A new run first downloads the published
+        models of the repository it loads ('pretrained_models/<name>') when they are missing or older than the
+        manifest (ensure_pretrained_models).
 
         Returns:
             Dict[str, Optional[Path]]: The checkpoint file every component was loaded from, keyed by the section names
@@ -993,6 +996,13 @@ class BaseTrainer(ABC):
         """
         pretrained_checkpoint_paths = {}
         last_checkpoint_iteration = get_last_checkpoint_iteration(weights_directory=self.weights_directory)
+
+        # The published models a new run loads, downloaded first when missing or older than the manifest of the
+        # repository ('pretrained_models/<name>'), so that a newcomer only launches the training
+        if not last_checkpoint_iteration:
+            ensure_pretrained_models(experiment_folders=[pretrained_configuration["experiment_folder"] for
+                                                         pretrained_configuration in
+                                                         self.pretrained_configurations.values()])
         for section_name, pretrained_configuration in self.pretrained_configurations.items():
             pretrained_checkpoint_paths[section_name] = None
             if pretrained_configuration["experiment_folder"] is None:
