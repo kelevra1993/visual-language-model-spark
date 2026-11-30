@@ -37,7 +37,11 @@ from vision_training.evaluation.detection.anchor_recall_figure import draw_ancho
 from vision_training.evaluation.detection.average_precision_report import summarise_average_precisions
 from vision_training.evaluation.detection.detection_confusion import (BACKGROUND_CLASS_INDEX,
                                                                       MATCHING_INTERSECTION_OVER_UNION_THRESHOLD,
-                                                                      add_to_confusion_matrix, compute_overlap_matrix,
+                                                                      PRECISION_SCORE_THRESHOLDS,
+                                                                      add_to_confusion_matrix,
+                                                                      build_score_precision_table,
+                                                                      compute_class_precision_recall,
+                                                                      compute_overlap_matrix,
                                                                       gather_detection_overlaps, group_image_errors,
                                                                       match_image_detections,
                                                                       summarise_confusion_matrix)
@@ -760,42 +764,76 @@ class DetectionTrainer(CocoSplitTrainer):
                                       ground_truth_labels=ground_truth["labels"],
                                       intersection_over_union_threshold=MATCHING_INTERSECTION_OVER_UNION_THRESHOLD)
 
-    def build_deployed_confusion_matrix(self, accumulator: Dict[str, Any],
-                                        class_score_thresholds: Dict[int, Optional[Tuple[float, float]]]
+    def build_deployed_score_thresholds(self, class_score_thresholds: Optional[Dict[int, Optional[Tuple[float, float]]]]
                                         ) -> torch.Tensor:
         """
-        Builds the confusion matrix of the detector deployed with the class thresholds of the evaluation, once they are
-        found, from the detections kept for the evaluation: every detection whose score reaches the threshold of its
-        class ('class_thresholds.json', the threshold the export builds into the model,
-        deployment/detection_deployment.py), or 'Detector.inference.score_threshold' for a class that never reaches the
-        target precision, matched to the objects of its image at an overlap of 0.5.
+        Gives the score threshold of every class of the detector deployed after the evaluation, for its confusion
+        matrix: the threshold of the class reaching the target precision ('class_thresholds.json', the threshold the
+        export builds into the model, deployment/detection_deployment.py), or 'Detector.inference.score_threshold' for
+        a class that never reaches it and for every class without target precision ('evaluation.target_precision'
+        null).
+
+        Args:
+            class_score_thresholds (Optional[Dict[int, Optional[Tuple[float, float]]]]): The threshold and recall of
+                every foreground class, or None, None for no class thresholds.
+
+        Returns:
+            torch.Tensor: The [K] float32 score threshold of every class, background included (unused).
+        """
+        score_thresholds = torch.full(size=(len(self.class_names),), fill_value=float(self.deployment_score_threshold))
+        for class_index, class_threshold in (class_score_thresholds or {}).items():
+            if class_threshold is not None:
+                score_thresholds[class_index] = class_threshold[0]
+        return score_thresholds
+
+    def build_confusion_matrices(self, accumulator: Dict[str, Any], score_threshold_sets: List[torch.Tensor]
+                                 ) -> List[torch.Tensor]:
+        """
+        Builds one confusion matrix per set of class score thresholds from the detections kept for the evaluation, for
+        the detector deployed with its class thresholds (build_deployed_score_thresholds) and for every class at the
+        same score (the precision table of the report): every detection whose score reaches the threshold of its class,
+        matched to the objects of its image at an overlap of 0.5. The overlaps of an image are computed once for all
+        the sets.
 
         Args:
             accumulator (Dict[str, Any]): The evaluation accumulator, with the 'detections' and 'ground_truths' of every
                 test image.
-            class_score_thresholds (Dict[int, Optional[Tuple[float, float]]]): The threshold and recall of every
-                foreground class, or None.
+            score_threshold_sets (List[torch.Tensor]): The [K] score threshold of every class of every matrix.
 
         Returns:
-            torch.Tensor: The [K, K] int64 confusion matrix, background included.
+            List[torch.Tensor]: The [K, K] int64 confusion matrix of every set, background included.
         """
         number_classes = len(self.class_names)
-        score_thresholds = torch.full(size=(number_classes,), fill_value=float(self.deployment_score_threshold))
-        for class_index, class_threshold in class_score_thresholds.items():
-            if class_threshold is not None:
-                score_thresholds[class_index] = class_threshold[0]
-
-        # Kept detections of every image matched to its objects, the background threshold being unused
-        confusion_matrix = torch.zeros(size=(number_classes, number_classes), dtype=torch.int64)
+        confusion_matrices = [torch.zeros(size=(number_classes, number_classes), dtype=torch.int64)
+                              for _ in score_threshold_sets]
         for detection, ground_truth in zip(accumulator["detections"], accumulator["ground_truths"]):
-            kept_detections = detection["scores"] >= score_thresholds[detection["labels"]]
-            matched_ground_truth_indices = self.match_kept_detections(detection=detection, ground_truth=ground_truth,
-                                                                      kept_detections=kept_detections)
-            add_to_confusion_matrix(confusion_matrix=confusion_matrix,
-                                    matched_ground_truth_indices=matched_ground_truth_indices,
-                                    detection_labels=detection["labels"][kept_detections],
-                                    ground_truth_labels=ground_truth["labels"])
-        return confusion_matrix
+            overlaps = compute_overlap_matrix(detection=detection, ground_truth=ground_truth,
+                                              overlap_type=self.MATCHING_OVERLAP_TYPE)
+
+            # Kept detections of the image matched to its objects for every set, the background threshold being unused
+            for confusion_matrix, score_thresholds in zip(confusion_matrices, score_threshold_sets):
+                kept_detections = detection["scores"] >= score_thresholds[detection["labels"]]
+                matched_ground_truth_indices = match_image_detections(
+                    overlaps=overlaps[kept_detections], detection_scores=detection["scores"][kept_detections],
+                    detection_labels=detection["labels"][kept_detections], ground_truth_labels=ground_truth["labels"],
+                    intersection_over_union_threshold=MATCHING_INTERSECTION_OVER_UNION_THRESHOLD)
+                add_to_confusion_matrix(confusion_matrix=confusion_matrix,
+                                        matched_ground_truth_indices=matched_ground_truth_indices,
+                                        detection_labels=detection["labels"][kept_detections],
+                                        ground_truth_labels=ground_truth["labels"])
+        return confusion_matrices
+
+    def list_precision_scores(self) -> List[float]:
+        """
+        Lists the scores of the precision table of the report, in increasing order: PRECISION_SCORE_THRESHOLDS and
+        'Detector.inference.score_threshold', those under 'evaluation.score_threshold' left out, since the detections
+        below it are not kept by the evaluation.
+
+        Returns:
+            List[float]: The scores.
+        """
+        return sorted(score for score in {*PRECISION_SCORE_THRESHOLDS, float(self.deployment_score_threshold)}
+                      if score >= self.evaluation_score_threshold)
 
     def gather_image_detections(self, batch: Dict[str, Any], predictions: Dict[str, Any],
                                 image_index: int) -> Dict[str, torch.Tensor]:
@@ -964,12 +1002,14 @@ class DetectionTrainer(CocoSplitTrainer):
         """
         Computes the mean average precision of the test split of all the objects (its mAP@0.5 comparing the
         checkpoints) and of every object size, the mean average recall of all the objects and of every size, the average
-        precisions of every class, the score threshold of every class reaching the target precision and the proposal
-        recall, and organises them for the report: the tables of the mean average precision, of the mean average recall
-        and of the proposal recall, always shown, and the per-class table (shown with the per-class report, worst
-        AP@0.5 first), with the same values as TensorBoard scalars (the AP@0.5 of every class only with the per-class
-        report). The average precisions and thresholds of every class are saved to class_metrics.csv, the proposal
-        recall to proposal_recall.csv, the thresholds to class_thresholds.json and the confusion matrix to
+        precisions of every class, the score threshold of every class reaching the target precision (none when
+        'evaluation.target_precision' is null), the precision and recall of the detections kept from a few fixed scores
+        and the proposal recall, and organises them for the report: the tables of the mean average precision, of the
+        mean average recall, of the precision by score and of the proposal recall, always shown, and the per-class table
+        (shown with the per-class report, worst AP@0.5 first), with the same values as TensorBoard scalars (the AP@0.5
+        of every class only with the per-class report). The average precisions, thresholds and precision and recall at
+        'Detector.inference.score_threshold' of every class are saved to class_metrics.csv, the proposal recall to
+        proposal_recall.csv, the thresholds to class_thresholds.json and the confusion matrix to
         confusion_matrix.csv in the evaluation folder of the checkpoint,
         '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', whatever the per-class report (save_error_analysis), with the
         detections of every test image in predictions.jsonl when 'evaluation.save_predictions' is on. The
@@ -992,29 +1032,32 @@ class DetectionTrainer(CocoSplitTrainer):
             image_side=None if self.original_resolution else self.input_image_size)
         proposal_recall = self.save_proposal_recall(accumulator=accumulator, iteration=iteration)
 
-        # Average precisions and thresholds of every class, saved whatever the per-class report, and the proposal
-        # recall
+        # Class thresholds, confusion matrix and error images of the detections of the deployed detector, and the
+        # precision and recall of the detections kept from the same score for every class
+        error_analysis = self.save_error_analysis(accumulator=accumulator, iteration=iteration,
+                                                  class_score_thresholds=summary["class_score_thresholds"])
+
+        # Average precisions, thresholds and precision at 'Detector.inference.score_threshold' of every class, saved
+        # whatever the per-class report, and the proposal recall
         evaluation_folder = self.get_evaluation_folder(iteration=iteration)
-        files = {"Class Metrics": write_class_metrics_file(class_rows=summary["class_rows"],
-                                                           evaluation_folder=evaluation_folder),
+        class_rows = [{**class_row, **error_analysis["class_columns"][class_row["class_index"]]}
+                      for class_row in summary["class_rows"]]
+        files = {"Class Metrics": write_class_metrics_file(class_rows=class_rows, evaluation_folder=evaluation_folder),
                  "Proposal Recall": proposal_recall["file"]}
 
-        # Detections of every test image restored to the original image, when asked
+        # Detections of every test image restored to the original image, when asked, before the files of the error
+        # analysis
         if self.save_predictions:
             files["Predictions"] = self.write_predictions_file(accumulator=accumulator,
                                                                evaluation_folder=evaluation_folder)
-
-        # Class thresholds, confusion matrix and error images of the detections of the deployed detector
-        error_analysis = self.save_error_analysis(accumulator=accumulator, iteration=iteration,
-                                                  class_score_thresholds=summary["class_score_thresholds"])
         files.update(error_analysis["files"])
 
         # Tables always shown first, the per-class table and the per-class recall table last
-        tables = [summary["tables"]["precisions"], summary["tables"]["recalls"],
+        tables = [summary["tables"]["precisions"], summary["tables"]["recalls"], error_analysis["table"],
                   proposal_recall["table"], summary["tables"]["classes"], summary["tables"]["class_recalls"]]
         return {"evaluated_samples": f"{len(accumulator['detections'])} Test Images", "metrics": {},
                 "notes": error_analysis["notes"], "tables": tables,
-                "scalars": {**summary["scalars"], **proposal_recall["scalars"]},
+                "scalars": {**summary["scalars"], **error_analysis["scalars"], **proposal_recall["scalars"]},
                 "class_scalars": summary["class_scalars"], "images": error_analysis["images"], "files": files,
                 "headline_metric": "mAP@0.5/area", "percent_metrics": ["mAP@0.5/area"]}
 
@@ -1039,48 +1082,66 @@ class DetectionTrainer(CocoSplitTrainer):
         return {"table": proposal_recall["table"], "scalars": proposal_recall["scalars"], "file": proposal_recall_path}
 
     def save_error_analysis(self, accumulator: Dict[str, Any], iteration: int,
-                            class_score_thresholds: Dict[int, Optional[Tuple[float, float]]]) -> Dict[str, Any]:
+                            class_score_thresholds: Optional[Dict[int, Optional[Tuple[float, float]]]]
+                            ) -> Dict[str, Any]:
         """
         Saves the outputs of the evaluation of a checkpoint telling where the detector fails, in its evaluation folder,
         '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', for compute_evaluation_results: the score threshold of every
         class reaching the target precision in class_thresholds.json (the format of the classification tasks, read by
-        the export, deployment/detection_deployment.py), and the confusion matrix of the detections the detector
-        exported with these thresholds returns (build_deployed_confusion_matrix) in confusion_matrix.csv, both whatever
-        the per-class report, the confusion matrix image only with it, its shares written as percentages, also logged
-        to TensorBoard. The report gets a note counting the outcomes of the detections and, when the error images are
-        on, a note counting them with their folder, the error images keeping 'Detector.inference.score_threshold'.
+        the export, deployment/detection_deployment.py; null for every class, and as target precision, without target
+        precision), and the confusion matrix of the detections the detector exported with these thresholds returns in
+        confusion_matrix.csv, both whatever the per-class report, the confusion matrix image only with it, its shares
+        written as percentages, also logged to TensorBoard. The report gets a note counting the outcomes of the
+        detections and, when the error images are on, a note counting them with their folder, the error images keeping
+        'Detector.inference.score_threshold'. The precision and recall of the detections kept from the same score for
+        every class (list_precision_scores), not from the class thresholds fitted on the test split, give the
+        precision table of the report and its TensorBoard scalars, and at 'Detector.inference.score_threshold' the
+        precision and recall of every class for class_metrics.csv.
 
         Args:
             accumulator (Dict[str, Any]): The evaluation accumulator, with the confusion matrix and the error images.
             iteration (int): The training iteration of the evaluated checkpoint.
-            class_score_thresholds (Dict[int, Optional[Tuple[float, float]]]): The threshold and recall of every
-                foreground class, or None (evaluate_detections with a target precision).
+            class_score_thresholds (Optional[Dict[int, Optional[Tuple[float, float]]]]): The threshold and recall of
+                every foreground class, or None (evaluate_detections with a target precision), None without target
+                precision.
 
         Returns:
             Dict[str, Any]: The 'files' (Class Thresholds, Confusion Matrix Table, Confusion Matrix Image, Error
-                Images), the 'images' (Confusion Matrix) and the 'notes' of the report.
+                Images), the 'images' (Confusion Matrix), the 'notes' of the report, the precision 'table' and its
+                'scalars', and the 'class_columns' of class_metrics.csv of every foreground class index
+                ('precision_at_score_threshold', 'recall_at_score_threshold').
         """
         evaluation_folder = self.get_evaluation_folder(iteration=iteration)
         evaluation_folder.mkdir(parents=True, exist_ok=True)
         files, images, notes = {}, {}, []
 
-        # Threshold of every class reaching the target precision, saved for the deployment of the checkpoint
+        # Threshold of every class reaching the target precision, saved for the deployment of the checkpoint, every
+        # class at null without target precision so that the export keeps Detector.inference.score_threshold
+        class_entries = (class_score_thresholds if class_score_thresholds is not None else
+                         {class_index: None for class_index in range(1, len(self.class_names))})
         thresholds_path = evaluation_folder / "class_thresholds.json"
         thresholds_path.write_text(data=json.dumps(obj={
             "target_precision": self.target_precision,
             "classes": {self.class_names[class_index]: None if class_threshold is None else
                         {"threshold": class_threshold[0], "recall": class_threshold[1]}
-                        for class_index, class_threshold in class_score_thresholds.items()}}, indent=4))
+                        for class_index, class_threshold in class_entries.items()}}, indent=4))
         files["Class Thresholds"] = thresholds_path
 
-        # Confusion matrix of the detector deployed with the class thresholds, with its background row and column, the
-        # image only with the per-class report
-        confusion_matrix = self.build_deployed_confusion_matrix(
-            accumulator=accumulator, class_score_thresholds=class_score_thresholds)
-        number_class_thresholds = sum(class_threshold is not None
-                                      for class_threshold in class_score_thresholds.values())
+        # Confusion matrices of the detector deployed with the class thresholds and of every class at the same score,
+        # built in one pass over the test images
+        precision_scores = self.list_precision_scores()
+        confusion_matrix, *score_matrices = self.build_confusion_matrices(
+            accumulator=accumulator, score_threshold_sets=[
+                self.build_deployed_score_thresholds(class_score_thresholds=class_score_thresholds)] + [
+                torch.full(size=(len(self.class_names),), fill_value=score) for score in precision_scores])
+        precision_summary = self.summarise_score_precisions(precision_scores=precision_scores,
+                                                            score_matrices=score_matrices)
+
+        # The confusion matrix of the deployed detector, with its background row and column, the image only with the
+        # per-class report
+        number_class_thresholds = sum(class_threshold is not None for class_threshold in class_entries.values())
         threshold_text = (f"Score >= {self.deployment_score_threshold:.2f}" if number_class_thresholds == 0 else
-                          f"Score >= Class Thresholds ({number_class_thresholds} Of {len(class_score_thresholds)}), "
+                          f"Score >= Class Thresholds ({number_class_thresholds} Of {len(class_entries)}), "
                           f"{self.deployment_score_threshold:.2f} Otherwise")
         class_names = [self.class_names[class_index] for class_index in range(len(self.class_names))]
         files["Confusion Matrix Table"] = save_confusion_matrix_table(
@@ -1095,12 +1156,8 @@ class DetectionTrainer(CocoSplitTrainer):
         # Outcomes of the detections of the deployed detector, one line for the kept detections, one for their
         # matching and one for the counts, under the title of the note
         outcomes = summarise_confusion_matrix(confusion_matrix=confusion_matrix)
-        default_threshold = f"{self.deployment_score_threshold:.2f}"
-        kept_line = (f"Kept: score >= {default_threshold} for every class" if number_class_thresholds == 0 else
-                     f"Kept: score >= the class threshold for {number_class_thresholds} of "
-                     f"{len(class_score_thresholds)} classes (precision "
-                     f"{write_target_precision(target_precision=self.target_precision, in_percent=True)} reached), "
-                     f">= {default_threshold} for the others")
+        kept_line = self.write_kept_detections_line(number_class_thresholds=number_class_thresholds,
+                                                    number_classes=len(class_entries))
         format_count = MetricTracker.format_grouped_number
         notes.append("\n".join([
             CONFUSION_MATRIX_NOTE_TITLE, f"  {kept_line}",
@@ -1117,7 +1174,76 @@ class DetectionTrainer(CocoSplitTrainer):
                          f"{self.deployment_score_threshold:.2f} for every class")
             if error_counts:
                 files["Error Images"] = accumulator["errors_folder"]
-        return {"files": files, "images": images, "notes": notes}
+        return {"files": files, "images": images, "notes": notes, **precision_summary}
+
+    def write_kept_detections_line(self, number_class_thresholds: int, number_classes: int) -> str:
+        """
+        Writes the line of the confusion matrix note telling which detections the deployed detector keeps, so that the
+        reader knows the score the confusion matrix starts from: the class threshold of the classes reaching the target
+        precision and 'Detector.inference.score_threshold', named with its value, for the others, or for every class
+        without target precision ('evaluation.target_precision' null) or when no class reaches it.
+
+        Args:
+            number_class_thresholds (int): The number of classes with a threshold reaching the target precision.
+            number_classes (int): The number of foreground classes.
+
+        Returns:
+            str: The line, without indentation.
+        """
+        configured_threshold = f"{self.deployment_score_threshold:.2f} (Detector.inference.score_threshold)"
+        if self.target_precision is None:
+            return (f"Kept: score >= {configured_threshold} for every class, no class thresholds "
+                    f"(evaluation.target_precision null)")
+        written_precision = write_target_precision(target_precision=self.target_precision, in_percent=True)
+        if number_class_thresholds == 0:
+            return (f"Kept: score >= {configured_threshold} for every class, none reaching the precision "
+                    f"{written_precision}")
+        return (f"Kept: score >= the class threshold for {number_class_thresholds} of {number_classes} classes "
+                f"(precision {written_precision} reached), >= {configured_threshold} for the others")
+
+    def summarise_score_precisions(self, precision_scores: List[float], score_matrices: List[torch.Tensor]
+                                   ) -> Dict[str, Any]:
+        """
+        Summarises the precision and recall of the detections kept from the same score for every class, the measure
+        of what the detector returns that does not depend on class thresholds fitted on the test split, for
+        save_error_analysis: the precision table of the report (build_score_precision_table), its TensorBoard scalars
+        ('Precision@Score/<score>', 'Recall@Score/<score>', 'F1@Score/<score>', a rate without detection or object
+        left out), and the precision and recall of every class at 'Detector.inference.score_threshold' for
+        class_metrics.csv ('precision_at_score_threshold', 'recall_at_score_threshold'). The instance segmentation,
+        matching on the masks, prefixes them like its other mask metrics ('Mask' title, 'Mask ' scalars, 'mask_'
+        columns).
+
+        Args:
+            precision_scores (List[float]): The scores of the table, in increasing order (list_precision_scores).
+            score_matrices (List[torch.Tensor]): The [K, K] confusion matrix of every score.
+
+        Returns:
+            Dict[str, Any]: The precision 'table', its 'scalars', and the 'class_columns' of every foreground class
+                index.
+        """
+        score_outcomes = {score: summarise_confusion_matrix(confusion_matrix=score_matrix)
+                          for score, score_matrix in zip(precision_scores, score_matrices, strict=True)}
+        title_prefix = "Mask" if self.MATCHING_OVERLAP_TYPE == "masks" else ""
+        name_prefix, column_prefix = (f"{title_prefix} ", f"{title_prefix.lower()}_") if title_prefix else ("", "")
+        table = build_score_precision_table(score_outcomes=score_outcomes,
+                                            configured_score_threshold=float(self.deployment_score_threshold),
+                                            matching_overlap_type=self.MATCHING_OVERLAP_TYPE, title_prefix=title_prefix)
+
+        # Rates of every score under the names of their metric, so that TensorBoard draws one group per metric
+        scalars = {}
+        for score, outcomes in score_outcomes.items():
+            for metric_name, outcome_key in [("Precision", "precision"), ("Recall", "recall"), ("F1", "f1")]:
+                if outcomes[outcome_key] is not None:
+                    scalars[f"{name_prefix}{metric_name}@Score/{score:.2f}"] = outcomes[outcome_key]
+
+        # Precision and recall of every class from the configured score, which the configuration check keeps at or
+        # above 'evaluation.score_threshold', so that it is always in the list
+        configured_matrix = score_matrices[precision_scores.index(float(self.deployment_score_threshold))]
+        class_columns = {class_index: {f"{column_prefix}precision_at_score_threshold": class_metrics["precision"],
+                                       f"{column_prefix}recall_at_score_threshold": class_metrics["recall"]}
+                         for class_index, class_metrics in compute_class_precision_recall(
+                             confusion_matrix=configured_matrix).items()}
+        return {"table": table, "scalars": scalars, "class_columns": class_columns}
 
     def build_sample_image(self, batch: Dict[str, Any], predictions: Dict[str, Any], sample_index: int) -> np.ndarray:
         """

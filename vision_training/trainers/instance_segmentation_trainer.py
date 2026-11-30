@@ -425,12 +425,14 @@ class InstanceSegmentationTrainer(DetectionTrainer):
         """
         Computes the mask and box mean average precisions of the test split for all the objects and for every object
         size (by mask and by box area), the mask and box mean average recalls, the mask mAP@0.5 of all the objects
-        comparing the checkpoints, the score threshold of every class reaching the target precision with the masks and
-        the proposal recall, and organises them for the report: the mask tables then the box tables (mean average
-        precisions always shown, then the mean average recalls and the proposal recall, classes with the per-class
-        report, the thresholds in the mask table), the box scalars under the names of the object detection
-        and the mask scalars under 'Mask' names. The box and mask average precisions and the thresholds of every class
-        are saved together to class_metrics.csv in '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', with the proposal
+        comparing the checkpoints, the score threshold of every class reaching the target precision with the masks (none
+        when 'evaluation.target_precision' is null), the mask precision and recall of the detections kept from a few
+        fixed scores and the proposal recall, and organises them for the report: the mask tables then the box tables
+        (mean average precisions always shown, then the mean average recalls, the mask precision by score and the
+        proposal recall, classes with the per-class report, the thresholds in the mask table), the box scalars under the
+        names of the object detection and the mask scalars under 'Mask' names. The box and mask average precisions, the
+        thresholds and the mask precision and recall at 'Detector.inference.score_threshold' of every class are saved
+        together to class_metrics.csv in '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', with the proposal
         recall (proposal_recall.csv), the class thresholds, the confusion matrix and the error images of the detection
         trainer (save_error_analysis). The report writes the rates as percentages, the headline mask mAP@0.5 included
         in the best checkpoint line of the evaluation of several checkpoints.
@@ -457,28 +459,30 @@ class InstanceSegmentationTrainer(DetectionTrainer):
             title_prefix="Box", legend=BOX_TABLE_LEGEND, resolution_name=resolution_name, image_side=image_side)
         proposal_recall = self.save_proposal_recall(accumulator=accumulator, iteration=iteration)
 
-        # Box and mask average precisions of every class in one row per class, saved whatever the per-class report,
-        # and the proposal recall
-        class_rows = [{**box_row, **mask_row} for box_row, mask_row in zip(box_summary["class_rows"],
-                                                                           mask_summary["class_rows"], strict=True)]
-        evaluation_folder = self.get_evaluation_folder(iteration=iteration)
-        files = {"Class Metrics": write_class_metrics_file(class_rows=class_rows, evaluation_folder=evaluation_folder),
-                 "Proposal Recall": proposal_recall["file"]}
-
-        # Class thresholds, confusion matrix and error images of the detections of the deployed instance segmenter
+        # Class thresholds, confusion matrix and error images of the detections of the deployed instance segmenter, and
+        # the mask precision and recall of the detections kept from the same score for every class
         error_analysis = self.save_error_analysis(accumulator=accumulator, iteration=iteration,
                                                   class_score_thresholds=mask_summary["class_score_thresholds"])
-        files.update(error_analysis["files"])
 
-        # Tables of the mean average precisions first, then the mean average recalls and the proposal recall, then the
-        # per-class tables, each followed by its per-class recall table, the masks before the boxes
+        # Box and mask average precisions and mask precision at 'Detector.inference.score_threshold' of every class in
+        # one row per class, saved whatever the per-class report, and the proposal recall
+        class_rows = [{**box_row, **mask_row, **error_analysis["class_columns"][mask_row["class_index"]]}
+                      for box_row, mask_row in zip(box_summary["class_rows"], mask_summary["class_rows"], strict=True)]
+        evaluation_folder = self.get_evaluation_folder(iteration=iteration)
+        files = {"Class Metrics": write_class_metrics_file(class_rows=class_rows, evaluation_folder=evaluation_folder),
+                 "Proposal Recall": proposal_recall["file"], **error_analysis["files"]}
+
+        # Tables of the mean average precisions first, then the mean average recalls, the mask precision by score and
+        # the proposal recall, then the per-class tables, each followed by its per-class recall table, the masks before
+        # the boxes
         tables = [mask_summary["tables"]["precisions"], box_summary["tables"]["precisions"],
-                  mask_summary["tables"]["recalls"], box_summary["tables"]["recalls"],
+                  mask_summary["tables"]["recalls"], box_summary["tables"]["recalls"], error_analysis["table"],
                   proposal_recall["table"], mask_summary["tables"]["classes"], mask_summary["tables"]["class_recalls"],
                   box_summary["tables"]["classes"], box_summary["tables"]["class_recalls"]]
         return {"evaluated_samples": f"{len(accumulator['detections'])} Test Images", "metrics": {},
                 "notes": error_analysis["notes"], "tables": tables,
-                "scalars": {**box_summary["scalars"], **mask_summary["scalars"], **proposal_recall["scalars"]},
+                "scalars": {**box_summary["scalars"], **mask_summary["scalars"], **error_analysis["scalars"],
+                            **proposal_recall["scalars"]},
                 "class_scalars": {**box_summary["class_scalars"], **mask_summary["class_scalars"]},
                 "images": error_analysis["images"], "files": files, "headline_metric": "Mask mAP@0.5/area",
                 "percent_metrics": ["Mask mAP@0.5/area"]}

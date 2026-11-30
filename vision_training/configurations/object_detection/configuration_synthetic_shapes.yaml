@@ -39,8 +39,8 @@ ExperimentConfiguration:
     # Lowest class probability of the detections kept for the mAP, at most Detector.inference.score_threshold,
     # which it replaces in evaluation only; keep it low, or the precision-recall curve is cut and the mAP lowered.
     score_threshold: 0.05
-    # Precision every class score threshold must reach, saved with its recall in class_thresholds.json for deployment
-    # (AP@0.5 matching); only detections reaching score_threshold count. Within [0, 1].
+    # Precision every class score threshold must reach (AP@0.5 matching, detections from score_threshold), saved in
+    # class_thresholds.json for deployment; null: every class at Detector.inference.score_threshold. [0, 1] or null.
     target_precision: 0.9
     # Saves 'predictions.jsonl' at every evaluation: every detection of every test image from score_threshold, its
     # box in original image pixels, score and class, for other metrics later. Grows with images x detections.

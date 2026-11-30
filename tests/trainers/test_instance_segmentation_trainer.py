@@ -168,8 +168,10 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert [block["iteration"] for block in results_blocks] == [4, 5]
     assert [table["title"] for table in results["tables"]] == [
         "Mask Mean Average Precision", "Box Mean Average Precision", "Mask Mean Average Recall",
-        "Box Mean Average Recall", "Proposal Recall", "Mask Per Class Average Precision", "Mask Per Class Recall",
-        "Box Per Class Average Precision", "Box Per Class Recall"]
+        "Box Mean Average Recall", "Mask Precision And Recall By Score", "Proposal Recall",
+        "Mask Per Class Average Precision", "Mask Per Class Recall", "Box Per Class Average Precision",
+        "Box Per Class Recall"]
+    assert f"Mask Recall@Score/{trainer.deployment_score_threshold:.2f}" in results["scalars"]
     assert "Mask Per Class Average Precision" in results_blocks[1]["text"]
     assert all(scalar_name.startswith(("AP@0.5/", "Mask AP@0.5/")) for scalar_name in results["class_scalars"])
     assert any(scalar_name.startswith("Mask mAP@0.5 By Size/") for scalar_name in results["scalars"])
@@ -199,8 +201,9 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
         for threshold in ["50", "50_95"]] + [f"recall_{threshold}{bound}" for threshold in ["50", "75"]
                                              for bound in ["", "_lower", "_upper"]]
     assert list(class_rows[0]) == ["class_index", "class", "ground_truths"] + precision_recall_columns + [
-        f"mask_{column_name}" for column_name in precision_recall_columns] + ["threshold_at_target_precision",
-                                                                              "recall_at_target_precision"]
+        f"mask_{column_name}" for column_name in precision_recall_columns] + [
+        "threshold_at_target_precision", "recall_at_target_precision", "mask_precision_at_score_threshold",
+        "mask_recall_at_score_threshold"]
     assert sum(int(class_row["ground_truths"]) for class_row in class_rows) == number_objects
     assert [class_row["class"] for class_row in class_rows] == list(SHAPE_CATEGORIES)
 

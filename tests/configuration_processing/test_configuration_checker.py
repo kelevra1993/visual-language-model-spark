@@ -655,6 +655,37 @@ def test_evaluation_score_threshold_above_the_deployment_one_is_refused(
         assert expected_message in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(argnames=("target_precision", "expected_message"), argvalues=[
+    (None, None), (0.95, None), (1.5, "'ExperimentConfiguration.evaluation.target_precision' must be")])
+def test_detection_target_precision_may_be_null(tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                target_precision: Optional[float],
+                                                expected_message: Optional[str]) -> None:
+    """
+    Verifies the target precision of the class thresholds of the object detection: null is accepted, for an evaluation
+    without class thresholds where every class keeps 'Detector.inference.score_threshold', a probability is accepted
+    and a value above 1 is refused.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        target_precision (Optional[float]): The 'ExperimentConfiguration.evaluation.target_precision' written.
+        expected_message (Optional[str]): The start of the refusal message, None when the value must be accepted.
+    """
+    configuration = yaml.safe_load(stream=EXAMPLE_CONFIGURATION_PATH.read_text())
+    configuration["ExperimentConfiguration"]["evaluation"]["target_precision"] = target_precision
+    configuration_path = tmp_path / "configuration.yaml"
+    configuration_path.write_text(yaml.safe_dump(configuration))
+
+    # Accepted values are loaded as written, a refused one stops the loading with the message naming the key
+    if expected_message is None:
+        experiment_configuration, _ = load_experiment_configuration(configuration_path=configuration_path)
+        assert experiment_configuration["evaluation"]["target_precision"] == target_precision
+    else:
+        with pytest.raises(expected_exception=SystemExit):
+            load_experiment_configuration(configuration_path=configuration_path)
+        assert expected_message in capsys.readouterr().out
+
+
 def empty_detection_levels(configuration: Dict[str, Any]) -> None:
     """
     Removes every detection level.
