@@ -141,6 +141,7 @@ uv run python -m vision_training.check_configuration --configuration_path=<file>
 - The exit code is 0 when every file is valid, 1 otherwise, 2 for a malformed command line.
 - Without `--check_paths`, it reads what the loading reads: the label mapping file (and the training `labels.json` for KPT).
 - `--check_paths` also requires the three split folders, the mapping file, and every `pretrained.experiment_folder` with its configuration and checkpoint. `experiment_folder` may not exist yet.
+- With `--check_paths`, a published model (`pretrained_models/<name>`) is downloaded first when missing or outdated, as a new training does. A failed download is reported as the problem of its section.
 
 ### Evaluation Outputs
 Each time a checkpoint is evaluated, it is reported in the console and in `<run>/Results.txt`. Its files go to `<run>/Evaluation/Iteration_<n>/`, the moving average to `EMA/`. `scripts/evaluation/evaluate_checkpoint.py` writes to `<run>/Checkpoint_Evaluation/` instead. Reports show rates as percentages; files keep them between 0 and 1.

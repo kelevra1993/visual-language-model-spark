@@ -1,6 +1,6 @@
 # Tools Reference
 
-If you are looking for the settings and outputs of the scripts run after a training, this reference completes the [Evaluating Checkpoints](../../README.md#evaluating-checkpoints) and [Deployment](../../README.md#deployment) sections of the README. Every setting is a command line argument of its script; `--help` lists them with their defaults.
+If you are looking for the settings and outputs of the scripts run after a training, this reference completes the [Evaluating Checkpoints](../../README.md#evaluating-checkpoints), [Deployment](../../README.md#deployment) and [Pretrained Models](../../README.md#pretrained-models) sections of the README. Every setting is a command line argument of its script; `--help` lists them with their defaults.
 
 ## Table Of Content
 To find your way in this reference, the sections are:
@@ -25,6 +25,7 @@ To find your way in this reference, the sections are:
   - [FP16 TorchScript Trial](#fp16-torchscript-trial)
   - [Throughput Measurement](#throughput-measurement)
   - [Serving Benchmark](#serving-benchmark)
+- [Pretrained Models](#pretrained-models)
 
 ## Evaluating Checkpoints
 Whenever the checkpoints of a trained run must be judged again, on another split, with other target precisions or another NMS, use `scripts/evaluation/evaluate_checkpoint.py`. It writes into `<run>/Checkpoint_Evaluation/` and leaves the training files untouched. The table lists its arguments; one left out keeps the value of the run, and the two with a default keep it with `None`.
@@ -446,3 +447,44 @@ The table gives what each driver does.
 | `evaluate_served_formats.py` | scores the test split through the eager model, then every served model, with the requests of the [test split parity](#test-split-parity) | evaluation files of every row and `test_metrics.csv` |
 
 In case you rerun them, note that the three test splits of `BENCHMARKED_MODELS` were drawn again after the benchmark of 2026-11-17, so new scores are not those of the plan.
+
+## Pretrained Models
+Before publishing or downloading a shared model, these details complete the [Pretrained Models](../../README.md#pretrained-models) section of the README. The code is in `vision_training/models/pretrained_models.py`.
+
+- **Manifest**: `pretrained_models/manifest.json` is tracked. It names the `bucket` (null until it exists) and, per model, its `task`, `run_name`, `source_experiment_folder`, `iteration`, `weights` (`averaged` or `trained`), `published` date, and the `bytes` and `sha256` of every file. The rest of `pretrained_models/` is git-ignored.
+- **Published folder**: a trimmed run folder, read by the transfer as any run. It holds `training_configuration.yaml`, `data.json` and `label_dictionary.json` when the run has them, the `Weights/full-checkpoint` registry, and one checkpoint. Its `model_state` holds the averaged weights when the run kept a moving average, the trained weights otherwise, named by `published_weights`. The optimizer state is left out. NaN or infinite weights are refused.
+- **Bucket layout**: every version stays at `gs://<bucket>/<name>/iteration_<n>/`, read over `https://storage.googleapis.com/<bucket>/...` without an account.
+- **Download**: every file goes to a `.partial` file, then is checked against its size and SHA-256, with 3 attempts. The model is assembled in `.<name>.download/` and replaces the previous copy only once complete, so a failed download keeps the previous copy. `publication.json` in the folder records the manifest entry it came from. A launch compares it with the manifest to download a newer version.
+- **Automatic download**: a new run (`BaseTrainer.initialise_pretrained_components`) and `check_configuration --check_paths` download every `pretrained_models/<name>` they name. A resumed run never does. Two trainings launched together download a model once, the second one waiting on `.<name>.lock`. A folder of `pretrained_models/` absent from the manifest is used as it is, so a model installed before the bucket exists still trains. A missing one is refused with the closest published names.
+
+In order to publish, the owner of the bucket runs `scripts/models/publish_pretrained_model.py` with gcloud logged in on their account.
+
+```bash
+# Publish the last checkpoint of a run under a name
+uv run python -m scripts.models.publish_pretrained_model --experiment_folder ~/Data/<run> --name imagenet-classification-small
+
+# Publish again every model whose run holds a newer checkpoint
+uv run python -m scripts.models.publish_pretrained_model
+
+# Build and list the models without uploading or installing anything
+uv run python -m scripts.models.publish_pretrained_model --dry_run
+```
+
+- **Names**: lowercase words of letters and digits joined by dashes, `<dataset>-<task>-<size>`.
+- **Steps**: the script builds every model in `.<name>.publish/` and shows a table. It then refuses a bucket that would exceed `FREE_TIER_STORAGE_BYTES` (5 gigabytes, `gcloud storage du`) and asks for a confirmation naming the account (`--yes` skips it). It uploads with `gcloud storage cp --no-clobber` and downloads the model back over public HTTPS to check it. Last, it writes the manifest and `pretrained_models/README.md`. Commit both afterwards.
+- **No bucket**: while `bucket` is null, the models are installed in `pretrained_models/<name>` on this machine only, without upload.
+
+Should you need the models before a training, `scripts/models/download_pretrained_models.py` downloads them.
+
+```bash
+# Download every published model
+uv run python -m scripts.models.download_pretrained_models
+
+# Download some of them
+uv run python -m scripts.models.download_pretrained_models --models imagenet-classification-small
+
+# List the models with their state on this machine: Up To Date, Outdated or Missing
+uv run python -m scripts.models.download_pretrained_models --list
+```
+
+The exit code is 1 when a name is not published or a model cannot be downloaded, the other models still being downloaded.

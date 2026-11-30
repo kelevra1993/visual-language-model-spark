@@ -20,6 +20,7 @@
   - [Augmentation And Diagnosis Modes](#augmentation-and-diagnosis-modes)
   - [Moving Average Of The Weights](#moving-average-of-the-weights)
   - [Transfer Between Runs](#transfer-between-runs)
+  - [Pretrained Models](#pretrained-models)
 - [Tasks](#tasks)
   - [Label Files](#label-files)
 - [Evaluating Checkpoints](#evaluating-checkpoints)
@@ -284,6 +285,15 @@ Backbone:
 <p align="center">
   <img src="README/transfer_between_runs.png" width="100%" />
 </p>
+
+### Pretrained Models
+If you have no trained runs, start from a shared model. The training downloads it, no account needed ([list of models](pretrained_models/README.md)):
+
+```yaml
+Backbone:
+  pretrained:
+    experiment_folder: pretrained_models/imagenet-classification-small
+```
 
 ## Tasks
 Say you bring your own data: every split is a folder holding its images in `data/` and their labels in `labels.json`, and one `label_mapping.json` turns the categories of the labels into the classes the model predicts, merging or leaving out categories. Then start from the `configuration_example.yaml` of the task.
@@ -746,14 +756,15 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── configuration_processing/      # Loading, checks, run names and comparison of the configurations
 │   ├── core/                          # Task registry and contracts shared by the tasks
 │   ├── data/                          # Datasets of every task, loaders, preprocessing, augmentation, synthetic datasets
-│   ├── models/                        # Backbone, task models, components and transfer between runs
+│   ├── models/                        # Backbone, task models, components, transfer between runs and published pretrained models
 │   ├── losses/                        # Losses of every task
 │   ├── trainers/                      # Base trainer, trainer of every task, checkpoints, moving average, speed benchmark
 │   ├── evaluation/                    # Metrics, reports and checkpoint evaluation
 │   ├── tracking/                      # MLflow tracking
 │   ├── deployment/                    # Export, export size estimates, input contract, Triton server, throughput measurement
 │   └── utilities/                     # File, tensor, mask and visualization helpers
-├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check), embedding, evaluation and model drawing scripts
+├── pretrained_models/                 # Shared pretrained models: manifest.json and README.md tracked, the downloaded models git-ignored
+├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check), embedding, evaluation, model drawing and pretrained model publication and download scripts
 ├── tests/                             # Tests, mirroring vision_training/ and scripts/
 └── tutorials/                         # Narrated tutorial videos: storyboards, figure scripts, run snapshots, README.md of the build
 ```

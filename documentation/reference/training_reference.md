@@ -320,6 +320,7 @@ The transfer follows these rules:
 - A deeper backbone starts with the source blocks; its next blocks stay random. `freeze`, `freeze_normalization_parameters` and `learning_rate_multiplier` apply to the loaded blocks only, stored as `pretrained_backbone_blocks` in every checkpoint.
 - A resumed run does not load the pretrained component again.
 - The averaged weights of the source are loaded when it kept a [moving average](#moving-average-of-the-weights) and the new run has one on.
+- `experiment_folder: pretrained_models/<name>` names a [published model](../../README.md#pretrained-models), taken from the root of the repository and downloaded by a new run when missing or outdated. It holds one set of weights, the averaged ones when its run kept a moving average, loaded whatever the new run keeps ([details](tools_reference.md#pretrained-models)).
 - With `class_layer: False` (the default), a classification head loads its hidden layers only; its class layer stays random. A head without hidden layer needs `class_layer: True`.
 - Detection, mask and keypoint heads do the same with `class_layers: False`, so a detector trained on other classes still gives its convolutions.
 - The run name tokens are in [Run Names](configuration_reference.md#run-names).

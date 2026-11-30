@@ -11,11 +11,13 @@ import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from vision_training.configuration_processing.common_checks import PRETRAINED_COMPONENT_NAMES
 from vision_training.configuration_processing.configuration_checker import (check_configuration,
                                                                             check_configuration_keys)
 from vision_training.configuration_processing.configuration_values import ConfigurationError, convert_integral_count
 from vision_training.data.keypoints.keypoint_categories import read_keypoint_categories
 from vision_training.data.label_mapping import build_label_dictionary, read_run_label_dictionary
+from vision_training.models.pretrained_models import resolve_pretrained_path
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
 
@@ -80,9 +82,11 @@ def prepare_experiment_configuration(configuration_path: str | Path) -> Tuple[Di
     the experiment folder is handled by the Trainer.
 
     This function extracts the 'ExperimentConfiguration' section, refuses the removed settings and the keys the code
-    does not read on the file as written (check_configuration_keys), processes its paths and types, adds the
-    'tracking_root', 'run_name' (None) and 'standalone_evaluation_folder' (None) runtime keys read by the trainer, and
-    returns it alongside the rest of the configuration parameters. The label dictionary is built from the mapping file,
+    does not read on the file as written (check_configuration_keys), processes its paths and types (the
+    'pretrained.experiment_folder' written 'pretrained_models/<name>', a published model, taken from the root of the
+    repository, see resolve_pretrained_path), adds the 'tracking_root', 'run_name' (None) and
+    'standalone_evaluation_folder' (None) runtime keys read by the trainer, and returns it alongside the rest of the
+    configuration parameters. The label dictionary is built from the mapping file,
     or read from 'label_dictionary.json' when the file sits in a run folder holding one (the saved configuration of a
     run, loaded by the evaluation, export and model loading tools).
 
@@ -122,6 +126,19 @@ def prepare_experiment_configuration(configuration_path: str | Path) -> Tuple[Di
     for key in path_keys:
         if key in experiment_configuration:
             experiment_configuration[key] = Path(experiment_configuration[key])
+
+    # Source runs of the transferred components named 'pretrained_models/<name>', the published models of the
+    # repository, taken from its root whatever the folder the program runs from; the other values are left to the
+    # checker
+    for section_name in PRETRAINED_COMPONENT_NAMES:
+        section_configuration = model_configuration[section_name] if section_name in model_configuration else None
+        if not isinstance(section_configuration, dict) or "pretrained" not in section_configuration:
+            continue
+        pretrained_configuration = section_configuration["pretrained"]
+        if isinstance(pretrained_configuration, dict) and "experiment_folder" in pretrained_configuration and \
+                isinstance(pretrained_configuration["experiment_folder"], str):
+            pretrained_configuration["experiment_folder"] = resolve_pretrained_path(
+                experiment_folder=pretrained_configuration["experiment_folder"])
 
     # Root folder of the MLflow backend of the run, the experiments root folder, kept apart from 'experiment_folder'
     # so that a standalone evaluation writing its files in another folder is still tracked in, and reports, the

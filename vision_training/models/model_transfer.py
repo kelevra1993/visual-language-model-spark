@@ -28,6 +28,7 @@ from vision_training.configuration_processing.configuration_loader import load_c
 from vision_training.data.data_record import (CLASS_NAMES_RECORD_KEY, CLASSES_RECORD_KEY, DATA_RECORD_FILE_NAME,
                                               KEYPOINTS_RECORD_KEY)
 from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
+from vision_training.models.pretrained_models import PUBLISHED_WEIGHTS_KEY
 from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_checkpoint_path
 from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY
 from vision_training.utilities.os_utilities import format_path_link, print_color, read_json
@@ -1251,7 +1252,9 @@ def read_checkpoint_model_state(checkpoint_path: Path, device: torch.device,
     Reads the weights of a model from a checkpoint of a source run, for the transfer of its components: the moving
     average of its weights when the checkpoint holds one and the new run keeps one too
     ('Optimization.exponential_moving_average.activated'), otherwise its trained weights. The averaged model is a copy
-    of the model, so both states name their tensors the same way.
+    of the model, so both states name their tensors the same way. A published model of the repository
+    (vision_training/models/pretrained_models.py) holds one set of weights, given whatever the new run keeps, and
+    named by its checkpoint.
 
     Args:
         checkpoint_path (Path): The checkpoint file of the source run.
@@ -1264,6 +1267,10 @@ def read_checkpoint_model_state(checkpoint_path: Path, device: torch.device,
     checkpoint = torch.load(f=checkpoint_path, map_location=device, weights_only=True)
     if use_averaged_weights and EXPONENTIAL_MOVING_AVERAGE_STATE_KEY in checkpoint:
         return checkpoint[EXPONENTIAL_MOVING_AVERAGE_STATE_KEY][AVERAGED_MODEL_STATE_KEY], True
+
+    # A published model holds one set of weights, named in its checkpoint, whatever the new run keeps
+    if PUBLISHED_WEIGHTS_KEY in checkpoint:
+        return checkpoint["model_state"], checkpoint[PUBLISHED_WEIGHTS_KEY] == "averaged"
     return checkpoint["model_state"], False
 
 
