@@ -478,7 +478,7 @@ def test_precision_by_score_keeps_every_class_from_the_same_score() -> None:
     trainer = DetectionTrainer.__new__(DetectionTrainer)
     trainer.class_names = {0: "background", 1: "square", 2: "circle"}
     trainer.deployment_score_threshold, trainer.evaluation_score_threshold = 0.6, 0.4
-    assert trainer.list_precision_scores() == [0.5, 0.6, 0.7, 0.9]
+    assert trainer.list_precision_scores() == [0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 
     # A square found at 0.95, a circle found at 0.65, a false positive square at 0.55, a circle missed
     object_boxes = torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 30.0, 30.0], [40.0, 40.0, 50.0, 50.0]])
@@ -491,9 +491,10 @@ def test_precision_by_score_keeps_every_class_from_the_same_score() -> None:
         torch.full(size=(3,), fill_value=score) for score in precision_scores])
     summary = trainer.summarise_score_precisions(precision_scores=precision_scores, score_matrices=score_matrices)
 
-    # Score 0.50: three detections, two right; from 0.60 (marked): two right of two; from 0.70: the square only
+    # From 0.40 and 0.50: three detections, two right; from 0.60 (marked): two right of two; from 0.70: the square only
     assert [row[:6] for row in summary["table"]["rows"]] == [
-        ["0.50", 3, 2, 0, 1, 1], ["0.60 *", 2, 2, 0, 0, 1], ["0.70", 1, 1, 0, 0, 2], ["0.90", 1, 1, 0, 0, 2]]
+        ["0.40", 3, 2, 0, 1, 1], ["0.50", 3, 2, 0, 1, 1], ["0.60 *", 2, 2, 0, 0, 1], ["0.70", 1, 1, 0, 0, 2],
+        ["0.80", 1, 1, 0, 0, 2], ["0.90", 1, 1, 0, 0, 2]]
     assert summary["scalars"]["Precision@Score/0.50"] == pytest.approx(2 / 3)
     assert summary["scalars"]["Recall@Score/0.60"] == pytest.approx(2 / 3)
     assert summary["scalars"]["F1@Score/0.90"] == pytest.approx(0.5)
@@ -535,10 +536,11 @@ def test_error_analysis_without_target_precision_keeps_the_configured_threshold(
     trainer.evaluation_root, trainer.evaluating_averaged_weights = tmp_path, False
     trainer.error_dumps_configuration = {"activated": False}
 
-    # A square found at 0.9, a circle found at 0.4 (under the configured threshold) and a false positive circle at 0.6
+    # A square found at 0.95, a circle found at 0.45 (under the configured threshold) and a false positive circle at
+    # 0.65, no score equal to a score of the table
     object_boxes = torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 30.0, 30.0]])
     accumulator = {"detections": [{"boxes": torch.cat(tensors=[object_boxes, torch.tensor(
-        data=[[70.0, 70.0, 80.0, 80.0]])]), "scores": torch.tensor(data=[0.9, 0.4, 0.6]),
+        data=[[70.0, 70.0, 80.0, 80.0]])]), "scores": torch.tensor(data=[0.95, 0.45, 0.65]),
         "labels": torch.tensor(data=[1, 2, 2])}],
         "ground_truths": [{"boxes": object_boxes, "labels": torch.tensor(data=[1, 2])}]}
     error_analysis = trainer.save_error_analysis(accumulator=accumulator, iteration=5, class_score_thresholds=None)
@@ -552,9 +554,11 @@ def test_error_analysis_without_target_precision_keeps_the_configured_threshold(
         "  Kept: score >= 0.50 (Detector.inference.score_threshold) for every class, no class thresholds "
         "(evaluation.target_precision null)", "  Matched: IoU >= 0.5 on the boxes",
         "  Right 1 · Wrong Class 0 · False Positives 1 · Missed 1"]
-    assert [row[:6] for row in error_analysis["table"]["rows"]] == [["0.30", 3, 2, 0, 1, 0],
-                                                                    ["0.50 *", 2, 1, 0, 1, 1],
-                                                                    ["0.70", 1, 1, 0, 0, 1], ["0.90", 1, 1, 0, 0, 1]]
+    # Every score of the range from 'evaluation.score_threshold' (0.3): both circles kept up to 0.40, the false positive
+    # up to 0.60, the square alone from 0.70
+    assert [row[:6] for row in error_analysis["table"]["rows"]] == [
+        ["0.30", 3, 2, 0, 1, 0], ["0.40", 3, 2, 0, 1, 0], ["0.50 *", 2, 1, 0, 1, 1], ["0.60", 2, 1, 0, 1, 1],
+        ["0.70", 1, 1, 0, 0, 1], ["0.80", 1, 1, 0, 0, 1], ["0.90", 1, 1, 0, 0, 1]]
     assert error_analysis["class_columns"][2] == {"precision_at_score_threshold": 0.0, "recall_at_score_threshold": 0.0}
 
 

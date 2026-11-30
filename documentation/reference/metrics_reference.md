@@ -265,7 +265,7 @@ The figure shows the four outcomes on one toy image.
 Right + wrong class + missed equals the test objects. Many missed objects with a high mAR mean detections scored under the threshold.
 
 ### Precision And Recall By Score
-If you are looking for the share of returned boxes that are right, read the `Precision And Recall By Score` table (`Mask` before it for the instance segmentation). The class thresholds are fitted on the test split, so the precision of the confusion matrix reaches the target by construction. This table keeps the detections of every class from the same score instead: 0.3, 0.5, 0.7, 0.9 (`PRECISION_SCORE_THRESHOLDS` of `detection_confusion.py`) and `Detector.inference.score_threshold`, whose row is marked `*` and highlighted. The scores under `evaluation.score_threshold` are left out.
+If you are looking for the share of returned boxes that are right, read the `Precision And Recall By Score` table (`Mask` before it for the instance segmentation). The class thresholds are fitted on the test split, so the precision of the confusion matrix reaches the target by construction. This table keeps the detections of every class from the same score instead: 0.1 to 0.9 by steps of 0.1 (`PRECISION_SCORE_THRESHOLDS` of `detection_confusion.py`) and `Detector.inference.score_threshold`, whose row is marked `*` and highlighted. The scores under `evaluation.score_threshold` are left out.
 - Precision: right detections over kept detections (right, wrong class and false positives).
 - Recall: right detections over objects (right, wrong class and missed).
 - F1: their harmonic mean.
