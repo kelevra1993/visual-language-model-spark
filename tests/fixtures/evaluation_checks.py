@@ -220,16 +220,19 @@ def check_sample_images(evaluation_folder: Path, results: Dict[str, Any], number
 
 
 def check_detection_error_analysis(evaluation_folder: Path, results: Dict[str, Any], class_names: List[str],
-                                   number_objects: int, maximum_per_class_pair: int, target_precision: float) -> None:
+                                   number_objects: int, maximum_per_class_pair: int,
+                                   target_precision: Optional[float]) -> None:
     """
     Verifies the error analysis of a detection evaluation, shared by the object detection and instance segmentation
     smoke tests: confusion_matrix.csv with its background row and column, every object of the test images counted
     once (found or missed) and its background cell empty, the note counting the outcomes, class_thresholds.json with the
     target precision of the configuration and a threshold and recall within [0, 1] or None for every foreground class,
     and the error images, one folder per error cell ('FALSE-POSITIVE/<class>', 'MISSED/<class>',
-    '<TRUE>-TO-<PREDICTED>') holding at most the maximum per folder, the total in the notes. The error images keep 'Detector.inference.score_threshold' while the matrix takes the class
-    thresholds, so the folders are those of the non-empty error cells of the matrix, each holding at most the errors of
-    its cell, only when no class reaches the target precision.
+    '<TRUE>-TO-<PREDICTED>') holding at most the maximum per folder, the total in the notes. The error images keep
+    'Detector.inference.score_threshold' while the matrix takes the class thresholds, so the folders are those of the
+    non-empty error cells of the matrix, each holding at most the errors of its cell, only when no class reaches the
+    target precision. The precision table by score marks the configured score, every row counting each object once,
+    its rates logged as scalars, and its configured row matching the matrix when no class has a threshold.
 
     Args:
         evaluation_folder (Path): The evaluation folder of the checkpoint.
@@ -237,7 +240,8 @@ def check_detection_error_analysis(evaluation_folder: Path, results: Dict[str, A
         class_names (List[str]): The name of every class, background first.
         number_objects (int): The number of objects of the test images.
         maximum_per_class_pair (int): The largest number of images saved per folder.
-        target_precision (float): The 'evaluation.target_precision' of the configuration the trainer loaded.
+        target_precision (Optional[float]): The 'evaluation.target_precision' of the configuration the trainer
+            loaded, None without class thresholds.
     """
     # Confusion matrix: rows true classes, columns predicted classes, the background first
     with open(file=evaluation_folder / "confusion_matrix.csv", mode="r", newline="") as matrix_file:
@@ -286,3 +290,21 @@ def check_detection_error_analysis(evaluation_folder: Path, results: Dict[str, A
         number_images += len(image_paths)
     assert any(note.startswith(f"Error Images : {number_images} in {len(error_folders)} folders, at most "
                                f"{maximum_per_class_pair} per folder, score >= ") for note in results["notes"])
+
+    # Precision table by score: one marked and highlighted row for 'Detector.inference.score_threshold', every row
+    # counting each object once, its rates also logged as TensorBoard scalars
+    precision_table = next(table for table in results["tables"]
+                           if table["title"].endswith("Precision And Recall By Score"))
+    name_prefix = "Mask " if precision_table["title"].startswith("Mask") else ""
+    marked_rows = [row_index for row_index, row in enumerate(precision_table["rows"]) if row[0].endswith(" *")]
+    assert len(marked_rows) == 1 and precision_table["highlighted_rows"] == marked_rows
+    for score_text, detections, right, wrong_class, false_positives, missed, precision, recall, _ in \
+            precision_table["rows"]:
+        assert detections == right + wrong_class + false_positives and right + wrong_class + missed == number_objects
+        assert precision == (right / detections if detections else None)
+        assert results["scalars"][f"{name_prefix}Recall@Score/{score_text.rstrip(' *')}"] == pytest.approx(recall)
+
+    # Without class threshold the matrix keeps the configured threshold, so it counts the detections of its row
+    if matrix_at_configured_threshold:
+        assert precision_table["rows"][marked_rows[0]][2:6] == [right, found - right, int(counts[0].sum()),
+                                                                int(counts[:, 0].sum())]

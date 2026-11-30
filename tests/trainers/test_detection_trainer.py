@@ -157,10 +157,16 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [
         (4, "4 Test Images"), (5, "4 Test Images")]
     assert [table["title"] for table in results["tables"]] == ["Mean Average Precision", "Mean Average Recall",
-                                                              "Proposal Recall", "Per Class Average Precision",
-                                                              "Per Class Recall"]
+                                                              "Precision And Recall By Score", "Proposal Recall",
+                                                              "Per Class Average Precision", "Per Class Recall"]
     assert "Per Class Average Precision" in results_blocks[1]["text"]
     assert "Proposal Recall" in results_blocks[1]["text"]
+
+    # Precision and recall at 'Detector.inference.score_threshold' and at the fixed scores, in the report and as
+    # scalars, the recall always defined since the test images hold objects (the precision only with detections)
+    configured_score = f"{trainer.deployment_score_threshold:.2f}"
+    assert f"{configured_score} *" in results_blocks[1]["text"]
+    assert {f"Recall@Score/{configured_score}", "Recall@Score/0.30", "Recall@Score/0.90"} <= set(results["scalars"])
     assert all(scalar_name.startswith("AP@0.5/") for scalar_name in results["class_scalars"])
     assert {"Proposal Recall@0.5/all", "Proposal Recall@0.7/block_5", "Proposals Per Image/all"} <= set(
         results["scalars"])
@@ -187,7 +193,8 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
         f"average_precision_{threshold}_{object_size}" for object_size in OBJECT_SIZE_NAMES
         for threshold in ["50", "50_95"]] + [f"recall_{threshold}{bound}" for threshold in ["50", "75"]
                                              for bound in ["", "_lower", "_upper"]] + [
-        "threshold_at_target_precision", "recall_at_target_precision"]
+        "threshold_at_target_precision", "recall_at_target_precision", "precision_at_score_threshold",
+        "recall_at_score_threshold"]
     assert sum(int(class_row["ground_truths"]) for class_row in class_rows) == number_boxes
     assert [class_row["class"] for class_row in class_rows] == list(SHAPE_CATEGORIES)
 
@@ -442,16 +449,113 @@ def test_confusion_matrix_keeps_the_detections_reaching_their_class_threshold() 
     accumulator = {"detections": [{"boxes": object_boxes.clone(), "scores": torch.tensor(data=[0.3, 0.4, 0.6]),
                                    "labels": torch.tensor(data=[1, 2, 3])}],
                    "ground_truths": [{"boxes": object_boxes, "labels": torch.tensor(data=[1, 2, 3])}]}
-    confusion_matrix = trainer.build_deployed_confusion_matrix(
-        accumulator=accumulator, class_score_thresholds={1: (0.25, 0.9), 2: None, 3: (0.7, 0.8)})
+    score_thresholds = trainer.build_deployed_score_thresholds(
+        class_score_thresholds={1: (0.25, 0.9), 2: None, 3: (0.7, 0.8)})
+    assert score_thresholds.tolist() == [0.5, 0.25, 0.5, pytest.approx(0.7)]
 
-    # The square found, the circle and the triangle missed
-    assert confusion_matrix.tolist() == [[0, 0, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]]
+    # The square found, the circle and the triangle missed; without class thresholds (a class never reaching the
+    # target precision, or 'evaluation.target_precision' null), every class at the configured threshold: only the
+    # triangle found, the matrices of both sets built in one pass
+    deployed_matrix, configured_matrix, null_target_matrix = trainer.build_confusion_matrices(
+        accumulator=accumulator, score_threshold_sets=[
+            score_thresholds, trainer.build_deployed_score_thresholds(class_score_thresholds={1: None, 2: None,
+                                                                                              3: None}),
+            trainer.build_deployed_score_thresholds(class_score_thresholds=None)])
+    assert deployed_matrix.tolist() == [[0, 0, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]]
+    assert configured_matrix.tolist() == null_target_matrix.tolist() == [[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+                                                                         [0, 0, 0, 1]]
 
-    # Without class thresholds, every class at the configured threshold: only the triangle found
-    confusion_matrix = trainer.build_deployed_confusion_matrix(
-        accumulator=accumulator, class_score_thresholds={1: None, 2: None, 3: None})
-    assert confusion_matrix.tolist() == [[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1]]
+
+def test_precision_by_score_keeps_every_class_from_the_same_score() -> None:
+    """
+    Verifies the precision of the detections kept from the same score for every class: the scores of the table (the
+    fixed ones and 'Detector.inference.score_threshold', none under 'evaluation.score_threshold'), its counts and
+    TensorBoard scalars at every score, a rate without detection left out, and the precision and recall of every class
+    at the configured score for class_metrics.csv; then the line of the confusion matrix note naming the configured
+    threshold with and without target precision.
+    """
+    # Only the attributes read by the precision summary, without building the model
+    trainer = DetectionTrainer.__new__(DetectionTrainer)
+    trainer.class_names = {0: "background", 1: "square", 2: "circle"}
+    trainer.deployment_score_threshold, trainer.evaluation_score_threshold = 0.6, 0.4
+    assert trainer.list_precision_scores() == [0.5, 0.6, 0.7, 0.9]
+
+    # A square found at 0.95, a circle found at 0.65, a false positive square at 0.55, a circle missed
+    object_boxes = torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 30.0, 30.0], [40.0, 40.0, 50.0, 50.0]])
+    accumulator = {"detections": [{"boxes": torch.cat(tensors=[object_boxes[:2], torch.tensor(
+        data=[[70.0, 70.0, 80.0, 80.0]])]), "scores": torch.tensor(data=[0.95, 0.65, 0.55]),
+        "labels": torch.tensor(data=[1, 2, 1])}],
+        "ground_truths": [{"boxes": object_boxes, "labels": torch.tensor(data=[1, 2, 2])}]}
+    precision_scores = trainer.list_precision_scores()
+    score_matrices = trainer.build_confusion_matrices(accumulator=accumulator, score_threshold_sets=[
+        torch.full(size=(3,), fill_value=score) for score in precision_scores])
+    summary = trainer.summarise_score_precisions(precision_scores=precision_scores, score_matrices=score_matrices)
+
+    # Score 0.50: three detections, two right; from 0.60 (marked): two right of two; from 0.70: the square only
+    assert [row[:6] for row in summary["table"]["rows"]] == [
+        ["0.50", 3, 2, 0, 1, 1], ["0.60 *", 2, 2, 0, 0, 1], ["0.70", 1, 1, 0, 0, 2], ["0.90", 1, 1, 0, 0, 2]]
+    assert summary["scalars"]["Precision@Score/0.50"] == pytest.approx(2 / 3)
+    assert summary["scalars"]["Recall@Score/0.60"] == pytest.approx(2 / 3)
+    assert summary["scalars"]["F1@Score/0.90"] == pytest.approx(0.5)
+
+    # Every class at the configured score: the square right once, the circle once of its two objects
+    assert summary["class_columns"] == {
+        1: {"precision_at_score_threshold": 1.0, "recall_at_score_threshold": 1.0},
+        2: {"precision_at_score_threshold": 1.0, "recall_at_score_threshold": 0.5}}
+
+    # The note names the configured threshold, with the reason no class takes its own
+    trainer.target_precision = None
+    assert trainer.write_kept_detections_line(number_class_thresholds=0, number_classes=2) == (
+        "Kept: score >= 0.60 (Detector.inference.score_threshold) for every class, no class thresholds "
+        "(evaluation.target_precision null)")
+    trainer.target_precision = 0.9
+    assert trainer.write_kept_detections_line(number_class_thresholds=0, number_classes=2).endswith(
+        "for every class, none reaching the precision 90 %")
+    assert trainer.write_kept_detections_line(number_class_thresholds=1, number_classes=2) == (
+        "Kept: score >= the class threshold for 1 of 2 classes (precision 90 % reached), >= 0.60 "
+        "(Detector.inference.score_threshold) for the others")
+
+
+def test_error_analysis_without_target_precision_keeps_the_configured_threshold(tmp_path: Path) -> None:
+    """
+    Verifies the error analysis of an evaluation without target precision ('evaluation.target_precision' null, no
+    class thresholds from summarise_average_precisions): class_thresholds.json holds a null target precision and a
+    null threshold for every class, so that the export keeps 'Detector.inference.score_threshold', the note names
+    that threshold with its value, and the confusion matrix counts the detections of the precision table row of the
+    configured score.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    # Only the attributes read by the error analysis, without building the model
+    trainer = DetectionTrainer.__new__(DetectionTrainer)
+    trainer.class_names = {0: "background", 1: "square", 2: "circle"}
+    trainer.deployment_score_threshold, trainer.evaluation_score_threshold = 0.5, 0.3
+    trainer.target_precision, trainer.per_class_report = None, False
+    trainer.evaluation_root, trainer.evaluating_averaged_weights = tmp_path, False
+    trainer.error_dumps_configuration = {"activated": False}
+
+    # A square found at 0.9, a circle found at 0.4 (under the configured threshold) and a false positive circle at 0.6
+    object_boxes = torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 30.0, 30.0]])
+    accumulator = {"detections": [{"boxes": torch.cat(tensors=[object_boxes, torch.tensor(
+        data=[[70.0, 70.0, 80.0, 80.0]])]), "scores": torch.tensor(data=[0.9, 0.4, 0.6]),
+        "labels": torch.tensor(data=[1, 2, 2])}],
+        "ground_truths": [{"boxes": object_boxes, "labels": torch.tensor(data=[1, 2])}]}
+    error_analysis = trainer.save_error_analysis(accumulator=accumulator, iteration=5, class_score_thresholds=None)
+
+    # Null target precision and thresholds for the export
+    assert json.loads(s=(tmp_path / "Iteration_5" / "class_thresholds.json").read_text()) == {
+        "target_precision": None, "classes": {"square": None, "circle": None}}
+
+    # The note names the configured threshold, the counts matching the row of the configured score
+    assert error_analysis["notes"][0].splitlines()[1:] == [
+        "  Kept: score >= 0.50 (Detector.inference.score_threshold) for every class, no class thresholds "
+        "(evaluation.target_precision null)", "  Matched: IoU >= 0.5 on the boxes",
+        "  Right 1 · Wrong Class 0 · False Positives 1 · Missed 1"]
+    assert [row[:6] for row in error_analysis["table"]["rows"]] == [["0.30", 3, 2, 0, 1, 0],
+                                                                    ["0.50 *", 2, 1, 0, 1, 1],
+                                                                    ["0.70", 1, 1, 0, 0, 1], ["0.90", 1, 1, 0, 0, 1]]
+    assert error_analysis["class_columns"][2] == {"precision_at_score_threshold": 0.0, "recall_at_score_threshold": 0.0}
 
 
 class PredictionTestDataset:

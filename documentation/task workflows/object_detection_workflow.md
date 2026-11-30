@@ -819,7 +819,7 @@ EMA/Samples/test_014285.png: "6 ground truth boxes | 2 detections with score >= 
 The averaged weights return fewer detections at the deployment threshold (32,506 against 40,479 on the test split, Step 4.13), although their mAP is higher.
 
 ### Step 4.7 — `compute_evaluation_results()`
-`summarise_average_precisions()` runs `evaluate_detections()` (mAP of all the objects, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `class_metrics.csv` gets the class rows (Step 4.11), and `save_error_analysis()` saves the class thresholds and the confusion matrix (Step 4.12). With `save_predictions`, `write_predictions_file()` writes `predictions.jsonl` (`files['Predictions']`), one JSON line per test image: its `image_id`, `file_name`, `width` and `height` from `labels.json`, and every detection the mAP scores (from `evaluation.score_threshold`), its `box` restored to the original image by `restore_boxes_to_original_image()` (2 decimals), its `score` (6 decimals), `class_index` and `class_name`. `build_image_prediction()` refuses an image whose `labels.json` size gives another letterbox window than the one of the loader, and an entry without size. The file is not sent to MLflow. Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
+`summarise_average_precisions()` runs `evaluate_detections()` (mAP of all the objects, Steps 4.8 to 4.10, and per object size, Step 4.14) and builds the class rows and tables. `save_proposal_recall()` writes the proposal recall (Step 4.15), `save_error_analysis()` saves the class thresholds and the confusion matrix and measures the precision by score (Step 4.12), and `class_metrics.csv` gets the class rows (Step 4.11). With `save_predictions`, `write_predictions_file()` writes `predictions.jsonl` (`files['Predictions']`), one JSON line per test image: its `image_id`, `file_name`, `width` and `height` from `labels.json`, and every detection the mAP scores (from `evaluation.score_threshold`), its `box` restored to the original image by `restore_boxes_to_original_image()` (2 decimals), its `score` (6 decimals), `class_index` and `class_name`. `build_image_prediction()` refuses an image whose `labels.json` size gives another letterbox window than the one of the loader, and an entry without size. The file is not sent to MLflow. Detection has no headline metric line (`metrics` is empty); checkpoints are compared on `mAP@0.5/area`.
 
 **Example: the results of iteration 5000**
 ```text
@@ -830,7 +830,7 @@ files             = ['Class Metrics', 'Proposal Recall', 'Class Thresholds', 'Co
 scalars           = 52: {'mAP@0.5/area': 0.7151, 'mAP@0.75/area': 0.6451, 'mAP@0.95/area': 0.0021, 'mAP@[0.5:0.95]/area': 0.5160, ...,
                     'mAP@0.5 By Size/small': 0.0155, ..., 'mAR@0.5/all': 0.9801, ..., 'Proposal Recall@0.5/all': 0.9967, ...}
 ```
-Current results also hold `percent_metrics = ['mAP@0.5/area']`, so the best checkpoint line writes it as a percentage (Step 5.5). The `percent_columns` of every table are written `71.51 %`; files and `scalars` stay between 0 and 1.
+Current results also hold `percent_metrics = ['mAP@0.5/area']`, so the best checkpoint line writes it as a percentage (Step 5.5). They also hold the `Precision@Score/<score>`, `Recall@Score/<score>` and `F1@Score/<score>` scalars of Step 4.12. The `percent_columns` of every table are written `71.51 %`; files and `scalars` stay between 0 and 1.
 
 ### Step 4.8 — `gather_class_detections()` → `find_best_ground_truth()`
 To serve every threshold and size, this runs once, for all the foreground classes together. `pair_detections_with_ground_truths()` lists every pair of a detection and a ground truth box of the same image. `find_best_ground_truth()` keeps the best IoU of each detection with a box of its own class (0 when none, the first box on a tie). The detections of every class are then sorted by decreasing score, and the ground truth boxes of every class counted. No loop runs over the classes or the images: with the 601 classes of Open Images, a loop per class and image took 10 to 15 minutes on the 20,000 test images.
@@ -858,9 +858,9 @@ octagon:     AP@0.5 51.44 %    AP@0.75 48.96 %    AP@0.95 0.41 %    AP@[0.5:0.95
 The drop to 0.21 % at 0.95 shows boxes mostly well placed but almost never tight enough.
 
 ### Step 4.11 — `build_class_average_precision_rows()` + `write_class_metrics_file()`
-Every foreground class gets its average precisions, then the AP@0.5 and AP@[0.5:0.95] of every size (Step 4.14, empty without objects of the size), then the threshold reaching the target precision and its recall (Step 4.12, empty when never reached). Then come `recall_50` and `recall_75`: the share of the class's ground truths matched by any kept detection at IoU 0.5 and 0.75 (the per-class `mAR`), each with the bounds of its exact (Clopper-Pearson) 95 % interval (`compute_clopper_pearson_intervals()` of `vision_training/evaluation/recall_intervals.py`). The file is written whatever the per-class report.
+Every foreground class gets its average precisions, then the AP@0.5 and AP@[0.5:0.95] of every size (Step 4.14, empty without objects of the size), then the threshold reaching the target precision and its recall (Step 4.12, empty when never reached). Then come `recall_50` and `recall_75`: the share of the class's ground truths matched by any kept detection at IoU 0.5 and 0.75 (the per-class `mAR`), each with the bounds of its exact (Clopper-Pearson) 95 % interval (`compute_clopper_pearson_intervals()` of `vision_training/evaluation/recall_intervals.py`). The last two columns, `precision_at_score_threshold` and `recall_at_score_threshold`, are the precision and recall of the class when every class keeps its detections from `Detector.inference.score_threshold` (Step 4.12, empty without detection of the class). Without target precision, the threshold columns are left out. The file is written whatever the per-class report.
 
-**Example: `Evaluation/Iteration_5000/class_metrics.csv`** (the hexagon has no small test object; the rhombus never reaches precision 0.99)
+**Example: `Evaluation/Iteration_5000/class_metrics.csv`** (recorded before the recall and score columns, with the sizes of that day; the hexagon has no small test object; the rhombus never reaches precision 0.99)
 ```text
 class_index,class,ground_truths,average_precision_50,average_precision_75,average_precision_95,average_precision_50_95,average_precision_50_small,average_precision_50_95_small,average_precision_50_medium,average_precision_50_95_medium,average_precision_50_large,average_precision_50_95_large,threshold_at_target_precision,recall_at_target_precision
 1,square,3545,0.969327,0.917248,0.006597,0.732593,0.000000,0.000000,0.934682,0.659275,0.984351,0.768852,0.895632,0.884062
@@ -871,12 +871,20 @@ class_index,class,ground_truths,average_precision_50,average_precision_75,averag
 ```
 
 ### Step 4.12 — `find_class_score_thresholds()` + `save_error_analysis()`
-From the AP@0.5 matching, `find_score_threshold()` (shared with the classification) keeps the score reaching the target precision with the highest recall over every ground truth box of the class. `save_error_analysis()` writes:
-- `class_thresholds.json`, in the format of the classification tasks (`null` when the precision is never reached), the thresholds the export builds into the model;
-- `confusion_matrix.csv`, rows the true classes, columns the predicted ones, background first, built by `build_deployed_confusion_matrix()` from the detections the exported detector returns: those reaching the threshold of their class, or `Detector.inference.score_threshold` for a class without one, matched as in Step 4.5 and counted by `add_to_confusion_matrix()`;
+From the AP@0.5 matching, `find_score_threshold()` (shared with the classification) keeps the score reaching the target precision with the highest recall over every ground truth box of the class. `evaluation.target_precision: null` skips the class thresholds: every class keeps `Detector.inference.score_threshold`. `save_error_analysis()` writes:
+- `class_thresholds.json`, in the format of the classification tasks (`null` when the precision is never reached), the thresholds the export builds into the model; without target precision, `target_precision` and every class are `null`;
+- `confusion_matrix.csv`, rows the true classes, columns the predicted ones, background first, from the detections the exported detector returns: those reaching the threshold of their class (`build_deployed_score_thresholds()`), or `Detector.inference.score_threshold` for a class without one, matched as in Step 4.5 and counted by `add_to_confusion_matrix()`;
 - with the per-class report, `confusion_matrix.png`, logged to TensorBoard (shares as `94.03 %`, cells of 0.65 inch per class, the background cell blank).
 
-The report gets a note of four lines on the confusion matrix: its title, which detections are kept (`Kept: score >= the class threshold for 17 of 20 classes (precision 99 % reached), >= 0.50 for the others`), how they are matched (`Matched: IoU >= 0.5 on the boxes`) and the counts (`Right · Wrong Class · False Positives · Missed`, digits grouped by three). With error images, a second note counts them, `score >= 0.50 for every class`. At iteration 5000, 17 classes get a threshold and 3 never reach 0.99 (rhombus, kite, capsule). The trapezoid reaches 0.99 only above 0.4119, with a recall of 0.03 %; the plus_sign keeps 91.98 % above 0.6335.
+The report gets a note of four lines on the confusion matrix: its title, which detections are kept, how they are matched (`Matched: IoU >= 0.5 on the boxes`) and the counts (`Right · Wrong Class · False Positives · Missed`, digits grouped by three). The kept line names the configured threshold with its value:
+- `Kept: score >= the class threshold for 17 of 20 classes (precision 99 % reached), >= 0.50 (Detector.inference.score_threshold) for the others`;
+- `Kept: score >= 0.50 (Detector.inference.score_threshold) for every class, none reaching the precision 99 %`;
+- `Kept: score >= 0.50 (Detector.inference.score_threshold) for every class, no class thresholds (evaluation.target_precision null)`.
+
+The class thresholds are fitted on the test split, so the precision of this matrix reaches the target by construction. To measure the precision honestly, `build_confusion_matrices()` also builds, in the same pass over the test images, one matrix per score of `list_precision_scores()`: `PRECISION_SCORE_THRESHOLDS` (0.3, 0.5, 0.7, 0.9) and `Detector.inference.score_threshold`, the scores under `evaluation.score_threshold` left out. Every class keeps its detections from that same score. `summarise_score_precisions()` turns them into:
+- the `Precision And Recall By Score` table, always shown after the mean average recall: per score the detections, right, wrong class, false positives and missed, then the precision (right / detections), the recall (right / objects) and the F1, the row of `Detector.inference.score_threshold` marked `*` and highlighted;
+- the scalars `Precision@Score/<score>`, `Recall@Score/<score>` and `F1@Score/<score>`, a rate without detection left out;
+- the `precision_at_score_threshold` and `recall_at_score_threshold` of every class in `class_metrics.csv` (Step 4.11), at `Detector.inference.score_threshold`. With error images, a second note counts them, `score >= 0.50 for every class`. At iteration 5000, 17 classes get a threshold and 3 never reach 0.99 (rhombus, kite, capsule). The trapezoid reaches 0.99 only above 0.4119, with a recall of 0.03 %; the plus_sign keeps 91.98 % above 0.6335.
 
 **Example: the files of iteration 5000** (shortened; the matrix of this run counts the detections reaching 0.5, the run being evaluated before the class thresholds of the matrix)
 ```text
@@ -895,9 +903,9 @@ class_thresholds.json
 The diagonal shows over 3,000 right detections for the square, circle, rectangle, plus_sign, star and annulus, none for the rhombus, trapezoid and kite. Most objects of these classes are missed rather than confused. Confusions are between similar shapes (430 heptagons found as hexagons, 400 nonagons as circles).
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block lists the tables of Steps 4.10, 4.14, 4.15 and 4.11, then, with `per_class_report`, the `Per Class Recall` table (`build_recall_interval_table()`): the ground truths of every class, `Recall @0.5` and `Recall @0.75`, each with `95 % Lower` and `95 % Upper`, worst first.
+The report block lists the tables of Steps 4.10, 4.14, 4.12 (precision by score), 4.15 and 4.11, then, with `per_class_report`, the `Per Class Recall` table (`build_recall_interval_table()`): the ground truths of every class, `Recall @0.5` and `Recall @0.75`, each with `95 % Lower` and `95 % Upper`, worst first.
 
-**Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14; the same text, without the file lines, goes to `Results.txt`)
+**Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14, the Kept line recorded before it named `Detector.inference.score_threshold`; the same text, without the file lines, goes to `Results.txt`)
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -920,6 +928,7 @@ Iteration 5000 · 20000 Test Images · 2026-10-24 16:09 ════════
   — : no object of the size.
 
   Mean Average Recall                                   (Step 4.14)
+  Precision And Recall By Score                         (Step 4.12, added after this run)
   Proposal Recall                                       (Step 4.15)
 
   Per Class Average Precision

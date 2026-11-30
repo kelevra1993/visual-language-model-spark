@@ -1,16 +1,20 @@
 """
 Error analysis of the object detection and instance segmentation tasks at the deployment score threshold: matching of
 the detections of a test image to its objects, the confusion matrix with a background row (the false positives) and a
-background column (the missed objects), the errors of an image grouped into the folders of the error images, and the
-overlap of every detection with the object it is matched to, written in its caption on the sample and error images.
-Used by the detection trainers on every evaluated test image, next to the mean average precision, which keeps the
-detections down to the evaluation score threshold instead.
+background column (the missed objects), the precision (right detections over kept detections) and recall (right
+detections over objects) read from it, overall, per class and at the fixed scores of PRECISION_SCORE_THRESHOLDS, the
+errors of an image grouped into the folders of the error images, and the overlap of every detection with the object
+it is matched to, written in its caption on the sample and error images. Used by the detection trainers on every
+evaluated test image, next to the mean average precision, which keeps the detections down to the evaluation score
+threshold instead.
 """
 
 import torch
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
+from vision_training.core.contracts import EvaluationTable
+from vision_training.evaluation.detection.average_precision_report import add_title_prefix
 from vision_training.evaluation.detection.mean_average_precision import OVERLAP_TYPES
 from vision_training.models.detection.box_operations import get_intersection_over_union
 
@@ -26,6 +30,11 @@ MATCHING_INTERSECTION_OVER_UNION_THRESHOLD = 0.5
 # holding one folder per class, the confusions going to '<TRUE>-TO-<PREDICTED>'
 FALSE_POSITIVE_FOLDER = "FALSE-POSITIVE"
 MISSED_FOLDER = "MISSED"
+
+# Scores at which every class keeps its detections for the precision and recall table of the report, with
+# 'Detector.inference.score_threshold' added; the scores under 'evaluation.score_threshold' are left out
+PRECISION_SCORE_THRESHOLDS = [0.3, 0.5, 0.7, 0.9]
+SCORE_PRECISION_TABLE_TITLE = "Precision And Recall By Score"
 
 
 def compute_overlap_matrix(detection: Dict[str, torch.Tensor], ground_truth: Dict[str, torch.Tensor],
@@ -225,21 +234,114 @@ def group_image_errors(matched_ground_truth_indices: torch.Tensor, detection_sco
     return image_errors
 
 
-def summarise_confusion_matrix(confusion_matrix: torch.Tensor) -> Dict[str, int]:
+def summarise_confusion_matrix(confusion_matrix: torch.Tensor) -> Dict[str, Any]:
     """
-    Counts the outcomes of the detections of the test split from its confusion matrix, for the note of the report:
-    the objects found with their class, those found with another class, the false positives and the missed objects.
+    Counts the outcomes of the detections of the test split from its confusion matrix, for the note and the precision
+    table of the report: the objects found with their class, those found with another class, the false positives and
+    the missed objects, then the kept detections and the objects, and the precision (right detections over kept
+    detections), the recall (right detections over objects) and their harmonic mean, the F1.
 
     Args:
         confusion_matrix (torch.Tensor): The [K, K] confusion matrix, background included (add_to_confusion_matrix).
 
     Returns:
-        Dict[str, int]: The 'right', 'wrong_class', 'false_positives' and 'missed' counts.
+        Dict[str, Any]: The 'right', 'wrong_class', 'false_positives', 'missed', 'detections' and 'objects' counts,
+            the 'precision' (None without detection), the 'recall' (None without object) and the 'f1' (None when
+            either is None, 0 when both are 0).
     """
     # Detections that found an object, in the rows and columns of the classes after the background (index 0)
     object_cells = confusion_matrix[1:, 1:]
     right = int(torch.diagonal(input=object_cells).sum())
-    return {"right": right, "wrong_class": int(object_cells.sum()) - right,
-            "false_positives": int(confusion_matrix[BACKGROUND_CLASS_INDEX].sum()),
-            "missed": int(confusion_matrix[:, BACKGROUND_CLASS_INDEX].sum())}
+    outcomes = {"right": right, "wrong_class": int(object_cells.sum()) - right,
+                "false_positives": int(confusion_matrix[BACKGROUND_CLASS_INDEX].sum()),
+                "missed": int(confusion_matrix[:, BACKGROUND_CLASS_INDEX].sum())}
+
+    # Every kept detection sits in the column of a class, every object in the row of a class
+    outcomes["detections"] = outcomes["right"] + outcomes["wrong_class"] + outcomes["false_positives"]
+    outcomes["objects"] = outcomes["right"] + outcomes["wrong_class"] + outcomes["missed"]
+    outcomes.update(compute_precision_recall(right=right, detections=outcomes["detections"],
+                                             objects=outcomes["objects"]))
+    return outcomes
+
+
+def compute_precision_recall(right: int, detections: int, objects: int) -> Dict[str, Optional[float]]:
+    """
+    Computes the precision, recall and F1 of kept detections from their counts, for all the classes together or for
+    one class, in the precision summaries of the confusion matrix.
+
+    Args:
+        right (int): The kept detections that found an object of their class.
+        detections (int): The kept detections.
+        objects (int): The objects.
+
+    Returns:
+        Dict[str, Optional[float]]: The 'precision' (None without detection), the 'recall' (None without object) and
+            the 'f1' (None when either is None, 0 when both are 0).
+    """
+    precision = right / detections if detections > 0 else None
+    recall = right / objects if objects > 0 else None
+    f1 = None
+    if precision is not None and recall is not None:
+        f1 = 2.0 * precision * recall / (precision + recall) if precision + recall > 0.0 else 0.0
+    return {"precision": precision, "recall": recall, "f1": f1}
+
+
+def compute_class_precision_recall(confusion_matrix: torch.Tensor) -> Dict[int, Dict[str, Optional[float]]]:
+    """
+    Computes the precision and recall of every foreground class from a confusion matrix, for the columns of
+    class_metrics.csv: the detections predicted with the class that found an object of the class, over the
+    detections predicted with the class (its column), and over the objects of the class (its row).
+
+    Args:
+        confusion_matrix (torch.Tensor): The [K, K] confusion matrix, background included (add_to_confusion_matrix).
+
+    Returns:
+        Dict[int, Dict[str, Optional[float]]]: The 'precision' (None without detection of the class) and the 'recall'
+            (None without object of the class) of every foreground class index.
+    """
+    class_metrics = {}
+    for class_index in range(1, confusion_matrix.shape[0]):
+        metrics = compute_precision_recall(right=int(confusion_matrix[class_index, class_index]),
+                                           detections=int(confusion_matrix[:, class_index].sum()),
+                                           objects=int(confusion_matrix[class_index].sum()))
+        class_metrics[class_index] = {"precision": metrics["precision"], "recall": metrics["recall"]}
+    return class_metrics
+
+
+def build_score_precision_table(score_outcomes: Dict[float, Dict[str, Any]], configured_score_threshold: float,
+                                matching_overlap_type: str, title_prefix: str) -> EvaluationTable:
+    """
+    Builds the precision and recall table of the report of an evaluated checkpoint, shown whatever the per-class
+    report: one row per score of PRECISION_SCORE_THRESHOLDS and 'Detector.inference.score_threshold' (marked with '*'
+    and highlighted), every class keeping its detections from that same score rather than from thresholds fitted on the
+    test split, so that the precision is a fair measure of what the detector returns and compares the checkpoints. The
+    rates are written as percentages coloured from red to green, the counts as they are.
+
+    Args:
+        score_outcomes (Dict[float, Dict[str, Any]]): The outcomes at every score, in increasing order
+            (summarise_confusion_matrix).
+        configured_score_threshold (float): 'Detector.inference.score_threshold', whose row is marked with '*'.
+        matching_overlap_type (str): The overlap matching the detections to the objects, "boxes" or "masks".
+        title_prefix (str): The prefix of the title ("Mask" for the instance segmentation), empty for the object
+            detection.
+
+    Returns:
+        EvaluationTable: The table.
+    """
+    rows = [[f"{score:.2f} *" if score == configured_score_threshold else f"{score:.2f}", outcomes["detections"],
+             outcomes["right"], outcomes["wrong_class"], outcomes["false_positives"], outcomes["missed"],
+             outcomes["precision"], outcomes["recall"], outcomes["f1"]] for score, outcomes in score_outcomes.items()]
+    columns = ["Score", "Detections", "Right", "Wrong\nClass", "False\nPositives", "Missed", "Precision", "Recall",
+               "F1"]
+    # Row of the configured score highlighted so that the eye finds the precision of the deployed detector first
+    highlighted_rows = [row_index for row_index, score in enumerate(score_outcomes)
+                        if score == configured_score_threshold]
+    return {"title": add_title_prefix(title=SCORE_PRECISION_TABLE_TITLE, title_prefix=title_prefix),
+            "columns": columns, "rows": rows, "sort_column": None, "per_class": False,
+            "percent_columns": columns[-3:], "graded_columns": columns[-3:], "highlighted_rows": highlighted_rows,
+            "legend": f"Every class keeps its detections from the score, matched at IoU >= "
+                      f"{MATCHING_INTERSECTION_OVER_UNION_THRESHOLD:g} on the {matching_overlap_type}.\n"
+                      f"Precision: right / detections. Recall: right / objects. F1: their harmonic mean.\n"
+                      f"*: Detector.inference.score_threshold ({configured_score_threshold:.2f}).\n"
+                      f"— : no detection kept, or no object."}
 

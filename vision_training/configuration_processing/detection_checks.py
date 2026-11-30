@@ -530,7 +530,8 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
     """
     Verifies the 'ExperimentConfiguration.evaluation' settings of the object detection and instance segmentation
     tasks: the score threshold of the detections kept for the mean average precision and the precision targeted by
-    the score threshold of every class must be probabilities, the evaluation score threshold must not exceed the
+    the score threshold of every class must be probabilities, the target precision being null for no class thresholds
+    (every class keeping 'Detector.inference.score_threshold'), the evaluation score threshold must not exceed the
     deployment one ('Detector.inference.score_threshold'), the error images need a switch and a positive number of
     images per folder, and the predictions file of the object detection ('save_predictions') a switch. The evaluation
     replaces the score threshold of the detector by its own, then the confusion matrix, the error images and the
@@ -546,11 +547,17 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
     """
     # Nest the section under its name so that every reported key path matches its location in the YAML file
     configuration = {"ExperimentConfiguration": experiment_configuration}
-    errors = []
-    for key_path in ["ExperimentConfiguration.evaluation.score_threshold",
-                     "ExperimentConfiguration.evaluation.target_precision"]:
-        errors += check_probability_value(value=get_configuration_value(configuration=configuration, key_path=key_path),
-                                          key_path=key_path)
+    errors = check_probability_value(value=get_configuration_value(
+        configuration=configuration, key_path="ExperimentConfiguration.evaluation.score_threshold"),
+        key_path="ExperimentConfiguration.evaluation.score_threshold")
+
+    # Target precision of the class thresholds, null for no class thresholds: every class then keeps
+    # 'Detector.inference.score_threshold'
+    target_precision = get_configuration_value(configuration=configuration,
+                                               key_path="ExperimentConfiguration.evaluation.target_precision")
+    if target_precision is not None:
+        errors += check_probability_value(value=target_precision,
+                                          key_path="ExperimentConfiguration.evaluation.target_precision")
 
     # Detections between a deployment threshold and a higher evaluation one, returned by the deployed detector, would
     # be missing from the confusion matrix and the images, counted as missed objects

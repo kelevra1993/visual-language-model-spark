@@ -85,9 +85,10 @@ def apply_class_score_thresholds(inference_model: InferenceDetector, experiment_
     Builds the score thresholds of the evaluation of the exported checkpoint and weights into the inference detector or
     instance segmenter (set_class_score_thresholds), before its reference outputs and its export, so that the exported
     files keep the detections class by class, and prints them: the number of classes taking the threshold of the
-    evaluation, with the target precision and the file, or a warning naming the folders looked into when the checkpoint
-    was never evaluated. When both evaluation folders hold thresholds for the checkpoint, those of the standalone
-    evaluation are taken (find_evaluation_file).
+    evaluation, with the target precision and the file, the configured threshold of every class when the evaluation had
+    no target precision ('evaluation.target_precision' null), or a warning naming the folders looked into when the
+    checkpoint was never evaluated. When both evaluation folders hold thresholds for the checkpoint, those of the
+    standalone evaluation are taken (find_evaluation_file).
 
     Args:
         inference_model (InferenceDetector): The inference detector or instance segmenter of the export.
@@ -118,6 +119,12 @@ def apply_class_score_thresholds(inference_model: InferenceDetector, experiment_
                                            f"{configured_text}, no {THRESHOLDS_FILE_NAME} in [{EVALUATION_FOLDER_NAME}"
                                            f" or {CHECKPOINT_EVALUATION_FOLDER_NAME}]/{checkpoint_path.parent.name}"
                                            f"{weights_folder} of {format_path_link(path=experiment_folder)}", indent=1)
+        return record
+    # Evaluation without target precision ('evaluation.target_precision' null): no class thresholds to build
+    if record["target_precision"] is None:
+        print_color(color="blue", output=f"Class Score Thresholds : none, the evaluation had no target precision "
+                                         f"(evaluation.target_precision null), every class keeps the score threshold "
+                                         f"{configured_text} : {format_path_link(path=thresholds_path)}", indent=1)
         return record
     number_evaluated = sum(class_record["source"] == THRESHOLDS_FILE_NAME for class_record in record["classes"])
     others_text = "" if number_evaluated == len(record["classes"]) else f", the others at {configured_text}"
