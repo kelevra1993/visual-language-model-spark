@@ -31,9 +31,10 @@ MATCHING_INTERSECTION_OVER_UNION_THRESHOLD = 0.5
 FALSE_POSITIVE_FOLDER = "FALSE-POSITIVE"
 MISSED_FOLDER = "MISSED"
 
-# Scores at which every class keeps its detections for the precision and recall table of the report, with
+# Scores at which every class keeps its detections for the precision and recall table of the report, 0.1 to 0.9 by
+# steps of 0.1 (index / 10 gives the same floats as the literals, unlike summed steps), with
 # 'Detector.inference.score_threshold' added; the scores under 'evaluation.score_threshold' are left out
-PRECISION_SCORE_THRESHOLDS = [0.3, 0.5, 0.7, 0.9]
+PRECISION_SCORE_THRESHOLDS = [score_index / 10 for score_index in range(1, 10)]
 SCORE_PRECISION_TABLE_TITLE = "Precision And Recall By Score"
 
 
