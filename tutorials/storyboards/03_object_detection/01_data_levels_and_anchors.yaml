@@ -269,6 +269,7 @@ scenes:
       - "Two {{object_detection.inference.model.region_proposal_output_kernel_size}} by {{object_detection.inference.model.region_proposal_output_kernel_size}} convolutions give every anchor one objectness logit and four offsets: for block 5 and a batch of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}}, objectness of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} by {{object_detection.inference.level_5.anchor_count:,}} and offsets of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} by {{object_detection.inference.level_5.anchor_count:,}} by 4."
       - "The offsets shift the center by a fraction of the anchor size and scale its sides by an exponential, which gives the proposal boxes, detached so that no gradient flows through them."
       - "The head of block 5 has {{object_detection.inference.model.region_proposal_level_parameters:,}} parameters, and the {{object_detection.inference.level_count:words}} heads {{object_detection.inference.model.region_proposal_parameters:,}}, the one of block 7 predicting for {{object_detection.inference.level_7.anchors_per_cell:words}} anchors per cell."
+      - "Turn on the shared setting of the Region Proposal and Detector sections, off here, and one head serves every level, as in Mask R-CNN."
 
   - kind: html
     page: diagram
