@@ -29,6 +29,7 @@ from typing import List
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
+                                                                      EVALUATION_SIZE_REPORT_LINES,
                                                                       NECK_PRETRAINED_LINES, NECK_SECTION_TEXT,
                                                                       REGION_PROPOSAL_SHARED_LINES,
                                                                       add_required_sections, add_required_settings,
@@ -937,7 +938,7 @@ def test_conversion_adds_the_sharing_of_the_region_proposal_and_detection_heads(
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
-    assert (configuration_folder / "previous_configurations" / "run-1_before_save_predictions.yaml").read_text(
+    assert (configuration_folder / "previous_configurations" / f"run-1{DEFAULT_BACKUP_SUFFIX}.yaml").read_text(
         encoding="utf-8") == original_text
 
 
@@ -1377,8 +1378,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'evaluation.save_predictions' of the object detection
-    assert DEFAULT_BACKUP_SUFFIX == "_before_save_predictions"
+    # The default names the latest conversion, the 'evaluation.size_report' of the detection tasks
+    assert DEFAULT_BACKUP_SUFFIX == "_before_size_report"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1545,10 +1546,12 @@ def test_conversion_script_converts_the_folders_of_its_arguments(tmp_path: Path,
 
 
 # Evaluation section of a run of a task given by its placeholder, written before the predictions file setting, with
-# the neck section of the detection tasks so that only the setting is added
+# the size report and the neck section of the detection tasks so that only the setting is added
 EVALUATION_SECTION_TEXT = """ExperimentConfiguration:
   task: {task}
   evaluation:
+    per_class_report: True
+    size_report: False
     score_threshold: 0.05
     target_precision: 0.9
     error_dumps:
@@ -1588,3 +1591,34 @@ def test_conversion_adds_the_predictions_file_setting_to_the_object_detection_ev
     instance_segmentation_text = EVALUATION_SECTION_TEXT.format(task="instance_segmentation") + NECK_SECTION_TEXT
     assert add_required_settings(configuration_text=instance_segmentation_text, task="instance_segmentation",
                                  configuration_path=configuration_path) == instance_segmentation_text
+
+
+@pytest.mark.parametrize(argnames="task", argvalues=["object_detection", "instance_segmentation",
+                                                     "keypoint_detection", "classification"])
+def test_conversion_adds_the_size_report_setting(tmp_path: Path, task: str) -> None:
+    """
+    Verifies that the conversion writes 'size_report: False' with its comment lines right after the per-class report
+    of the evaluation of the object detection, instance segmentation and keypoint detection runs written before it,
+    the classification, whose report has no object sizes, getting nothing, and that the check refuses a converted
+    detection file lacking the setting.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        task (str): The task of the converted file.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    original_text = EVALUATION_SECTION_TEXT.format(task=task).replace("    size_report: False\n", "") + \
+        "".join(f"    {line}\n" for line in EVALUATION_SAVE_PREDICTIONS_LINES) * (task == "object_detection") + \
+        NECK_SECTION_TEXT * (task in ["object_detection", "instance_segmentation"])
+    converted_text = add_required_settings(configuration_text=original_text, task=task,
+                                           configuration_path=configuration_path)
+    if task == "classification":
+        assert converted_text == original_text
+        return
+    added_text = "".join(f"    {line}\n" for line in EVALUATION_SIZE_REPORT_LINES)
+    assert converted_text == original_text.replace("per_class_report: True\n", "per_class_report: True\n" + added_text)
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
+                            configuration_path=configuration_path) == []
+    with pytest.raises(expected_exception=ValueError, match=r"ExperimentConfiguration\.evaluation\.size_report\.$"):
+        check_conversion(original_text=original_text, converted_text=original_text, task=task,
+                         configuration_path=configuration_path)

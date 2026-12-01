@@ -15,6 +15,7 @@ from vision_training.core.contracts import EvaluationResults
 from vision_training.evaluation.detection.average_precision_report import (build_class_average_precision_rows,
                                                                            build_class_average_precision_table,
                                                                            build_mean_average_precision_table,
+                                                                           describe_detection_selection,
                                                                            summarise_average_precisions)
 from vision_training.evaluation.detection.mean_average_precision import evaluate_detections
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
@@ -200,3 +201,51 @@ def test_size_tables_give_the_pixels_of_every_size_at_a_network_input() -> None:
                                                     resolution_name="original image")
     assert original_summary["tables"]["precisions"]["columns"][:3] == ["Objects", "Share Of Side", "Count"]
     assert "as a share of the original image side." in original_summary["tables"]["recalls"]["legend"]
+
+
+def test_tables_name_the_evaluated_detections() -> None:
+    """
+    Verifies that the four tables of the average precisions name, in brackets after their prefixed title, the score
+    and the number of detections per image they are computed from, that the per-class recall legend no longer claims
+    every score counts, and that the tables of the keypoint detection, given no selection, keep their titles.
+    """
+    detections, ground_truths = build_two_class_image()
+    selection = describe_detection_selection(score_threshold=0.05, maximum_detections=100)
+    assert selection == "Score ≥ 0.05, At Most 100 Detections Per Image"
+    summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths, number_classes=4,
+                                           class_names=CLASS_NAMES, title_prefix="Mask", selection=selection)
+    assert [summary["tables"][table_name]["title"] for table_name in ["precisions", "recalls", "classes",
+                                                                      "class_recalls"]] == [
+        f"Mask {title} [Score ≥ 0.05, At Most 100 Detections Per Image]"
+        for title in ["Mean Average Precision", "Mean Average Recall", "Per Class Average Precision",
+                      "Per Class Recall"]]
+    assert "whatever its score" not in summary["tables"]["class_recalls"]["legend"]
+    unselected_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths,
+                                                      number_classes=4, class_names=CLASS_NAMES, title_prefix="OKS")
+    assert unselected_summary["tables"]["precisions"]["title"] == "OKS Mean Average Precision"
+
+
+def test_size_report_off_keeps_all_the_objects_only() -> None:
+    """
+    Verifies that without the size report ('evaluation.size_report') the mean average precision and recall tables
+    keep the row of all the objects only, without the columns of the sides, the section break and the legend lines of
+    the sizes, with the same values as the first row of the full tables, while the class rows and the scalars of every
+    size are unchanged.
+    """
+    detections, ground_truths = build_two_class_image()
+    full_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths, number_classes=4,
+                                                class_names=CLASS_NAMES, image_side=200.0)
+    short_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths,
+                                                 number_classes=4, class_names=CLASS_NAMES, image_side=200.0,
+                                                 size_report=False)
+    for table_name, metric_prefix in [("precisions", "mAP"), ("recalls", "mAR")]:
+        full_table, short_table = full_summary["tables"][table_name], short_summary["tables"][table_name]
+        assert len(full_table["rows"]) == 1 + len(OBJECT_SIZE_NAMES)
+        assert short_table["columns"] == ["Objects", "Count"] + [f"{metric_prefix}@{threshold}" for threshold
+                                                                 in ["0.5", "0.75", "0.95", "[0.5:0.95]"]]
+        assert short_table["rows"] == [["All Objects"] + full_table["rows"][0][3:]]
+        assert short_table["section_breaks"] == [] and "size" not in short_table["legend"].lower()
+    assert short_summary["tables"]["recalls"]["legend"] == ("Objects found by any detection kept for the "
+                                                            "evaluation, averaged over the classes.")
+    assert short_summary["class_rows"] == full_summary["class_rows"]
+    assert short_summary["scalars"] == full_summary["scalars"]

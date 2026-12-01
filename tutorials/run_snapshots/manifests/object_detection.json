@@ -118,9 +118,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 23422,
+      "snapshot_bytes": 23916,
       "snapshot_path": "hyperparameter_experiments/object_detection/run_21/DET_IN-KAR-1024_SE-RES-BN-B1x16.2x16.2x16.3x32.3x32.5x32.5x32_L4567-NFPN32BN_A6.16-768.d8ffba_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC35/training_configuration.yaml",
-      "snapshot_sha256": "314e6c591d198fadb82d74794ea9122d06e8d270b188966b36809839e35be25e",
+      "snapshot_sha256": "7940cde8db70f12ff9821c479791360548faea28e052fe60ff04151f94fc1687",
       "source_bytes": 22992,
       "source_kind": "run",
       "source_path": "hyperparameter_experiments/object_detection/run_21/DET_IN-KAR-1024_SE-RES-BN-B1x16.2x16.2x16.3x32.3x32.5x32.5x32_L4567-NFPN32BN_A6.16-768.d8ffba_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC35/training_configuration.yaml",
@@ -327,9 +327,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 23903,
+      "snapshot_bytes": 24397,
       "snapshot_path": "tutorials/DET_IN-KAR-512_SE-RES-BN-B1x16.2x16.2x16.3x32.3x32.5x32.5x32_L4567-NFPN32BN_A6+6+6+9.16-384.986117_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC35/training_configuration.yaml",
-      "snapshot_sha256": "d71b386c1173c15d7d29789ecb72ac3611bc61a4f1edc6840fe06cabeef7156a",
+      "snapshot_sha256": "495b9ee2a9a08f495c5317b5e377fe3f3394d4224a1421f958bdc9c5d945ea9c",
       "source_bytes": 23473,
       "source_kind": "run",
       "source_path": "tutorials/DET_IN-KAR-512_SE-RES-BN-B1x16.2x16.2x16.3x32.3x32.5x32.5x32_L4567-NFPN32BN_A6+6+6+9.16-384.986117_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC35/training_configuration.yaml",

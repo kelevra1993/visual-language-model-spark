@@ -19,7 +19,8 @@ detection tasks, of the 'MaskHead' section of the instance segmentation and of t
 keypoint detection, True for heads transferred from another run, which loaded their class layers, False otherwise;
 the 'pretrained' block of the 'Neck' section of the detection tasks, a neck starting from random weights; the
 'shared' setting of the 'RegionProposal' and 'Detector' sections of the detection tasks, one head per level; the
-'save_predictions' setting of the 'evaluation' of the object detection, off), and
+'save_predictions' setting of the 'evaluation' of the object detection, off; the 'size_report' setting of the
+'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -247,6 +248,10 @@ DIAGNOSIS_VIEW_TRAINING_TARGETS_LINES = [
 
 # Lines of the predictions file of the evaluation added to the 'evaluation' section of the object detection runs written
 # before it, off: the comment lines, then the setting
+EVALUATION_SIZE_REPORT_LINES = [
+    "# Shows the object size rows (Extra Small to Extra Large) of the mAP and mAR tables, and the size and block rows of",
+    "# the proposal recall. False: all the objects only; CSV files and TensorBoard keep every row.",
+    "size_report: False"]
 EVALUATION_SAVE_PREDICTIONS_LINES = [
     "# Saves 'predictions.jsonl' at every evaluation: every detection of every test image from score_threshold, its",
     '# box in original image pixels, score and class, for other metrics later. Grows with images x detections.',
@@ -311,7 +316,11 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                                       "after": "Detector.box_loss", "lines": DETECTOR_SHARED_LINES},
                   "ExperimentConfiguration.evaluation.save_predictions": {
                       "tasks": ["object_detection"], "after": "ExperimentConfiguration.evaluation.target_precision",
-                      "lines": EVALUATION_SAVE_PREDICTIONS_LINES}}
+                      "lines": EVALUATION_SAVE_PREDICTIONS_LINES},
+                  "ExperimentConfiguration.evaluation.size_report": {
+                      "tasks": ["object_detection", "instance_segmentation", "keypoint_detection"],
+                      "after": "ExperimentConfiguration.evaluation.per_class_report",
+                      "lines": EVALUATION_SIZE_REPORT_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -348,7 +357,7 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # detection tasks added on 2026-11-27, then '_before_shared_detection_heads' for the 'RegionProposal.shared' and
 # 'Detector.shared' of the detection tasks added on 2026-11-28, then '_before_save_predictions' for the
 # 'evaluation.save_predictions' of the object detection added on 2026-11-29
-DEFAULT_BACKUP_SUFFIX = "_before_save_predictions"
+DEFAULT_BACKUP_SUFFIX = "_before_size_report"
 
 
 def get_indentation(line: str) -> int:

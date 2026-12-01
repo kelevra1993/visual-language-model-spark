@@ -69,6 +69,10 @@ class KeypointTrainer(CocoSplitTrainer):
         self.keypoint_threshold = inference_configuration["keypoint_threshold"]
         self.tag_threshold = inference_configuration["tag_threshold"]
         self.object_score_threshold = inference_configuration["object_score_threshold"]
+
+        # Whether the mean average precision and recall tables show the rows of the object sizes, the files and the
+        # TensorBoard scalars keeping them all
+        self.size_report = experiment_configuration["evaluation"]["size_report"]
         super().__init__(experiment_configuration=experiment_configuration, model_configuration=model_configuration,
                          configuration_path=configuration_path)
 
@@ -335,7 +339,8 @@ class KeypointTrainer(CocoSplitTrainer):
         average_precision_summary = summarise_average_precisions(
             detections=image_evaluation["detections"], ground_truths=image_evaluation["ground_truths"],
             number_classes=len(self.class_names), class_names=self.class_names, overlap_type="keypoints",
-            title_prefix="OKS", name_prefix="OKS ", column_prefix="oks_", image_side=self.input_image_size)
+            title_prefix="OKS", name_prefix="OKS ", column_prefix="oks_", image_side=self.input_image_size,
+            size_report=self.size_report)
         accuracy_summary = summarise_keypoint_accuracy(
             objects=image_evaluation["objects"], sigma_table=self.sigma_table,
             keypoint_categories=self.keypoint_categories, class_names=self.class_names)

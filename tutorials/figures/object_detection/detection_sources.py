@@ -386,9 +386,10 @@ def read_results_block(results_path: Path, iteration: int, averaged_weights: boo
 
 def extract_table(block_lines: List[str], title: str) -> List[str]:
     """
-    Gives one table of a Results.txt block: its title line and the lines after it up to the first blank line not
-    followed by a row of the table, so that the empty line the current reports put between the row of all the objects
-    and the size rows stays inside the table, the excerpt a listing of the videos shows.
+    Gives one table of a Results.txt block: its title line (followed by the detections of the table in brackets in the
+    current reports, e.g. "Mean Average Precision [Score ≥ 0.05, ...]") and the lines after it up to the first blank
+    line not followed by a row of the table, so that the empty line the current reports put between the row of all
+    the objects and the size rows stays inside the table, the excerpt a listing of the videos shows.
 
     Args:
         block_lines (List[str]): The lines of a block (read_results_block).
@@ -400,10 +401,13 @@ def extract_table(block_lines: List[str], title: str) -> List[str]:
     Raises:
         ValueError: If the block has no such table.
     """
+    # The title line alone, or followed by the detections of the table in brackets in the current reports
     stripped_lines = [line[2:] if line.startswith("  ") else line for line in block_lines]
-    if title not in stripped_lines:
+    title_indices = [line_index for line_index, line in enumerate(stripped_lines)
+                     if line == title or line.startswith(f"{title} [")]
+    if not title_indices:
         raise ValueError(f"No table {title!r} in the block {block_lines[0]!r}.")
-    start_index = stripped_lines.index(title)
+    start_index = title_indices[0]
     table_lines = []
     for line_index in range(start_index, len(stripped_lines)):
         line = stripped_lines[line_index]

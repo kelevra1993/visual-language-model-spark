@@ -34,6 +34,9 @@ ExperimentConfiguration:
     # Reports every class: mask and box AP and recall tables (console, Results.txt), AP@0.5 in TensorBoard, confusion
     # matrix. False: mean average precisions only; CSV and JSON files always saved.
     per_class_report: True
+    # Shows the object size rows (Extra Small to Extra Large) of the mAP and mAR tables, and the size and block rows of
+    # the proposal recall. False: all the objects only; CSV files and TensorBoard keep every row.
+    size_report: False
     # Test images shown at every evaluation (Evaluation/Iteration_<n>/Samples/, TensorBoard): ground truth next to
     # detections above Detector.inference.score_threshold, masks above MaskHead.inference.mask_threshold. 0 disables.
     number_sample_images: 8
