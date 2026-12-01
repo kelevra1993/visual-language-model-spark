@@ -34,7 +34,8 @@ from vision_training.evaluation.classification.class_metrics_report import write
 from vision_training.evaluation.classification.confusion_matrix import (save_confusion_matrix_image,
                                                                         save_confusion_matrix_table)
 from vision_training.evaluation.detection.anchor_recall_figure import draw_anchor_recall_figure
-from vision_training.evaluation.detection.average_precision_report import summarise_average_precisions
+from vision_training.evaluation.detection.average_precision_report import (describe_detection_selection,
+                                                                          summarise_average_precisions)
 from vision_training.evaluation.detection.detection_confusion import (BACKGROUND_CLASS_INDEX,
                                                                       MATCHING_INTERSECTION_OVER_UNION_THRESHOLD,
                                                                       PRECISION_SCORE_THRESHOLDS,
@@ -47,8 +48,8 @@ from vision_training.evaluation.detection.detection_confusion import (BACKGROUND
                                                                       summarise_confusion_matrix)
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES, compute_box_areas
 from vision_training.evaluation.detection.region_recall import (
-    accumulate_proposal_recall, compute_best_anchor_overlaps, create_proposal_recall_accumulator, gather_object_boxes,
-    summarise_anchor_recall, summarise_proposal_recall)
+    accumulate_proposal_recall, compute_best_anchor_overlaps, create_proposal_recall_accumulator,
+    describe_proposal_selection, gather_object_boxes, summarise_anchor_recall, summarise_proposal_recall)
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
 from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, build_table_renderables,
                                                          format_report_value, print_report)
@@ -200,6 +201,18 @@ class DetectionTrainer(CocoSplitTrainer):
         # Score threshold of the deployment, keeping the detections of the sample images, the confusion matrix and the
         # error images, so that they show what the deployed detector returns
         self.deployment_score_threshold = model_configuration["Detector"]["inference"]["score_threshold"]
+
+        # Detections and proposals the tables of the report are computed from, written in brackets after their titles
+        # so that the reader knows which score, or which proposals, every table starts from
+        self.detection_selection = describe_detection_selection(
+            score_threshold=self.evaluation_score_threshold,
+            maximum_detections=model_configuration["Detector"]["inference"]["maximum_detections"])
+        region_proposal_configuration = model_configuration["RegionProposal"]
+        self.proposal_selection = describe_proposal_selection(
+            pre_nms_proposals=region_proposal_configuration["inference"]["pre_nms_proposals"],
+            post_nms_proposals=region_proposal_configuration["inference"]["post_nms_proposals"],
+            nms_iou_threshold=region_proposal_configuration["nms_iou_threshold"],
+            per_level=region_proposal_configuration["proposal_selection"] == "per_level")
 
         # Precision targeted by the score threshold of every class, and the error images of the evaluation
         self.target_precision = experiment_configuration["evaluation"]["target_precision"]
@@ -1029,7 +1042,7 @@ class DetectionTrainer(CocoSplitTrainer):
             number_classes=len(set(self.label_dictionary.values())), class_names=self.class_names,
             target_precision=self.target_precision,
             resolution_name="original image" if self.original_resolution else "network input",
-            image_side=None if self.original_resolution else self.input_image_size)
+            image_side=None if self.original_resolution else self.input_image_size, selection=self.detection_selection)
         proposal_recall = self.save_proposal_recall(accumulator=accumulator, iteration=iteration)
 
         # Class thresholds, confusion matrix and error images of the detections of the deployed detector, and the
@@ -1075,7 +1088,8 @@ class DetectionTrainer(CocoSplitTrainer):
         Returns:
             Dict[str, Any]: The 'table', the 'scalars' and the written 'file'.
         """
-        proposal_recall = summarise_proposal_recall(proposal_accumulator=accumulator["proposal_recall"])
+        proposal_recall = summarise_proposal_recall(proposal_accumulator=accumulator["proposal_recall"],
+                                                    selection=self.proposal_selection)
         proposal_recall_path = write_class_metrics_file(
             class_rows=proposal_recall["rows"], evaluation_folder=self.get_evaluation_folder(iteration=iteration),
             file_name=PROPOSAL_RECALL_FILE_NAME)

@@ -156,9 +156,20 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
     assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [
         (4, "4 Test Images"), (5, "4 Test Images")]
-    assert [table["title"] for table in results["tables"]] == ["Mean Average Precision", "Mean Average Recall",
-                                                              "Precision And Recall By Score", "Proposal Recall",
-                                                              "Per Class Average Precision", "Per Class Recall"]
+    # Every table but the precision by score names the detections or proposals it is computed from
+    detection_selection = (f"[Score ≥ {trainer.evaluation_score_threshold:g}, At Most "
+                           f"{trainer.model_configuration['Detector']['inference']['maximum_detections']} Detections "
+                           f"Per Image]")
+    region_proposal_configuration = trainer.model_configuration["RegionProposal"]
+    per_level_text = " Per Level" if region_proposal_configuration["proposal_selection"] == "per_level" else ""
+    proposal_selection = (f"[No Score: Top {region_proposal_configuration['inference']['pre_nms_proposals']} "
+                          f"Proposals{per_level_text}, NMS {region_proposal_configuration['nms_iou_threshold']:g}, "
+                          f"Top {region_proposal_configuration['inference']['post_nms_proposals']} Per Image]")
+    assert [table["title"] for table in results["tables"]] == [
+        f"Mean Average Precision {detection_selection}", f"Mean Average Recall {detection_selection}",
+        "Precision And Recall By Score", f"Proposal Recall {proposal_selection}",
+        f"Per Class Average Precision {detection_selection}", f"Per Class Recall {detection_selection}"]
+    assert f"Mean Average Precision {detection_selection}" in results_blocks[1]["text"]
     assert "Per Class Average Precision" in results_blocks[1]["text"]
     assert "Proposal Recall" in results_blocks[1]["text"]
 

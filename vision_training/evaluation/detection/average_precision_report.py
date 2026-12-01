@@ -39,19 +39,41 @@ CLASS_TABLE_SORT_COLUMN = "AP@0.5"
 CLASS_RECALL_COLUMNS = [("recall_50", "class_AR@0.5", "Recall\n@0.5"), ("recall_75", "class_AR@0.75", "Recall\n@0.75")]
 
 
-def add_title_prefix(title: str, title_prefix: str) -> str:
+def add_title_prefix(title: str, title_prefix: str, selection: Optional[str] = None) -> str:
     """
     Puts the prefix of the evaluated outputs ("Box", "Mask") before a table title, so that the box and mask tables of
-    the instance segmentation report are told apart while the object detection titles stay unchanged.
+    the instance segmentation report are told apart while the object detection titles stay unchanged, and the
+    detections the table is computed from in brackets after it (describe_detection_selection), so that the reader of
+    an object detection or instance segmentation report knows which score they start from.
 
     Args:
         title (str): The title of the table.
         title_prefix (str): The prefix, empty for none.
+        selection (Optional[str]): The detections of the table, written in brackets after the title, None for none
+            (the keypoint detection). Defaults to None.
 
     Returns:
-        str: The prefixed title.
+        str: The prefixed title, with its selection.
     """
-    return f"{title_prefix} {title}" if title_prefix else title
+    prefixed_title = f"{title_prefix} {title}" if title_prefix else title
+    return prefixed_title if selection is None else f"{prefixed_title} [{selection}]"
+
+
+def describe_detection_selection(score_threshold: float, maximum_detections: int) -> str:
+    """
+    Describes the detections the average precision and recall tables of the object detection and instance
+    segmentation reports are computed from, written in brackets after their titles: those of at least the score of
+    the evaluation ('evaluation.score_threshold', lower than the deployed 'Detector.inference.score_threshold'), at
+    most 'Detector.inference.maximum_detections' per image.
+
+    Args:
+        score_threshold (float): The lowest score of the evaluated detections.
+        maximum_detections (int): The most detections kept per image.
+
+    Returns:
+        str: The description, e.g. "Score ≥ 0.05, At Most 100 Detections Per Image".
+    """
+    return f"Score ≥ {score_threshold:g}, At Most {maximum_detections} Detections Per Image"
 
 
 def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: List[str], title: str, legend: str,
@@ -91,8 +113,8 @@ def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: Lis
 
 def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "",
                                        legend: Optional[str] = None, area_name: str = "box",
-                                       resolution_name: str = "network input",
-                                       image_side: Optional[float] = None) -> EvaluationTable:
+                                       resolution_name: str = "network input", image_side: Optional[float] = None,
+                                       selection: Optional[str] = None) -> EvaluationTable:
     """
     Builds the table of the mean average precisions of an evaluated checkpoint, shown whatever the per-class report:
     the mAP of all the objects, whose mAP@0.5 compares the checkpoints, then that of every object size, telling whether
@@ -110,6 +132,8 @@ def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title
             image" for the instance segmentation evaluated at the original resolution. Defaults to "network input".
         image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every size in
             pixels, None for the evaluation at the original resolution. Defaults to None.
+        selection (Optional[str]): The evaluated detections, in brackets after the title, None for none. Defaults to
+            None.
 
     Returns:
         EvaluationTable: The table of the mean average precisions.
@@ -122,17 +146,18 @@ def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title
                      "— : no object of the size."]
     return build_size_group_table(
         results=results, metric_names=["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"],
-        title=add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix), image_side=image_side,
+        title=add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix, selection=selection),
+        image_side=image_side,
         legend="\n".join(legend_lines))
 
 
 def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "", area_name: str = "box",
-                               resolution_name: str = "network input",
-                               image_side: Optional[float] = None) -> EvaluationTable:
+                               resolution_name: str = "network input", image_side: Optional[float] = None,
+                               selection: Optional[str] = None) -> EvaluationTable:
     """
     Builds the table of the mean average recalls of an evaluated checkpoint, shown whatever the per-class report,
-    telling how many objects the detector finds at all, whatever the score of the detections: the recall of all the
-    detections of all the objects then of every object size at an intersection over union of 0.5, 0.75, 0.95 and
+    telling how many objects the detector finds at all, with every detection kept for the evaluation: the recall of
+    all the detections of all the objects then of every object size at an intersection over union of 0.5, 0.75, 0.95 and
     averaged over 0.5 to 0.95, averaged over the classes.
 
     Args:
@@ -143,6 +168,8 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
             image" for the instance segmentation evaluated at the original resolution. Defaults to "network input".
         image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every size in
             pixels, None for the evaluation at the original resolution. Defaults to None.
+        selection (Optional[str]): The evaluated detections, in brackets after the title, None for none. Defaults to
+            None.
 
     Returns:
         EvaluationTable: The table of the mean average recalls.
@@ -151,7 +178,8 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
                                                  image_side=image_side)
     return build_size_group_table(
         results=results, metric_names=["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"],
-        title=add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix), image_side=image_side,
+        title=add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix, selection=selection),
+        image_side=image_side,
         legend="\n".join(["Objects found by any detection kept for the evaluation, averaged over the classes.",
                           size_description, "— : no object of the size."]))
 
@@ -227,8 +255,8 @@ def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class
 
 
 def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_prefix: str = "",
-                                        column_prefix: str = "",
-                                        target_precision: Optional[float] = None) -> EvaluationTable:
+                                        column_prefix: str = "", target_precision: Optional[float] = None,
+                                        selection: Optional[str] = None) -> EvaluationTable:
     """
     Builds the per-class table of the report of an evaluated checkpoint, shown with the per-class report and sorted by
     ascending AP@0.5 so that the worst classes come first: the ground truth boxes of every class and its average
@@ -242,6 +270,8 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
         column_prefix (str): The prefix of the average precision columns of the rows to show. Defaults to "".
         target_precision (Optional[float]): The precision targeted by the thresholds of the rows, None for a table
             without thresholds (the box table of the instance segmentation). Defaults to None.
+        selection (Optional[str]): The evaluated detections, in brackets after the title, None for none. Defaults to
+            None.
 
     Returns:
         EvaluationTable: The per-class table.
@@ -264,7 +294,8 @@ def build_class_average_precision_table(class_rows: List[Dict[str, Any]], title_
             row += [class_row["threshold_at_target_precision"], class_row["recall_at_target_precision"]]
         legend = (f"Worst AP@0.5 first, ties in class order.\n— : no ground truth box of the class, or the precision "
                   f"{written_precision} is never reached.")
-    return {"title": add_title_prefix(title=CLASS_TABLE_TITLE, title_prefix=title_prefix), "columns": columns,
+    return {"title": add_title_prefix(title=CLASS_TABLE_TITLE, title_prefix=title_prefix, selection=selection),
+            "columns": columns,
             "rows": rows, "sort_column": CLASS_TABLE_SORT_COLUMN, "per_class": True,
             "percent_columns": percent_columns, "graded_columns": list(percent_columns), "legend": legend}
 
@@ -274,7 +305,7 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
                                  class_names: Dict[int, str], overlap_type: str = "boxes", title_prefix: str = "",
                                  name_prefix: str = "", column_prefix: str = "", legend: Optional[str] = None,
                                  target_precision: Optional[float] = None, resolution_name: str = "network input",
-                                 image_side: Optional[float] = None) -> Dict[str, Any]:
+                                 image_side: Optional[float] = None, selection: Optional[str] = None) -> Dict[str, Any]:
     """
     Computes the average precisions of the test split with one overlap (the boxes, the masks of the instance
     segmentation or the object keypoint similarity of the keypoint detection) and organises them for the report: the
@@ -306,6 +337,8 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
             image" for the instance segmentation evaluated at the original resolution. Defaults to "network input".
         image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every object
             size in pixels to the size tables, None for the evaluation at the original resolution. Defaults to None.
+        selection (Optional[str]): The evaluated detections (describe_detection_selection), written in brackets after
+            the titles of the four tables, None for none (the keypoint detection). Defaults to None.
 
     Returns:
         Dict[str, Any]: The 'class_rows', the 'tables' ('precisions', 'recalls', 'classes' and the per-class recall
@@ -342,19 +375,21 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
     area_name = "mask" if overlap_type == "masks" else "box"
     tables = {"precisions": build_mean_average_precision_table(results=results, title_prefix=title_prefix,
                                                                legend=legend, area_name=area_name,
-                                                               resolution_name=resolution_name, image_side=image_side),
+                                                               resolution_name=resolution_name, image_side=image_side,
+                                                               selection=selection),
               "recalls": build_average_recall_table(results=results, title_prefix=title_prefix, area_name=area_name,
-                                                    resolution_name=resolution_name, image_side=image_side),
+                                                    resolution_name=resolution_name, image_side=image_side,
+                                                    selection=selection),
               "classes": build_class_average_precision_table(class_rows=class_rows, title_prefix=title_prefix,
                                                              column_prefix=column_prefix,
-                                                             target_precision=target_precision),
+                                                             target_precision=target_precision, selection=selection),
               "class_recalls": build_recall_interval_table(
                   class_rows=class_rows, support_key="ground_truths", support_column="Ground Truths",
                   recall_columns=[(f"{column_prefix}{column_name}", table_name)
                                   for column_name, _, table_name in CLASS_RECALL_COLUMNS],
                   interval_description=CLOPPER_PEARSON_DESCRIPTION,
-                  title=add_title_prefix(title=RECALL_TABLE_TITLE, title_prefix=title_prefix),
-                  legend_introduction="Share of the ground truths matched by a detection at an overlap of 0.5 or "
-                                      "0.75, whatever its score.", in_percent=True)}
+                  title=add_title_prefix(title=RECALL_TABLE_TITLE, title_prefix=title_prefix, selection=selection),
+                  legend_introduction="Share of the ground truths matched by a detection kept for the evaluation at "
+                                      "an overlap of 0.5 or 0.75.", in_percent=True)}
     return {"class_rows": class_rows, "tables": tables, "scalars": scalars, "class_scalars": class_scalars,
             "class_score_thresholds": results["class_score_thresholds"] if target_precision is not None else None}

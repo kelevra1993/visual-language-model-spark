@@ -234,7 +234,30 @@ def accumulate_proposal_recall(proposal_accumulator: Dict[str, Any], proposal_bo
     proposal_accumulator["images"] += 1
 
 
-def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str, Any]:
+def describe_proposal_selection(pre_nms_proposals: int, post_nms_proposals: int, nms_iou_threshold: float,
+                                per_level: bool) -> str:
+    """
+    Describes the proposals the proposal recall of the object detection and instance segmentation reports is computed
+    from, written in brackets after its title: the region proposal network scores no proposal against a threshold, it
+    keeps the best raw proposals of every image ('RegionProposal.inference.pre_nms_proposals', per level with the
+    'per_level' proposal selection), suppresses their overlaps ('RegionProposal.nms_iou_threshold') and keeps the best
+    survivors ('RegionProposal.inference.post_nms_proposals').
+
+    Args:
+        pre_nms_proposals (int): The raw proposals kept before the non-maximum suppression.
+        post_nms_proposals (int): The proposals kept per image after it.
+        nms_iou_threshold (float): The overlap of the non-maximum suppression.
+        per_level (bool): Whether the raw proposals are counted per level ('RegionProposal.proposal_selection'
+            "per_level").
+
+    Returns:
+        str: The description, e.g. "No Score: Top 500 Proposals, NMS 0.7, Top 250 Per Image".
+    """
+    return (f"No Score: Top {pre_nms_proposals} Proposals{' Per Level' if per_level else ''}, NMS "
+            f"{nms_iou_threshold:g}, Top {post_nms_proposals} Per Image")
+
+
+def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: Optional[str] = None) -> Dict[str, Any]:
     """
     Organises the proposal recall of an evaluated checkpoint for its report: the share of the test objects overlapped
     by a proposal by at least 0.5 and 0.7, for all the objects, every object size and the proposals of every level
@@ -243,6 +266,8 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
 
     Args:
         proposal_accumulator (Dict[str, Any]): The filled accumulator (accumulate_proposal_recall).
+        selection (Optional[str]): The proposals of the table (describe_proposal_selection), written in brackets after
+            its title, None for none. Defaults to None.
 
     Returns:
         Dict[str, Any]: The 'rows' of proposal_recall.csv ('group', 'objects', 'recall_50', 'recall_70',
@@ -294,7 +319,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any]) -> Dict[str,
     size_description = describe_object_size_side(area_name="box", resolution_name="network input",
                                                  image_side=image_side)
     table: EvaluationTable = {
-        "title": "Proposal Recall",
+        "title": "Proposal Recall" if selection is None else f"Proposal Recall [{selection}]",
         "columns": build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.7",
                                                                        "Proposals\nPer Image"],
         "rows": [cells + [row["recall_50"], row["recall_70"],

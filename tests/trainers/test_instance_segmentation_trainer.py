@@ -166,11 +166,15 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     # before the per-class tables
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
     assert [block["iteration"] for block in results_blocks] == [4, 5]
+    # Every table but the precision by score names the detections or proposals it is computed from
+    detection_selection = f"[{trainer.detection_selection}]"
+    assert detection_selection.startswith(f"[Score ≥ {trainer.evaluation_score_threshold:g}, At Most ")
     assert [table["title"] for table in results["tables"]] == [
-        "Mask Mean Average Precision", "Box Mean Average Precision", "Mask Mean Average Recall",
-        "Box Mean Average Recall", "Mask Precision And Recall By Score", "Proposal Recall",
-        "Mask Per Class Average Precision", "Mask Per Class Recall", "Box Per Class Average Precision",
-        "Box Per Class Recall"]
+        f"Mask Mean Average Precision {detection_selection}", f"Box Mean Average Precision {detection_selection}",
+        f"Mask Mean Average Recall {detection_selection}", f"Box Mean Average Recall {detection_selection}",
+        "Mask Precision And Recall By Score", f"Proposal Recall [{trainer.proposal_selection}]",
+        f"Mask Per Class Average Precision {detection_selection}", f"Mask Per Class Recall {detection_selection}",
+        f"Box Per Class Average Precision {detection_selection}", f"Box Per Class Recall {detection_selection}"]
     assert f"Mask Recall@Score/{trainer.deployment_score_threshold:.2f}" in results["scalars"]
     assert "Mask Per Class Average Precision" in results_blocks[1]["text"]
     assert all(scalar_name.startswith(("AP@0.5/", "Mask AP@0.5/")) for scalar_name in results["class_scalars"])

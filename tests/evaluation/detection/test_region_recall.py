@@ -16,7 +16,8 @@ from pathlib import Path
 
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
 from vision_training.evaluation.detection.region_recall import (
-    accumulate_proposal_recall, compute_best_anchor_overlaps, create_proposal_recall_accumulator, gather_object_boxes,
+    accumulate_proposal_recall, compute_best_anchor_overlaps, create_proposal_recall_accumulator,
+    describe_proposal_selection, gather_object_boxes,
     summarise_anchor_recall, summarise_proposal_recall)
 from vision_training.evaluation.report_formatting import build_table_renderables, render_report_text
 from vision_training.models.detection.anchors import Anchors
@@ -188,3 +189,24 @@ def test_instance_segmentation_object_boxes_come_from_the_segmentation(tmp_path:
                                    load_instance_masks=True, shuffle=False)
     object_boxes = gather_object_boxes(dataset=dataset)
     assert torch.equal(object_boxes, torch.tensor(data=[[10.0, 20.0, 30.0, 50.0], [40.0, 5.0, 41.0, 15.0]]))
+
+
+@pytest.mark.parametrize(argnames=["per_level", "expected_selection"], argvalues=[
+    (False, "No Score: Top 500 Proposals, NMS 0.7, Top 250 Per Image"),
+    (True, "No Score: Top 500 Proposals Per Level, NMS 0.7, Top 250 Per Image")])
+def test_proposal_recall_names_its_proposals(per_level: bool, expected_selection: str) -> None:
+    """
+    Verifies that the proposal recall names, in brackets after its title, the proposals it is computed from: no score,
+    the raw proposals kept before the non-maximum suppression (per level with the 'per_level' selection), its overlap
+    and the proposals kept per image after it.
+
+    Args:
+        per_level (bool): Whether the raw proposals are counted per level.
+        expected_selection (str): The expected description.
+    """
+    selection = describe_proposal_selection(pre_nms_proposals=500, post_nms_proposals=250, nms_iou_threshold=0.7,
+                                            per_level=per_level)
+    assert selection == expected_selection
+    proposal_accumulator = create_proposal_recall_accumulator(levels=[3], image_side=64.0)
+    proposal_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator, selection=selection)
+    assert proposal_recall["table"]["title"] == f"Proposal Recall [{expected_selection}]"
