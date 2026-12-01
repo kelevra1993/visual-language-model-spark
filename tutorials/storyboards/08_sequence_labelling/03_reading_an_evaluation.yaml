@@ -27,6 +27,7 @@ references:
   - "documentation/architecture_benchmarking/sequence_labelling_results.csv"
   - "vision_training/deployment/input_contract.py · build_input_contract"
   - "vision_training/deployment/export_size_estimates.py · print_export_size_summary"
+  - "vision_training/models/pretrained_models.py"
 scenes:
   - kind: title_card
     heading: "Reading an evaluation"
@@ -46,7 +47,7 @@ scenes:
         font: diagram_monospace_small
         source: {file: "figures:sequence_labelling/listings/results_block.txt"}
         highlights:
-          - {match: "^Iteration", sentences: [0]}
+          - {match: "^Iteration", sentences: [0, 5]}
           - {match: "^  Accuracy", sentences: [1]}
           - {match: "^  Macro F1", sentences: [2]}
           - {match: "{{sequence_labelling.evaluation.results_listing_pattern}}", sentences: [3]}
@@ -57,6 +58,7 @@ scenes:
       - "The macro F1 is {{sequence_labelling.evaluation.macro_f1:percent}}, and the true class is among the {{sequence_labelling.evaluation.top_k:words}} most probable ones on {{sequence_labelling.evaluation.top_k_accuracy:percent}} of the frames."
       - "The per-class table lists the worst F1 first, starting with classes found on almost none of their frames."
       - "No change ends the excerpt, with a precision of {{sequence_labelling.evaluation.no_change_precision:percent}} but a recall of {{sequence_labelling.evaluation.no_change_recall:percent}}: the next scenes find the frames it loses."
+      - "A new evaluation also opens every block with {{constant:vision_training/evaluation/report_formatting.py#BLOCK_RULE_COUNT:words}} rule lines, double for the trained weights and dashed for the averaged ones; this older report has its header line only."
 
   - kind: html
     page: diagram
@@ -253,7 +255,7 @@ scenes:
       - {key: TemporalModel.bidirectional, sentences: [3]}
       - {key: TemporalModel.causal, sentences: [3]}
       - {key: ClassificationHead.global_pooling, sentences: [3, 4]}
-      - {key: Backbone.pretrained.experiment_folder, sentences: [4]}
+      - {key: Backbone.pretrained.experiment_folder, sentences: [4, 5]}
     # The learning rate is read with all its decimals, the value a launch copies
     exact_facts: ["config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.learning_rate"]
     narration:
@@ -262,6 +264,7 @@ scenes:
       - "Its class weighting stage kept balanced weights, the launches without them barely leaving the score of predicting no change."
       - "Suppose you start on sequences of your own: take its {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ClassificationHead.class_weighting}} class weights, a learning rate of {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.learning_rate}}, a bidirectional LSTM of {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#TemporalModel.number_layers:words}} layers and {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ClassificationHead.global_pooling}} pooling."
       - "And point the experiment folder of its backbone at a classifier trained on images like your frames, as this run does with a multi-label classifier of the shapes."
+      - "It may also name a shared model of the pre-trained models folder, which a new run downloads when it is missing."
 
   - kind: html
     page: diagram

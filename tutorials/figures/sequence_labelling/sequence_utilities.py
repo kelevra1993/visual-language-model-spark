@@ -33,13 +33,19 @@ from tutorials.figures.figure_utilities import (compute_file_fingerprint, find_s
                                                 read_reused_facts, remap_recorded_dataset_paths, resolve_dataset_path)
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.data.sequence.sequence_dataset import SequenceDataset, collate_padded_sequences
-from vision_training.evaluation.report_formatting import PERCENT_DECIMALS, PERCENT_SIGN
+from vision_training.evaluation.report_formatting import (AVERAGED_WEIGHTS_RULE_CHARACTERS, ITERATION_RULE_CHARACTERS,
+                                                           PERCENT_DECIMALS, PERCENT_SIGN)
 from vision_training.models.model_loading import load_trained_model
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.checkpointing import get_checkpoint_path
 
 # Pattern of the first line of an evaluation block of Results.txt, "Iteration 1000 · 200 Test Sequences, ..."
 RESULTS_BLOCK_HEADER_PATTERN = re.compile(pattern=r"^Iteration (\d+) · ")
+
+# Characters of the rules opening an evaluation block in the reports written since 2026-11-29 (the header in the last
+# rule), left at the end of the block before it when a block is cut out of Results.txt, and the plain rule character
+# of the older reports, which open with the header line alone
+REPORT_RULE_CHARACTERS = set(ITERATION_RULE_CHARACTERS + AVERAGED_WEIGHTS_RULE_CHARACTERS + "─")
 
 # Mark of the header of the evaluation block of the moving average of the weights, "Iteration 2000 · ... · EMA Weights"
 AVERAGED_WEIGHTS_HEADER = "· EMA Weights ·"
@@ -265,11 +271,12 @@ def count_model_parameters(model: TaskModel) -> Dict[str, int]:
 def read_results_block(results_path: Path, iteration: int, averaged_weights: Optional[bool] = None) -> List[str]:
     """
     Reads the evaluation block of one iteration from the Results.txt of a run, from its header line to the line
-    before the next block, its trailing blank lines removed, the text the report scenes list. A run keeping a moving
-    average of its weights writes two blocks per iteration, the second one with "EMA Weights" in its header, and
-    averaged_weights chooses one of them. The reports are appended to Results.txt, so a checkpoint evaluated again
-    adds a second block of the same iteration while its files (class_metrics.csv, predictions.csv) are replaced: the
-    last matching block is kept, the one those files belong to.
+    before the next block, its trailing blank lines and the rules opening the next block removed (the reports written
+    since 2026-11-29 open every block with rules, the older ones with the header line alone), the text the report
+    scenes list. A run keeping a moving average of its weights writes two blocks per iteration, the second one with
+    "EMA Weights" in its header, and averaged_weights chooses one of them. The reports are appended to Results.txt, so
+    a checkpoint evaluated again adds a second block of the same iteration while its files (class_metrics.csv,
+    predictions.csv) are replaced: the last matching block is kept, the one those files belong to.
 
     Args:
         results_path (Path): The Results.txt file of the run.
@@ -296,7 +303,8 @@ def read_results_block(results_path: Path, iteration: int, averaged_weights: Opt
                 block_lines = []
         if inside_block:
             block_lines.append(line.rstrip())
-    while block_lines and not block_lines[-1].strip():
+    # The empty line and the rules opening the next block, written before its header line, cut from the end
+    while block_lines and set(block_lines[-1].strip()) <= REPORT_RULE_CHARACTERS:
         block_lines.pop()
     if not block_lines:
         raise ValueError(f"No evaluation block of iteration {iteration} in {results_path}.")
