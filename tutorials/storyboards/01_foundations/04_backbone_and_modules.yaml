@@ -22,6 +22,7 @@ references:
   - "vision_training/models/components/inception.py · InceptionConvolution"
   - "vision_training/models/model_transfer.py · compare_backbone_architectures"
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
+  - "vision_training/models/pretrained_models.py · ensure_pretrained_models"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.print_pretrained_components"
   - "tests/trainers/test_backbone_transfer_training.py"
   - "documentation/architecture_benchmarking/experiment_plan.md"
@@ -331,13 +332,14 @@ scenes:
       keys: [Backbone.pretrained]
       comments: false
     highlights:
-      - {key: Backbone.pretrained.experiment_folder, sentences: [0]}
+      - {key: Backbone.pretrained.experiment_folder, sentences: [0, 1]}
       - {key: Backbone.pretrained.iteration, sentences: [0]}
-      - {key: Backbone.pretrained.freeze, sentences: [2]}
-      - {key: Backbone.pretrained.freeze_normalization_parameters, sentences: [2]}
-      - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [2]}
+      - {key: Backbone.pretrained.freeze, sentences: [3]}
+      - {key: Backbone.pretrained.freeze_normalization_parameters, sentences: [3]}
+      - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [3]}
     narration:
       - "Say you want to reuse another run: the backbone, like most other components, can start from its weights, the experiment folder naming that run folder, and the iteration the checkpoint, null taking the last one."
+      - "It can also name a model shared by the repository, in its pre-trained models folder: a new training downloads it when it is missing or older than the published one."
       - "The backbone needs the same blocks, modules and normalization as its source, or the first blocks of a deeper one, like the stem of the keypoint detector; the image size and the task may differ."
       - "Freeze keeps the loaded weights and batch statistics fixed, freeze normalization parameters fixes only the scale and shift of their normalization layers, and the learning rate multiplier lets them learn at another speed than the new layers."
       - "The transfer adds PT to the run name, with FRZ when frozen and FBN for the fixed normalization; the multiplier gives no token, so it can change when the run resumes."
@@ -425,12 +427,12 @@ scenes:
       - {text: "Shortcuts add the input of a pair of layers, shifted when the channels change", sentences: [2]}
       - {text: "Inception splits every layer into four branches from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", sentences: [3]}
       - {text: "Model size printed at every launch, receptive field by the diagnosis modes", sentences: [4]}
-      - {text: "A trained backbone starts another run, a deeper one keeping its extra blocks random", sentences: [5]}
+      - {text: "A trained or shared backbone starts another run, a deeper one keeping its extra blocks random", sentences: [5]}
     narration:
       - "To recap: the convolutions of the backbone section list the blocks with their layers and filters, and a max pooling ends every block but the last while last max pooling is false."
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
       - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels; the backbone summary of every launch names the blocks with a shortcut."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
       - "Every launch prints the parameters of every part, {{foundations.listings.last_block_parameter_share:percent}} of this backbone in its last block, and compute receptive field in the diagnosis modes prints what every layer sees."
-      - "A trained backbone can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to the loaded blocks only."
+      - "A trained or shared backbone can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."
