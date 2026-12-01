@@ -48,6 +48,7 @@ from tutorials.figures.object_detection.run_figures import (SMOOTHING_WEIGHT, dr
                                                             read_console_summary_facts, smooth_values,
                                                             write_console_summary_listing)
 from vision_training.configuration_processing.configuration_loader import load_configuration
+from vision_training.evaluation.detection.detection_confusion import PRECISION_SCORE_THRESHOLDS
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
 from vision_training.losses.detection_losses import LOCALISATION_LOSS_BETA
 from vision_training.trainers.detection_trainer import DetectionTrainer
@@ -120,6 +121,20 @@ def describe_box_loss_beta() -> Dict[str, Any]:
                          f"training chapter of the object detection series reads it as one over its denominator.")
     return {"losses.box_loss_beta_fraction": f"{beta_fraction.numerator}/{beta_fraction.denominator}",
             "losses.box_loss_beta_denominator": beta_fraction.denominator}
+
+
+def describe_precision_scores() -> Dict[str, Any]:
+    """
+    Gives the lowest and highest scores of the Precision And Recall By Score table of the detection reports
+    (PRECISION_SCORE_THRESHOLDS of vision_training/evaluation/detection/detection_confusion.py, built by a list
+    comprehension that a {{constant:...}} placeholder cannot read), which the evaluation chapter quotes next to the
+    deployment score threshold the table adds.
+
+    Returns:
+        Dict[str, Any]: The lowest and highest scores, named precision_scores.*.
+    """
+    return {"precision_scores.lowest": min(PRECISION_SCORE_THRESHOLDS),
+            "precision_scores.highest": max(PRECISION_SCORE_THRESHOLDS)}
 
 
 def describe_run_settings(run_configuration: Dict[str, Any]) -> Dict[str, Any]:
@@ -556,7 +571,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
         read_proposal_recall(evaluation_folder=evaluation_folder),
         # Proposal selections of the detection benchmark, the box loss beta, the settings and iterations of the run
         make_proposal_selection_facts(experiments_folder=experiments_folder),
-        describe_box_loss_beta(), run_settings,
+        describe_box_loss_beta(), describe_precision_scores(), run_settings,
         {"run.test_scalar_count": count_scalar_tags(log_folder=run_folder / "Tensorboard" / "Test"),
          "run.checkpoint_iteration": checkpoint_iteration, "run.planned_iterations": iterations["planned_iterations"],
          "samples.iterations": iterations["sample_iterations"],
