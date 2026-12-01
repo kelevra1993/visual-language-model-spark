@@ -7,7 +7,8 @@ those facts also come out of the run snapshots of tutorials/run_snapshots), the 
 (SAMPLE_IMAGE_NAME, five shapes of the first 5,000 images of the synthetic shapes test split, one of the eight sample
 images of both runs) with its objects read from the test labels.json, the TensorBoard scalars, the blocks of Results.txt
 (their table values read whether the report wrote the rates as percentages, "78.64 %", or with the decimals of the
-reports written before, "0.7864"), the folder of the evaluations made again with the current code
+reports written before, "0.7864", and their tables and confusion matrix note read in the layout of the run snapshots
+and in the current one), the folder of the evaluations made again with the current code
 (EVALUATION_FOLDER_NAME), the console logs of the runs stripped of their terminal codes, and the drawing of boxes and
 listings in the palette of the videos. Both runs train on the same instance segmentation data set, so that the two
 series show the same image and objects.
@@ -30,7 +31,7 @@ from tutorial_builder.figure_context import read_thread_count
 from vision_training.data.preprocessing import compute_image_window, read_image
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
-from vision_training.evaluation.report_formatting import PERCENT_SIGN
+from vision_training.evaluation.report_formatting import CONFUSION_MATRIX_NOTE_TITLE, PERCENT_SIGN
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.models.model_loading import load_trained_model
 from vision_training.models.model_registry import MODEL_DTYPE, TASK_MODEL_CLASSES
@@ -90,6 +91,22 @@ REPORT_OBJECT_SIZE_LABELS = {"under_1_16": "Under 1/16", "1_16_to_1_8": "1/16 to
 REPORT_VALUE_PATTERN = r"[\d.,]+(?:" + re.escape(PERCENT_SIGN) + r")?|—"
 REPORT_ROW_PATTERN = re.compile(pattern=rf"^\s*(.+?)\s{{2,}}((?:{REPORT_VALUE_PATTERN})"
                                         rf"(?:\s+(?:{REPORT_VALUE_PATTERN}))*)\s*$")
+
+# Suffix of the title of the size table of the reports written before the mean average precision of all the objects
+# and of every size became one table, its sizes after an empty line (the reports of the run snapshots)
+SEPARATE_SIZE_TABLE_SUFFIX = " By Object Size (Area)"
+
+# Rule characters ending the header line of a block: the dashes of the reports of the run snapshots, the double lines
+# of the trained weights and the dashed lines of the averaged weights of the current reports
+HEADER_RULE_PATTERN = re.compile(pattern=r"\s+[─═╌]+$")
+
+# Counts of the confusion matrix note of a report: "17096 right, 2347 wrong class, 1775 false positives, 8005 missed"
+# in the reports of the run snapshots, "Right 4 783 · Wrong Class 888 · False Positives 1 974 · Missed 52 341" (digits
+# grouped by three) in the current reports
+CONFUSION_COUNT_PATTERNS = [
+    re.compile(pattern=r"(\d+) right, (\d+) wrong class, (\d+) false positives, (\d+) missed"),
+    re.compile(pattern=r"Right (\d[\d ]*?) · Wrong Class (\d[\d ]*?) · False Positives (\d[\d ]*?) · "
+                       r"Missed (\d[\d ]*)$")]
 
 # Terminal codes of the console logs: colours and styles, and the hyperlinks of the file paths, whose text is kept
 TERMINAL_COLOUR_PATTERN = re.compile(pattern=r"\x1b\[[0-9;]*m")
@@ -369,8 +386,9 @@ def read_results_block(results_path: Path, iteration: int, averaged_weights: boo
 
 def extract_table(block_lines: List[str], title: str) -> List[str]:
     """
-    Gives one table of a Results.txt block: its title line and the lines after it up to the first blank line, the
-    excerpt a listing of the videos shows.
+    Gives one table of a Results.txt block: its title line and the lines after it up to the first blank line not
+    followed by a row of the table, so that the empty line the current reports put between the row of all the objects
+    and the size rows stays inside the table, the excerpt a listing of the videos shows.
 
     Args:
         block_lines (List[str]): The lines of a block (read_results_block).
@@ -387,30 +405,163 @@ def extract_table(block_lines: List[str], title: str) -> List[str]:
         raise ValueError(f"No table {title!r} in the block {block_lines[0]!r}.")
     start_index = stripped_lines.index(title)
     table_lines = []
-    for line in stripped_lines[start_index:]:
+    for line_index in range(start_index, len(stripped_lines)):
+        line = stripped_lines[line_index]
+        # A blank line ends the table, unless the next line is another row of it (a section break)
         if not line.strip():
-            break
+            next_line = stripped_lines[line_index + 1] if line_index + 1 < len(stripped_lines) else ""
+            if REPORT_ROW_PATTERN.match(string=next_line) is None:
+                break
         table_lines.append(line)
     return table_lines
+
+
+def read_report_tables(block_lines: List[str], title_prefix: str) -> Dict[str, List[str]]:
+    """
+    Gives the mean average precision tables of a Results.txt block of a detection task as the listings of the videos
+    show them, whichever report wrote the block: the reports of the run snapshots hold a methods table (its "Area" row,
+    the area under the precision-recall curve) and a separate size table, the current reports one table of all the
+    objects then, after an empty line, of every size, split here into the same two listings, each keeping the title,
+    column and rule lines.
+
+    Args:
+        block_lines (List[str]): The lines of a block (read_results_block).
+        title_prefix (str): The prefix of the titles, "Mask" or "Box" for the instance segmentation, empty for the
+            object detection.
+
+    Returns:
+        Dict[str, List[str]]: The lines of the "methods", "sizes" and "recall" tables.
+    """
+    precision_title = f"{title_prefix} Mean Average Precision".strip()
+    recall_title = f"{title_prefix} Mean Average Recall".strip()
+    tables = {"recall": extract_table(block_lines=block_lines, title=recall_title)}
+
+    # Reports of the run snapshots: the methods and size tables apart
+    stripped_lines = [line[2:] if line.startswith("  ") else line for line in block_lines]
+    if precision_title + SEPARATE_SIZE_TABLE_SUFFIX in stripped_lines:
+        tables["methods"] = extract_table(block_lines=block_lines, title=precision_title)
+        tables["sizes"] = extract_table(block_lines=block_lines, title=precision_title + SEPARATE_SIZE_TABLE_SUFFIX)
+        return tables
+
+    # Current reports: the table cut at its section break, the size rows keeping the title, columns and rule
+    merged_lines = extract_table(block_lines=block_lines, title=precision_title)
+    rule_index = [line_index for line_index, line in enumerate(merged_lines) if line.strip().startswith("─")][0]
+    break_index = [line_index for line_index, line in enumerate(merged_lines)
+                   if line_index > rule_index and not line.strip()][0]
+    tables["methods"] = merged_lines[:break_index]
+    tables["sizes"] = merged_lines[:rule_index + 1] + merged_lines[break_index + 1:]
+    return tables
+
+
+def read_report_values(table_name: str, table_lines: List[str]) -> Dict[str, List[str]]:
+    """
+    Gives the values of the rows of a mean average precision table read by read_report_tables, keyed by
+    name_report_row, so that the facts keep the same names whichever report wrote the run: the row of all the objects of
+    the methods table of a current report (its count, then the rates) takes the key and the values of the "Area" row of
+    the reports of the run snapshots (the rates alone), the only method left.
+
+    Args:
+        table_name (str): The name of the table, "methods", "sizes" or "recall".
+        table_lines (List[str]): The lines of the table.
+
+    Returns:
+        Dict[str, List[str]]: The values of every row, keyed by the name of the row.
+    """
+    values_by_row = {}
+    for row_label, values in parse_table_rows(table_lines=table_lines).items():
+        row_key = name_report_row(row_label=row_label)
+        # Row of all the objects of a current report, given as the row of the area method
+        if table_name == "methods" and row_key == "all":
+            row_key, values = "area", values[1:]
+        values_by_row[row_key] = values
+    return values_by_row
+
+
+def read_report_header(block_lines: List[str]) -> str:
+    """
+    Gives the header of a Results.txt block without the rule characters ending its line, the dashes of the reports of
+    the run snapshots or the double and dashed lines of the current reports.
+
+    Args:
+        block_lines (List[str]): The lines of a block (read_results_block).
+
+    Returns:
+        str: The header, e.g. "Iteration 5000 · 5000 Test Images · 2026-11-27 23:15".
+    """
+    return HEADER_RULE_PATTERN.sub(repl="", string=block_lines[0])
+
+
+def read_confusion_note(block_lines: List[str]) -> str:
+    """
+    Gives the confusion matrix note of a Results.txt block of a detection task on one line: the line holding
+    "Confusion Matrix :" and its wrapped continuations in the reports of the run snapshots, the title "Confusion Matrix
+    Of The Exported Detector" and its kept, matched and count lines in the current reports. The note ends at a blank
+    line or at the next note ("Sample Images : ...").
+
+    Args:
+        block_lines (List[str]): The lines of a block (read_results_block).
+
+    Returns:
+        str: The lines of the note joined by single spaces.
+
+    Raises:
+        ValueError: If the block has no confusion matrix note.
+    """
+    start_indices = [line_index for line_index, line in enumerate(block_lines)
+                     if line.strip().startswith(("Confusion Matrix :", CONFUSION_MATRIX_NOTE_TITLE))]
+    if not start_indices:
+        raise ValueError(f"No confusion matrix note in the block {block_lines[0]!r}.")
+    note_lines = [block_lines[start_indices[0]].strip()]
+    for line in block_lines[start_indices[0] + 1:]:
+        if not line.strip() or " : " in line:
+            break
+        note_lines.append(line.strip())
+    return " ".join(note_lines)
+
+
+def read_confusion_counts(note: str) -> List[int]:
+    """
+    Reads the right, wrong class, false positive and missed counts of a confusion matrix note (read_confusion_note),
+    written in either format of CONFUSION_COUNT_PATTERNS.
+
+    Args:
+        note (str): The note on one line.
+
+    Returns:
+        List[int]: The four counts, in that order.
+
+    Raises:
+        ValueError: If the note does not have the four counts.
+    """
+    for pattern in CONFUSION_COUNT_PATTERNS:
+        match = pattern.search(string=note)
+        if match is not None:
+            return [int(count.replace(" ", "")) for count in match.groups()]
+    raise ValueError(f"No confusion matrix counts in the note {note!r}.")
 
 
 def parse_table_rows(table_lines: List[str]) -> Dict[str, List[str]]:
     """
     Splits the rows of a Results.txt table into the label of every row (the text before its first number) and its
-    values, the table being read below its rule line. A rate written as a percentage stays one value with its sign
-    ("78.64 %"), for convert_report_value of the evaluation figures.
+    values, the table being read below its rule line, past the empty line between the row of all the objects and the
+    size rows of the current reports. A rate written as a percentage stays one value with its sign ("78.64 %"), for
+    convert_report_value of the evaluation figures.
 
     Args:
         table_lines (List[str]): The lines of a table (extract_table).
 
     Returns:
         Dict[str, List[str]]: The values of every row, keyed by its label, e.g. {"Under 1/16            < 32":
-            ["5778", "71.24 %", ...]} (the pixels of a size, not a value, stay in the label), or {"Area": ["0.7524",
-            ...]} for a report written before the percentages.
+            ["5778", "71.24 %", ...]} (the pixels of a size, not a value, stay in the label; "Extra Small   < 32
+            < 6.25 %" in the current reports), or {"Area": ["0.7524", ...]} for a report written before the
+            percentages.
     """
     rows = {}
     rule_indices = [line_index for line_index, line in enumerate(table_lines) if line.strip().startswith("─")]
     for line in table_lines[rule_indices[0] + 1:] if rule_indices else []:
+        # Section break of the current size tables, between the row of all the objects and the sizes
+        if not line.strip():
+            continue
         # Rows of the table end at its footnote, the first line that is not label then numbers, percentages or dashes
         match = REPORT_ROW_PATTERN.match(string=line)
         if match is None:

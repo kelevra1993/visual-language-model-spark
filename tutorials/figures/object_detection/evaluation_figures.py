@@ -15,7 +15,6 @@ the reports of the repository (the target precision "99 %"), the score threshold
 import csv
 import json
 import operator
-import re
 
 import numpy
 
@@ -29,9 +28,11 @@ from typing import Any, Dict, List
 from tutorials.figures.figure_utilities import (DOTS_PER_INCH, POINTS_PER_PIXEL, SERIES_COLOURS, SURFACE_COLOUR,
                                                 TEXT_PRIMARY_COLOUR, TEXT_SECONDARY_COLOUR, compute_pixel_box,
                                                 register_fonts, round_fact, save_figure, style_chart_panel)
-from tutorials.figures.object_detection.detection_sources import (describe_class_name, extract_table, join_words,
-                                                                  name_report_row, parse_table_rows,
-                                                                  read_results_block, write_listing)
+from tutorials.figures.object_detection.detection_sources import (describe_class_name, join_words,
+                                                                  read_confusion_counts, read_confusion_note,
+                                                                  read_report_header, read_report_tables,
+                                                                  read_report_values, read_results_block,
+                                                                  write_listing)
 from tutorial_builder.layout import NAMED_COLOURS
 from vision_training.evaluation.classification.class_metrics_report import write_target_precision
 from vision_training.evaluation.classification.confusion_matrix import MAXIMUM_CLASSES_WITH_SHARES
@@ -41,10 +42,8 @@ from vision_training.evaluation.detection.region_recall import ALL_OBJECTS_GROUP
 from vision_training.evaluation.report_formatting import (PERCENT_DECIMALS, PERCENT_SIGN, format_percentage,
                                                           format_percentage_tick)
 
-# Tables of the report of a checkpoint shown as listings, with the names of their files
-REPORT_TABLES = [("Mean Average Precision", "results_methods.txt"),
-                 ("Mean Average Precision By Object Size (Area)", "results_sizes.txt"),
-                 ("Mean Average Recall", "results_recall.txt")]
+# Tables of the report of a checkpoint shown as listings (read_report_tables), their files named results_<table>.txt
+REPORT_TABLES = ["methods", "sizes", "recall"]
 
 # Decimals of a rate read back from its percentage, the two decimals of the percentage and the two of the division
 RATE_DECIMALS = PERCENT_DECIMALS + 2
@@ -365,9 +364,9 @@ def convert_report_value(value: str) -> Any:
 def write_report_listings(results_path: Path, iteration: int, output_folder: Path) -> Dict[str, Any]:
     """
     Writes the tables of the report of one checkpoint (Results.txt) shown by the listings of the evaluation scene,
-    and gives their values as facts: the mAP of every method at every IoU with the number of methods, the objects and
-    mAP of every size, and the mean average recall of every group, for the trained weights and for their moving
-    average.
+    and gives their values as facts: the mAP of the area method (the row of all the objects of a current report) at
+    every IoU, the objects and mAP of every size, and the mean average recall of every group, for the trained weights
+    and for their moving average, whichever layout the report has (read_report_tables).
 
     Args:
         results_path (Path): The Results.txt holding the report, that of the evaluation made again with the current
@@ -382,20 +381,18 @@ def write_report_listings(results_path: Path, iteration: int, output_folder: Pat
     for averaged_weights, weights_name in [(False, "trained"), (True, "averaged")]:
         block_lines = read_results_block(results_path=results_path, iteration=iteration,
                                          averaged_weights=averaged_weights)
-        facts[f"report.{weights_name}.header"] = block_lines[0].split(" ─")[0]
-        for title, file_name in REPORT_TABLES:
-            table_lines = extract_table(block_lines=block_lines, title=title)
+        facts[f"report.{weights_name}.header"] = read_report_header(block_lines=block_lines)
+        report_tables = read_report_tables(block_lines=block_lines, title_prefix="")
+        for table_name in REPORT_TABLES:
             if not averaged_weights:
-                write_listing(lines=table_lines, output_path=output_folder / file_name)
-            table_name = file_name.split(".")[0].split("_")[1]
-            table_rows = parse_table_rows(table_lines=table_lines)
-            for row_label, values in table_rows.items():
-                row_key = name_report_row(row_label=row_label)
+                write_listing(lines=report_tables[table_name], output_path=output_folder / f"results_{table_name}.txt")
+            # Values of every row, named alike in both layouts of the report
+            values_by_row = read_report_values(table_name=table_name, table_lines=report_tables[table_name])
+            for row_key, values in values_by_row.items():
                 for value_index, value in enumerate(values):
                     facts[f"report.{weights_name}.{table_name}.{row_key}.{value_index}"] = convert_report_value(
                         value=value)
-        facts[f"report.{weights_name}.confusion_note"] = [line.strip() for line in block_lines if
-                                                          "Confusion Matrix :" in line][0]
+        facts[f"report.{weights_name}.confusion_note"] = read_confusion_note(block_lines=block_lines)
     return facts
 
 
@@ -461,11 +458,8 @@ def read_confusion_notes(run_folder: Path, iterations: List[int]) -> Dict[str, A
     for iteration in iterations:
         block_lines = read_results_block(results_path=run_folder / "Results.txt", iteration=iteration,
                                          averaged_weights=False)
-        note = " ".join(line.strip() for line in block_lines[1:3])
-        match = re.search(pattern=r"(\d+) right, (\d+) wrong class, (\d+) false positives, (\d+)\s+missed",
-                          string=note)
-        if match is None:
-            raise ValueError(f"No confusion matrix counts in the note {note!r} of iteration {iteration}.")
-        for outcome, value in zip(["right", "wrong_class", "false_positives", "missed"], match.groups()):
-            facts[f"outcomes.{iteration}.{outcome}"] = int(value)
+        # Counts of the note, written on one or two lines before the current reports, on four lines since
+        counts = read_confusion_counts(note=read_confusion_note(block_lines=block_lines))
+        for outcome, value in zip(["right", "wrong_class", "false_positives", "missed"], counts):
+            facts[f"outcomes.{iteration}.{outcome}"] = value
     return facts

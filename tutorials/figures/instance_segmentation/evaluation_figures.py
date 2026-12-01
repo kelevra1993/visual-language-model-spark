@@ -21,18 +21,17 @@ from typing import Any, Dict, List
 from tutorials.figures.figure_utilities import (DOTS_PER_INCH, POINTS_PER_PIXEL, SERIES_COLOURS,
                                                 TEXT_SECONDARY_COLOUR, compute_pixel_box, register_fonts, round_fact,
                                                 save_figure, style_chart_panel)
-from tutorials.figures.object_detection.detection_sources import (describe_class_name, extract_table,
-                                                                  name_report_row, parse_table_rows,
-                                                                  read_results_block, write_listing)
+from tutorials.figures.object_detection.detection_sources import (describe_class_name, read_report_tables,
+                                                                  read_report_values, read_results_block,
+                                                                  write_listing)
 from tutorials.figures.object_detection.evaluation_figures import convert_report_value, read_class_metrics
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
 from vision_training.evaluation.report_formatting import format_percentage_tick
 
-# Tables of the report of an instance segmentation checkpoint, with the names of their listings and facts
-REPORT_TABLES = [("Mask Mean Average Precision", "mask_methods"), ("Box Mean Average Precision", "box_methods"),
-                 ("Mask Mean Average Precision By Object Size (Area)", "mask_sizes"),
-                 ("Box Mean Average Precision By Object Size (Area)", "box_sizes"),
-                 ("Mask Mean Average Recall", "mask_recall"), ("Box Mean Average Recall", "box_recall")]
+# Prefixes of the mask and box tables of the report of an instance segmentation checkpoint, and the tables of each
+# (read_report_tables), their listings and facts named <prefix>_<table> in lower case
+REPORT_TITLE_PREFIXES = ["Mask", "Box"]
+REPORT_TABLES = ["methods", "sizes", "recall"]
 
 # Step the axes of the object size bars end on, above the largest count of the mask and box tables
 SIZE_AXIS_STEP = 1000
@@ -148,7 +147,8 @@ def draw_mask_box_figure(evaluation_folder: Path, output_path: Path) -> Dict[str
 def write_mask_report_listings(results_path: Path, iteration: int, output_folder: Path) -> Dict[str, Any]:
     """
     Writes the mask and box tables of the report of one checkpoint of the INS run as listings, and gives their values
-    as facts for the trained weights and their moving average.
+    as facts for the trained weights and their moving average, whichever layout the report has (read_report_tables
+    of detection_sources.py).
 
     Args:
         results_path (Path): The Results.txt holding the report, that of the evaluation made again with the current
@@ -165,15 +165,19 @@ def write_mask_report_listings(results_path: Path, iteration: int, output_folder
     for averaged_weights, weights_name in [(False, "trained"), (True, "averaged")]:
         block_lines = read_results_block(results_path=results_path, iteration=iteration,
                                          averaged_weights=averaged_weights)
-        for title, table_name in REPORT_TABLES:
-            table_lines = extract_table(block_lines=block_lines, title=title)
-            if not averaged_weights:
-                write_listing(lines=table_lines, output_path=output_folder / f"results_{table_name}.txt")
-            for row_label, values in parse_table_rows(table_lines=table_lines).items():
-                row_key = name_report_row(row_label=row_label)
-                for value_index, value in enumerate(values):
-                    facts[f"report.{weights_name}.{table_name}.{row_key}.{value_index}"] = convert_report_value(
-                        value=value)
+        for title_prefix in REPORT_TITLE_PREFIXES:
+            report_tables = read_report_tables(block_lines=block_lines, title_prefix=title_prefix)
+            for table_name in REPORT_TABLES:
+                fact_table_name = f"{title_prefix.lower()}_{table_name}"
+                if not averaged_weights:
+                    write_listing(lines=report_tables[table_name],
+                                  output_path=output_folder / f"results_{fact_table_name}.txt")
+                # Values of every row, named alike in both layouts of the report
+                values_by_row = read_report_values(table_name=table_name, table_lines=report_tables[table_name])
+                for row_key, values in values_by_row.items():
+                    for value_index, value in enumerate(values):
+                        facts[f"report.{weights_name}.{fact_table_name}.{row_key}.{value_index}"] = (
+                            convert_report_value(value=value))
 
     # Objects of every relative size by mask area and by box area, the counts and labels of the bars of the size scene
     facts["report.size_labels"] = list(OBJECT_SIZE_NAMES.values())
