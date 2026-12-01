@@ -617,7 +617,9 @@ def read_results_header(run_folder: Path) -> Dict[str, Any]:
     """
     report = (run_folder / EVALUATION_FOLDER_NAME / "Results.txt").read_text(encoding="utf-8")
     images_match = re.search(pattern=r"Iteration \d+ · (\d+) Test Images", string=report)
-    objects_match = re.search(pattern=r"^\s+All\s+(\d+)\s", string=report, flags=re.MULTILINE)
+    # The row of all the objects, "All" in the recall table of the older reports, "All Objects" in the size tables of
+    # the reports written since 2026-11-28, its object count the first number after the name
+    objects_match = re.search(pattern=r"^\s+All(?: Objects)?\s+(\d+)\s", string=report, flags=re.MULTILINE)
     if images_match is None or objects_match is None:
         raise ValueError(f"No test image or object count in {run_folder / EVALUATION_FOLDER_NAME / 'Results.txt'}.")
     return {"metrics_test_images": int(images_match.group(1)), "metrics_test_objects": int(objects_match.group(1))}
