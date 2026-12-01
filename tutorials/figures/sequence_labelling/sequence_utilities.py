@@ -43,9 +43,9 @@ from vision_training.trainers.checkpointing import get_checkpoint_path
 RESULTS_BLOCK_HEADER_PATTERN = re.compile(pattern=r"^Iteration (\d+) · ")
 
 # Characters of the rules opening an evaluation block in the reports written since 2026-11-29 (the header in the last
-# rule), left at the end of the block before it when a block is cut out of Results.txt; the older reports open with the
-# header line alone
-REPORT_RULE_CHARACTERS = set(ITERATION_RULE_CHARACTERS + AVERAGED_WEIGHTS_RULE_CHARACTERS)
+# rule), left at the end of the block before it when a block is cut out of Results.txt, and the plain rule character
+# of the older reports, which open with the header line alone
+REPORT_RULE_CHARACTERS = set(ITERATION_RULE_CHARACTERS + AVERAGED_WEIGHTS_RULE_CHARACTERS + "─")
 
 # Mark of the header of the evaluation block of the moving average of the weights, "Iteration 2000 · ... · EMA Weights"
 AVERAGED_WEIGHTS_HEADER = "· EMA Weights ·"
