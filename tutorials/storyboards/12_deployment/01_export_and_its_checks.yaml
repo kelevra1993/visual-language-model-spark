@@ -6,8 +6,7 @@
 # (preprocessing.json and the ONNX metadata, the image windows input of the detectors), the files of the detector
 # (score threshold of every class) and of the keypoint detector (keypoint_channels.json), the extras of the classifier
 # (temperature and class thresholds) and of the frame selector (decoder and ensembles), and the Export Sizes panel
-# printed at the launch of every training (the size of every exported file estimated, and the script checking the
-# estimates). Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left
+# printed at the launch of every training (the size of every exported file estimated). Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left
 # corner); the facts named deployment.* and the listings under figures:deployment/listings are made by
 # tutorials/figures/deployment from the code, the README classifier (its Export Sizes panel from its model built on
 # the CPU), the run_9 detector and the sequence labelling run of tutorial_sources.yaml, and the file list of a model
@@ -69,6 +68,7 @@ scenes:
       - "Both formats, TorchScript and ONNX, go to the model repository that the docker compose file mounts, each model in a folder of its version, version {{deployment.export.model_version}} by default."
       - "The largest batch size, {{deployment.export.maximum_batch_size}} here, is written twice: as the upper bound of the dynamic batch dimension of the ONNX graph, and as the max batch size of the Triton configuration."
       - "The TensorRT precision only changes the Triton configuration of the ONNX model: {{deployment.export.tensorrt_precision}} by default, FP16, or none for plain ONNX Runtime on CUDA; the file itself stays float32."
+      - "The TorchScript precision, FP32 by default, can trace a half precision copy of the network instead, a model FP16 file of about half the size, checked against that copy within tolerances {{constant:vision_training/deployment/export_model.py#HALF_PRECISION_TOLERANCE_FACTOR}} times looser."
 
   - kind: html
     page: diagram
@@ -84,22 +84,23 @@ scenes:
       - {type: box, box: [1340, 10, 1740, 170], text: "reference outputs\ncheck batch, TF32 off\nthe eager model on CUDA", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [20, 215, 1740, 525], fill: null, outline: border, appear: 3}
       - {type: text, position: [40, 245], text: "staging folder {{constant:vision_training/deployment/export_model.py#STAGING_FOLDER_PREFIX}}<random>/, next to the model repository", font: diagram_small, colour: dim, anchor: lm, appear: 3}
-      - {type: box, box: [40, 280, 560, 390], text: "TorchScript: torch.jit.trace\nmodel.pt", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 280, 560, 390], text: "TorchScript: torch.jit.trace\nmodel.pt, or model_fp16.pt", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
       - {type: box, box: [40, 405, 560, 515], text: "ONNX: dynamo export\nmodel.onnx + model.onnx.data\ndebugging metadata removed", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
       - {type: arrow, points: [[568, 335], [612, 335]], appear: 3}
       - {type: arrow, points: [[568, 460], [612, 460]], appear: 3}
       - {type: box, box: [620, 280, 1140, 390], text: "torch.jit.load on CUDA", font: diagram_small, outline: aqua, appear: 3}
       - {type: box, box: [620, 405, 1140, 515], text: "ONNX Runtime on the CPU", font: diagram_small, outline: aqua, appear: 3}
-      - {type: box, box: [1180, 280, 1720, 515], text: "config.pbtxt, preprocessing.json\nthe files of the task: class or\nscore thresholds, keypoint channels\n\ncompared with the reference\nwithin the tolerances of the task", font: diagram_small, outline: yellow, appear: 3, highlight: [4, 5]}
-      - {type: box, box: [20, 570, 860, 730], text: "every format matches: install_staged_models\n<model>_<format>/<version>/ replaced whole\nother versions kept", font: diagram_small, outline: aqua, appear: 6, highlight: [6]}
-      - {type: box, box: [900, 570, 1740, 730], text: "one format differs: RuntimeError\nthe served models left as they were\nthe staging folder removed", font: diagram_small, outline: red, appear: 6, highlight: [6]}
+      - {type: box, box: [1180, 280, 1720, 515], text: "config.pbtxt, preprocessing.json\nthe files of the task: class or\nscore thresholds, keypoint channels\n\ncompared with the reference\nwithin the tolerances of the task", font: diagram_small, outline: yellow, appear: 3, highlight: [4, 5, 6]}
+      - {type: box, box: [20, 570, 860, 730], text: "every format matches: install_staged_models\n<model>_<format>/<version>/ replaced whole\nother versions kept", font: diagram_small, outline: aqua, appear: 7, highlight: [7]}
+      - {type: box, box: [900, 570, 1740, 730], text: "one format differs: RuntimeError\nthe served models left as they were\nthe staging folder removed", font: diagram_small, outline: red, appear: 7, highlight: [7]}
     narration:
       - "Export experiment loads the checkpoint, trained or averaged weights, and wraps it in the inference model of its task, which keeps the input normalization inside the graph."
       - "Before any file is written, it builds the input contract of the run, so that a run whose preprocessing the contract cannot describe stops right there."
       - "It then switches TF32 off, since PyTorch would otherwise run the reference convolutions at about three significant digits, and computes the eager outputs of a random check batch."
       - "Every format is exported into a staging folder next to the repository, outside the folder Triton reads: the TorchScript trace is run again by torch jit load on the GPU, the ONNX graph by ONNX Runtime on the CPU."
       - "Each exported file gets its Triton configuration and its preprocessing file, and its outputs are compared with the reference within the tolerances of the task."
-      - "A detector also keeps the score threshold its evaluation found for every class, set before the reference so that the checks cover it, and a key point detector gets the names of its channels."
+      - "A detector also keeps the score threshold its evaluation found for every class, set before the reference so that the checks cover it; a class without one keeps the score threshold of its configuration."
+      - "A key point detector gets the names of its channels."
       - "Only when every format matches does install staged models move the version folders into the repository; one mismatch raises an error and leaves the served models untouched."
     # Three significant digits of TF32, as the comment of export_experiment states it
     literal_numbers: [three]
