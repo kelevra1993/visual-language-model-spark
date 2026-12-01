@@ -78,7 +78,7 @@ scenes:
       count: 16
     highlights:
       - {match: "Accuracy  |Macro F1|Macro ROC AUC", sentences: [0]}
-      - {match: "^Iteration ", sentences: [1]}
+      - {match: "^Iteration ", sentences: [1, 6]}
       - {match: "^   {{sequence_classification.evaluation.flatten_256.first.wrong.true_class}} ", sentences: [2]}
       - {match: "Threshold|@ P99 %|Worst F1 first", sentences: [4]}
     narration:
@@ -88,6 +88,7 @@ scenes:
       - "At iteration {{sequence_classification.evaluation.flatten_256.last_iteration}}, the last evaluated checkpoint, the accuracy reaches {{sequence_classification.evaluation.flatten_256.last.accuracy:percent}}, with {{sequence_classification.evaluation.flatten_256.last.wrong_count}} sequences wrong."
       - "The per-class table is sorted by F1, worst first, with the threshold keeping the highest recall at a precision of {{sequence_classification.run.target_precision:percent_label}}, and that recall."
       - "Every rate of the report is written as a percentage."
+      - "A new evaluation also opens every block with {{constant:vision_training/evaluation/report_formatting.py#BLOCK_RULE_COUNT:words}} rule lines, double for the trained weights and dashed for the averaged ones; this older report has its header line only."
 
   - kind: code
     title: "Per Class Recall"
