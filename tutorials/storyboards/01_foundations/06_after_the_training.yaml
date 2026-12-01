@@ -197,16 +197,18 @@ scenes:
       - {type: text, position: [40, 150], text: "│   ├── main.py · configurations/ · configuration_processing/ · core/", font: diagram_monospace, anchor: ls, highlight: [0]}
       - {type: text, position: [40, 200], text: "│   ├── data/ · models/ · losses/ · trainers/", font: diagram_monospace, anchor: ls, highlight: [0]}
       - {type: text, position: [40, 250], text: "│   └── evaluation/ · tracking/ · deployment/ · utilities/", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [40, 300], text: "├── scripts/", font: diagram_monospace, anchor: ls, highlight: [1]}
-      - {type: text, position: [40, 350], text: "│   └── evaluation/ · embedding/ · deployment/ · data/ · models/ · configuration_processing/", font: diagram_monospace, anchor: ls, highlight: [1]}
-      - {type: text, position: [40, 400], text: "├── tests/", font: diagram_monospace, anchor: ls, highlight: [1]}
-      - {type: text, position: [40, 450], text: "├── documentation/", font: diagram_monospace, anchor: ls, highlight: [1]}
-      - {type: text, position: [40, 500], text: "│   └── architecture_benchmarking/ · reference/ · task workflows/", font: diagram_monospace, anchor: ls, highlight: [1]}
-      - {type: text, position: [40, 550], text: "├── tutorials/", font: diagram_monospace, anchor: ls, highlight: [2]}
-      - {type: text, position: [40, 600], text: "└── README.md · pyproject.toml · uv.lock · Dockerfile", font: diagram_monospace, anchor: ls}
+      - {type: text, position: [40, 300], text: "├── pretrained_models/", font: diagram_monospace, anchor: ls, highlight: [1]}
+      - {type: text, position: [40, 350], text: "├── scripts/", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [40, 400], text: "│   └── evaluation/ · embedding/ · deployment/ · data/ · models/ · configuration_processing/", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [40, 450], text: "├── tests/", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [40, 500], text: "├── documentation/", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [40, 550], text: "│   └── architecture_benchmarking/ · reference/ · task workflows/", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [40, 600], text: "├── tutorials/", font: diagram_monospace, anchor: ls, highlight: [3]}
+      - {type: text, position: [40, 650], text: "└── README.md · pyproject.toml · uv.lock · Dockerfile", font: diagram_monospace, anchor: ls}
     narration:
       - "To find your way, the training framework holds the entry point, the configurations, the data, the models and losses, the trainers, the evaluation, the tracking and the deployment."
-      - "Next to it, the scripts folder holds the evaluation, comparison, clustering and serving benchmark scripts, the tests mirror the framework, and the documentation keeps the reference documents, the benchmark and one run of every task followed function by function."
+      - "The pre-trained models folder holds the list of the shared models, and receives each one when a training downloads it."
+      - "Next to them, the scripts folder holds the evaluation, comparison, clustering and serving benchmark scripts, the tests mirror the framework, and the documentation keeps the reference documents, the benchmark and one run of every task followed function by function."
       - "And the tutorials folder rebuilds these videos from the repository alone, small copies of their runs included, so that they follow the code."
 
   - kind: summary
