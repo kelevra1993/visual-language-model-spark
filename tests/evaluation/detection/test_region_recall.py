@@ -210,3 +210,26 @@ def test_proposal_recall_names_its_proposals(per_level: bool, expected_selection
     proposal_accumulator = create_proposal_recall_accumulator(levels=[3], image_side=64.0)
     proposal_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator, selection=selection)
     assert proposal_recall["table"]["title"] == f"Proposal Recall [{expected_selection}]"
+
+
+def test_proposal_recall_without_size_report() -> None:
+    """
+    Verifies that without the size report ('evaluation.size_report') the proposal recall table keeps the row of all
+    the objects only, without the columns of the sides, the section breaks and the legend lines of the sizes and
+    levels, while the rows of proposal_recall.csv and the scalars keep every size and level.
+    """
+    proposal_accumulator = create_proposal_recall_accumulator(levels=[3, 4], image_side=400)
+    accumulate_proposal_recall(
+        proposal_accumulator=proposal_accumulator,
+        proposal_boxes=torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [50.0, 50.0, 60.0, 60.0]]),
+        proposal_levels=torch.tensor(data=[3, 4]), valid_proposal_mask=torch.tensor(data=[True, True]),
+        ground_truth_boxes=torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [50.0, 50.0, 66.0, 60.0]]))
+    full_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator)
+    short_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator, size_report=False)
+    assert short_recall["table"]["columns"] == ["Objects", "Count", "Recall@0.5", "Recall@0.7", "Proposals\nPer Image"]
+    assert short_recall["table"]["rows"] == [["All Objects"] + full_recall["table"]["rows"][0][3:]]
+    assert short_recall["table"]["section_breaks"] == []
+    assert short_recall["table"]["legend"] == ("Share of the test objects overlapped by a proposal of the region "
+                                               "proposal network by at least the IoU.")
+    assert short_recall["rows"] == full_recall["rows"] and short_recall["scalars"] == full_recall["scalars"]
+    assert len(full_recall["table"]["rows"]) == 1 + 5 + 2

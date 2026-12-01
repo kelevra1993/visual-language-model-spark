@@ -533,10 +533,11 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
     the score threshold of every class must be probabilities, the target precision being null for no class thresholds
     (every class keeping 'Detector.inference.score_threshold'), the evaluation score threshold must not exceed the
     deployment one ('Detector.inference.score_threshold'), the error images need a switch and a positive number of
-    images per folder, and the predictions file of the object detection ('save_predictions') a switch. The evaluation
-    replaces the score threshold of the detector by its own, then the confusion matrix, the error images and the
-    sample images keep the detections from the deployment threshold, so that they show what the deployed detector
-    returns, which they can only do from a lower or equal evaluation threshold.
+    images per folder, the rows of the object sizes in the report ('size_report') and the predictions file of the
+    object detection ('save_predictions') a switch. The evaluation replaces the score threshold of the detector by its
+    own, then the confusion matrix, the error images and the sample images keep the detections from the deployment
+    threshold, so that they show what the deployed detector returns, which they can only do from a lower or equal
+    evaluation threshold.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -572,6 +573,10 @@ def check_detection_evaluation_configuration(experiment_configuration: Dict[str,
                       f"matrix, the error images and the sample images keep the detections the deployed detector "
                       f"returns, from {inference_score_threshold}, which the evaluation must therefore keep too.")
     errors += check_error_dumps_configuration(experiment_configuration=experiment_configuration)
+
+    # Rows of the object sizes in the mean average precision, mean average recall and proposal recall tables
+    errors += check_boolean_flags(configuration=configuration,
+                                  key_paths=["ExperimentConfiguration.evaluation.size_report"])
 
     # Predictions file of every evaluation, a setting of the object detection only
     if get_configuration_value(configuration=configuration, key_path="ExperimentConfiguration.task") == \

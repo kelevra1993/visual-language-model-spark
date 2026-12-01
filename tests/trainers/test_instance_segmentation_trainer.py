@@ -87,6 +87,8 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     experiment_configuration["evaluation"]["error_dumps"] = {"activated": True,
                                                              "maximum_per_class_pair": SMOKE_MAXIMUM_ERROR_IMAGES}
     experiment_configuration["evaluation"]["original_resolution"] = original_resolution
+    # The rows of every object size in the mean average precision tables, whose objects are checked size by size
+    experiment_configuration["evaluation"]["size_report"] = True
     evaluation_score_threshold = experiment_configuration["evaluation"]["score_threshold"]
     configuration["Detector"]["inference"]["score_threshold"] = evaluation_score_threshold
 

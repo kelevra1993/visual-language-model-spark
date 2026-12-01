@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 from vision_training.core.contracts import EvaluationTable
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset, select_image_objects
 from vision_training.data.preprocessing import preprocess_boxes
-from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, OBJECT_SIZE_NAMES,
+from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, ALL_OBJECTS_NAME, OBJECT_SIZE_NAMES,
                                                               SIZE_TABLE_COLUMN_SPACING, build_object_size_cells,
                                                               build_object_size_columns, compute_box_areas,
                                                               compute_side_shares, describe_object_size_side,
@@ -257,7 +257,8 @@ def describe_proposal_selection(pre_nms_proposals: int, post_nms_proposals: int,
             f"{nms_iou_threshold:g}, Top {post_nms_proposals} Per Image")
 
 
-def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: Optional[str] = None) -> Dict[str, Any]:
+def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: Optional[str] = None,
+                              size_report: bool = True) -> Dict[str, Any]:
     """
     Organises the proposal recall of an evaluated checkpoint for its report: the share of the test objects overlapped
     by a proposal by at least 0.5 and 0.7, for all the objects, every object size and the proposals of every level
@@ -268,6 +269,9 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
         proposal_accumulator (Dict[str, Any]): The filled accumulator (accumulate_proposal_recall).
         selection (Optional[str]): The proposals of the table (describe_proposal_selection), written in brackets after
             its title, None for none. Defaults to None.
+        size_report (bool): Whether the table shows the rows of the object sizes and of the levels, the columns of the
+            sides and their legend lines ('evaluation.size_report'), the rows of the file and the scalars keeping
+            them all. Defaults to True.
 
     Returns:
         Dict[str, Any]: The 'rows' of proposal_recall.csv ('group', 'objects', 'recall_50', 'recall_70',
@@ -316,20 +320,29 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
     # The recalls written as percentages, the objects as a count and the proposals per image with one decimal (left
     # empty for the sizes, which take all the proposals); all the objects, the sizes and the blocks are separated by
     # an empty line
-    size_description = describe_object_size_side(area_name="box", resolution_name="network input",
-                                                 image_side=image_side)
+    legend_lines = ["Share of the test objects overlapped by a proposal of the region proposal network by at least the "
+                    "IoU."]
+    columns = build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.7",
+                                                                  "Proposals\nPer Image"]
+    section_breaks = [1, 1 + len(OBJECT_SIZE_NAMES)]
+    table_rows = [cells + [row["recall_50"], row["recall_70"],
+                           "" if row["proposals_per_image"] is None else f"{row['proposals_per_image']:.1f}"]
+                  for cells, row in zip(row_cells, rows, strict=True)]
+    if size_report:
+        legend_lines += [describe_object_size_side(area_name="box", resolution_name="network input",
+                                                   image_side=image_side),
+                         "A block row keeps the proposals of that block only, for all the objects.",
+                         "— : no object of the size."]
+    else:
+        # Without the size report, the row of all the objects alone, named without the columns of the sides
+        description_width = len(build_object_size_columns(image_side=image_side))
+        columns = ["Objects"] + columns[description_width:]
+        table_rows = [[ALL_OBJECTS_NAME] + table_rows[0][description_width:]]
+        section_breaks = []
     table: EvaluationTable = {
         "title": "Proposal Recall" if selection is None else f"Proposal Recall [{selection}]",
-        "columns": build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.7",
-                                                                       "Proposals\nPer Image"],
-        "rows": [cells + [row["recall_50"], row["recall_70"],
-                          "" if row["proposals_per_image"] is None else f"{row['proposals_per_image']:.1f}"]
-                 for cells, row in zip(row_cells, rows, strict=True)],
-        "sort_column": None, "per_class": False, "percent_columns": ["Recall@0.5", "Recall@0.7"],
-        "graded_columns": ["Recall@0.5", "Recall@0.7"], "section_breaks": [1, 1 + len(OBJECT_SIZE_NAMES)],
-        "highlighted_rows": [0], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
-        "legend": "\n".join(["Share of the test objects overlapped by a proposal of the region proposal network by "
-                             "at least the IoU.", size_description,
-                             "A block row keeps the proposals of that block only, for all the objects.",
-                             "— : no object of the size."])}
+        "columns": columns, "rows": table_rows, "sort_column": None, "per_class": False,
+        "percent_columns": ["Recall@0.5", "Recall@0.7"], "graded_columns": ["Recall@0.5", "Recall@0.7"],
+        "section_breaks": section_breaks, "highlighted_rows": [0], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
+        "legend": "\n".join(legend_lines)}
     return {"rows": rows, "table": table, "scalars": scalars}

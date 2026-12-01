@@ -214,6 +214,10 @@ class DetectionTrainer(CocoSplitTrainer):
             nms_iou_threshold=region_proposal_configuration["nms_iou_threshold"],
             per_level=region_proposal_configuration["proposal_selection"] == "per_level")
 
+        # Whether the mean average precision, mean average recall and proposal recall tables show the rows of the
+        # object sizes and of the levels, the files and the TensorBoard scalars keeping them all
+        self.size_report = experiment_configuration["evaluation"]["size_report"]
+
         # Precision targeted by the score threshold of every class, and the error images of the evaluation
         self.target_precision = experiment_configuration["evaluation"]["target_precision"]
         self.error_dumps_configuration = experiment_configuration["evaluation"]["error_dumps"]
@@ -1042,7 +1046,8 @@ class DetectionTrainer(CocoSplitTrainer):
             number_classes=len(set(self.label_dictionary.values())), class_names=self.class_names,
             target_precision=self.target_precision,
             resolution_name="original image" if self.original_resolution else "network input",
-            image_side=None if self.original_resolution else self.input_image_size, selection=self.detection_selection)
+            image_side=None if self.original_resolution else self.input_image_size, selection=self.detection_selection,
+            size_report=self.size_report)
         proposal_recall = self.save_proposal_recall(accumulator=accumulator, iteration=iteration)
 
         # Class thresholds, confusion matrix and error images of the detections of the deployed detector, and the
@@ -1089,7 +1094,7 @@ class DetectionTrainer(CocoSplitTrainer):
             Dict[str, Any]: The 'table', the 'scalars' and the written 'file'.
         """
         proposal_recall = summarise_proposal_recall(proposal_accumulator=accumulator["proposal_recall"],
-                                                    selection=self.proposal_selection)
+                                                    selection=self.proposal_selection, size_report=self.size_report)
         proposal_recall_path = write_class_metrics_file(
             class_rows=proposal_recall["rows"], evaluation_folder=self.get_evaluation_folder(iteration=iteration),
             file_name=PROPOSAL_RECALL_FILE_NAME)

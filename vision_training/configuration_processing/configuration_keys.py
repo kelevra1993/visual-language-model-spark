@@ -56,6 +56,7 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     "ExperimentConfiguration.diagnosis_modes.compute_anchor_coverage.iou_threshold": DETECTION_TASKS,
     "ExperimentConfiguration.diagnosis_modes.view_training_targets": DETECTION_TASKS,
     "ExperimentConfiguration.evaluation.score_threshold": DETECTION_TASKS,
+    "ExperimentConfiguration.evaluation.size_report": DETECTION_TASKS + ("keypoint_detection",),
     **{f"ExperimentConfiguration.evaluation.{key_name}": DETECTION_TASKS + CLASSIFICATION_LIKE_TASKS for key_name in [
         "target_precision", "error_dumps.activated", "error_dumps.maximum_per_class_pair"]},
     "ExperimentConfiguration.evaluation.save_predictions": CLASSIFICATION_LIKE_TASKS + ("object_detection",),

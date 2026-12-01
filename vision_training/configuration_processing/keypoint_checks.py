@@ -201,7 +201,8 @@ def check_keypoint_evaluation_configuration(experiment_configuration: Dict[str, 
     Verifies the object keypoint similarity settings of 'ExperimentConfiguration.evaluation': the default standard
     deviation of the keypoints, as a fraction of the square root of the box area, and the per-keypoint values given by
     category and keypoint name, the keypoints left out keeping the default, the categories merged into one class having
-    to agree on the values of their keypoints.
+    to agree on the values of their keypoints, then the switch of the rows of the object sizes in the mean average
+    precision and recall tables ('size_report').
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -259,6 +260,10 @@ def check_keypoint_evaluation_configuration(experiment_configuration: Dict[str, 
                                                              for definition in keypoint_categories.values()))
         except ValueError as error:
             errors.append(str(error))
+
+    # Rows of the object sizes in the mean average precision and recall tables
+    errors += check_boolean_flags(configuration=configuration,
+                                  key_paths=["ExperimentConfiguration.evaluation.size_report"])
     return errors
 
 

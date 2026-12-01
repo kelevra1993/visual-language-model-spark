@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.core.contracts import EvaluationTable
 from vision_training.evaluation.classification.class_metrics_report import write_target_precision
 from vision_training.evaluation.detection.mean_average_precision import AVERAGE_PRECISION_METHOD, evaluate_detections
-from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, OBJECT_SIZE_NAMES,
+from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP, ALL_OBJECTS_NAME, OBJECT_SIZE_NAMES,
                                                               SIZE_TABLE_COLUMN_SPACING, build_object_size_cells,
                                                               build_object_size_columns, describe_object_size_side)
 from vision_training.evaluation.recall_intervals import (CLOPPER_PEARSON_DESCRIPTION, RECALL_TABLE_TITLE,
@@ -77,13 +77,14 @@ def describe_detection_selection(score_threshold: float, maximum_detections: int
 
 
 def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: List[str], title: str, legend: str,
-                           image_side: Optional[float]) -> EvaluationTable:
+                           image_side: Optional[float], size_report: bool = True) -> EvaluationTable:
     """
     Builds a table of the mean average precisions or recalls of an evaluated checkpoint for all the objects then for
     every object size, an empty line apart, shown whatever the per-class report: every row describes its objects (size
     name, sides in pixels at a network input and as a share of the image side) with their count and their metrics at
     an intersection over union of 0.5, 0.75, 0.95 and averaged over 0.5 to 0.95, written as percentages, a size without
-    object having none.
+    object having none. Without the size report ('evaluation.size_report'), the table keeps the row of all the objects
+    only, without the columns of the sides.
 
     Args:
         results (Dict[str, Dict[Any, Any]]): The results of evaluate_detections.
@@ -92,29 +93,37 @@ def build_size_group_table(results: Dict[str, Dict[Any, Any]], metric_names: Lis
         legend (str): The legend of the table.
         image_side (Optional[float]): The side of the network input in pixels, which adds the sides of every size in
             pixels, None for the evaluation at the original resolution, whose images have their own sizes.
+        size_report (bool): Whether the rows of the object sizes and the columns of their sides are shown. Defaults
+            to True.
 
     Returns:
-        EvaluationTable: The table, all the objects in its first row and the five sizes after a section break.
+        EvaluationTable: The table, all the objects in its first row and, with the size report, the five sizes after
+            a section break.
     """
     method_results = results[AVERAGE_PRECISION_METHOD]
-    group_results = [(ALL_OBJECTS_GROUP, method_results)] + [(object_size, method_results["sizes"][object_size])
-                                                             for object_size in OBJECT_SIZE_NAMES]
-    rows = [build_object_size_cells(object_size=group, image_side=image_side) +
-            [sum(group_result["class_ground_truths"].values())] +
+    group_results = [(ALL_OBJECTS_GROUP, method_results)]
+    if size_report:
+        group_results += [(object_size, method_results["sizes"][object_size]) for object_size in OBJECT_SIZE_NAMES]
+
+    # The objects of every group described by their size and sides, or by their name alone without the size report
+    description_columns = build_object_size_columns(image_side=image_side) if size_report else ["Objects"]
+    rows = [(build_object_size_cells(object_size=group, image_side=image_side) if size_report else
+             [ALL_OBJECTS_NAME]) + [sum(group_result["class_ground_truths"].values())] +
             [group_result[metric_name] for metric_name in metric_names] for group, group_result in group_results]
 
     # The metrics written as percentages, the objects of every group as a count
-    columns = build_object_size_columns(image_side=image_side) + ["Count"] + metric_names
+    columns = description_columns + ["Count"] + metric_names
     # The metrics coloured from red to green, and the row of all the objects highlighted, read first
     return {"title": title, "columns": columns, "rows": rows, "sort_column": None, "per_class": False,
             "percent_columns": list(metric_names), "graded_columns": list(metric_names), "legend": legend,
-            "section_breaks": [1], "highlighted_rows": [0], "column_spacing": SIZE_TABLE_COLUMN_SPACING}
+            "section_breaks": [1] if size_report else [], "highlighted_rows": [0],
+            "column_spacing": SIZE_TABLE_COLUMN_SPACING}
 
 
 def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "",
                                        legend: Optional[str] = None, area_name: str = "box",
                                        resolution_name: str = "network input", image_side: Optional[float] = None,
-                                       selection: Optional[str] = None) -> EvaluationTable:
+                                       selection: Optional[str] = None, size_report: bool = True) -> EvaluationTable:
     """
     Builds the table of the mean average precisions of an evaluated checkpoint, shown whatever the per-class report:
     the mAP of all the objects, whose mAP@0.5 compares the checkpoints, then that of every object size, telling whether
@@ -134,26 +143,29 @@ def build_mean_average_precision_table(results: Dict[str, Dict[Any, Any]], title
             pixels, None for the evaluation at the original resolution. Defaults to None.
         selection (Optional[str]): The evaluated detections, in brackets after the title, None for none. Defaults to
             None.
+        size_report (bool): Whether the rows of the object sizes, the columns of their sides and their legend lines
+            are shown. Defaults to True.
 
     Returns:
         EvaluationTable: The table of the mean average precisions.
     """
-    # One short sentence per legend line, so that the legend reads line by line under the table
+    # One short sentence per legend line, so that the legend reads line by line under the table, the lines of the
+    # sizes only with their rows
     legend_lines = [] if legend is None else [legend]
-    legend_lines += [describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
-                                               image_side=image_side),
-                     "A size row ignores the other sizes and the detections finding them.",
-                     "— : no object of the size."]
+    if size_report:
+        legend_lines += [describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
+                                                   image_side=image_side),
+                         "A size row ignores the other sizes and the detections finding them.",
+                         "— : no object of the size."]
     return build_size_group_table(
         results=results, metric_names=["mAP@0.5", "mAP@0.75", "mAP@0.95", "mAP@[0.5:0.95]"],
         title=add_title_prefix(title="Mean Average Precision", title_prefix=title_prefix, selection=selection),
-        image_side=image_side,
-        legend="\n".join(legend_lines))
+        image_side=image_side, legend="\n".join(legend_lines), size_report=size_report)
 
 
 def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix: str = "", area_name: str = "box",
                                resolution_name: str = "network input", image_side: Optional[float] = None,
-                               selection: Optional[str] = None) -> EvaluationTable:
+                               selection: Optional[str] = None, size_report: bool = True) -> EvaluationTable:
     """
     Builds the table of the mean average recalls of an evaluated checkpoint, shown whatever the per-class report,
     telling how many objects the detector finds at all, with every detection kept for the evaluation: the recall of
@@ -170,18 +182,21 @@ def build_average_recall_table(results: Dict[str, Dict[Any, Any]], title_prefix:
             pixels, None for the evaluation at the original resolution. Defaults to None.
         selection (Optional[str]): The evaluated detections, in brackets after the title, None for none. Defaults to
             None.
+        size_report (bool): Whether the rows of the object sizes, the columns of their sides and their legend lines
+            are shown. Defaults to True.
 
     Returns:
         EvaluationTable: The table of the mean average recalls.
     """
-    size_description = describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
-                                                 image_side=image_side)
+    # The lines describing the sizes only with their rows
+    legend_lines = ["Objects found by any detection kept for the evaluation, averaged over the classes."]
+    if size_report:
+        legend_lines += [describe_object_size_side(area_name=area_name, resolution_name=resolution_name,
+                                                   image_side=image_side), "— : no object of the size."]
     return build_size_group_table(
         results=results, metric_names=["mAR@0.5", "mAR@0.75", "mAR@0.95", "mAR@[0.5:0.95]"],
         title=add_title_prefix(title="Mean Average Recall", title_prefix=title_prefix, selection=selection),
-        image_side=image_side,
-        legend="\n".join(["Objects found by any detection kept for the evaluation, averaged over the classes.",
-                          size_description, "— : no object of the size."]))
+        image_side=image_side, legend="\n".join(legend_lines), size_report=size_report)
 
 
 def build_class_average_precision_rows(results: Dict[str, Dict[Any, Any]], class_names: Dict[int, str],
@@ -305,7 +320,8 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
                                  class_names: Dict[int, str], overlap_type: str = "boxes", title_prefix: str = "",
                                  name_prefix: str = "", column_prefix: str = "", legend: Optional[str] = None,
                                  target_precision: Optional[float] = None, resolution_name: str = "network input",
-                                 image_side: Optional[float] = None, selection: Optional[str] = None) -> Dict[str, Any]:
+                                 image_side: Optional[float] = None, selection: Optional[str] = None,
+                                 size_report: bool = True) -> Dict[str, Any]:
     """
     Computes the average precisions of the test split with one overlap (the boxes, the masks of the instance
     segmentation or the object keypoint similarity of the keypoint detection) and organises them for the report: the
@@ -339,6 +355,8 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
             size in pixels to the size tables, None for the evaluation at the original resolution. Defaults to None.
         selection (Optional[str]): The evaluated detections (describe_detection_selection), written in brackets after
             the titles of the four tables, None for none (the keypoint detection). Defaults to None.
+        size_report (bool): Whether the mean average precision and recall tables show the rows of the object sizes
+            ('evaluation.size_report'), the class rows and the scalars keeping them all. Defaults to True.
 
     Returns:
         Dict[str, Any]: The 'class_rows', the 'tables' ('precisions', 'recalls', 'classes' and the per-class recall
@@ -376,10 +394,10 @@ def summarise_average_precisions(detections: List[Dict[str, torch.Tensor]],
     tables = {"precisions": build_mean_average_precision_table(results=results, title_prefix=title_prefix,
                                                                legend=legend, area_name=area_name,
                                                                resolution_name=resolution_name, image_side=image_side,
-                                                               selection=selection),
+                                                               selection=selection, size_report=size_report),
               "recalls": build_average_recall_table(results=results, title_prefix=title_prefix, area_name=area_name,
                                                     resolution_name=resolution_name, image_side=image_side,
-                                                    selection=selection),
+                                                    selection=selection, size_report=size_report),
               "classes": build_class_average_precision_table(class_rows=class_rows, title_prefix=title_prefix,
                                                              column_prefix=column_prefix,
                                                              target_precision=target_precision, selection=selection),

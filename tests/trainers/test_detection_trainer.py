@@ -182,6 +182,12 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert {"Proposal Recall@0.5/all", "Proposal Recall@0.7/block_5", "Proposals Per Image/all"} <= set(
         results["scalars"])
     assert any(scalar_name.startswith("mAP@0.5 By Size/") for scalar_name in results["scalars"])
+
+    # The report of the synthetic configuration, without the size report, keeps the row of all the objects only in the
+    # mAP, mAR and proposal recall tables, the scalars above and the files below keeping every size and level
+    assert trainer.size_report is False
+    assert [len(table["rows"]) for table in results["tables"]
+            if table["title"].startswith(("Mean Average", "Proposal Recall"))] == [1, 1, 1]
     assert {"mAR@0.5/all", "mAR@[0.5:0.95]/all"} <= set(results["scalars"])
 
     # The rates of every table written as percentages in Results.txt, the headline mAP@0.5 in the best checkpoint line

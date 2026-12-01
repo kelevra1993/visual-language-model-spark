@@ -37,6 +37,9 @@ ExperimentConfiguration:
     # Reports every class and keypoint: class, OKS recall and per-keypoint tables (console, Results.txt), AP@0.5 in
     # TensorBoard. False: global metrics only; class_metrics.csv and keypoint_metrics.csv always saved.
     per_class_report: True
+    # Shows the object size rows (Extra Small to Extra Large) of the mAP and mAR tables, and the size and block rows of
+    # the proposal recall. False: all the objects only; CSV files and TensorBoard keep every row.
+    size_report: False
     # Test images drawn once, shown at every evaluation: ground truth objects next to those above
     # KeypointHead.inference.object_score_threshold, in Evaluation/Iteration_<n>/Samples/ and TensorBoard. 0 disables.
     number_sample_images: 16

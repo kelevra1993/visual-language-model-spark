@@ -223,3 +223,29 @@ def test_tables_name_the_evaluated_detections() -> None:
     unselected_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths,
                                                       number_classes=4, class_names=CLASS_NAMES, title_prefix="OKS")
     assert unselected_summary["tables"]["precisions"]["title"] == "OKS Mean Average Precision"
+
+
+def test_size_report_off_keeps_all_the_objects_only() -> None:
+    """
+    Verifies that without the size report ('evaluation.size_report') the mean average precision and recall tables
+    keep the row of all the objects only, without the columns of the sides, the section break and the legend lines of
+    the sizes, with the same values as the first row of the full tables, while the class rows and the scalars of every
+    size are unchanged.
+    """
+    detections, ground_truths = build_two_class_image()
+    full_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths, number_classes=4,
+                                                class_names=CLASS_NAMES, image_side=200.0)
+    short_summary = summarise_average_precisions(detections=detections, ground_truths=ground_truths,
+                                                 number_classes=4, class_names=CLASS_NAMES, image_side=200.0,
+                                                 size_report=False)
+    for table_name, metric_prefix in [("precisions", "mAP"), ("recalls", "mAR")]:
+        full_table, short_table = full_summary["tables"][table_name], short_summary["tables"][table_name]
+        assert len(full_table["rows"]) == 1 + len(OBJECT_SIZE_NAMES)
+        assert short_table["columns"] == ["Objects", "Count"] + [f"{metric_prefix}@{threshold}" for threshold
+                                                                 in ["0.5", "0.75", "0.95", "[0.5:0.95]"]]
+        assert short_table["rows"] == [["All Objects"] + full_table["rows"][0][3:]]
+        assert short_table["section_breaks"] == [] and "size" not in short_table["legend"].lower()
+    assert short_summary["tables"]["recalls"]["legend"] == ("Objects found by any detection kept for the "
+                                                            "evaluation, averaged over the classes.")
+    assert short_summary["class_rows"] == full_summary["class_rows"]
+    assert short_summary["scalars"] == full_summary["scalars"]
