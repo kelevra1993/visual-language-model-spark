@@ -51,6 +51,11 @@ RESULTS_LISTING_WIDTH = 80
 # Separator of the name and the text of a note of the report ("k-NN : 20 neighbours among ..."), the lines wrapped
 NOTE_SEPARATOR = " : "
 
+# Characters of the rule written after the header of a block, stripped from the header line of the listing: the single
+# line of the reports written before 2026-11-29, the double line (trained weights) and the dashed line (averaged
+# weights) of ITERATION_RULE_CHARACTERS and AVERAGED_WEIGHTS_RULE_CHARACTERS of report_formatting.py since
+HEADER_RULE_CHARACTERS = " ─═╌"
+
 
 def draw_test_metrics(output_folder: Path, run_folder: Path) -> Dict[str, Any]:
     """
@@ -220,14 +225,14 @@ def copy_last_results_block(output_folder: Path, run_folder: Path) -> Dict[str, 
     if not block_starts:
         raise ValueError(f"No block of iteration {last_iteration} in {run_folder / 'Results.txt'}.")
 
-    # The block from its title, its rule shortened to the width of the scene, to the last row of its table, the notes
-    # longer than the listing (the k-NN note of the reference images) wrapped under their first words
+    # The block from its title, its rule removed whatever its characters (old and new reports), to the last row of its
+    # table, the notes longer than the listing (the k-NN note of the reference images) wrapped under their first words
     block_lines = []
     for line in result_lines[block_starts[0]:]:
         if line.startswith("  k-nearest neighbour classification"):
             break
         if line.startswith("Iteration"):
-            block_lines.append(line.rstrip(" ─"))
+            block_lines.append(line.rstrip(HEADER_RULE_CHARACTERS))
         elif len(line) > RESULTS_LISTING_WIDTH and NOTE_SEPARATOR in line:
             indent = " " * (len(line) - len(line.lstrip()))
             block_lines += textwrap.wrap(text=line.strip(), width=RESULTS_LISTING_WIDTH, initial_indent=indent,
