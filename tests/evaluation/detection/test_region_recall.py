@@ -98,7 +98,7 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
     """
     Verifies the proposal recall of three test images: the padding copy of a proposal never covers an object, an
     image without any valid proposal leaves its object uncovered, an image without objects only counts its proposals,
-    and the summary gives the recall at 0.5 and 0.7 of all the objects, of every size and of the proposals of every
+    and the summary gives the recall at 0.5 and 0.75 of all the objects, of every size and of the proposals of every
     level, the mean valid proposals per image, the scalars of the defined values and the table of the report, whose
     recalls are written as percentages, the counts of objects and proposals keeping their values.
     """
@@ -130,16 +130,16 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
     proposal_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator)
     assert proposal_recall["rows"] == [
         {"group": "all", "objects": 3, "recall_50": pytest.approx(expected=2 / 3),
-         "recall_70": pytest.approx(expected=1 / 3), "proposals_per_image": pytest.approx(expected=1.0)},
-        {"group": "under_1_16", "objects": 2, "recall_50": 1.0, "recall_70": 0.5, "proposals_per_image": None},
-        *[{"group": group, "objects": 0, "recall_50": None, "recall_70": None, "proposals_per_image": None}
+         "recall_75": pytest.approx(expected=1 / 3), "proposals_per_image": pytest.approx(expected=1.0)},
+        {"group": "under_1_16", "objects": 2, "recall_50": 1.0, "recall_75": 0.5, "proposals_per_image": None},
+        *[{"group": group, "objects": 0, "recall_50": None, "recall_75": None, "proposals_per_image": None}
           for group in ["1_16_to_1_8", "1_8_to_1_4"]],
-        {"group": "1_4_to_1_2", "objects": 1, "recall_50": 0.0, "recall_70": 0.0, "proposals_per_image": None},
-        {"group": "1_2_and_above", "objects": 0, "recall_50": None, "recall_70": None,
+        {"group": "1_4_to_1_2", "objects": 1, "recall_50": 0.0, "recall_75": 0.0, "proposals_per_image": None},
+        {"group": "1_2_and_above", "objects": 0, "recall_50": None, "recall_75": None,
          "proposals_per_image": None},
         {"group": "block_3", "objects": 3, "recall_50": pytest.approx(expected=1 / 3),
-         "recall_70": pytest.approx(expected=1 / 3), "proposals_per_image": pytest.approx(expected=2 / 3)},
-        {"group": "block_4", "objects": 3, "recall_50": pytest.approx(expected=1 / 3), "recall_70": 0.0,
+         "recall_75": pytest.approx(expected=1 / 3), "proposals_per_image": pytest.approx(expected=2 / 3)},
+        {"group": "block_4", "objects": 3, "recall_50": pytest.approx(expected=1 / 3), "recall_75": 0.0,
          "proposals_per_image": pytest.approx(expected=1 / 3)}]
 
     # Scalars of the defined values only, and the table of the report with the displayed names
@@ -149,7 +149,7 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
     assert "Proposal Recall@0.5/1_16_to_1_8" not in scalars and "Proposals Per Image/under_1_16" not in scalars
     table = proposal_recall["table"]
     assert table["title"] == "Proposal Recall" and not table["per_class"]
-    assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Recall@0.5", "Recall@0.7",
+    assert table["columns"] == ["Objects", "Pixels", "Share Of Side", "Count", "Recall@0.5", "Recall@0.75",
                                 "Proposals\nPer Image"]
     assert [row[:3] for row in table["rows"]] == [
         ["All Objects", "", ""], ["Extra Small", "< 25", "< 6.25 %"], ["Small", "25-50", "6.25-12.5 %"],
@@ -159,7 +159,7 @@ def test_proposal_recall_of_the_valid_proposals() -> None:
 
     # The recalls of the report written as percentages, the objects as a count, the proposals per image with one
     # decimal, left empty for the sizes, and an empty line between all the objects, the sizes and the blocks
-    assert table["percent_columns"] == ["Recall@0.5", "Recall@0.7"]
+    assert table["percent_columns"] == ["Recall@0.5", "Recall@0.75"]
     assert [row[-1] for row in table["rows"]] == ["1.0", "", "", "", "", "", "0.7", "0.3"]
     table_lines = render_report_text(renderables=build_table_renderables(table=table)).splitlines()
     all_objects_index = next(index for index, line in enumerate(table_lines) if line.strip().startswith("All Objects"))
@@ -226,10 +226,31 @@ def test_proposal_recall_without_size_report() -> None:
         ground_truth_boxes=torch.tensor(data=[[0.0, 0.0, 10.0, 10.0], [50.0, 50.0, 66.0, 60.0]]))
     full_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator)
     short_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator, size_report=False)
-    assert short_recall["table"]["columns"] == ["Objects", "Count", "Recall@0.5", "Recall@0.7", "Proposals\nPer Image"]
+    assert short_recall["table"]["columns"] == ["Objects", "Count", "Recall@0.5", "Recall@0.75", "Proposals\nPer Image"]
     assert short_recall["table"]["rows"] == [["All Objects"] + full_recall["table"]["rows"][0][3:]]
     assert short_recall["table"]["section_breaks"] == []
     assert short_recall["table"]["legend"] == ("Share of the test objects overlapped by a proposal of the region "
                                                "proposal network by at least the IoU.")
     assert short_recall["rows"] == full_recall["rows"] and short_recall["scalars"] == full_recall["scalars"]
     assert len(full_recall["table"]["rows"]) == 1 + 5 + 2
+
+
+def test_proposal_recall_thresholds_follow_the_detection_map() -> None:
+    """
+    Verifies that the stricter proposal recall uses the 0.75 overlap of the mAP@0.75 of the detections, so that the
+    proposal recall and the detection tables read column against column: an object overlapped by 0.72 by its only
+    proposal counts at 0.5 but not at 0.75, which a threshold of 0.7 would have counted.
+    """
+    proposal_accumulator = create_proposal_recall_accumulator(levels=[3], image_side=400)
+
+    # One object of 100 x 100 pixels and one proposal covering its top 72 rows, an overlap of 0.72
+    accumulate_proposal_recall(
+        proposal_accumulator=proposal_accumulator, proposal_boxes=torch.tensor(data=[[0.0, 0.0, 100.0, 72.0]]),
+        proposal_levels=torch.tensor(data=[3]), valid_proposal_mask=torch.tensor(data=[True]),
+        ground_truth_boxes=torch.tensor(data=[[0.0, 0.0, 100.0, 100.0]]))
+    proposal_recall = summarise_proposal_recall(proposal_accumulator=proposal_accumulator)
+
+    # Found at 0.5, missed at 0.75, in the rows, the scalars and the columns of the report
+    assert proposal_recall["rows"][0]["recall_50"] == 1.0 and proposal_recall["rows"][0]["recall_75"] == 0.0
+    assert proposal_recall["scalars"]["Proposal Recall@0.75/all"] == 0.0
+    assert "Recall@0.75" in proposal_recall["table"]["columns"]

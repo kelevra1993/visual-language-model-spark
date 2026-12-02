@@ -876,7 +876,7 @@ threshold_at_target_precision,recall_at_target_precision
 2,circle,3566,0.888822,0.819614,0.011202,0.645225,...,0.463157,0.505328
 ```
 
-**Example: `Evaluation/Iteration_5000/proposal_recall.csv`**
+**Example: `Evaluation/Iteration_5000/proposal_recall.csv`**, written before 2026-12-02 with the recall at 0.7 (`recall_75` since)
 ```text
 group,objects,recall_50,recall_70,proposals_per_image
 all,69682,0.996341,0.974125,250.000000

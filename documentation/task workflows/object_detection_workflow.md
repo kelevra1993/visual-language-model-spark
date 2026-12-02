@@ -987,9 +987,9 @@ MLflow: 154 metrics, among them test/best_mAP_at_0.5/area (0.7151 at step 5000);
 Objects under 32 pixels reach 1.55 %: only 10.3 % of the 1,254 such training objects got a foreground anchor in that run. A `mAR@0.5` of 98.01 % against a `mAP@0.5` of 71.51 % shows that almost every object is found above 0.05, but weak classes rank below false positives.
 
 ### Step 4.15 — `accumulate_proposal_recall()` + `save_proposal_recall()`
-The anchor recall (Step 2.21) measures what the anchors allow; the proposal recall measures what the trained region proposal network gives the heads. `accumulate_proposal_recall()` keeps, for every test object, its best IoU with the valid proposals of Step 4.3 (`valid_proposal_mask`), overall and per level. `summarise_proposal_recall()` gives the share of objects reaching 0.5 and 0.7 (`PROPOSAL_RECALL_THRESHOLDS`) for all objects, every size and every block alone, with the mean proposals per image. The rows go to `proposal_recall.csv` and the scalars (`Proposal Recall@0.5/<group>`, ...) to TensorBoard and MLflow.
+The anchor recall (Step 2.21) measures what the anchors allow; the proposal recall measures what the trained region proposal network gives the heads. `accumulate_proposal_recall()` keeps, for every test object, its best IoU with the valid proposals of Step 4.3 (`valid_proposal_mask`), overall and per level. `summarise_proposal_recall()` gives the share of objects reaching 0.5 and 0.75 (`PROPOSAL_RECALL_THRESHOLDS`, the overlaps of `mAP@0.5` and `mAP@0.75`) for all objects, every size and every block alone, with the mean proposals per image. The rows go to `proposal_recall.csv` and the scalars (`Proposal Recall@0.5/<group>`, ...) to TensorBoard and MLflow.
 
-**Example output: the table of iteration 5000**, with the COCO sizes and the layout of that day (the current table has the `Objects`, `Pixels`, `Share Of Side` and `Count` columns of Step 4.14 and one row per relative size, empty lines between all the objects, the sizes and the blocks, no count on the block rows, and the proposals per image with one decimal, empty for the sizes)
+**Example output: the table of iteration 5000**, with the COCO sizes and the layout of that day (the current table has the `Objects`, `Pixels`, `Share Of Side` and `Count` columns of Step 4.14 and one row per relative size, empty lines between all the objects, the sizes and the blocks, no count on the block rows, and the proposals per image with one decimal, empty for the sizes; the second recall column was at 0.7 before 2026-12-02, at 0.75 since)
 ```text
   Proposal Recall
                                                            Proposals
@@ -1003,7 +1003,7 @@ The anchor recall (Step 2.21) measures what the anchors allow; the proposal reca
    Block 6 Proposals     69682      77.34 %      26.26 %     49.9440
    Block 7 Proposals     69682      67.36 %      42.71 %     33.1486
 ```
-`proposal_recall.csv` holds the same rows (`group,objects,recall_50,recall_70,proposals_per_image`) with values between 0 and 1. The region proposal network is not the limit: its recall at 0.5 was already 98.80 % at iteration 500, when the `mAP@0.5` was 4.96 %. The errors of Step 4.12 come from the classification and scores of the detection heads. Objects under 32 pixels stay the exception, 73 of 184 reached at 0.5.
+`proposal_recall.csv` holds the same rows (`group,objects,recall_50,recall_75,proposals_per_image`, `recall_70` in the files written before 2026-12-02) with values between 0 and 1. The region proposal network is not the limit: its recall at 0.5 was already 98.80 % at iteration 500, when the `mAP@0.5` was 4.96 %. The errors of Step 4.12 come from the classification and scores of the detection heads. Objects under 32 pixels stay the exception, 73 of 184 reached at 0.5.
 
 ---
 

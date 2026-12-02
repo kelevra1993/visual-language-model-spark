@@ -179,7 +179,7 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert f"{configured_score} *" in results_blocks[1]["text"]
     assert {f"Recall@Score/{configured_score}", "Recall@Score/0.30", "Recall@Score/0.90"} <= set(results["scalars"])
     assert all(scalar_name.startswith("AP@0.5/") for scalar_name in results["class_scalars"])
-    assert {"Proposal Recall@0.5/all", "Proposal Recall@0.7/block_5", "Proposals Per Image/all"} <= set(
+    assert {"Proposal Recall@0.5/all", "Proposal Recall@0.75/block_5", "Proposals Per Image/all"} <= set(
         results["scalars"])
     assert any(scalar_name.startswith("mAP@0.5 By Size/") for scalar_name in results["scalars"])
 
