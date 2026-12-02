@@ -35,7 +35,7 @@ addopts = "--import-mode=importlib"
 [dependency-groups]
 dev = ["pytest>=9.1.1"]
 # Dataset download of vision_training/data/data_retriever.py through the FiftyOne zoo (with its own MongoDB and a second
-# OpenCV build), left out of the Docker image, which installs no default group
+# OpenCV build)
 datasets = ["fiftyone>=1.22.0"]
 
 [tool.uv]

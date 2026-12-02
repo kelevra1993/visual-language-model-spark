@@ -2,8 +2,8 @@
 Tests of vision_training/data/data_retriever.py, the FiftyOne Zoo download of COCO 2017 and Open Images V7, without
 network and without FiftyOne: the script prints its help when launched without arguments, reads every setting of
 retrieve_dataset from its command line, DEFAULT_DATASET_DIRECTORY and DEFAULT_RETRIEVER_SETTINGS for those not given,
-refuses a missing dataset name or an unknown value, and runs its parser where FiftyOne is not installed (the Docker
-test stage), FiftyOne being imported only by retrieve_dataset, which hands its settings to the zoo.
+refuses a missing dataset name or an unknown value, and runs its parser where FiftyOne is not installed, FiftyOne
+being imported only by retrieve_dataset, which hands its settings to the zoo.
 """
 
 import inspect
@@ -29,8 +29,8 @@ RETRIEVER_SCRIPT_ARGUMENTS = ["--dataset_name", "--dataset_directory", "--maximu
 # Dataset of the parser tests, which download nothing
 SCRIPT_DATASET_NAME = "coco-2017"
 
-# Python run in a fresh process where FiftyOne cannot be imported, as in the Docker image, printing the dataset name
-# the parser of the script reads
+# Python run in a fresh process where FiftyOne cannot be imported, as in an environment without the datasets group,
+# printing the dataset name the parser of the script reads
 PARSER_WITHOUT_FIFTYONE_CODE = ("import sys; sys.modules['fiftyone'] = None; "
                                 "from vision_training.data.data_retriever import parse_retriever_arguments; "
                                 f"print(parse_retriever_arguments(arguments=['--dataset_name', "
@@ -137,8 +137,8 @@ def test_retriever_script_refuses_a_missing_dataset_or_unknown_values(arguments:
 
 def test_retriever_parser_runs_without_fiftyone() -> None:
     """
-    Verifies that the module and its parser load in a process where FiftyOne cannot be imported, as in the Docker
-    image that leaves the datasets group out, so that FiftyOne is only needed to download a dataset.
+    Verifies that the module and its parser load in a process where FiftyOne cannot be imported, as in an
+    environment without the datasets group, so that FiftyOne is only needed to download a dataset.
     """
     completed_process = subprocess.run(args=[sys.executable, "-c", PARSER_WITHOUT_FIFTYONE_CODE],
                                        cwd=REPOSITORY_FOLDER, capture_output=True, text=True)

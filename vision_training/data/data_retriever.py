@@ -2,8 +2,8 @@
 Downloads raw detection datasets (Open Images V7, COCO 2017) from the FiftyOne Zoo with the requested splits and label
 types, the source of the COCO data used by the object detection configurations. Run as a script with the dataset name
 and the settings given as arguments (parse_retriever_arguments), its help printed when none is given. FiftyOne comes
-with the datasets dependency group, which a plain "uv sync" installs and the Docker image of the trainer leaves out: it
-is imported only when a dataset is retrieved, so that the help and the argument checks run without it.
+with the datasets dependency group, which a plain "uv sync" installs: it is imported only when a dataset is retrieved,
+so that the help and the argument checks run without it.
 """
 
 import argparse
