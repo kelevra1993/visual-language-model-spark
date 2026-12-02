@@ -159,13 +159,6 @@ Once a dataset is ready, start from the example configuration of its task:
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
 ```
 
-The figure below numbers the steps of a launch, from the configuration file to the training loop:
-
-<p align="center">
-  <img src="README/launch_flow.png" width="100%" />
-</p>
-<p align="center"><em>The run name decides the folder, and the last checkpoint of that folder decides between a new run and a resume.</em></p>
-
 ### Configurations
 Every task has a `configuration_example.yaml` and a `configuration_synthetic_*.yaml`, each key explained by its comment ([every key](documentation/reference/configuration_reference.md#configurations)). Four sections are shared by every task:
 
@@ -205,16 +198,8 @@ To keep runs of different settings apart, the run name is built from the configu
 ### Stopping And Resuming
 In case a training has to stop, Ctrl+C saves a checkpoint and relaunching the configuration resumes it. `number_iterations` is the run total ([details](documentation/reference/training_reference.md#stopping-and-resuming)).
 
-<p align="center">
-  <img src="README/resume_rules.png" width="100%" />
-</p>
-
 ### Console And TensorBoard
-So that a run can be followed live, every evaluation prints its report into `Results.txt` ([console output](documentation/reference/training_reference.md#console-output)):
-
-<p align="center">
-  <img src="README/evaluation_report.png" width="100%" />
-</p>
+So that a run can be followed live, every evaluation prints its report into `Results.txt` ([console output](documentation/reference/training_reference.md#console-output)).
 
 ```bash
 # Curves of the run, on http://localhost:6006
@@ -294,10 +279,6 @@ Backbone:
 
 ## Tasks
 Say you bring your own data: every split is a folder holding its images in `data/` and their labels in `labels.json`, and one `label_mapping.json` turns the categories of the labels into the classes the model predicts, merging or leaving out categories. Then start from the `configuration_example.yaml` of the task.
-
-<p align="center">
-  <img src="README/tasks_dataset_layout.png" width="100%" />
-</p>
 
 The table gives what `labels.json` holds for every task. Its reference shows an annotated label file, the configuration sections and the metrics of the task; its workflow follows one run function by function.
 
