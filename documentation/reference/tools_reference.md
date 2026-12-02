@@ -18,6 +18,7 @@ To find your way in this reference, the sections are:
   - [Group Pattern](#group-pattern)
 - [Deployment](#deployment)
   - [Export](#export)
+  - [Served Models](#served-models)
   - [TensorRT Check](#tensorrt-check)
   - [The Same Values In Every Format](#the-same-values-in-every-format)
   - [Input Contract](#input-contract)
@@ -25,6 +26,7 @@ To find your way in this reference, the sections are:
   - [FP16 TorchScript Trial](#fp16-torchscript-trial)
   - [Throughput Measurement](#throughput-measurement)
   - [Serving Benchmark](#serving-benchmark)
+  - [Serving Benchmark Results](#serving-benchmark-results)
 - [Pretrained Models](#pretrained-models)
 
 ## Evaluating Checkpoints
@@ -300,11 +302,11 @@ Each time `vision_training/deployment/export_model.py` runs, it first checks the
 - **ONNX metadata**: `strip_exporter_metadata` removes the debugging metadata of the exporter, so `model.onnx` holds no local path and is 8 to 17 times smaller.
 - **Input contract**: written into every model ([Input Contract](#input-contract)).
 
-The inputs and outputs of every model are listed in the [README](../../README.md#export). Some tasks need client steps:
+Some tasks need client steps, after the [served models](#served-models):
 
 **Semantic segmentation (SEG).** `restore_prediction_to_original_image` (`vision_training/data/preprocessing.py`) brings outputs back to the original image. A run trained on tiles takes one tile: the client scales the image and calls `segment_image_by_tiles` (`vision_training/models/segmentation/sliding_window.py`).
 
-**Object detection (DET) and instance segmentation (INS).** The client sends every image with its window, `compute_image_window` (`vision_training/data/preprocessing.py`), and the model clips its boxes to it. It restores the boxes with `restore_boxes_to_original_image`. The detections already passed the threshold of their class. For INS, it pastes the masks into the restored boxes with `paste_instance_masks` (`vision_training/models/instance_segmentation/mask_operations.py`) and keeps pixels at or above `MaskHead.inference.mask_threshold`. A model exported before the windows takes `images` only: `check_served_input_names` (`vision_training/deployment/deployment_utilities.py`) refuses it and asks for a new export.
+**Object detection (DET) and instance segmentation (INS).** The client sends every image with its window, the [x1, y1, x2, y2] region of the resized photo in the input (`compute_image_window` of `vision_training/data/preprocessing.py`), and the model clips its boxes to it, so no box reaches the padding; the evaluation clips them the same way. It restores the boxes with `restore_boxes_to_original_image`. The detections already passed the threshold of their class. For INS, it pastes the masks into the restored boxes with `paste_instance_masks` (`vision_training/models/instance_segmentation/mask_operations.py`) and keeps pixels at or above `MaskHead.inference.mask_threshold`. A model exported before the windows takes `images` only: `check_served_input_names` (`vision_training/deployment/deployment_utilities.py`) refuses it and asks for a new export.
 
 **Keypoint detection (KPT).** The model gives keypoint candidates per channel, which the client groups:
 1. Preprocess the image with `preprocess_image` and send it.
@@ -321,6 +323,24 @@ The inputs and outputs of every model are listed in the [README](../../README.md
 | `low_confidence` | BOOL | [B, W, N] | choice below its class threshold, or no frame |
 | `candidate_frames` | INT64 | [B, W, k] | the k most probable frames of every class |
 | `candidate_probabilities` | FP32 | [B, W, k] | their probabilities |
+
+### Served Models
+To know what a client sends and receives, the table gives the inputs and outputs of every model of `vision_training/deployment/triton/served_models/<model name>_<format>/<version>/`.
+
+| Model name | Inputs | Outputs |
+|---|---|---|
+| `image_classifier` | `images` [B, 3, S, S] | `class_probabilities` [B, K] |
+| `object_detector` | `images` [B, 3, S, S]<br>`image_windows` [B, 4] | `detection_boxes` [B, D, 4]<br>`detection_scores` [B, D]<br>`detection_labels` [B, D]<br>`number_detections` [B] |
+| `instance_segmenter` | `images` [B, 3, S, S]<br>`image_windows` [B, 4] | the four outputs of `object_detector`<br>`detection_masks` [B, D, M, M] |
+| `keypoint_detector` | `images` [B, 3, S, S] | `candidate_positions` [B, C, N, 2]<br>`candidate_scores` [B, C, N]<br>`candidate_tags` [B, C, N] |
+| `semantic_segmenter` | `images` [B, 3, S, S] | `class_map` [B, S, S]<br>`class_probabilities` [B, K, S, S] |
+| `sequence_classifier` | `images` [B, T, 3, S, S] | `class_probabilities` [B, K] |
+| `sequence_labeller` | `images` [B, T, 3, S, S] | `class_probabilities` [B, T, K] |
+| `sequence_comparator` | `before_images` [B, T, 3, S, S]<br>`after_images` [B, T, 3, S, S] | `class_probabilities` [B, K] |
+| `frame_selector` | `images` [B, T, 3, S, S] | `class_probabilities` [B, T, K] |
+| `image_encoder` | `images` [B, 3, S, S] | `representations` [B, F] |
+
+S is `Data.image_settings.size`, K the number of classes, T the number of frames, D the largest number of detections, M `MaskHead.mask_resolution`, C the heatmap channels, N the candidates per channel and F the size of the representation. Inputs are float32 BGR images in [0, 255]; the normalization is inside the model.
 
 ### TensorRT Check
 Whenever `--tensorrt_precision` is FP32 or FP16, the export also checks `model.onnx` as Triton will run it (`check_tensorrt_export` of `export_model.py`, `vision_training/deployment/tensorrt_check.py`). It runs once the ONNX Runtime check passed. A failure blocks the installation like a mismatch.
@@ -447,6 +467,23 @@ The table gives what each driver does.
 | `evaluate_served_formats.py` | scores the test split through the eager model, then every served model, with the requests of the [test split parity](#test-split-parity) | evaluation files of every row and `test_metrics.csv` |
 
 In case you rerun them, note that the three test splits of `BENCHMARKED_MODELS` were drawn again after the benchmark of 2026-11-17, so new scores are not those of the plan.
+
+### Serving Benchmark Results
+Should you need to pick a serving path, each cell gives CLS (the README classifier, 512 pixels), DET (run_9, 1024 pixels) and M2M (the sequence labelling tutorial run). The median, or p50, is the time half of the one-image requests stay under. The test metric is the score of the eager model, then the change in points of every other path. Triton rows use the exported configuration; [Serving Benchmark](#serving-benchmark) reruns it.
+
+| Path | One image, median (milliseconds) | Batches of 16 (images per second) | Test metric |
+|---|---|---|---|
+| In the process, eager PyTorch | CLS 2.2<br>DET 16.0<br>M2M 3.6 | CLS 349<br>DET 11<br>M2M 1,841 | CLS 82.73 % accuracy<br>DET 86.77 % mAP@0.5<br>M2M 77.15 % frame accuracy |
+| In the process, TorchScript | CLS 3.3<br>DET 15.6<br>M2M 3.4 | CLS 355<br>DET 11<br>M2M 2,013 | not measured |
+| Triton, TorchScript | CLS 4.5<br>DET 24.3<br>M2M 5.9 | CLS 320<br>DET 11<br>M2M 1,788 | CLS 0.00<br>DET 0.00<br>M2M +0.01 |
+| Triton, ONNX Runtime CUDA | CLS 3.6<br>DET 19.5<br>M2M 5.3 | CLS 435<br>DET 71<br>M2M 2,207 | CLS 0.00<br>DET +0.01<br>M2M +0.01 |
+| Triton, ONNX with TensorRT FP32 | CLS 3.0<br>DET 7.5<br>M2M 4.2 | CLS 646<br>DET 189<br>M2M 3,357 | CLS -0.01<br>DET +0.01<br>M2M 0.00 |
+| Triton, ONNX with TensorRT FP16 | CLS 2.5<br>DET 7.7<br>M2M 3.1 | CLS 1,215<br>DET 189<br>M2M 6,249 | CLS -0.03<br>DET +0.21<br>M2M +0.02 |
+
+In short:
+- **TensorRT FP16 is the fastest**: 3.5 (CLS), 17 (DET) and 3.4 (M2M) times eager at batch 16, the metric within 0.21 points.
+- **FP32 paths match eager** within 0.01 points.
+- **TorchScript through Triton is not faster** than eager.
 
 ## Pretrained Models
 Before publishing or downloading a shared model, these details complete the [Pretrained Models](../../README.md#pretrained-models) section of the README. The code is in `vision_training/models/pretrained_models.py`.
