@@ -142,13 +142,6 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_barlow_twins.yaml"
 ```
 
-The figure below shows samples of every synthetic dataset:
-
-<p align="center">
-  <img src="README/synthetic_datasets.gif" width="100%" />
-</p>
-<p align="center"><em>Samples written by <code>create_synthetic_dataset.py</code>, drawn with their <code>labels.json</code> labels; the sequence tiles play their frames.</em></p>
-
 ## Training
 
 ### Launching A Run
@@ -345,63 +338,6 @@ The figure below shows the four ways to run the checkpoint of the README classif
 #### Triton Inference Server
 So that other programs can query the model over the network, Triton serves `served_models/` from a Docker container ([Triton Server](#triton-server)), on HTTP port 8000 and gRPC port 8001.
 
-A client only needs `tritonclient` and numpy:
-
-```python
-import cv2
-import numpy as np
-import tritonclient.grpc as triton_client
-
-images = cv2.imread("<synthetic_shapes_folder>/test/data/test_000012.png").transpose(2, 0, 1)[None].astype(np.float32)
-client = triton_client.InferenceServerClient(url="localhost:8001")
-inference_input = triton_client.InferInput(name="images", shape=list(images.shape), datatype="FP32")
-inference_input.set_data_from_numpy(input_tensor=images)
-result = client.infer(model_name="image_classifier_onnx", inputs=[inference_input],
-                      outputs=[triton_client.InferRequestedOutput(name="class_probabilities")])
-print(result.as_numpy(name="class_probabilities").max())
-```
-
-#### One Image Through Every Path
-Say you want to see the export check on one image: this script runs `test_000012.png`, a hexagon of the CLS synthetic test split, through the eager model, `model.pt` and `model.onnx` after `export_model.py`.
-
-```python
-import cv2
-import numpy as np
-import onnxruntime
-import torch
-
-from pathlib import Path
-
-from vision_training.deployment.export_specifications import build_inference_model
-from vision_training.models.model_loading import load_trained_model
-
-# One test image of 512 x 512 pixels, the input size, so the keep_ratio resize of the input contract leaves it as it is
-images = cv2.imread("<synthetic_shapes_folder>/test/data/test_000012.png").transpose(2, 0, 1)[None].astype(np.float32)
-served_models = Path("vision_training/deployment/triton/served_models")
-
-# Eager: the repository code builds the network from the configuration, then loads the checkpoint (TF32 off, as the
-# export check runs it)
-torch.backends.cudnn.allow_tf32 = False
-run_folder = Path("<experiment_folder>/CLS_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128-PT_HFLAT.128-HLN-CWB_MC35")
-model = load_trained_model(configuration_path=run_folder / "training_configuration.yaml", device=torch.device("cuda"),
-                           checkpoint_path=run_folder / "Weights/Iteration_2000/model_002000.pt", use_averaged_weights=False)
-eager_model = build_inference_model(task="classification", model=model)
-with torch.no_grad():
-    eager_probabilities = eager_model(images=torch.from_numpy(images).cuda()).cpu().numpy()
-
-# TorchScript: PyTorch alone reads the graph and the weights of model.pt
-torchscript_model = torch.jit.load(f=served_models / "image_classifier_torchscript/1/model.pt", map_location="cuda")
-with torch.no_grad():
-    torchscript_probabilities = torchscript_model(torch.from_numpy(images).cuda()).cpu().numpy()
-
-# ONNX: ONNX Runtime alone reads model.onnx and the weights of model.onnx.data, here on the CPU
-session = onnxruntime.InferenceSession(served_models / "image_classifier_onnx/1/model.onnx", providers=["CPUExecutionProvider"])
-onnx_probabilities = session.run(output_names=["class_probabilities"], input_feed={"images": images})[0]
-
-print(eager_probabilities.max(), np.abs(torchscript_probabilities - eager_probabilities).max(),
-      np.abs(onnx_probabilities - eager_probabilities).max())
-```
-
 #### Which One When
 To find your way among the serving paths, find your situation in the table: it gives the path to use and the file it runs.
 
@@ -439,8 +375,6 @@ uv run python -m vision_training.deployment.export_model --experiment_folder ~/D
 #   --skip_tensorrt_check                     install without running the TensorRT engine (no Docker or GPU needed)
 #   --show_warnings                           show the harmless library warnings
 ```
-
-With a TensorRT precision, the export also builds and runs the engine in a temporary Triton container, so Docker and a GPU are needed; `--skip_tensorrt_check` skips it. TensorRT runs an FP32 engine with TF32. An FP32 engine missing the FP32 tolerances still passes within 4 times the difference TF32 makes in the eager model on the same batch; the console then reads `Matches The Eager Model Within Its TF32 Roundings`. The keypoint detector and the M2M and SEL tutorial runs pass this way. An FP16 engine is compared with the eager FP16 copy of the network at 100 times the FP32 tolerances; missing them, it passes within 4 times the difference that copy has from the FP32 eager model, compared with the FP32 eager model, and the console reads `Matches The Eager Model Within Its FP16 Roundings`. The FP16 engine of M2M passes this way: FP16 moves its uncertain probabilities by 1e-02 to 3e-02 in the eager model as in the engine.
 
 <p align="center">
   <img src="README/export_pipeline.png" width="100%" />
