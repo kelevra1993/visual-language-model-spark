@@ -424,19 +424,8 @@ print(eager_probabilities.max(), np.abs(torchscript_probabilities - eager_probab
       np.abs(onnx_probabilities - eager_probabilities).max())
 ```
 
-The serving paths, timed by the [serving benchmark](documentation/architecture_benchmarking/serving_benchmark_plan.md) on the 9-class version of this classifier:
-
-| Path | File | Runs with | Checked by the export | Batch 1 (milliseconds) | Batch 16 (images per second) |
-|---|---|---|---|---|---|
-| In the process, eager | checkpoint | Python, PyTorch, this repository | reference | 2.2 | 349 |
-| In the process, TorchScript | `model.pt` | PyTorch or libtorch | yes | 3.3 | 355 |
-| Triton, TorchScript | `model.pt` | Triton | yes | 4.5 | 320 |
-| Triton, ONNX Runtime CUDA | `model.onnx` | Triton | yes | 3.6 | 435 |
-| Triton, ONNX with TensorRT FP32 | `model.onnx` | Triton, engine tied to one GPU model | yes, the engine | 3.0 | 646 |
-| Triton, ONNX with TensorRT FP16 | `model.onnx` | Triton, engine tied to one GPU model | yes, the engine against eager FP16 | 2.5 | 1,215 |
-
 #### Which One When
-To find your way among these paths, find your situation in the table: it gives the path to use and the file it runs.
+To find your way among the serving paths, find your situation in the table: it gives the path to use and the file it runs.
 
 | Your situation | Use | File |
 |---|---|---|
@@ -479,30 +468,7 @@ With a TensorRT precision, the export also builds and runs the engine in a tempo
   <img src="README/export_pipeline.png" width="100%" />
 </p>
 
-The models go to `vision_training/deployment/triton/served_models/<model name>_<format>/<version>/` with their `config.pbtxt`:
-
-| Model name | Inputs | Outputs |
-|---|---|---|
-| `image_classifier` | `images` [B, 3, S, S] | `class_probabilities` [B, K] |
-| `object_detector` | `images` [B, 3, S, S]<br>`image_windows` [B, 4] | `detection_boxes` [B, D, 4]<br>`detection_scores` [B, D]<br>`detection_labels` [B, D]<br>`number_detections` [B] |
-| `instance_segmenter` | `images` [B, 3, S, S]<br>`image_windows` [B, 4] | the four outputs of `object_detector`<br>`detection_masks` [B, D, M, M] |
-| `keypoint_detector` | `images` [B, 3, S, S] | `candidate_positions` [B, C, N, 2]<br>`candidate_scores` [B, C, N]<br>`candidate_tags` [B, C, N] |
-| `semantic_segmenter` | `images` [B, 3, S, S] | `class_map` [B, S, S]<br>`class_probabilities` [B, K, S, S] |
-| `sequence_classifier` | `images` [B, T, 3, S, S] | `class_probabilities` [B, K] |
-| `sequence_labeller` | `images` [B, T, 3, S, S] | `class_probabilities` [B, T, K] |
-| `sequence_comparator` | `before_images` [B, T, 3, S, S]<br>`after_images` [B, T, 3, S, S] | `class_probabilities` [B, K] |
-| `frame_selector` | `images` [B, T, 3, S, S] | `class_probabilities` [B, T, K] |
-| `image_encoder` | `images` [B, 3, S, S] | `representations` [B, F] |
-
-S is `Data.image_settings.size`, K the number of classes, T the number of frames, D the largest number of detections, M `MaskHead.mask_resolution`, C the heatmap channels, N the candidates per channel and F the size of the representation. Inputs are float32 BGR images in [0, 255]; the normalization is inside the model. Client-side post-processing, the SEL decoder and ensembles: [tools reference](documentation/reference/tools_reference.md#export).
-
-Whenever a client sends a photo to a detector or an instance segmenter, it also sends `image_windows`, the [x1, y1, x2, y2] region of the resized photo in the input (`compute_image_window` of `vision_training/data/preprocessing.py`). The model clips its boxes to it, so no box reaches the padding. The evaluation clips them the same way.
-
-The export also writes two files next to the model:
-- `detection_score_thresholds.json` (detectors and instance segmenters): the score threshold built into the model for every class. It is the threshold of `class_thresholds.json` of the exported checkpoint, or `Detector.inference.score_threshold` for a class that never reaches the target precision. When both `Checkpoint_Evaluation/` and `Evaluation/` hold that file, the export takes the one of `Checkpoint_Evaluation/` and names both in a yellow line.
-- `keypoint_channels.json` (keypoint detectors): the class, keypoint and skeleton of every heatmap channel, read by `read_keypoint_channels` of `vision_training/deployment/keypoint_deployment.py`.
-
-A detector or instance segmenter exported before 2026-11-27 takes `images` only: the clients of the repository refuse it, export the run again.
+The models go to `vision_training/deployment/triton/served_models/<model name>_<format>/<version>/` with their `config.pbtxt`; their inputs and outputs are in the [tools reference](documentation/reference/tools_reference.md#served-models).
 
 > [!WARNING]
 > Before production, consider these two options:
@@ -619,7 +585,7 @@ image_classifier_onnx: 100%|██████████| 1000/1000 [00:10<00:
 ```
 
 ### Serving Formats And Precision
-Before a model goes to production, its serving path and [number format](documentation/reference/tools_reference.md#the-same-values-in-every-format) set its speed, memory and drift from the FP32 model. The numbers come from the [serving benchmark](documentation/architecture_benchmarking/serving_benchmark_plan.md) on the DGX Spark, Triton 26.01.
+Before a model goes to production, its serving path and [number format](documentation/reference/tools_reference.md#the-same-values-in-every-format) set its speed, memory and drift from the FP32 model. The numbers come from the [serving benchmark](documentation/architecture_benchmarking/serving_benchmark_plan.md) on the DGX Spark, Triton 26.01; its results per path are in the [tools reference](documentation/reference/tools_reference.md#serving-benchmark-results).
 
 #### What Is Exported Today
 If you are looking for what deploys without new code, the table lists what `export_model.py` writes. Inputs and outputs stay float32 whatever the precision.
@@ -661,23 +627,6 @@ Whenever latency matters more than a portable file, TensorRT compiles `model.onn
 - **Engines built at the first request**: up to 34 seconds for DET, again for every larger batch, and lost with the container.
 - **Engines tied to one GPU and TensorRT version**: `model.onnx` and `model.pt` run on any GPU.
 - **A longer export**: the engine check takes about 1 minute for CLS and 11 for DET.
-
-#### Serving Benchmark Results
-Should you need to pick a serving path, each cell gives CLS (the README classifier, 512 pixels), DET (run_9, 1024 pixels) and M2M (the sequence labelling tutorial run). The median, or p50, is the time half of the one-image requests stay under. The test metric is the score of the eager model, then the change in points of every other path. Triton rows use the exported configuration; the [tools reference](documentation/reference/tools_reference.md#serving-benchmark) reruns the benchmark.
-
-| Path | One image, median (milliseconds) | Batches of 16 (images per second) | Test metric |
-|---|---|---|---|
-| In the process, eager PyTorch | CLS 2.2<br>DET 16.0<br>M2M 3.6 | CLS 349<br>DET 11<br>M2M 1,841 | CLS 82.73 % accuracy<br>DET 86.77 % mAP@0.5<br>M2M 77.15 % frame accuracy |
-| In the process, TorchScript | CLS 3.3<br>DET 15.6<br>M2M 3.4 | CLS 355<br>DET 11<br>M2M 2,013 | not measured |
-| Triton, TorchScript | CLS 4.5<br>DET 24.3<br>M2M 5.9 | CLS 320<br>DET 11<br>M2M 1,788 | CLS 0.00<br>DET 0.00<br>M2M +0.01 |
-| Triton, ONNX Runtime CUDA | CLS 3.6<br>DET 19.5<br>M2M 5.3 | CLS 435<br>DET 71<br>M2M 2,207 | CLS 0.00<br>DET +0.01<br>M2M +0.01 |
-| Triton, ONNX with TensorRT FP32 | CLS 3.0<br>DET 7.5<br>M2M 4.2 | CLS 646<br>DET 189<br>M2M 3,357 | CLS -0.01<br>DET +0.01<br>M2M 0.00 |
-| Triton, ONNX with TensorRT FP16 | CLS 2.5<br>DET 7.7<br>M2M 3.1 | CLS 1,215<br>DET 189<br>M2M 6,249 | CLS -0.03<br>DET +0.21<br>M2M +0.02 |
-
-In short:
-- **TensorRT FP16 is the fastest**: 3.5 (CLS), 17 (DET) and 3.4 (M2M) times eager at batch 16, the metric within 0.21 points.
-- **FP32 paths match eager** within 0.01 points.
-- **TorchScript through Triton is not faster** than eager.
 
 ## Tests
 After a change to the code, run the tests of `tests/`, whose folders mirror `vision_training/` and `scripts/` and include short trainings of every task on tiny synthetic datasets:
