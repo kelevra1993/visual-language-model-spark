@@ -32,9 +32,6 @@
   - [Triton Server](#triton-server)
   - [Serving Formats And Precision](#serving-formats-and-precision)
 - [Tests](#tests)
-- [Docker Image](#docker-image)
-  - [Building The Image](#building-the-image)
-  - [Running A Training](#running-a-training)
 - [Repository Structure](#repository-structure)
 - [Metrics Explained](#metrics-explained)
 
@@ -641,44 +638,6 @@ In case you changed a single folder, run its mirror alone, e.g. `uv run pytest t
   <img src="README/tests_layout.png" width="100%" />
 </p>
 
-## Docker Image
-Should a training run in a container, the `Dockerfile` builds the trainer for `linux/amd64` (cloud machines) and `linux/arm64` (DGX Spark). The CUDA libraries come with the torch wheels, so the image starts from Ubuntu 24.04.
-
-### Building The Image
-Each time the image is built, the machine builds its own architecture:
-
-```bash
-# Build the training image
-docker buildx build --platform linux/arm64 --tag vision-trainer:local --load .
-
-# Build the test stage, which runs the tests in the image
-docker buildx build --platform linux/arm64 --target test --tag vision-trainer:test --load .
-```
-
-So that the cloud machines and the Spark pull the same tag, each architecture is pushed under its own tag, then both are joined:
-
-```bash
-# Push the image of this machine, labelled with its commit (on an amd64 machine: linux/amd64 and <tag>-amd64)
-docker buildx build --platform linux/arm64 --build-arg GIT_COMMIT="$(git rev-parse HEAD)" --tag <registry>/vision-trainer:<tag>-arm64 --push .
-
-# Join both architectures under one tag
-docker buildx imagetools create --tag <registry>/vision-trainer:<tag> <registry>/vision-trainer:<tag>-amd64 <registry>/vision-trainer:<tag>-arm64
-```
-
-### Running A Training
-Before a training starts in a container, it needs the GPU, shared memory for its loader workers, and the data and run folders mounted at the paths of its configuration:
-
-```bash
-# Train with the GPU, the data and run folders mounted, and the configurations of the checkout
-docker run --rm --gpus all --ipc=host --user "$(id -u):$(id -g)" \
-    -v "$HOME/Data:$HOME/Data" -v "$PWD/experiments:$PWD/experiments" \
-    -v "$PWD/vision_training/configurations:/app/vision_training/configurations:ro" \
-    vision-trainer:local python -m vision_training.main \
-    --configuration_path=vision_training/configurations/classification/configuration_synthetic_shapes.yaml
-```
-
-Stop it with `docker stop --timeout 120 <container>`, so that the trainer saves its last checkpoint.
-
 ## Repository Structure
 To find your way in the code, the diagram follows the packages along the path of a training and the tools reading its run folder, and the tree lists where each part lives:
 
@@ -691,7 +650,6 @@ To find your way in the code, the diagram follows the packages along the path of
 ├── README.md                          # This documentation file
 ├── README/                            # Images used in the documentation
 ├── pyproject.toml, uv.lock            # Dependencies and their locked versions
-├── Dockerfile, .dockerignore          # Trainer image (stages uv, base, builder, test, runtime) and the files of its build
 ├── documentation/
 │   ├── architecture_benchmarking/     # Experiment plans, copies of their results, stage figures, experiment_comparisons.yaml
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it

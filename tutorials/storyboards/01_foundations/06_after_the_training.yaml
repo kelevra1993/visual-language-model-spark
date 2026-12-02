@@ -204,7 +204,7 @@ scenes:
       - {type: text, position: [40, 500], text: "├── documentation/", font: diagram_monospace, anchor: ls, highlight: [2]}
       - {type: text, position: [40, 550], text: "│   └── architecture_benchmarking/ · reference/ · task workflows/", font: diagram_monospace, anchor: ls, highlight: [2]}
       - {type: text, position: [40, 600], text: "├── tutorials/", font: diagram_monospace, anchor: ls, highlight: [3]}
-      - {type: text, position: [40, 650], text: "└── README.md · pyproject.toml · uv.lock · Dockerfile", font: diagram_monospace, anchor: ls}
+      - {type: text, position: [40, 650], text: "└── README.md · pyproject.toml · uv.lock", font: diagram_monospace, anchor: ls}
     narration:
       - "To find your way, the training framework holds the entry point, the configurations, the data, the models and losses, the trainers, the evaluation, the tracking and the deployment."
       - "The pre-trained models folder holds the list of the shared models, and receives each one when a training downloads it."
