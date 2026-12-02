@@ -399,9 +399,10 @@ def write_report_listings(results_path: Path, iteration: int, output_folder: Pat
 def read_proposal_recall(evaluation_folder: Path) -> Dict[str, Any]:
     """
     Reads the proposal recall of one checkpoint (proposal_recall.csv): the share of the test objects overlapped by a
-    proposal by 0.5 and 0.7, for all the objects, every size and the proposals of every block alone, with the mean
-    number of valid proposals per image of every block, the values of the bars of the proposal recall scene (one per
-    block row of the file, in the order of the blocks), the recall labels written as percentages.
+    proposal by 0.5 and 0.75 (0.7 in files written before 2026-12-02), for all the objects, every size and the
+    proposals of every block alone, with the mean number of valid proposals per image of every block, the values of
+    the bars of the proposal recall scene (one per block row of the file, in the order of the blocks), the recall
+    labels written as percentages.
 
     Args:
         evaluation_folder (Path): The evaluation folder of the checkpoint.
@@ -414,9 +415,10 @@ def read_proposal_recall(evaluation_folder: Path) -> Dict[str, Any]:
         rows = {row["group"]: row for row in csv.DictReader(f=file_handler)}
     facts = {}
     for group, row in rows.items():
-        for column in ["objects", "recall_50", "recall_70", "proposals_per_image"]:
-            if row[column] != "":
-                facts[f"proposal_recall.{group}.{column}"] = round_fact(value=float(row[column]))
+        # Every column of the file, so that the recall at 0.7 of the older runs is read as well as the one at 0.75
+        for column, value in row.items():
+            if column != "group" and value != "":
+                facts[f"proposal_recall.{group}.{column}"] = round_fact(value=float(value))
 
     # Bars of the proposal recall scene: the proposals and the recall of every block in block order, with their
     # labels, then the recall of every object size

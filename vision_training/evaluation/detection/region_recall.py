@@ -31,9 +31,9 @@ from vision_training.evaluation.detection.object_sizes import (ALL_OBJECTS_GROUP
 from vision_training.models.detection.anchors import Anchors
 from vision_training.models.detection.box_operations import get_intersection_over_union
 
-# Intersection over union thresholds of the proposal recall: the one of the headline mAP@0.5, and a stricter one
-# telling whether the proposals are close enough for the detection heads to refine them into precise boxes
-PROPOSAL_RECALL_THRESHOLDS = [0.5, 0.7]
+# Intersection over union thresholds of the proposal recall, those of the mAP@0.5 and mAP@0.75 of the detections, so
+# that the two tables read column against column (the heads refine the boxes, so neither is a strict upper bound)
+PROPOSAL_RECALL_THRESHOLDS = [0.5, 0.75]
 
 
 def gather_object_boxes(dataset: CocoDetectionDataset, progress_description: Optional[str] = None) -> torch.Tensor:
@@ -261,7 +261,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
                               size_report: bool = True) -> Dict[str, Any]:
     """
     Organises the proposal recall of an evaluated checkpoint for its report: the share of the test objects overlapped
-    by a proposal by at least 0.5 and 0.7, for all the objects, every object size and the proposals of every level
+    by a proposal by at least 0.5 and 0.75, for all the objects, every object size and the proposals of every level
     alone, with the mean number of proposals per image, as the table of the report (its recalls written as
     percentages), the TensorBoard scalars and the rows of proposal_recall.csv.
 
@@ -274,7 +274,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
             them all. Defaults to True.
 
     Returns:
-        Dict[str, Any]: The 'rows' of proposal_recall.csv ('group', 'objects', 'recall_50', 'recall_70',
+        Dict[str, Any]: The 'rows' of proposal_recall.csv ('group', 'objects', 'recall_50', 'recall_75',
             'proposals_per_image'), the 'table' of the report and its 'scalars'.
     """
     levels = proposal_accumulator["levels"]
@@ -293,7 +293,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
     group_names = [ALL_OBJECTS_GROUP, *OBJECT_SIZE_NAMES]
     rows = [{"group": group, "objects": all_proposal_recalls[0.5][group]["objects"],
              "recall_50": all_proposal_recalls[0.5][group]["recall"],
-             "recall_70": all_proposal_recalls[0.7][group]["recall"],
+             "recall_75": all_proposal_recalls[0.75][group]["recall"],
              "proposals_per_image": sum(level_proposals_per_image.values()) if group == ALL_OBJECTS_GROUP else None}
             for group in group_names]
     row_cells = [build_object_size_cells(object_size=group, image_side=image_side) + [row["objects"]]
@@ -305,14 +305,14 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
             best_overlaps=best_overlaps[:, 1 + level_index], side_shares=side_shares,
             intersection_over_union_threshold=threshold)[ALL_OBJECTS_GROUP] for threshold in PROPOSAL_RECALL_THRESHOLDS}
         rows.append({"group": f"block_{level}", "objects": level_recalls[0.5]["objects"],
-                     "recall_50": level_recalls[0.5]["recall"], "recall_70": level_recalls[0.7]["recall"],
+                     "recall_50": level_recalls[0.5]["recall"], "recall_75": level_recalls[0.75]["recall"],
                      "proposals_per_image": level_proposals_per_image[level]})
         row_cells.append([f"Block {level} Proposals"] + [""] * (len(row_cells[0]) - 1))
 
     # Scalars of every row, the proposals per image only where they are counted
     scalars = {}
     for row in rows:
-        for column_name, scalar_name in [("recall_50", "Proposal Recall@0.5"), ("recall_70", "Proposal Recall@0.7"),
+        for column_name, scalar_name in [("recall_50", "Proposal Recall@0.5"), ("recall_75", "Proposal Recall@0.75"),
                                          ("proposals_per_image", "Proposals Per Image")]:
             if row[column_name] is not None:
                 scalars[f"{scalar_name}/{row['group']}"] = row[column_name]
@@ -322,10 +322,10 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
     # an empty line
     legend_lines = ["Share of the test objects overlapped by a proposal of the region proposal network by at least the "
                     "IoU."]
-    columns = build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.7",
+    columns = build_object_size_columns(image_side=image_side) + ["Count", "Recall@0.5", "Recall@0.75",
                                                                   "Proposals\nPer Image"]
     section_breaks = [1, 1 + len(OBJECT_SIZE_NAMES)]
-    table_rows = [cells + [row["recall_50"], row["recall_70"],
+    table_rows = [cells + [row["recall_50"], row["recall_75"],
                            "" if row["proposals_per_image"] is None else f"{row['proposals_per_image']:.1f}"]
                   for cells, row in zip(row_cells, rows, strict=True)]
     if size_report:
@@ -342,7 +342,7 @@ def summarise_proposal_recall(proposal_accumulator: Dict[str, Any], selection: O
     table: EvaluationTable = {
         "title": "Proposal Recall" if selection is None else f"Proposal Recall [{selection}]",
         "columns": columns, "rows": table_rows, "sort_column": None, "per_class": False,
-        "percent_columns": ["Recall@0.5", "Recall@0.7"], "graded_columns": ["Recall@0.5", "Recall@0.7"],
+        "percent_columns": ["Recall@0.5", "Recall@0.75"], "graded_columns": ["Recall@0.5", "Recall@0.75"],
         "section_breaks": section_breaks, "highlighted_rows": [0], "column_spacing": SIZE_TABLE_COLUMN_SPACING,
         "legend": "\n".join(legend_lines)}
     return {"rows": rows, "table": table, "scalars": scalars}
