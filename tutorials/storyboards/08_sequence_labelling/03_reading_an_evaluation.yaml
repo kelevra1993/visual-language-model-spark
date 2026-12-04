@@ -4,9 +4,9 @@
 # metric against its value for a model predicting no_change on every frame (a degenerate solution); the run against
 # the benchmark launches trained from scratch (documentation/architecture_benchmarking/sequence_labelling_results.csv);
 # the segment metrics on the example of documentation/reference/tasks_reference.md and on the run; the settings the
-# experiment plan kept, shown in configuration_example.yaml; the pitfalls and the export. Coordinates of the html
-# scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the figures named
-# figures:sequence_labelling/... are made by tutorials/figures/sequence_labelling.
+# experiment plan kept, shown in configuration_example.yaml; the pitfalls and the export with its TensorRT engine
+# check. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner);
+# the figures named figures:sequence_labelling/... are made by tutorials/figures/sequence_labelling.
 series: sequence_labelling
 series_title: "Sequence Labelling (M2M)"
 chapter: 3
@@ -27,6 +27,7 @@ references:
   - "documentation/architecture_benchmarking/sequence_labelling_results.csv"
   - "vision_training/deployment/input_contract.py · build_input_contract"
   - "vision_training/deployment/export_size_estimates.py · print_export_size_summary"
+  - "vision_training/deployment/export_model.py · check_tensorrt_export"
   - "vision_training/models/pretrained_models.py"
 scenes:
   - kind: title_card
@@ -281,22 +282,28 @@ scenes:
     # The range of the 8-bit pixel values the exported model takes
     literal_numbers: ["0", "255"]
     elements:
-      - {type: box, box: [40, 60, 520, 230], text: "images\n[B, T, {{sequence_labelling.run.input_channels}}, S, S]\nfloat32 BGR in [0, 255]", font: diagram_small, outline: blue}
-      - {type: arrow, points: [[520, 145], [615, 145]], appear: -1}
-      - {type: box, box: [620, 60, 1140, 230], text: "sequence_labeller_torchscript\nsequence_labeller_onnx\ninput normalization inside", font: diagram_small, outline: violet}
-      - {type: arrow, points: [[1140, 145], [1235, 145]]}
-      - {type: box, box: [1240, 60, 1720, 230], text: "class_probabilities\n[B, T, K]", font: diagram_small, outline: aqua}
-      - {type: box, box: [240, 270, 1520, 390], text: "No sequence mask: the sequences of one request share T,\nfrom one to Data.sequence_settings.maximum_sequence_length", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 30, 520, 190], text: "images\n[B, T, {{sequence_labelling.run.input_channels}}, S, S]\nfloat32 BGR in [0, 255]", font: diagram_small, outline: blue}
+      - {type: arrow, points: [[520, 110], [615, 110]], appear: -1}
+      - {type: box, box: [620, 30, 1140, 190], text: "sequence_labeller_torchscript\nsequence_labeller_onnx\ninput normalization inside", font: diagram_small, outline: violet}
+      - {type: arrow, points: [[1140, 110], [1235, 110]]}
+      - {type: box, box: [1240, 30, 1720, 190], text: "class_probabilities\n[B, T, K]", font: diagram_small, outline: aqua}
+      - {type: box, box: [240, 215, 1520, 325], text: "No sequence mask: the sequences of one request share T,\nfrom one to Data.sequence_settings.maximum_sequence_length", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
       # The dynamo ONNX export writes the frames of its trace into the output after the bidirectional LSTM, which
       # Triton refuses against the dynamic frames of config.pbtxt; restore_dynamic_output_frames of
       # vision_training/deployment/export_formats.py gives that axis the frames of the input again
-      - {type: box, box: [240, 420, 1520, 540], text: "sequence_labeller_onnx: output frames fixed to the trace by the dynamo export,\nmade dynamic again by restore_dynamic_output_frames for Triton", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [240, 350, 1520, 455], text: "sequence_labeller_onnx: output frames fixed to the trace by the dynamo export,\nmade dynamic again by restore_dynamic_output_frames for Triton", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      # The TensorRT engine check of the ONNX model (check_tensorrt_export of export_model.py): the engines of this
+      # run miss the tolerances in FP32 (run with TF32) and in FP16, and pass within the factor of
+      # vision_training/deployment/tensorrt_check.py times the roundings of that precision in the eager model
+      - {type: box, box: [240, 480, 1520, 585], text: "TensorRT engine, FP32 or FP16: misses the tolerances of the check,\naccepted within {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR}} x the TF32 or FP16 roundings of the eager model", font: diagram_small, outline: violet, appear: 3, highlight: [3, 4]}
       # The input contract of the run (vision_training/deployment/input_contract.py), written by every export
-      - {type: box, box: [240, 570, 1520, 700], text: "preprocessing.json next to the model, and the metadata of the ONNX model:\ncolor order · resize · size · padding · layout NTCHW · value range", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [240, 610, 1520, 715], text: "preprocessing.json next to the model, and the metadata of the ONNX model:\ncolor order · resize · size · padding · layout NTCHW · value range", font: diagram_small, outline: blue, appear: 5, highlight: [5]}
     narration:
       - "The export writes sequence labeler in Torch Script and ONNX: images of B by T by {{sequence_labelling.run.input_channels:words}} by S by S in, the class probabilities of B by T by K out, the input normalization inside the model."
       - "It has no sequence mask, so every sequence of one request has the same number of frames, from one to the maximum sequence length."
       - "Before serving the ONNX file, know that the dynamo export fixes its output to the frames of the trace, so the export gives that axis the frames of the input again, which Triton needs to load it."
+      - "Its TensorRT engine misses the tolerances of the export check, in FP32 as in FP16: these precisions move the uncertain probabilities of this model, in the eager model too."
+      - "So the check accepts the engine within {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR:words}} times the difference that precision makes in the eager model on the same batch, while an engine far off it still fails."
       - "The export also writes the color order, resize, size, padding, layout and value range of the run in the preprocessing file next to the model and in the ONNX metadata, for a server to build the frames as the training did."
       - "The size of these files, and of the checkpoint, is printed before the first iteration, in the Export Sizes panel of the launch."
 
