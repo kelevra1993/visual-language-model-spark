@@ -1,6 +1,6 @@
 # Semantic Segmentation (`SEG`) Audit
 
-If you train, evaluate, or deploy U-Net semantic segmentation models — especially on many-class imbalanced datasets like the 35-class synthetic shapes benchmark where the default recipe collapsed to background (`3.67 %`–`4.44 %` mIoU) — this report details every task-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes and real 35-class `synthetic_shapes` ablations on NVIDIA GB10 (`2026-12-03`). Shared pipeline issues are documented in [general.md](general.md).
+If you train, evaluate, or deploy U-Net semantic segmentation models — especially on many-class imbalanced datasets like the 35-class synthetic shapes benchmark where the default recipe collapsed to background (`3.67 %`–`4.44 %` mIoU) — this report details every task-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes and `256×256` + `384×384` real 35-class `synthetic_shapes` ablations on NVIDIA GB10 (`2026-12-03`–`2026-12-04`). Shared pipeline issues are documented in [general.md](general.md).
 
 ## Table Of Content
 - [Why The 35-Class Synthetic Recipe Collapses To Background](#why-the-35-class-synthetic-recipe-collapses-to-background)
@@ -23,11 +23,13 @@ Before reviewing individual items, understand the five code-proven mechanisms th
 4. **No deep supervision, no warmup, no gradient clipping, and `backbone_lr_mult = 1.0` at `lr = 1e-3` ([L4]):** Step-1 random decoder gradients hit a 19-conv non-residual U-Net (and any pretrained backbone) at full learning rate.
 5. **Unnormalized/unactivated upsampling concatenated with post-BN+ReLU+SE skips, plus receptive field `282 px` smaller than maximum `410 px` shapes ([L5], [L6]).**
 
-**GB10 Empirical Verification (`2 000` real 35-class `synthetic_shapes` train / `200` val images, `256×256`, `1 200` steps, `B=16`, AdamW `1e-3`):**
-- **Repo default (`16` ch + `CE + Soft Dice` + `SE=True` + no DS):** stalled at **`0.55 %` foreground mIoU** (`2.94 %` all-class mIoU, `53.35 %` binary FG IoU, `9/35` classes active, `86.50 %` bg predicted vs `75.2 %` true).
-- **Drop Dice + widen `"1"` to `64` ch + deep supervision + warmup + `SE=False`:** jumped **`9.9×` to `5.44 %` foreground mIoU** (`7.95 %` all-class, `87.72 %` binary FG IoU, `27/35` classes active, `77.54 %` bg).
-- **Same + dampened $\sqrt{N/(K \cdot N_c)}$ class weights ([L6]):** jumped **`21.9×` to `12.07 %` foreground mIoU** (`14.35 %` all-class, `85.01 %` binary FG IoU, `32/35` classes active, `71.86 %` bg — climbing `2.41 -> 5.29 -> 12.07 %` across steps `400/800/1200`).
-- **Same + uncapped repo `"balanced"` weights:** degraded to `5.40 %` foreground mIoU and collapsed `binary_fg_IoU` to `40.86 %` (`39.04 %` bg predicted), directly confirming [L6] that uncapped inverse-frequency weights over-flood foreground predictions.
+**GB10 Empirical Verification (`256×256`, 1 200 steps & `384×384`, 2 500 steps on real 36-class `synthetic_shapes`, `B=16`, AdamW `1e-3`):**
+- **`256×256` (`2 000` train / `200` val, 1 200 steps):** repo default stalled at **`0.55 %` foreground mIoU** (`2.94 %` all-class, `9/35` classes active); dropping Soft Dice + widening `"1"` to `64` ch + deep supervision + warmup + `SE=False` jumped **`9.9×` to `5.44 %` fg mIoU**; adding dampened $\sqrt{N/(K \cdot N_c)}$ class weights ([L6]) jumped **`21.9×` to `12.07 %` fg mIoU** (`32/35` classes active), whereas uncapped repo `"balanced"` degraded to `5.40 %` fg mIoU and collapsed `binary_fg_IoU` to `40.86 %`.
+- **`384×384` full ladder (`4 000` train / `200` val, 2 500 cosine steps, `B=16`):**
+  - `B1` repo default (`16` ch + `CE + Soft Dice` + `SE=True`, `784 964` params): **`1.02 %` fg mIoU** (`3.63 %` all-mIoU, `85.33 %` binary fg IoU, `14/35` classes active).
+  - `B2` (`64` ch + `CE` + sqrt-balanced + DS + bilinear + `SE=False`, **fewer params `772 884`**): **`26.84 %` fg mIoU (`+25.82` points)**, `28.79 %` all-mIoU, `91.11 %` binary fg IoU, **`35/35` classes active**.
+  - `B3` (`B2` + `1×1` projection shortcuts [L3] + BN after upsampling [L5], `810 708` params): **`29.74 %` fg mIoU (`+2.90` points over `B2`)**, `31.60 %` all-mIoU, `90.52 %` binary fg IoU, `35/35` classes.
+  - **`B4` (`B3` + `0.5×` foreground-only Log-Dice [L1], `810 708` params):** **`30.95 %` fg mIoU (`+29.93` points / `30.3×` over `B1`, `+1.21` points over `B3`), `32.80 %` all-mIoU, `92.99 %` binary fg IoU (`+2.47` points over `B3`), `35/35` classes active**.
 
 ---
 
@@ -37,13 +39,13 @@ To prioritize fixes quickly, this table lists the highest-impact semantic segmen
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| L1 | Learning | Critical | Confirmed (GB10) | `losses/segmentation_losses.py:14-88`, `configuration_synthetic_shapes.yaml:294-307` | All-background class-prior predictor is an exact stationary point of `CE + Soft Dice`; real 35-class GB10 ablation jumped `0.55 % -> 5.44 %` fg mIoU (`12.07 %` with sqrt weights) |
+| L1 | Learning | Critical | Confirmed (GB10) | `losses/segmentation_losses.py:14-88`, `configuration_synthetic_shapes.yaml:294-307` | All-background stationary basin in `CE + Soft Dice`; `384 px` 36-class ablation jumped `1.02 % -> 26.84 % -> 30.95 %` fg mIoU (`30.3×`, `+1.21` pts from fg-only Log-Dice) |
 | L2 | Learning | Critical | Confirmed (GB10) | `configuration_synthetic_shapes.yaml:263`, `configuration_example.yaml:263`, `semantic_segmenter.py:73-76` | Final decoder level outputs only `16` (or `32`) channels into a 36-class 1×1 classifier after a single 3×3 conv |
 | P1 | Performance / Memory | Critical | Confirmed (GB10) | `losses/segmentation_losses.py:76-88` | `compute_dice_loss` takes `92.66 ms / 1.846 GiB` (`B=8, K=36, 512 px`) vs `39.61 ms / 1.281 GiB` gather/scatter Dice (**`2.34×` faster**, `-30.6 %` VRAM, zero syncs) |
 | P2 | Performance | Critical | Confirmed | `segmentation_trainer.py:342-348`, `segmentation_metrics.py:38-40,129-149` | Per-step `compute_batch_metrics` runs boolean-mask syncs and 5 `.tolist()` syncs while discarding per-class lists |
 | B1 | Bug | High | Confirmed | `losses/segmentation_losses.py:38-53` | `compute_segmentation_cross_entropy` denominator ignores `label_smoothing` weight shift (11.4× background distortion under balanced weights) |
 | B2 | Bug | High | Confirmed | `models/segmentation/sliding_window.py:28-31` | `compute_tile_starts` emits 1-pixel-shifted duplicate tiles (e.g. `[0, 384, 385]`), wasting up to 2.25× compute and doubling right/bottom overlap weight |
-| L3 | Learning | High | Confirmed | `convolution_block.py:163-165`, `segmentation_decoder.py:97-105` | Zero residual shortcuts in every 2-layer decoder level and 4 of 6 backbone blocks because `ConvolutionBlock` lacks 1×1 projection shortcuts |
+| L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:163-165`, `segmentation_decoder.py:97-105` | Zero residual shortcuts in 2-layer decoder levels and 4/6 backbone blocks; adding 1×1 projection shortcuts + upsample BN (`B3`) added **`+2.90` points fg mIoU** (`26.84 % -> 29.74 %` @ `384 px`) |
 | L4 | Learning | High | Confirmed (GB10) | `configuration_{example,synthetic_shapes}.yaml:60,77-96,249,278` | Deep supervision off, zero warmup, constant Adam, EMA off, and pretrained `backbone_lr_mult: 1.0` |
 | M1 | Metric / Eval | High | Confirmed | `segmentation_metrics.py:140-143`, `boundary_metrics.py:42,97-99`, `segmentation_trainer.py:594` | Headline `Mean IoU` and `Mean Boundary IoU/F1` include background class 0 (masking foreground collapse and rewarding wrong-class silhouettes) |
 | P3 | Performance / Memory | High | Confirmed (GB10) | `segmentation_losses.py:49,76,111-134`, `semantic_segmenter.py:168-176` | Lovász measured `204.76 ms/step` at `B=4, K=36, 512 px` (`>400 ms` at `B=8`); Focal CE, Dice, and Lovász recompute softmax up to 3× |
@@ -82,10 +84,10 @@ In order to keep training losses, tiled inference, evaluation samples, and expor
 To unblock 35-class segmentation and improve convergence across all multi-class dense masks, target these architectural and loss bottlenecks.
 
 ### L1. Exact background-collapse stationary basin in `CE + Soft Dice` and `1/K` Soft Dice gradient vanishing
-- **Severity:** Critical · **Status:** Confirmed by static mathematical proof and real 35-class GB10 ablation (`0.55 % -> 5.44 %` / `12.07 %` fg mIoU)
+- **Severity:** Critical · **Status:** Confirmed by static mathematical proof and real 36-class GB10 ablations (`256 px`: `0.55 % -> 12.07 %`; `384 px`: `1.02 % -> 26.84 % -> 30.95 %` fg mIoU)
 - **Location:** `vision_training/losses/segmentation_losses.py:14-88`; `configurations/semantic_segmentation/configuration_synthetic_shapes.yaml:294-307`
-- **Mechanism:** At the all-background prior predictor $p_k = q_k$, $\sum_i \partial \text{Dice}_k / \partial p_k(i) = 1/2$ identically for all $k$, so chaining through the softmax Jacobian yields $\partial L_{\text{Dice}} / \partial b_m = 0$ alongside $\partial L_{\text{CE}} / \partial b_m = 0$ for any positive loss weights. Moreover, on rare foreground pixels, $1/T_c$ cancels against $q_c(1 - q_c) \approx T_c/N$, leaving Soft Dice gradients **36× weaker than unweighted CE**.
-- **Fix:** Enable `focal_gamma: 2.0` (15.8× relative foreground boost at `q_0 = 0.75`), add a **Log-Dice** (`-log(Dice + eps)`) or **Focal-Tversky** option (preserving the $1/T_c$ boost after softmax), optionally exclude background class 0 from Dice (standard in nnU-Net), and pair with dampened class weighting ([L6](#l6-additional-medium-severity-segmentation-learning-hindrances)).
+- **Mechanism:** At the all-background prior predictor $p_k = q_k$, $\sum_i \partial \text{Dice}_k / \partial p_k(i) = 1/2$ identically for all $k$, so chaining through the softmax Jacobian yields $\partial L_{\text{Dice}} / \partial b_m = 0$ alongside $\partial L_{\text{CE}} / \partial b_m = 0$ for any positive loss weights. Moreover, on rare foreground pixels, $1/T_c$ cancels against $q_c(1 - q_c) \approx T_c/N$, leaving Soft Dice gradients **36× weaker than unweighted CE**. On `384×384` (`B4` vs `B3`), adding `0.5×` foreground-only **Log-Dice** (`-log(Dice + eps)`, excluding class 0) on top of the stabilized U-Net added another **`+1.21` points fg mIoU** (`29.74 % -> 30.95 %`) and **`+2.47` points binary fg IoU** (`90.52 % -> 92.99 %`).
+- **Fix:** Enable `focal_gamma: 2.0` (15.8× relative foreground boost at `q_0 = 0.75`), add a foreground-only **Log-Dice** (`-log(Dice + eps)`) or **Focal-Tversky** option (preserving the $1/T_c$ boost after softmax), exclude background class 0 from Dice (standard in nnU-Net), and pair with dampened class weighting ([L6](#l6-additional-medium-severity-segmentation-learning-hindrances)).
 
 ### L2. Severe final-decoder channel bottleneck (`16` or `32` channels into `36+` classes)
 - **Severity:** Critical · **Status:** Confirmed statically and in real 35-class GB10 ablation (see summary above)
@@ -94,19 +96,19 @@ To unblock 35-class segmentation and improve convergence across all multi-class 
 - **Fix:** Widen decoder level `"1"` to at least `[2, 64]` (generally `[2, max(64, 2 * K)]`).
 
 ### L3. Zero residual shortcuts in every 2-layer decoder block and 4 of 6 backbone blocks
-- **Severity:** High · **Status:** Confirmed by static code proof
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`B3` added `+2.90` points fg mIoU over `B2` at `384 px` when paired with upsample BN)
 - **Location:** `convolution_block.py:163-165,342-344`; `segmentation_decoder.py:97-105`; `configuration_synthetic_shapes.yaml:198-205,257-271`
-- **Mechanism:** Every decoder level concatenates `skip_channels + level_channels > level_channels`, so `residual_parity = 1` produces **0 residual shortcuts** in every 2-layer decoder level even when `residual_nets: True`, and 0 shortcuts in Backbone blocks 1, 2, 4, and 6 (see [general.md L3](general.md#l3-no-11-projection-shortcuts-in-convolutionblock)).
+- **Mechanism:** Every decoder level concatenates `skip_channels + level_channels > level_channels`, so `residual_parity = 1` produces **0 residual shortcuts** in every 2-layer decoder level even when `residual_nets: True`, and 0 shortcuts in Backbone blocks 1, 2, 4, and 6 (see [general.md L3](general.md#l3-no-11-projection-shortcuts-in-convolutionblock)). Adding 1×1 projection shortcuts across backbone and decoder blocks plus BN+ReLU after upsampling (`B3` vs `B2` at `384×384`, 2 500 steps) lifted fg mIoU from **`26.84 %` to `29.74 %` (`+2.90` points)** and all-class mIoU from `28.79 %` to `31.60 %`.
 - **Fix:** Add optional 1×1 projection shortcuts in `ConvolutionBlock` when `input_channels != output_channels`.
 
 ### L4. Default recipe omits deep supervision, LR warmup, schedule decay, EMA, gradient clipping, and pretrained backbone LR scaling
-- **Severity:** High · **Status:** Confirmed statically / Hypothesis on convergence gain
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`B2` jumped `+25.82` points fg mIoU over `B1` at `384 px`)
 - **Location:** `configuration_{example,synthetic_shapes}.yaml:60,77-96,249,278`; `base_trainer.py:946-969`
 - **Mechanism:** `deep_supervision_weights: {}` leaves a 19-conv unshortcutted U-Net without intermediate gradient paths; `warmup_iterations: 0`, constant Adam `1e-3`, EMA off, and `Backbone.pretrained.learning_rate_multiplier: 1.0` overwrite pretrained features on step 1.
 - **Fix:** Enable `deep_supervision_weights` (e.g. `{"5": 0.1, "4": 0.2, "3": 0.3, "2": 0.4}`), 200+ warmup iterations, AdamW + cosine decay, EMA, and `learning_rate_multiplier: 0.1` for pretrained backbones.
 
 ### L5. Unnormalized/unactivated upsampling concatenation, checkerboard `ConvTranspose2d`, and SE background dominance
-- **Severity:** Medium-High · **Status:** Confirmed statically / Hypothesis on mIoU gain
+- **Severity:** Medium-High · **Status:** Confirmed statically and empirically on GB10 (combined `B3` added `+2.90` points fg mIoU over `B2` at `384 px`)
 - **Location:** `segmentation_decoder.py:86-95,132-142`; `squeeze_and_excitation.py:54-61`; `configuration_synthetic_shapes.yaml:234,254`
 - **Mechanism:** Upsampling layers have no BN or ReLU before concatenating with strictly non-negative post-BN+ReLU+SE skips; default `transposed` upsampling introduces checkerboard artifacts; per-layer SE (`sigmoid ≈ 0.5`) attenuates non-residual blocks and is dominated by `75.00 %` textured background pixels in global average pooling.
 - **Fix:** Add BN + ReLU after upsampling, default to `bilinear`, and test `squeeze_and_excite: False` on dense small-object segmentation.

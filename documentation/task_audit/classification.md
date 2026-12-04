@@ -1,6 +1,6 @@
 # Classification (`CLS`) Audit
 
-If you train, evaluate, calibrate, or export multi-class or multi-label image classifiers, this report covers every task-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes on NVIDIA GB10 (`2026-12-03`). Shared pipeline issues (data loading, augmentation batching, optimizer weight decay, `BaseTrainer` syncs, EMA BN lag) are detailed in [general.md](general.md) and cross-referenced here where they directly impact classification.
+If you train, evaluate, calibrate, or export multi-class or multi-label image classifiers, this report covers every task-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes and high-resolution ablations on NVIDIA GB10 (`2026-12-03`–`2026-12-04`). Shared pipeline issues (data loading, augmentation batching, optimizer weight decay, `BaseTrainer` syncs, EMA BN lag) are detailed in [general.md](general.md) and cross-referenced here where they directly impact classification.
 
 ## Table Of Content
 - [Priority Overview](#priority-overview)
@@ -17,7 +17,7 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| B1 | Bug | Critical | Confirmed | `losses/classification_losses.py:38-40,96-109` | Multi-label `class_weighting: "balanced"` passes multi-class `weight=` instead of `pos_weight=` to BCE |
+| B1 | Bug | Critical | Confirmed (GB10) | `losses/classification_losses.py:38-40,96-109` | Multi-label `class_weighting: "balanced"` passes `weight=` instead of `pos_weight=`: collapsed to `0.00 %` F1 vs `32.91 %` all-F1 (`32.62 %` rare-F1) with `pos_weight=` on real 10-class `256 px` multi-shape images |
 | L1 | Learning | Critical | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:123-144,248-255`, `classification_head.py:137-143` | `[256, 128]` + dropout collapsed to `1.45 %` vs `97.10 %` Top-1 (`+95.65` points) at `K=2 000` on GB10; `flatten` clashes with spatial augmentations |
 | M1 | Metric / Eval | Critical | Confirmed | `classification_trainer.py:668-676,720-735`, `temperature_explorer.py:228-260` | Both per-class thresholds and logit temperature are fitted directly on the test split (selection bias); no NLL or ECE calibration metric |
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
@@ -25,7 +25,7 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 | B2 | Bug | High | Confirmed | `classification_metrics.py:142-143`, `classification_trainer.py:334,646,668-683` | Float32 softmax underflow (`p = 0`) corrupts Top-k tie-breaking; saturation (`p = 1`) collapses PR/ROC curves and thresholds |
 | B3 | Bug | High | Confirmed | `evaluation/classification/score_curves.py:135-160` | `format_threshold_label` has binary-float floor drop, FP32 round-trip collision near `1.0`, and `OverflowError` on tiny float64 scores |
 | B4 | Bug | High | Confirmed | `classification_trainer.py:142-152`, `classification_losses.py:43-76`, `classification_checks.py:141-177` | `drops_last_training_batch()` ignores `decorrelation.activated`, causing ~64× loss spikes on small trailing batches and zero grad at $N = 1$ |
-| L2 | Learning | High | Confirmed / Hypothesis | `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185` | Bimodal augmentation (`p = 0.3` leaves `70.00 %` unaugmented; remaining `30.00 %` stack ~6.5 distortions including channel swaps and jigsaw) |
+| L2 | Learning | High | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185` | Shipped bimodal `p = 0.3` 26-op stack scored `74.54 %` vs smooth `p = 0.8` 4-op `DataAugmenter` at **`84.49 %` (`+9.95` points, `+20.97` at step 1000)** on `384 px` 35-class shapes |
 | L3 | Learning / Perf | High | Confirmed | `configurations/classification/*.yaml:228,231`, `experiment_plan.md:286-311` | `squeeze_and_excite: True` (61 per-conv SE modules) remains on in all 6 CLS configs despite the settled benchmark favoring `False` (25–33 % faster) |
 | L4 | Learning | High | Confirmed / Hypothesis | `base_trainer.py:806-844`, `configurations/classification/*.yaml:64,81-92` | Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay allows unbounded logit growth; enabling WD decays BN/LN/biases |
 | L5 | Learning | High | Confirmed | `configurations/classification/configuration_example.yaml:15-18,30,97,261` | Example template sets `class_weighting: "balanced"` on long-tailed ImageNet-22k (~1 500× weight ratio), EMA off, and val equal to test |
@@ -41,9 +41,13 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 In order to avoid silent gradient distortion, metric corruption, and deployment threshold mismatches in classification, resolve these verified bugs first.
 
 ### B1. Multi-label `class_weighting: "balanced"` passes `weight=` instead of `pos_weight=` to BCE
-- **Severity:** Critical · **Status:** Confirmed by static code proof
+- **Severity:** Critical · **Status:** Confirmed statically and empirically on GB10 (`0.00 %` F1 finite collapse vs `32.91 %` all-F1 / `32.62 %` rare-F1 with `pos_weight=`)
 - **Location:** `vision_training/losses/classification_losses.py:38-40,96-109`; `vision_training/trainers/classification_trainer.py:176-178`; active in `configurations/classification/configuration_synthetic_counted_shapes.yaml:260,264`
-- **Mechanism:** `build_model` computes $w_k = \frac{\sum_j n_j}{K \cdot \max(n_k, 1)}$ and passes it as `weight=class_weights` to `binary_cross_entropy_with_logits`. In PyTorch, `weight` multiplies **both** the positive term and the negative term of class $k$ equally: $\ell_k = w_k [-y_k \log \sigma(z_k) - (1-y_k)\log(1-\sigma(z_k))]$. For a class with `1.00 %` positives and `99.00 %` negatives, `weight` scales the `99.00 %` negative gradients by $w_k$ too, failing to rebalance positives against negatives (which requires `pos_weight = (N - n_k) / max(n_k, 1)`). Worse, an absent class ($n_k = 0$) gets huge weight $\sum n_j / K$ on `100.00 %` negative targets.
+- **Mechanism:** `build_model` computes $w_k = \frac{\sum_j n_j}{K \cdot \max(n_k, 1)}$ and passes it as `weight=class_weights` to `binary_cross_entropy_with_logits`. In PyTorch, `weight` multiplies **both** the positive term and the negative term of class $k$ equally: $\ell_k = w_k [-y_k \log \sigma(z_k) - (1-y_k)\log(1-\sigma(z_k))]$. For a rare class, `weight` scales its `~97 %` negative gradients by $w_k$ too, failing to rebalance positives against negatives (which requires `pos_weight = (N - n_k) / max(n_k, 1)`), while down-weighting common classes (`w < 1.0`). Worse, an absent class ($n_k = 0$) gets huge weight $\sum n_j / K$ on `100.00 %` negative targets.
+- **GB10 Real Multi-Label Ablation (`ImageClassifier`, `256×256` real 5–6-shape images, 10 classes: 5 common at `24.52 %`–`26.23 %` pos, 5 rare at `2.61 %`–`3.22 %` pos, 2 000 cosine steps, `B=64`):**
+  - `unweighted`: `23.57 %` all-F1 (`43.94 %` common-F1, `3.20 %` rare-F1, `1.75 %` rare recall).
+  - **`repo weight=` (`w ≈ 0.50..0.60` common, `4.59..6.12` rare):** **`0.00 %` all-F1 / `0.00 %` common-F1 / `0.00 %` rare-F1** — verified 100 % finite negative collapse (not NaN; at step 200, `loss = 0.2915`, `mean_prob_common = 0.2360`, `mean_prob_rare = 0.0266`, `max_prob = 0.2886 < 0.5` across all 10 classes).
+  - **`B1 fixed pos_weight = (N - n_k) / n_k`:** **`32.91 %` all-F1 (`+9.34` points over unweighted, `+32.91` points over repo), `32.62 %` rare-F1 (`10.2×` unweighted), `52.80 %` rare recall** (`33.19 %` common-F1).
 - **Fix:** Compute `pos_weight = (total_samples - counts) / counts.clamp(min=1.0)` (zeroing absent classes) and pass `pos_weight=` in `multi_label` mode.
 
 ### B2. Float32 softmax underflow corrupts Top-k accuracy, and saturation collapses PR/ROC curves and thresholds
@@ -92,9 +96,12 @@ Whenever ImageNet-22k or multi-label classifiers underfit, over-saturate logits,
 - **Fix:** Benchmark wider penultimate width (`>= 512` or `1 024`) with `global_pooling: "average"` (paired with wider final backbone channels) and dropout only before the final linear layer (or `0.0` on underfitting 22k runs).
 
 ### L2. Bimodal and label-corrupting augmentation stack in ImageNet-22k configs
-- **Severity:** High · **Status:** Confirmed distribution / Hypothesis on accuracy gain
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+9.95` points final / `+20.97` points at step 1000 on `384×384` real `DataAugmenter`)
 - **Location:** `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185`; `data/augmentations.py:764-778`
-- **Mechanism:** Global `probability: 0.3` leaves `70.00 %` of training images completely unaugmented (not even flipped or cropped), while the remaining `30.00 %` draw from 25 simultaneous active ops (~6.5 stacked distortions per image on average), including label-destroying `random_colour_augmentation` (BGR/RGB channel swaps on color-defined species), `random_jigsaw`, and `random_solarize`.
+- **Mechanism:** Global `probability: 0.3` leaves `70.00 %` of training images completely unaugmented (not even flipped or cropped), while the remaining `30.00 %` draw from 26 simultaneous active ops (~6.5 stacked distortions per image on average), including label-destroying `random_colour_augmentation` (BGR/RGB channel swaps on color-defined species), `random_jigsaw`, and `random_solarize`.
+- **GB10 High-Resolution Ablation (`ImageClassifier`, `384×384` real 35-class `synthetic_shapes`, 3 000 cosine steps, `B=64`, seed 42):**
+  - **Shipped ImageNet-22k `DataAugmenter` (`p = 0.3`, 26 active ops):** step 1000 `25.97 %` (`val_ce 2.1974`), step 2000 `63.46 %` (`1.0427`), step 3000 **`74.54 %` (`val_ce 0.7726`)**.
+  - **Smooth moderate `DataAugmenter` (`p = 0.8`, 4 mild ops: `random_left_right_flip`, `random_crop`, `brightness_contrast_saturation`, `random_blur`):** step 1000 **`46.94 %` (`+20.97` points, `val_ce 1.4732`)**, step 2000 **`75.57 %` (`+12.11` points, `0.7117`)**, step 3000 **`84.49 %` (`+9.95` points, `val_ce 0.4793`)**.
 - **Fix:** Apply mild geometric augmentations (horizontal flip, crop) across most images and limit photometric transforms to 1–2 mild ops per image, turning off channel swaps and jigsaw for fine-grained natural imagery.
 
 ### L3. `squeeze_and_excite: True` stays enabled across all 6 CLS configs despite the settled benchmark

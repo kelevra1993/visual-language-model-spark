@@ -1,6 +1,6 @@
 # General Pipeline, Model, Training, Evaluation, And Deployment Audit
 
-If you want to understand issues that affect every task built on the repository's one backbone design, shared data pipeline, training loop, evaluation framework, and export path, start here. This audit is strictly read-only on the codebase (`2026-11-29` static pass; `2026-12-03` empirical GPU probes on idle NVIDIA GB10, PyTorch 2.14.0+cu130, CUDA 13.0, 20 CPUs, 121 GiB unified memory). Every static finding is verified line by line against the code, and key runtime, VRAM, and convergence hypotheses were measured or tested directly on GB10 without modifying any repository source files.
+If you want to understand issues that affect every task built on the repository's one backbone design, shared data pipeline, training loop, evaluation framework, and export path, start here. This audit is strictly read-only on the codebase (`2026-11-29` static pass; `2026-12-03`–`2026-12-04` empirical GPU probes and `384×384`–`512×512` ablations on idle NVIDIA GB10, PyTorch 2.14.0+cu130, CUDA 13.0, 20 CPUs, 121 GiB unified memory). Every static finding is verified line by line against the code, and key runtime, VRAM, and convergence hypotheses were measured or tested directly on GB10 without modifying any repository source files.
 
 ## Table Of Content
 - [Task Audit Files](#task-audit-files)
@@ -41,24 +41,24 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 |---|---|---|---|---|---|
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
-| P3 | Performance | Critical | Confirmed / Hypothesis | `augmentations.py:1012,1364,1453,1763,1836,1861` | Blocking GPU-to-CPU syncs (`shuffle_frames`, torchvision `equalize`, Kornia `adjust_hue`) and per-image H2D copies in hot augmentation loops |
+| P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
 | B1 | Bug | High | Confirmed | `device_image_operations.py:110-123` | `rotate_on_device` bilinear fill double-attenuates boundary pixels (`C^2 * I`) and corrupts non-zero fills |
 | B2 | Bug | High | Confirmed | `preprocessing.py:82-86,184-196,222-237`, `coco_masks.py:112,370` | `preprocess_boxes` and `restore_boxes_to_original_image` use unrounded scale instead of actual `resized / original` axis scales |
 | B3 | Bug | High | Confirmed | `base_trainer.py:2926-2991,961-965` | BatchNorm running stats are poisoned with NaN before `NonFiniteLossError` rejects the batch; NaN/Inf gradients are never checked before `optimizer.step()` |
 | B4 | Bug | High | Confirmed | `base_trainer.py:2598-2707` | Transient `NonFiniteLossError` on a checkpoint or dump iteration silently skips checkpoint saving, summary, and test evaluation |
-| B5 | Bug | High | Confirmed | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` executes double `BN -> ReLU` across every block boundary |
+| B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
 | B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
 | B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
 | B8 | Bug | High | Confirmed | `grouped_batch_sampler.py:66-72,101-129` | Groups smaller than `images_per_block` (or `batch_size`) have 0 % sampling probability forever when leftovers are smaller than one batch |
 | B9 | Bug | High | Confirmed | `coco_dataset.py:449-451,475-480`, `augmentations.py:1143-1148` | Raw COCO integer keypoints miss `+0.5` pixel-center shift; boundary keypoints at `0.0` are silently dropped on flip or 90-degree rotation |
-| L1 | Learning | High | Confirmed | `base_trainer.py:785-844` | Global `weight_decay` is applied to BatchNorm, LayerNorm, biases, and embeddings |
+| L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
 | L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
-| L3 | Learning | High | Confirmed | `convolution_block.py:165,342-368`, `backbone.py:122` | No 1×1 projection shortcuts: 2-layer channel-changing blocks have zero shortcuts; even-length blocks leave first and last layers un-shortcutted |
+| L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
 | L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
-| L5 | Learning | High | Confirmed | `preprocessing.py:117-159`, `input_contract.py:62,464` | `preprocess_image` downsamples with `cv2.INTER_LINEAR` (no antialiasing) across all non-tiled tasks |
+| L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
 | M1 | Metric / Eval | High | Confirmed | `loaders.py:51,157,359,423,508`, datasets | Test DataLoaders default to `shuffle=True`, causing non-deterministic `Errors/` dumps, permuted `predictions.csv`, and sequence padding blow-up |
 | M2 | Metric / Eval | Medium-High | Confirmed | `recall_intervals.py:203-227` | Korn-Graubard bootstrap CI degenerates to pixel-level effective sample size when a few groups share identical recall in `(0, 1)`; `np.nanvar` uses `ddof=0` |
-| L6 | Learning / Metric | Medium-High | Confirmed / Hypothesis | `weight_averaging.py:22,138-149` | EMA double-smooths BatchNorm running stats with a 5 000-step lag instead of matching averaged weights |
+| L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
 | P4 | Performance | High | Confirmed (GB10) | `main.py`, `base_trainer.py:365-395,836-843` | `torch.compile(default)` on NCHW cuts step time `-16.7 %` and peak VRAM `-24.9 %` on GB10; eager `channels_last` cuts `-12.0 %`; TF32+benchmark cuts FP32 `-12.7 %` |
 | P5 | Performance / Memory | High | Confirmed | `main.py:60-68`, `manifest_cache.py:54-70`, `base_trainer.py:408-444` | `read_manifests_once()` holds 11–15 GiB of parsed manifests through model init and inside `benchmark_speed()` / `view_input_images()` |
 | P6 | Performance | High | Confirmed | `grouped_batch_sampler.py:170-198`, `serialized_records.py:70,120` | `build_grouped_batch_sampler` scans and unpickles `SerializedRecords` up to 6 times; `SerializedRecords` copies 2× RAM on init and per fetch |
@@ -104,10 +104,15 @@ In order to prevent silent numerical corruption, dropped samples, or broken expo
 - **Fix:** Isolate the training step and validation step in separate `try/except` blocks from scheduled save/summary/evaluation triggers, or trigger scheduled actions against `last_saved_iteration` / `last_evaluated_iteration` thresholds on the next healthy step.
 
 ### B5. Pre-activation residual networks (`residual_nets_v2: True`) run double `BN -> ReLU` at every block boundary
-- **Severity:** High · **Status:** Confirmed by static code proof and GB10 step timing (`+6.4 %` step overhead on a 4-block ResNet)
+- **Severity:** Low (downgraded from High after `384×384` GB10 training ablations) · **Status:** Structural overhead confirmed (`+4.8 %`–`6.4 %` step time), **learning-hindrance hypothesis refuted on GB10**
 - **Location:** `vision_training/models/components/convolution_block.py:188-194,239-242,374-379`; `vision_training/models/backbones/backbone.py:118-136`
-- **Mechanism:** Block 1 always ends with post-activation `BN -> ReLU -> MaxPool`, and every subsequent pre-activation block $b \ge 2$ appends `output_normalization (BN) -> output_activation (ReLU) -> MaxPool`. Yet `ConvolutionBlock.__init__` also prepends `BN -> ReLU` before `layer_index == 0` of every pre-activation block. Every stage boundary therefore runs `BN -> ReLU -> MaxPool -> BN -> ReLU -> Conv`. The second `BN` re-centers strictly non-negative features around zero and the second `ReLU` zeroes half of the channels a second time.
-- **Fix:** Omit `BN -> ReLU` before `layer_index == 0` when `pre_activation=True` (since every preceding block already finishes with `BN -> ReLU -> MaxPool`), or apply `output_normalization`/`output_activation` only on feature taps and the final block. Note that this changes `state_dict` keys for existing `RES2` checkpoints.
+- **Mechanism:** Block 1 ends with post-activation `BN -> ReLU -> MaxPool`, and every subsequent pre-activation block $b \ge 2$ appends `output_normalization (BN) -> output_activation (ReLU) -> MaxPool`, while `ConvolutionBlock.__init__` also prepends `BN -> ReLU` before `layer_index == 0`. Every stage boundary therefore runs `BN -> ReLU -> MaxPool -> BN -> ReLU -> Conv`.
+- **GB10 High-Resolution Ablation (`ImageClassifier`, 21-layer 6-block ResNet, `384×384` real 35-class `synthetic_shapes`, 3 000 cosine steps, `B=64`, `SE=False`):**
+  - **Repo `residual_nets_v2: True` (keeping BOTH `BN -> ReLU`, `870 947` params, `182.4 ms/step`):** **`89.69 %` Top-1 (`val_ce = 0.3294`)** on seed 42 (**`+4.15` points** over ResNet-v1 `85.54 %`) and **`85.29 %` Top-1 (`val_ce = 0.4184`)** on seed 101 (**`+1.29` points** over ResNet-v1 `84.00 %`, **`+7.49` points** over global-WD ResNet-v1 `77.80 %`).
+  - **Stripping leading `BN -> ReLU` after `MaxPool2d` (`A6`, `174.3 ms/step`):** dropped to **`86.71 %` (`val_ce = 0.3885`, `-2.98` points WORSE than repo)**.
+  - **Stripping trailing `output_normalization -> output_activation` on blocks 2..5 (`A6b`, true He v2 pre-activation):** dropped to **`86.60 %` (`val_ce = 0.4138`, `-3.09` points WORSE than repo)**; even adding 1×1 projection shortcuts (`A7b`) only reached `87.20 %` (`-2.49` points below repo).
+  - **Why both `BN -> ReLU` help:** `MaxPool2d` skews channel distributions strongly upward (`max` of four features), so pre-pool `BN -> ReLU` stabilizes raw residual sums before pooling while post-pool `BN -> ReLU` re-centers pooled activations before the next stage's convolutions.
+- **Fix:** **Do NOT strip either `BN -> ReLU` from `residual_nets_v2: True`.** Leave the current `RES2` block boundary intact (preserves full checkpoint compatibility and `+3.0` points accuracy; only note the minor `+4.8 %` step-time cost).
 
 ### B6. Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -158,10 +163,13 @@ In order to prevent silent numerical corruption, dropped samples, or broken expo
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
 
 ### L1. Global `weight_decay` is applied to normalization layers, biases, and embeddings
-- **Severity:** High · **Status:** Confirmed by static code proof
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`384×384`, regime-dependent on cumulative `sum(lr) * wd`)
 - **Location:** `vision_training/trainers/base_trainer.py:785-844`
 - **Mechanism:** `build_optimizer` groups parameters only by pretrained LR multiplier and applies one `weight_decay` to every parameter in the group. Under `AdamW` or `SGD` with `weight_decay > 0`, BatchNorm/LayerNorm $\gamma$ and $\beta$, all convolution/linear biases, and embeddings decay toward zero, destabilizing feature scale and prior calibration.
-- **Fix:** Split each LR group into decayed (`parameter.ndim >= 2` and not norm/embedding) and non-decayed (`weight_decay=0.0`) sub-groups.
+- **GB10 High-Resolution Ablations (`384×384` real 35-class `synthetic_shapes`, 3 000 steps, `B=64`):**
+  - **High cumulative decay (`const LR = 1e-3, wd = 0.1`, `sum(lr) * wd = 0.29`):** global WD shrank `mean|bn_gamma|` by **`-24.7 %`** (`0.7749` vs `1.0292`), and excluding norm/bias won at **every** checkpoint: step 500 **`21.23 %` vs `10.69 %` (`+10.54` points)**, step 1000 **`53.77 %` vs `46.46 %` (`+7.31` points)**, step 3000 **`82.23 %` (`val_ce 0.5012`) vs `81.57 %` (`val_ce 0.5218`, `+0.66` points)**.
+  - **Moderate cumulative decay (`cosine 1e-3 -> 1e-5, wd = 0.01`, `sum(lr) * wd = 0.015`, 2 seeds):** negligible BN shrinkage (`1.010` vs `1.024`); seed 42 `85.54 %` vs `87.23 %` (`-1.69` points, single-seed variance) and seed 101 **`84.00 %` vs `77.80 %` (`+6.20` points, `val_ce 0.5097` vs `0.6749`)** — 2-seed mean **`84.77 %` vs `82.52 %` (`+2.25` points, mean `val_ce 0.4745` vs `0.5348`)**. At `wd = 0.05` cosine (seed 42): `mean|bn_gamma|` shrank to `0.9518` vs `1.0262`, with better `val_ce` (`0.4194` vs `0.4355`, Top-1 `85.94 %` vs `86.20 %`).
+- **Fix:** Split each LR group into decayed (`parameter.ndim >= 2` and not norm/embedding) and non-decayed (`weight_decay=0.0`) sub-groups — low-risk standard practice that prevents severe BN shrinkage on long or high-WD runs.
 
 ### L2. Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -170,10 +178,11 @@ Whenever convergence is slower than expected or validation metrics plateau early
 - **Fix:** Set `bias = (normalization not in ("batch", "sequence"))` on post-activation Conv/Linear layers followed by normalization.
 
 ### L3. No 1×1 projection shortcuts in `ConvolutionBlock`
-- **Severity:** High · **Status:** Confirmed by static code proof
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+4.17` points Top-1 at `384×384`; also contributed to `+2.90` points fg-mIoU in 36-class segmentation)
 - **Location:** `vision_training/models/components/convolution_block.py:165,342-368`; `vision_training/models/backbones/backbone.py:122`
 - **Mechanism:** Because `residual_parity = 1` whenever `input_channels != output_channels`, a 2-layer channel-changing block (such as blocks 2, 4, and 6 of `semantic_segmentation/configuration_example.yaml`) has **zero** residual shortcuts even with `residual_nets: True`. Every even-length channel-changing block (`[4, C]`, `[6, C]`, `[16, C]`, `[20, C]`) leaves both its first layer and its last layer outside any shortcut, forcing gradients across every stage transition through two consecutive un-shortcutted convolutions plus `MaxPool2d`.
-- **Fix:** Add an optional 1×1 projection shortcut on `layer_index == 0` when `input_channels != output_channels` so every pair `(0, 1), (2, 3), ...` carries a residual path.
+- **GB10 High-Resolution Ablation (`384×384`, 21-layer 6-block ResNet-v1, 3 000 cosine steps, seed 42):** Adding 1×1 `Conv2d + BatchNorm2d` projection shortcuts on channel-changing blocks 2, 4, and 6 (`+1.29 %` params: `870 531 -> 881 731`) jumped Top-1 from **`85.54 %` (`val_ce = 0.4392`) to `89.71 %` (`val_ce = 0.3323`) — `+4.17` points** (matching repo `residual_nets_v2: True` at `89.69 %`; stacking unnormalized pre-activation 1×1 projections on top of repo `res_v2` scored `88.77 %` and did not stack further).
+- **Fix:** Add an optional 1×1 `Conv2d + BatchNorm2d` projection shortcut on `layer_index == 0` when `input_channels != output_channels` in ResNet-v1 so every pair `(0, 1), (2, 3), ...` carries a residual path.
 
 ### L4. `random_crop` crops blindly across `keep_ratio` black letterbox bars and runs after CPU downsampling
 - **Severity:** High · **Status:** Confirmed empirically on GB10 (`25.82 %` / `32.19 %` / `52.66 %` mean black pixels in SSL views at `16:9` / `2:1` / `3:1`; `61.91 %` of `3:1` views `>50 %` black)
@@ -184,16 +193,20 @@ Whenever convergence is slower than expected or validation metrics plateau early
 - **Fix:** Constrain `draw_area_crop` to the active `image_window` (or crop before resizing when `keep_ratio` is enabled), and compose affine geometric transforms (`rotation`, `translation`, `scale`, `perspective`) into a single `grid_sample` resampling pass.
 
 ### L5. `preprocess_image` downsamples with `cv2.INTER_LINEAR` (no antialiasing) across all non-tiled tasks
-- **Severity:** High · **Status:** Confirmed by static code proof
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+0.83` points Top-1 at `512 -> 384 px`)
 - **Location:** `vision_training/data/preprocessing.py:117-159`; `vision_training/deployment/input_contract.py:62,464`
-- **Mechanism:** Shrinking high-resolution photos to `256` or `512` pixels with `cv2.INTER_LINEAR` samples only a 2×2 source neighborhood per output pixel, causing Moiré aliasing and erasing thin edges and Extra-Small objects (`SegmentationDataset.cut_tile` already uses `cv2.INTER_AREA` when shrinking).
+- **Mechanism:** Shrinking high-resolution photos to `256` or `512` pixels with `cv2.INTER_LINEAR` samples only a 2×2 source neighborhood per output pixel, causing Moiré aliasing and erasing thin edges and Extra-Small objects (`SegmentationDataset.cut_tile` already uses `cv2.INTER_AREA` when shrinking). Measured on GB10 (`384×384` real 35-class `synthetic_shapes` downsampled only `1.33×` from `512 px`, 3 000 cosine steps, identical seed 42): `cv2.INTER_AREA` (`A2`) beat `cv2.INTER_LINEAR` (`A8`) by **`+0.83` points Top-1** (**`85.54 %` vs `84.71 %`**, `val_top5 99.71 %` vs `99.40 %`, `val_ce 0.4392` vs `0.4574`).
 - **Fix:** Use `cv2.INTER_AREA` when downsampling (gated by a configuration option and reflected in `input_contract.py` so existing deployed models stay compatible).
 
 ### L6. EMA double-smooths BatchNorm running statistics with a 5 000-step lag
-- **Severity:** Medium-High · **Status:** Confirmed mechanism / Hypothesis on metric gain
+- **Severity:** Medium (calibrated from Medium-High) · **Status:** Lag confirmed on GB10; **copying live BN refuted (`-11.06` pts)**, `update_bn` confirmed (`+2.28` pts while moving)
 - **Location:** `vision_training/trainers/weight_averaging.py:22,138-149`
-- **Mechanism:** `ExponentialMovingAverage.update` applies `decay = 0.9998` to `running_mean` and `running_var`, which are already exponential moving averages of past training batches. This creates a ~5 000-step statistical lag and a variance mismatch between noisy iterates $\theta_t$ and smoothed weights $\bar{\theta}$.
-- **Fix:** Copy current BN buffers directly (or average with a much shorter decay) and optionally run a short `update_bn` pass over 50–200 training batches before final evaluation or export.
+- **Mechanism:** `ExponentialMovingAverage.update` applies `decay = 0.9998` to `running_mean` and `running_var`, which are already exponential moving averages of past training batches, creating a ~5 000-step statistical lag.
+- **GB10 Empirical Ablation (inside `384×384` `A2` at steps 1000, 2000, and 3000):**
+  - **Step 1000 (active learning, live `46.37 %`):** repo lagged EMA **`56.69 %`** (`CE 1.2906`), **copied live BN `45.63 %` (`-11.06` points WORSE — mismatch between noisy live-weight statistics and smooth EMA weights!)**, **`update_bn` (50 batches) `58.97 %` (`+2.28` points over repo lagged, `CE 1.2278`)**.
+  - **Step 2000 (live `70.77 %`):** repo lagged `79.69 %` (`0.6102`), copied live BN `76.49 %` (`-3.20` points), **`update_bn` `80.00 %` (`+0.31` points, `0.5978`)**.
+  - **Step 3000 (converged `lr = 1e-5`, live `85.54 %`):** repo lagged `85.51 %` (`0.4438`), copied live BN `85.17 %` (`-0.34` points), `update_bn` `85.43 %` (`0.4437`).
+- **Fix:** **Do NOT copy live BN buffers into EMA weights.** Keep lagged EMA BN during intermediate checks or run a short `update_bn` forward pass (50–200 training batches) on EMA weights before evaluation and export when training with high/constant learning rates.
 
 ### L7. Additional medium-severity learning hindrances
 - **Default `kaiming_uniform(a=sqrt(5))` init & missing `zero_init_residual` (`convolution_block.py:198-205`, `inception.py`, `detection_head.py:90`, Medium-High, Confirmed / Hypothesis):** PyTorch's default conv/linear init gives 6× smaller variance than He init for ReLU (hurting unnormalized paths like `DetectionHead` FC layers and internal `InceptionConvolution` branches), and 61-layer residual backbones start with closing BN $\gamma = 1.0$ instead of `0.0` (while `warmup_iterations` defaults to `0`).
@@ -248,13 +261,13 @@ Should you need faster step times, shorter evaluations, or more headroom inside 
 - **Fix:** Update only active indices in place in `augment_batch`; batch photometric and batched-grid geometric transforms across active samples; use native BGR luminance/YUV weights directly; generate `random_black_out` masks directly on GPU.
 
 ### P3. Blocking GPU-to-CPU syncs and per-image H2D copies inside hot augmentation loops
-- **Severity:** Critical · **Status:** Confirmed (`shuffle_frames`, `random_zoom_out`, `random_translation`) / Hypothesis (torchvision `equalize`, Kornia `adjust_hue`, `tv_tensors.BoundingBoxes`)
-- **Location:** `vision_training/data/augmentations.py:1012,1316-1318,1364-1366,1453-1454,1541-1543,1763,1836,1861`
-- **Mechanism:**
-  - `shuffle_frames` (`line 1012`) calls `int(sequence_mask[...].sum())` inside a per-sequence loop, causing up to `2 * B` blocking CUDA syncs per batch.
-  - `random_zoom_out` (`1364-1366`) and `random_translation` (`1453-1454`) construct new GPU tensors from Python lists on every image with boxes/keypoints.
-  - `vision_functional.equalize` (`1836, 1861`, active by default at `p=0.25`) and `kornia.enhance.adjust_hue` (`1763`, `p=0.8` in SSL) are strong candidates for per-image internal GPU-to-CPU syncs (test with `torch.cuda.set_sync_debug_mode("warn")` once the GPU is idle).
-- **Fix:** Vectorize `shuffle_frames` on GPU with `masked_fill` + `argsort`; replace box/keypoint `torch.tensor([...])` copies with scalar slice math; replace `equalize` with a sync-free GPU `scatter_add_` LUT.
+- **Severity:** High (calibrated from Critical for image-only tasks; High for box/sequence tasks) · **Status:** Confirmed on GB10 under `torch.cuda.set_sync_debug_mode("warn")` (`shuffle_frames`, box transforms/cleaning); **image-only `equalize` / `random_hue` sync hypothesis refuted (`0 / 28` ops sync)**
+- **Location:** `vision_training/data/augmentations.py:1012,1129-1151,1316-1318,1364-1366,1453-1454,1541-1543`
+- **Mechanism:** Audited every single `DataAugmenter` op on PyTorch 2.14.0+cu130 GB10 under `torch.cuda.set_sync_debug_mode("warn")`:
+  - **Image-only tasks (`CLS`, `SEG`, `SSL`, `M2O`, `M2M`, `CMP`, `SEL`):** **`0 / 28`** image-only ops (including `equalize_histogram_augment`, `equalize_bgr_histogram_augment`, and Kornia `random_hue`) triggered any CUDA sync (`0.0` syncs/sample).
+  - **Box tasks (`DET`, `INS`, `KPT`):** `clean_bounding_boxes` triggered **`3.0` blocking CUDA syncs/sample** baseline on every augmented image (even photometric-only ops), and geometric box ops (`random_crop`, `random_aspect_crop`, `random_zoom_out`, flips, `random_rotation`) added **`+2.0` syncs/sample** (`5.0` total; `random_translation` `4.0` total) alongside per-image H2D `torch.tensor([...])` copies.
+  - **`shuffle_frames` (`line 1012`):** confirmed **`1.0` blocking CUDA sync per sequence** (`int(sequence_mask[...].sum())`, up to `2 * B` syncs per batch).
+- **Fix:** Vectorize `shuffle_frames` on GPU with `masked_fill` + `argsort`, replace box/keypoint `torch.tensor([...])` copies with scalar slice math, and eliminate boolean-index syncs in `clean_bounding_boxes` (keeping image-only `equalize` and `random_hue` as-is unless batching them under [P2](#p2-per-sample-python-loop-in-dataaugmenteraugment_batch-and-create_views)).
 
 ### P4. Missing GPU compiler, kernel, and memory-format optimizations (`cudnn.benchmark`, TF32, `fused=True`, `channels_last`, `torch.compile`)
 - **Severity:** High · **Status:** Confirmed empirically on GB10 (`-16.7 %` step time and `-24.9 %` peak VRAM with `torch.compile` on NCHW; `-12.0 %` eager with `channels_last`)

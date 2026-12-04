@@ -1,6 +1,6 @@
 # Sequence Comparison (`CMP`) Audit
 
-If you train, evaluate, or export before/after sequence comparison models (`sequence_comparison`, one class per pair of frame sequences), this report details every CMP-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes on NVIDIA GB10 (`2026-12-03`). General pipeline findings live in [general.md](general.md), and shared sequence-core details (`encode_frames`, `SequenceBatchNormalization`, `TransformerTemporalModule`, `TemporalConvolutionModule`) also cross-reference [sequence_classification.md](sequence_classification.md).
+If you train, evaluate, or export before/after sequence comparison models (`sequence_comparison`, one class per pair of frame sequences), this report details every CMP-specific bug, learning hindrance, metric flaw, and performance bottleneck from a read-only code audit (`2026-11-29`) updated with idle-GPU probes and real `SequenceComparator` ablations on NVIDIA GB10 (`2026-12-03`–`2026-12-04`). General pipeline findings live in [general.md](general.md), and shared sequence-core details (`encode_frames`, `SequenceBatchNormalization`, `TransformerTemporalModule`, `TemporalConvolutionModule`) also cross-reference [sequence_classification.md](sequence_classification.md).
 
 ## Table Of Content
 - [Priority Overview](#priority-overview)
@@ -20,11 +20,11 @@ Before reading the full breakdown, use this table to triage the highest-impact C
 | B1 | Bug | High | Confirmed | `configurations/sequence_comparison/configuration_example.yaml:16-18` | Default template points `test_data_folder` to `validation`, leaking validation into test metrics, best checkpoint, and thresholds |
 | B2 | Bug | High | Confirmed | `sequence_comparison_trainer.py:71-83`, `base_trainer.py:1806-1817,2120-2127` | `benchmark_speed` runs `PyTorch Evaluation` on real frames only (`sequence_mask`) while running ONNX/TRT on all padded frames, dividing every row by real frames |
 | B3 | Bug / Memory | High | Confirmed | `sequence_checks.py:225-233`, `sequence_comparator.py:85-96`, `member_fusion.py:60-64` | `check_fusion_configuration` checks `last_block_channels % number_heads` instead of `frame_features % number_heads` and allows `flatten + cross_attention` to allocate a 1.07B-parameter `MultiheadAttention` |
-| L1 | Learning | High | Confirmed / Hypothesis | `sequence_comparator.py:84-96,216-228`, `configuration_example.yaml:203-209,305` | Late fusion after `AdaptiveAvgPool2d(1)` collapses `16×16` maps to 64-D before comparing `before` and `after`, attenuating localized changes ~100–256× |
+| L1 | Learning | High (task-dependent) | Confirmed Two-Regime (GB10) | `sequence_comparator.py:84-96,216-228`, `configuration_example.yaml:203-209,305` | Spatial `4×4` pre-pool jumped **`+6.88` pts** (`97.50 %` vs `90.62 %`, `3.75×` fewer errors) on fixed-camera localized swap, while late avg pool won `94.00 %` vs `93.50 %` on viewpoint-independent counting |
 | L2 | Learning | High | Confirmed / Hypothesis | `sequence_pair_dataset.py:161-163`, `augmentations.py:850-947`, `configuration_example.yaml:124-133` | Coupled augmentation applies identical lighting/geometry to `before` and `after` (no `independent_members` mode), while default `random_crop: True` can crop out the changed region |
 | M1 | Metric / Eval | High | Confirmed | `classification_trainer.py:305-315,668-676`, `export_model.py:543` | `class_thresholds.json` is fitted and scored on the same test split (selection bias), and logit temperature scaling is unavailable for CMP |
 | P1 | Performance | High | Confirmed (GB10) | `frame_encoder.py:54-60`, `temporal_modules.py:225`, `augmentations.py:1012` | 4 to `2*B + 4` mandatory GPU-to-CPU sync stalls per forward (`RecurrentTemporalModule` `+27.7–37.3 %`, `encode_frames` `+1.04 ms` on GB10) |
-| P2 | Performance / Memory | High | Confirmed / Hypothesis | `sequence_dataset.py:110-142`, `augmentations.py:764-787,938-947` | Unbucketed variable-length padding (`2 * T_max`), GPU augmentation running on black padding frames, and single-thread decoding of up to 800 JPEGs/batch |
+| P2 | Performance / Memory | High | Confirmed (GB10) | `sequence_dataset.py:110-142`, `augmentations.py:764-787,938-947` | Unbucketed variable-length `512 px` pairs (`B=12`) spiked CUDA allocator to `42.0 GiB` vs `5.0 GiB` (`8.4×` less) with micro-batch `4` + `expandable_segments:True`; GPU also augments black padding |
 
 ---
 
@@ -65,10 +65,13 @@ In order to prevent validation leakage, multi-billion-parameter OOM surprises, a
 Whenever a comparison model misses small object changes, overfits lighting shifts between visits, or trains unstably, inspect these design issues.
 
 ### L1. Late fusion after `AdaptiveAvgPool2d(1)` destroys spatial correspondence before comparing `before` and `after`
-- **Severity:** High · **Status:** Confirmed by static code proof / Hypothesis on accuracy gain
+- **Severity:** High (for fixed-camera / localized-change tasks) · **Status:** Confirmed two-regime split on GB10 (real `SequenceComparator`: **`+6.88` points** on localized spatial swap; `-0.50` points on viewpoint-independent counting)
 - **Location:** `sequence_comparator.py:84-96,216-228`; `configurations/sequence_comparison/configuration_example.yaml:203-209,305`
-- **Mechanism:** Default `global_pooling: "average"` collapses each `16×16×64` feature map into a single 64-D vector *before* `MemberFusion` compares `before` and `after`. A small localized change covering 1–2 cells is attenuated ~100–256× and stripped of spatial coordinates, while switching to `"flatten"` blows up GRU and cross-attention parameter counts (B3).
-- **Fix:** Add spatial pre-pooling comparison (such as a `1×1` bottleneck + `4×4` adaptive pooling before fusion, or spatial feature-map difference/correlation maps before pooling).
+- **Mechanism:** Default `global_pooling: "average"` collapses each `16×16×64` feature map into a single 64-D vector *before* `MemberFusion` compares `before` and `after`.
+- **GB10 Real `SequenceComparator` Ablation (`repo lateAvgPool`, `175 394` params vs `1×1 Conv(64->16)+BN+ReLU+AvgPool(4×4)`, `213 314` params):**
+  - **Viewpoint-independent object counting (`synthetic_object_loss_pairs`, `512×512`, 1 000 steps):** `F6` (`repo late avg pool`) scored **`94.00 %`** (`94.00 %` at step 500) vs `F7` (`spatial 4×4 pool`) at **`93.50 %`** (`85.00 %` at step 500) — confirming translation-invariant global average pooling is well matched to random-viewpoint counting.
+  - **Fixed-camera localized spatial swap (`128×128`, 600 steps, identical 6 colored blobs/global counts with 2 blobs swapped):** `F8` (`repo late avg pool`) stalled at `90.62 %` (`86.88 %` at step 300), whereas **`F9` (`spatial 4×4 pool`) reached `97.50 %` (`+6.88` points — cutting errors `3.75×` from `9.38 %` to `2.50 %`, `92.81 %` at step 300)** without `"flatten"`'s parameter blow-up!
+- **Fix:** Add an optional spatial pre-pooling option (`1×1` bottleneck + `4×4` adaptive average pool) for fixed-camera / localized-change comparison tasks, while keeping `"average"` for viewpoint-independent counting tasks.
 
 ### L2. Coupled before/after augmentation (no `independent_members` mode) and default `random_crop: True`
 - **Severity:** High · **Status:** Confirmed by static code proof / Hypothesis on robustness gain
@@ -112,10 +115,10 @@ Because each CMP batch carries `2 * B * T` frames through the backbone, removing
 - **Fix:** Precompute CPU `sequence_lengths` and flat `real_frame_indices` in `collate_padded_sequences` and pass them directly to `encode_frames` (`index_select` / `index_copy_`) and `pack_padded_sequence`.
 
 ### P2. Unbucketed padding (`2 * T_max`), GPU augmentation on black padding frames, and single-thread decoding
-- **Severity:** High · **Status:** Confirmed by static code proof / Hypothesis on exact speedup
+- **Severity:** High · **Status:** Confirmed empirically on GB10 (`42.0 GiB` unbucketed variable-length allocator fragmentation at `512 px, B=12` vs `5.0 GiB` with micro-batch `4` + `expandable_segments:True` — `8.4×` reduction!)
 - **Location:** `sequence_dataset.py:60-65,110-142`; `augmentations.py:764-787,938-947`; `loaders.py:28`
-- **Mechanism:** One 50-frame pair pads all 7 shorter pairs in a batch of 8 to 100 frames; `DataAugmenter` runs on every black padding frame (especially expensive under `independent_frames: True` with per-frame Python loops over up to 800 frames/batch); single-worker decoding decodes up to 800 JPEGs serially on one thread.
-- **Fix:** Add length-bucketed batching, augment only real frames indexed by `sequence_mask`, and evaluate `torchvision.io.decode_jpeg` or `cv2.setNumThreads(2..4)` inside the single worker.
+- **Mechanism:** One 50-frame pair pads all 7 shorter pairs in a batch of 8 to 100 frames (and varying `2 * T_max` batch shapes fragment PyTorch's default CUDA caching allocator: observed directly on GB10 during `synthetic_object_loss_pairs` `512 px` training, where `B = 12` ballooned GPU unified memory to **`42.0 GiB`** vs **`5.0 GiB`** at micro-batch `4` with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`); `DataAugmenter` runs on every black padding frame (especially expensive under `independent_frames: True` with per-frame Python loops over up to 800 frames/batch); single-worker decoding decodes up to 800 JPEGs serially on one thread.
+- **Fix:** Add length-bucketed batching, set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` for variable-length sequence runs, augment only real frames indexed by `sequence_mask`, and evaluate `torchvision.io.decode_jpeg` or `cv2.setNumThreads(2..4)` inside the single worker.
 
 ### P3. Minor wasted accumulator rows in `SequenceBatchNormalization` under `normalization_scope == "pair"`
 - **Severity:** Low · **Status:** Confirmed by static code proof

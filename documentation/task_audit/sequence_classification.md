@@ -1,6 +1,6 @@
 # Sequence Classification (`M2O`) Audit
 
-If you train, evaluate, or serve sequence-level classifiers (`sequence_classification`, one class per frame sequence), this report details every M2O-specific bug, learning hindrance, metric gap, and performance bottleneck — along with the shared sequence-core findings affecting M2O — from a read-only code audit (`2026-11-29`) updated with idle-GPU probes on NVIDIA GB10 (`2026-12-03`). General pipeline and training-loop issues are in [general.md](general.md).
+If you train, evaluate, or serve sequence-level classifiers (`sequence_classification`, one class per frame sequence), this report details every M2O-specific bug, learning hindrance, metric gap, and performance bottleneck — along with the shared sequence-core findings affecting M2O — from a read-only code audit (`2026-11-29`) updated with idle-GPU probes on NVIDIA GB10 (`2026-12-03`–`2026-12-04`). General pipeline and training-loop issues are in [general.md](general.md).
 
 ## Table Of Content
 - [Priority Overview](#priority-overview)
@@ -24,8 +24,8 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 | B1 | Bug | High | Confirmed | `base_trainer.py:926-940,1806-1817`, `inference_sequence_model.py:38-50` | `benchmark_speed` runs `PyTorch Evaluation` on real frames only (`sequence_mask`) while running ONNX/TRT on all padded frames, under-reporting export throughput |
 | B2 | Bug / Metric | High | Confirmed | `sequence_dataset.py:290-308`, `split_description.py:59-64`, `data_record.py:204-214` | Test sequences longer than `maximum_sequence_length` are silently dropped from metrics; `count_split_sequences` and `data.json` disagree with filtered dataset size |
 | B3 | Bug | High | Confirmed | `inference_sequence_model.py:38-50`, `triton_configuration.py:188-191`, `temporal_modules.py:313`, `sequence_checks.py:37-38` | `InferenceSequenceModel` lacks `sequence_mask` (zero-padded Triton batches silently corrupt predictions); `T > max_len` crashes Transformer; `max_len == 1` breaks ONNX export |
-| L2 | Learning | High | Confirmed / Hypothesis | `temporal_modules.py:220-239` | `RecurrentTemporalModule` discards all intermediate frame outputs in M2O and reads only endpoint hidden states (`t = 0, T-1`), hurting mid-sequence event recall |
-| L3 | Learning | High | Confirmed | `base_trainer.py:2934-2935`, `temporal_modules.py:200-203` | No gradient clipping for BPTT over up to 50 steps, plus default LSTM forget-gate bias `0.0` (exponential `0.5^T` gradient decay) |
+| L2 | Learning | High | Confirmed (GB10) | `temporal_modules.py:220-239` | On 24–40-frame BiLSTM mid-sequence events, `masked_max` / `masked_mean` over all `T` outputs jumped step-200 val acc **`+30.27` / `+26.95` pts** (`97.75 %` / `94.43 %` vs `67.48 %` endpoint) |
+| L3 | Learning | High | Confirmed (GB10) | `base_trainer.py:2934-2935`, `temporal_modules.py:200-203` | No gradient clipping for BPTT; initializing LSTM forget-gate bias to `+1.0` jumped step-200 val acc **`+24.51` pts** (`91.99 %` vs `67.48 %`) on 24–40-frame BiLSTM mid-sequence cues |
 | L4 | Learning | High | Confirmed / Hypothesis | `temporal_modules.py:146-148,202,281-293,361-396`, `sequence_checks.py:86-89` | Pre-LN Transformer missing final `LayerNorm`; bare TCN missing residuals & norm with double dropout; unnormalized `flatten` into RNN/Attention; 1-layer RNN silently ignores `dropout_rate` |
 | P3 | Performance / Memory | High | Confirmed (GB10) | `sequence_normalization.py:25-105` | `SequenceBatchNormalization` is `11.44×` slower than `BatchNorm2d` in BF16 (`6.99 ms` vs `0.61 ms`; `4.59×` in FP32); eager FP16 overflow refuted |
 
@@ -75,15 +75,15 @@ Whenever an M2O run stalls near chance, fails to capture mid-sequence events, or
 - **Fix:** Enable `last_max_pooling: True` (or add a 6th block as in M2M), and add an optional linear projection + `LayerNorm` before `nn.RNN`/`GRU`/`LSTM` when `input_features >> hidden_size` (~6× fewer parameters even with `flatten`).
 
 ### L2. `RecurrentTemporalModule` discards all intermediate frame states in M2O
-- **Severity:** High · **Status:** Confirmed by static code proof / Hypothesis on accuracy gain
+- **Severity:** High · **Status:** Confirmed empirically on GB10 (real 2-layer BiLSTM `RecurrentTemporalModule`, `T = 24..40`, 2-frame mid-sequence cue: **`+26.95` to `+30.27` points faster step-200 convergence**)
 - **Location:** `vision_training/models/sequence/temporal_modules.py:220-239`
-- **Mechanism:** Unlike `TransformerTemporalModule` and `TemporalConvolutionModule` (which masked-mean pool across all `T` contextualized frames), `RecurrentTemporalModule` takes only the final forward state (`T - 1`) and backward state (`0`), discarding `frame_outputs` `[B, T, 2H]`. On 30–50 frame sequences where the key cue appears briefly mid-sequence, the signal must survive ~25 recurrent transitions to reach either endpoint.
+- **Mechanism:** Unlike `TransformerTemporalModule` and `TemporalConvolutionModule` (which masked-mean pool across all `T` contextualized frames), `RecurrentTemporalModule` takes only the final forward state (`T - 1`) and backward state (`0`), discarding `frame_outputs` `[B, T, 2H]`. On 24–40-frame sequences with a brief 2-frame mid-sequence event (GB10 probe on real `RecurrentTemporalModule` 2-layer BiLSTM with grad clipping), endpoint pooling lagged at **`67.48 %`** at step 200 (catching up to `99.02 %` at step 600), whereas **`masked_mean` reached `94.43 %` (`+26.95` points)** and **`masked_max` reached `97.75 %` (`+30.27` points, matching peak `99.02 %` `3×` sooner)**.
 - **Fix:** Support masked mean/max/attention pooling over `pad_packed_sequence(packed_outputs)` for M2O RNNs.
 
 ### L3. No gradient clipping for BPTT and default LSTM forget-gate bias `0.0`
-- **Severity:** High · **Status:** Confirmed by static code proof
+- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`forget_bias = +1.0` jumped step-200 val acc **`+24.51` points**: `67.48 % -> 91.99 %`)
 - **Location:** `base_trainer.py:2934-2935`; `common_checks.py:81-82`; `temporal_modules.py:200-203`
-- **Mechanism:** Unclipped BPTT over up to 50 frames at `lr = 1e-3` Adam with zero warmup and inverse-frequency balanced weights causes recurrent gate saturation collapses (4 separate collapses observed in the M2M sweep). Default `nn.LSTM` forget-gate bias near `0.0` gives `0.5^T` gradient decay across long sequences (`~1e-6` at `T = 20`).
+- **Mechanism:** Unclipped BPTT over up to 50 frames at `lr = 1e-3` Adam with zero warmup and inverse-frequency balanced weights causes recurrent gate saturation collapses (4 separate collapses observed in the M2M sweep). Default `nn.LSTM` forget-gate bias near `0.0` gives `0.5^T` gradient decay across long sequences (`~1e-6` at `T = 20`); setting `forget_bias = +1.0` in the GB10 24–40-frame BiLSTM probe accelerated step-200 accuracy from `67.48 %` to **`91.99 %` (`+24.51` points)** (reaching `97.46 %` at step 600).
 - **Fix:** Add fixed gradient-norm clipping (e.g. `max_norm = 1.0–5.0`) and initialize LSTM forget-gate biases to `+1.0`.
 
 ### L4. Deficiencies in `TransformerTemporalModule`, `TemporalConvolutionModule`, `AttentionPooling`, and 1-layer RNN dropout
