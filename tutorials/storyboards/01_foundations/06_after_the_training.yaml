@@ -15,6 +15,7 @@ figures: [foundations]
 references:
   - "scripts/evaluation/evaluate_checkpoint.py · parse_evaluation_arguments"
   - "vision_training/evaluation/checkpoint_evaluation.py · evaluate_checkpoints"
+  - "vision_training/evaluation/checkpoint_evaluation.py · find_evaluation_file"
   - "vision_training/evaluation/evaluation_curves.py · draw_summary_curves"
   - "scripts/evaluation/collect_experiment_results.py"
   - "scripts/evaluation/compare_best_evaluations.py · compare_best_evaluations"
@@ -63,6 +64,7 @@ scenes:
     narration:
       - "The maximum number of error images per pair of classes turns the error images on, and the tasks without error images skip it with a yellow warning."
       - "Target precisions replaces the precision of the class thresholds, several values giving the classifiers the threshold of every class at each precision; launched without any argument, the script prints this help."
+      - "When both evaluation folders hold thresholds of the exported checkpoint, the export takes those of this script, made on the chosen split and precision, and names both files."
 
   - kind: html
     page: diagram
