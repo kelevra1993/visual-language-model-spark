@@ -1,7 +1,7 @@
 # Foundations, chapter 2: the training loop of BaseTrainer, shared by every task: one iteration, the schedule of the
-# summaries, checkpoints and evaluations in iterations, the console summary, the curves, TensorBoard and MLflow, and how
-# a run stops and resumes. The schedule and the curves are those of the classification run of tutorial_sources.yaml,
-# read by tutorials/figures/foundations.
+# summaries, checkpoints and evaluations in iterations, the speed benchmark timing a run before it trains, the console
+# summary, the curves, TensorBoard and MLflow, and how a run stops and resumes. The schedule and the curves are those of
+# the classification run of tutorial_sources.yaml, read by tutorials/figures/foundations.
 series: foundations
 series_title: "Foundations"
 chapter: 2
@@ -15,6 +15,8 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
   - "vision_training/trainers/metric_tracking.py"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.benchmark_speed"
+  - "vision_training/trainers/speed_benchmark.py · find_largest_batch_size"
 scenes:
   - kind: title_card
     heading: "The training loop"
@@ -24,7 +26,7 @@ scenes:
     literal_numbers: ["2"]
     narration:
       - "Every task trains in the same loop of the base trainer; the task trainers only bring their batches, losses and metrics."
-      - "This chapter follows one iteration, then the schedule of a run, what it prints and plots, and how it stops and resumes."
+      - "This chapter follows one iteration, then the schedule of a run, how to time it before training, what it prints and plots, and how it stops and resumes."
 
   - kind: html
     page: diagram
@@ -93,6 +95,20 @@ scenes:
       - "A checkpoint every {{foundations.run.intermediate_weight_saving_iterations}} iterations, and every {{foundations.run.weight_saving_iterations}}, a checkpoint that is also evaluated on the whole test split."
       - "Within one iteration the order is fixed: the optimizer step, the checkpoint, the validation batch, the console summary, and the test evaluation last."
       - "Take a run launched from the synthetic classification configuration: it sets {{foundations.configuration.number_iterations:words}} iterations, so the run goes on until you stop it."
+
+  - kind: yaml
+    title: "Timing a run before training it"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.benchmark_speed"
+    source:
+      file: vision_training/configurations/classification/configuration_synthetic_shapes.yaml
+      keys: [ExperimentConfiguration.diagnosis_modes]
+    highlights:
+      - {key: ExperimentConfiguration.diagnosis_modes.benchmark_speed, sentences: [0, 1, 2, 3]}
+    narration:
+      - "Should you need to know how long a run will take before training it, set benchmark speed in the diagnosis modes and launch: nothing is trained and no run folder is created."
+      - "On a CUDA GPU, it keeps one batch of the training loader in memory, tiled to every batch size so that the loader never limits the speed, and searches the largest batch size that fits."
+      - "A Speed Benchmark panel lists its steps, then a training panel gives the time of the configured iterations, a lower bound since the loading, the validation and the evaluations are left out."
+      - "An inference panel times the test evaluation, the network before export and every format Triton serves, at a batch of one, at the configured batch and at the largest."
 
   - kind: image
     title: "The console summary"
@@ -203,13 +219,15 @@ scenes:
       - {text: "One loop for every task: batch, augmentation, forward, loss, backward, step", sentences: [0]}
       - {text: "Validation every validation_iteration_ratio iterations, without update", monospace: false, sentences: [1]}
       - {text: "Summaries, checkpoints and evaluations scheduled in iterations", sentences: [2]}
-      - {text: "TensorBoard every iteration, MLflow per run", sentences: [3]}
-      - {text: "Ctrl+C saves; a relaunch restarts from the last checkpoint", sentences: [4]}
-      - {text: "Settings without a run name token can change on resume", sentences: [5]}
+      - {text: "benchmark_speed times the training and the inference, then exits", sentences: [3]}
+      - {text: "TensorBoard every iteration, MLflow per run", sentences: [4]}
+      - {text: "Ctrl+C saves; a relaunch restarts from the last checkpoint", sentences: [5]}
+      - {text: "Settings without a run name token can change on resume", sentences: [6]}
     narration:
       - "To recap: every task trains in the loop of the base trainer: a prefetched batch, augmented on the GPU, a forward pass, the task losses, the backward pass and one optimizer step."
       - "Every validation ratio iterations, one validation batch goes through the model without augmentation nor update, a noisy estimate whose smoothed trend is the one to read."
       - "Console summaries, checkpoints and test evaluations are all scheduled in iterations, in a fixed order within one iteration, and a model is judged by its test evaluations."
+      - "Before a long run, the benchmark speed diagnosis mode times the training step and every served format on the GPU, then exits, so that the shortest training time and the serving speed are known in advance."
       - "TensorBoard receives every value at every iteration, and with tracking on, every run is also an MLflow run, logged from a background thread that never slows the training."
       - "Control C saves a checkpoint, and a relaunch always resumes from the last one with its optimizer state, the number of iterations staying the total of the run."
       - "Settings without a run name token, like the learning rate or the augmentation, can change on resume, while a setting with a token starts a new run folder."
