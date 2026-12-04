@@ -1,7 +1,7 @@
 # Object detection, chapter 3: the evaluation of a checkpoint (post-processing, sample images along the run, the
 # report tables of the mean average precision, the proposal recall, the moving average of the weights, the classes
-# and their thresholds, the confusion matrix and the precision by score), the export served by Triton with its input
-# settings, and the pitfalls of the task. Every number comes from the DET run of tutorial_sources.yaml (the shipped
+# and their thresholds, the confusion matrix, the precision by score and the predictions file), the export served by
+# Triton with its input settings, and the pitfalls of the task. Every number comes from the DET run of tutorial_sources.yaml (the shipped
 # configuration with a level 4 and a 384 pixel scale, stopped after its evaluation of 5000), read by
 # tutorials/figures/object_detection, but the joint selection of the pitfalls, measured on the detection benchmark of
 # chapter 1, and the scores of the precision by score table, read from the code.
@@ -103,12 +103,16 @@ scenes:
         highlights:
           - {match: "^ All|^ Under|^  All Objects|^  Extra Small", sentences: [4]}
       - {type: box, box: [1180, 70, 1740, 270], text: "PASCAL VOC matching at every IoU:\nmAP@[0.5:0.95] is not\nthe one of pycocotools", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      # The detections every table reads, written in brackets after its title (describe_detection_selection of
+      # average_precision_report.py), the proposal recall naming its proposals instead (describe_proposal_selection)
+      - {type: box, box: [1220, 300, 1740, 470], text: "after every title:\n[Score ≥ {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.score_threshold}}, At Most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections}}\nDetections Per Image]", font: diagram_small, outline: blue, appear: 5, highlight: [5]}
     narration:
       - "Every evaluated checkpoint appends its report to the results file; the mAP is the area under the interpolated precision-recall curve."
       - "At iteration {{object_detection.run.checkpoint_iteration:words}} the mAP is {{object_detection.report.trained.methods.area.0:percent}} at an overlap of 0.5, {{object_detection.report.trained.methods.area.1:percent}} at 0.75, and {{object_detection.report.trained.methods.area.2:percent}} at 0.95: the boxes are rarely that tight."
       - "The matching follows the PASCAL VOC rule at every threshold, so the average from 0.5 to 0.95, {{object_detection.report.trained.methods.area.3:percent}}, is not the number of the official COCO tools, which match a detection to the best ground truth still free."
       - "With the size report on, the sizes take the side of an object as a share of the image side, and both ends are the weakest: {{object_detection.report.trained.sizes.under_1_16.1:percent}} under a sixteenth, {{object_detection.report.trained.sizes.1_2_and_above.1:percent}} from half the side, against {{object_detection.report.trained.sizes.1_16_to_1_8.1:percent}} from a sixteenth to an eighth."
       - "The mean average recall counts the objects found at all: {{object_detection.report.trained.recall.all.1:percent}} at 0.5, but {{object_detection.report.trained.recall.under_1_16.1:percent}} under a sixteenth of the side; if, for instance, you see a low mAP with a high recall, good boxes are ranked below false positives."
+      - "In brackets after its title, every table names the detections it reads, from the evaluation score of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.score_threshold}}, at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections:words}} per image; the proposal recall names its proposals, which carry no score."
 
   - kind: html
     page: diagram
@@ -150,7 +154,7 @@ scenes:
       - "Next to the bars, the class thresholds file: the score threshold keeping the highest recall of a class at a precision of {{object_detection.classes.target_precision:percent_label}}, with that recall."
       - "The {{object_detection.classes.most_recall.name_text}} keeps the most, {{object_detection.classes.most_recall.recall:percent}} of its objects from a score of {{object_detection.classes.most_recall.threshold:.2f}}; {{object_detection.classes.without_threshold_count:words}} classes never reach that precision: the {{object_detection.classes.without_threshold_text}}."
       - "Should you want no class thresholds, set the target precision to null: every class then keeps the deployment score of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.score_threshold}}."
-      - "With the per-class report, a Per Class Recall table adds the share of the objects of every class found at 0.5 and 0.75, whatever the score, with its exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval."
+      - "With the per-class report, a Per Class Recall table adds the share of the objects of every class found at 0.5 and 0.75 by a detection kept for the evaluation, with its exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval."
 
   - kind: image
     title: "The confusion matrix"
@@ -168,6 +172,7 @@ scenes:
       - "The class thresholds are fitted on the test split, so this matrix reaches their precision by construction."
       - "For a fair measure, the Precision And Recall By Score table keeps every class from the same score: from {{object_detection.precision_scores.lowest}} to {{object_detection.precision_scores.highest}}, and the deployment score, marked with a star."
       - "Its precision, recall and F1 also go to TensorBoard, and class metrics csv gives every class its precision and recall at the deployment score."
+      - "Should you need another score later, or another detector on the same images, turn on save predictions: every evaluated detection goes to predictions jsonl, its box restored to the original image."
 
   - kind: html
     page: diagram
@@ -217,6 +222,7 @@ scenes:
       - {role: command, text: "uv run python -m vision_training.deployment.export_model --experiment_folder=<run folder> --use_averaged_weights"}
     narration:
       - "One might want to ship the averaged weights: give the run folder and that choice as arguments, the iteration and the formats too, then run it as a module."
+      - "The class thresholds it builds in come from the evaluation of that checkpoint and weights; when the evaluation script evaluated it too, its file wins, and a yellow line names both."
 
   - kind: text_panel
     title: "Pitfalls"
