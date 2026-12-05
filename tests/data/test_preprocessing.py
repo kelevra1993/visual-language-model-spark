@@ -2,8 +2,9 @@
 Tests of vision_training/data/preprocessing.py: read_image reads the files of more than 8 bits per channel as before
 with one warning, restore_boxes_to_original_image inverts preprocess_boxes, bringing the detected boxes back to the
 original image coordinates, clipped to the image, compute_image_window gives the part of the network input holding the
-resized image, which restores to the whole image, a very elongated image keeps a short side of one pixel in the
-letterbox, preprocess_boxes moves polygons like boxes, and
+resized image, which restores exactly to the whole image, a very elongated image keeps a short side of one pixel in
+the letterbox, the box of the whole image lands on the resized image of the input, its sides rounded to whole pixels,
+preprocess_boxes moves polygons like boxes, and
 restore_prediction_to_original_image brings segmentation class maps and probabilities back to their original images,
 the class maps on the pixel centres of the probabilities.
 """
@@ -137,7 +138,36 @@ def test_image_window_is_the_resized_image_in_the_input(image_height: int, image
     restored_window = restore_boxes_to_original_image(bounding_boxes=image_window[None], image_width=image_width,
                                                       image_height=image_height, image_size=400,
                                                       keep_ratio=keep_ratio)
-    assert np.allclose(restored_window, [[0.0, 0.0, image_width, image_height]], atol=0.5)
+    assert np.allclose(restored_window, [[0.0, 0.0, image_width, image_height]])
+
+
+@pytest.mark.parametrize(argnames=("image_height", "image_width", "image_size"),
+                         argvalues=[(427, 640, 512), (640, 427, 512), (1, 2000, 512), (333, 500, 224)])
+def test_box_of_the_whole_image_lands_on_the_resized_image(image_height: int, image_width: int,
+                                                            image_size: int) -> None:
+    """
+    Verifies that the box of the whole image is placed by preprocess_boxes (which also places polygons and keypoints) on
+    exactly the pixels preprocess_image fills with the image, compute_image_window, whose sides are rounded to whole
+    pixels: a COCO 640 x 427 image at 512 pixels fills 342 rows, not the 341.6 of the single scale, and a 1 x 2000 image
+    one row, not 0.256.
+
+    Args:
+        image_height (int): The height of the original image.
+        image_width (int): The width of the original image.
+        image_size (int): The size of the square network input.
+    """
+    image_window = compute_image_window(image_height=image_height, image_width=image_width, image_size=image_size,
+                                        keep_ratio=True)
+    network_box = preprocess_boxes(bounding_boxes=[[0.0, 0.0, image_width, image_height]], image_width=image_width,
+                                   image_height=image_height, image_size=image_size, keep_ratio=True)
+    assert np.allclose(network_box, [image_window])
+
+    # The image itself fills those pixels of the input, the padding the others
+    processed_image = preprocess_image(image=np.full(shape=(image_height, image_width, 3), fill_value=255,
+                                                     dtype=np.uint8), image_size=image_size, keep_ratio=True)
+    left, top, right, bottom = image_window.astype(int)
+    assert processed_image[top:bottom, left:right].min() == 255 and processed_image.sum() == 255 * 3 * (
+        (bottom - top) * (right - left))
 
 
 @pytest.mark.parametrize(argnames="keep_ratio", argvalues=[True])
