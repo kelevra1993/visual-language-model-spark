@@ -1,7 +1,8 @@
 """
 Tests of ImageClassifier and of the classification head of vision_training/models/classification: output shapes and
-probabilities, the class weights buffer, the decorrelation loss of the hidden features of the head, the global pooling
-shapes and the head sized by the flattened feature map.
+probabilities, the class weights buffer, the classification loss of the labelled images of a distillation batch, the
+decorrelation loss of the hidden features of the head, the global pooling shapes and the head sized by the flattened
+feature map.
 """
 
 import pytest
@@ -64,6 +65,28 @@ def test_class_weights_buffer_weights_the_loss() -> None:
                                                       weight=torch.tensor(data=[1.0, 2.0, 3.0]))
     assert torch.allclose(input=weighted_loss, other=expected_loss)
     assert "class_weights" in model.state_dict()
+
+
+
+def test_classification_loss_of_the_labelled_images_only() -> None:
+    """
+    Verifies that a distillation batch holding images without labels after the labelled ones computes the
+    classification loss of the labelled images only, with their labels alone, while the logits of every image are
+    returned for the distillation loss.
+    """
+    configuration, device, dtype = get_classification_model_configuration(output_mode="multi_class")
+    model = ImageClassifier(configuration=configuration, device=device, dtype=dtype)
+    model.eval()
+    images = torch.rand(size=(5, 3, 64, 64), generator=torch.Generator().manual_seed(3)) * 255.0
+    labels = torch.tensor(data=[2, 0, 1])
+    labelled_mask = torch.tensor(data=[True, True, True, False, False])
+    with torch.no_grad():
+        outputs = model(input_tensor=images, labels=labels, labelled_mask=labelled_mask)
+        labelled_outputs = model(input_tensor=images[:3], labels=labels)
+    assert outputs["class_logits"].shape[0] == 5
+    assert torch.allclose(input=outputs["classification_loss"], other=labelled_outputs["classification_loss"])
+    assert torch.allclose(input=outputs["classification_loss"], other=torch.nn.functional.cross_entropy(
+        input=outputs["class_logits"][:3], target=labels))
 
 
 def build_decorrelated_classifier(activated: bool) -> ImageClassifier:

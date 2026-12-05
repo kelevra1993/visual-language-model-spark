@@ -2,9 +2,9 @@
 Builds the training, validation and test data loaders of every task from the experiment and model configurations:
 COCO detection and keypoint detection (one sample per image), classification and self-supervised learning (same
 layout), semantic segmentation, and the sequence and sequence comparison tasks, every one with a PyTorch DataLoader over
-its dataset. Called by the task trainers, which ask for the validation loader only when the training reads validation
-batches (BaseTrainer.builds_validation_loader), None being given in its place otherwise, without any validation
-dataset, batch or worker process.
+its dataset, and the images without labels of a knowledge distillation. Called by the task trainers, which ask for
+the validation loader only when the training reads validation batches (BaseTrainer.builds_validation_loader), None
+being given in its place otherwise, without any validation dataset, batch or worker process.
 """
 
 import os
@@ -12,6 +12,7 @@ import cv2
 import torch
 
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from torch.utils.data import DataLoader, Dataset, Sampler
 
@@ -21,6 +22,7 @@ from vision_training.data.grouped_batch_sampler import build_grouped_batch_sampl
 from vision_training.data.segmentation.segmentation_dataset import SegmentationDataset
 from vision_training.data.sequence.sequence_dataset import SequenceDataset, collate_padded_sequences
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS, SequencePairDataset
+from vision_training.data.unlabelled_dataset import UnlabelledImageDataset
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
 # Worker processes reading and resizing the images of every loader of the trainings, the training, validation and test
@@ -509,3 +511,31 @@ def get_sequence_dataloaders(experiment_configuration: Dict[str, Any], model_con
                                            collate_function=collate_function, drop_last=drop_last))
 
     return loaders[0], loaders[1], loaders[2]
+
+
+def get_unlabelled_dataloader(image_folder: Path, model_configuration: Dict[str, Any], batch_size: int) -> DataLoader:
+    """
+    Builds the loader of the images without labels of a knowledge distillation ('Distillation.unlabelled_data_folder'),
+    read with the image settings of the student, whose batches the classification and object detection trainers add to
+    every training batch (BaseTrainer.add_unlabelled_images). The images are shuffled at every pass over the folder,
+    and every batch is full, so that every training batch gets the same number of unlabelled images.
+
+    Args:
+        image_folder (Path): The folder of the images, searched with its subfolders.
+        model_configuration (Dict[str, Any]): The model configuration, giving the image settings of 'Data'.
+        batch_size (int): The number of unlabelled images of a batch, 'Distillation.unlabelled_batch_size'.
+
+    Returns:
+        DataLoader: The loader of the unlabelled images.
+
+    Raises:
+        ValueError: If the folder holds fewer images than a batch.
+    """
+    image_settings = model_configuration["Data"]["image_settings"]
+    dataset = UnlabelledImageDataset(image_folder=image_folder, image_size=image_settings["size"],
+                                     keep_ratio=image_settings["keep_ratio"])
+    if len(dataset) < batch_size:
+        raise ValueError(f"The unlabelled data folder holds {len(dataset)} images, fewer than "
+                         f"'Distillation.unlabelled_batch_size' {batch_size}: every training batch adds a full batch "
+                         f"of them. {format_path_link(path=Path(image_folder))}")
+    return build_native_loader(dataset=dataset, batch_size=batch_size, drop_last=True)

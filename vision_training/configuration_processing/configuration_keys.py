@@ -13,6 +13,7 @@ import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.configuration_processing.common_checks import PRETRAINED_CLASS_LAYER_KEYS, SEQUENCE_TASKS
+from vision_training.configuration_processing.distillation_checks import DISTILLATION_TASKS
 from vision_training.data.augmentations import AUGMENTATION_TYPES
 
 # Groups of the tasks of 'ExperimentConfiguration.task' sharing sections: the two-stage detectors, the tasks with a
@@ -112,6 +113,13 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
         "label_smoothing", "class_weighting"]},
     **{f"ClassificationHead.decorrelation.{key_name}": ("classification",) for key_name in [
         "activated", "weight", "hidden_layer"]},
+
+    # Knowledge distillation from a teacher run of the classification and object detection, the score of the boxes
+    # of the unlabelled images being a setting of the detection only
+    **{f"Distillation.{key_name}": DISTILLATION_TASKS for key_name in [
+        "teacher_experiment_folder", "teacher_iteration", "teacher_averaged_weights", "temperature", "weight",
+        "unlabelled_data_folder", "unlabelled_batch_size"]},
+    "Distillation.pseudo_label_score_threshold": ("object_detection",),
 
     # Detection levels keyed by their backbone block numbers, the neck, the region proposal and detection heads
     **{f"DetectionLevels.{ANY_KEY}.{key_name}": DETECTION_TASKS for key_name in [

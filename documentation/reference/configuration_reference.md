@@ -31,6 +31,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
+| `Distillation` | CLS, DET (`pseudo_label_score_threshold`: DET) |
 | `TemporalModel`, `Data.sequence_settings`, `Data.data_augmentation.independent_frames` and `shuffle_frames` | M2O, M2M, CMP, SEL |
 | `Fusion` | CMP |
 | `SegmentationDecoder`, `SegmentationLoss`, `Data.tiling`, `evaluation.save_predicted_masks`, `evaluation.boundary_tolerance` | SEG |
@@ -83,6 +84,13 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - The keys of `deep_supervision_weights` are keys of `convolutions` other than the finest level.
 - The categories of a `multi_class` mapping are the mask values 1 to 254.
 
+**Distillation (CLS, DET)**
+- `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch.
+- `teacher_iteration`: null for the last checkpoint, or an integer of at least 1.
+- `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS with a teacher.
+- `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
+- `pseudo_label_score_threshold` (DET): within ]0, 1].
+
 **KPT**
 - The classes are indexed 0 (background) to K-1 without gaps.
 - `Backbone` ends at 1/4 of the image, and `Data.image_settings.size` is a multiple of 4 x 2 to the power of the length of `HRNet.modules_per_stage`.
@@ -110,7 +118,7 @@ Should a file still hold one of these removed settings, it is refused before any
 
 `Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way.
 
-If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`).
+If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS and DET files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.
 - A file with another value than the fixed one is listed with the values its runs change to.
 - A setting the code no longer trains (`RECORD_ONLY_SETTINGS`) is reported and the file left as it is.
@@ -141,7 +149,7 @@ uv run python -m vision_training.check_configuration --configuration_path=<file>
 - A valid file prints its run name; an invalid one prints one line per problem.
 - The exit code is 0 when every file is valid, 1 otherwise, 2 for a malformed command line.
 - Without `--check_paths`, it reads what the loading reads: the label mapping file (and the training `labels.json` for KPT).
-- `--check_paths` also requires the three split folders, the mapping file, and every `pretrained.experiment_folder` with its configuration and checkpoint. `experiment_folder` may not exist yet.
+- `--check_paths` also requires the three split folders, the mapping file, every `pretrained.experiment_folder` with its configuration and checkpoint, and the `Distillation` teacher run with its checkpoint and `unlabelled_data_folder`. `experiment_folder` may not exist yet.
 - With `--check_paths`, a published model (`pretrained_models/<name>`) is downloaded first when missing or outdated, as a new training does. A failed download is reported as the problem of its section.
 
 ### Evaluation Outputs
@@ -202,7 +210,7 @@ So that the same settings resume in the same folder and changed settings start a
 - A setting identical on every detection level is written once; otherwise the levels are joined with `+`.
 - Class counts are the foreground classes, merged categories counting once.
 
-Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `Data.grouped_batches`, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
+Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `Data.grouped_batches`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
 
 The table lists every token, the setting it comes from and its tasks.
 
@@ -249,6 +257,7 @@ The table lists every token, the setting it comes from and its tasks.
 | Keypoint head | `KHPT`, `KHRCL`, `KHFRZ` | pretrained, without keypoint channel layers, frozen | KPT |
 | Classes | `MC<classes>` | the foreground classes | KPT |
 | Optimizer | `ADAMW`, `SGD`, `WD<decay>` | optimizer other than adam, weight decay above 0 | all |
+| Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET |
 | Suffix | `<suffix>` | `ExperimentConfiguration.run_name_suffix` | all |
 
 The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2_v1`.

@@ -5,18 +5,22 @@ carried through forward_detection_stages, and the filtered proposals and the anc
 and proposal recall of the detection trainers. The box loss of the configuration trains the detection heads, the
 criterion of its final NMS suppresses the detections of the evaluation, and the padding copies of the proposal filter
 never become detections of the evaluation, which match those of the deployed detector. The training targets returned
-for the training target viewer are those the losses were computed on.
+for the training target viewer are those the losses were computed on. As the teacher of a knowledge distillation, the
+detector classifies the boxes of its student with the heads of the level of their best anchor (classify_proposals).
 """
 
 import pytest
 import torch
+
+from unittest.mock import patch
 
 from tests.models.detection.test_detector_baseline import get_fixed_batch
 from tests.testing_utilities import build_test_model, build_whole_input_windows
 from vision_training.deployment.export_specifications import compare_detections
 from vision_training.models.detection.inference_detector import InferenceDetector
 from vision_training.models.detection.postprocessing import postprocess_detections
-from vision_training.models.detection.target_assignment import batch_assign_targets_to_anchors
+from vision_training.models.detection.target_assignment import (batch_assign_targets_to_anchors,
+                                                                compute_best_anchor_overlaps)
 
 
 @pytest.mark.parametrize(argnames="neck_type", argvalues=["none", "path_aggregation"])
@@ -280,3 +284,60 @@ def test_training_targets_are_those_the_losses_were_computed_on() -> None:
     with torch.no_grad():
         assert model.forward_detection_stages(input_tensor=images, image_windows=build_whole_input_windows(
             images=images))["training_targets"] is None
+
+
+@pytest.mark.parametrize(argnames=("neck_type", "shared_detector"), argvalues=[("none", False),
+                                                                               ("path_aggregation", True)])
+def test_teacher_classifies_boxes_with_the_heads_of_their_best_anchor_level(neck_type: str,
+                                                                           shared_detector: bool) -> None:
+    """
+    Verifies that the detector classifying the boxes of another detector (the teacher of a distillation) gives every
+    box the logits its detection heads give it at the level of its best anchor among its levels, in the order of the
+    boxes, with one head per level or one head shared by the levels, and no logits without any box.
+
+    Args:
+        neck_type (str): The 'Neck.type' of the detector, a neck giving the levels the equal channels of a shared head.
+        shared_detector (bool): The 'Detector.shared' of the detector.
+    """
+    model = build_test_model(dtype=torch.float64, neck_type=neck_type, shared_detector=shared_detector).eval()
+    images, boxes, _ = get_fixed_batch()
+    with torch.no_grad():
+        stages = model.forward_detection_stages(input_tensor=images,
+                                                image_windows=build_whole_input_windows(images=images))
+    feature_maps = stages["backbone_output_tensor_dictionary"]
+    outputs = stages["model_output_dictionary"]
+
+    # Boxes of both images, the ground truth boxes then a few of the filtered proposals, as [K, 5] proposals
+    image_boxes = [torch.cat(tensors=[boxes[image_index], outputs["proposal_boxes"][image_index][
+        outputs["valid_proposal_mask"][image_index]][:20]], dim=0) for image_index in range(images.shape[0])]
+    proposals = torch.cat(tensors=[torch.cat(tensors=[torch.full(size=(image_box_tensor.shape[0], 1),
+                                                                 fill_value=float(image_index), dtype=torch.float64),
+                                                      image_box_tensor], dim=1)
+                                   for image_index, image_box_tensor in enumerate(image_boxes)], dim=0)
+
+    # Anchors of every level kept to one range of widths, the test detector giving every level the same scales, so
+    # that boxes of different sizes have their best anchor on different levels
+    level_width_ranges = {5: (0.0, 70.0), 6: (70.0, 150.0), 7: (150.0, 1024.0)}
+    level_anchors = {}
+    for level, anchors in model.get_level_anchors().items():
+        anchor_widths = anchors[:, 2] - anchors[:, 0]
+        level_anchors[level] = anchors[(anchor_widths >= level_width_ranges[level][0]) &
+                                       (anchor_widths < level_width_ranges[level][1])]
+
+    # Level of the best anchor of every box, then the logits of the heads of every level on every box
+    levels = sorted(level_anchors)
+    best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
+        padded_boxes=proposals[:, 1:].unsqueeze(dim=0), anchors=level_anchors[level].to(dtype=torch.float64))
+        for level in levels], dim=-1)[0]
+    proposal_levels = [levels[level_position] for level_position in best_level_overlaps.argmax(dim=-1).tolist()]
+    with torch.no_grad(), patch.object(target=model, attribute="get_level_anchors", return_value=level_anchors):
+        class_logits = model.classify_proposals(feature_maps=feature_maps, proposals=proposals)
+        level_outputs = model.predict_level_detections(
+            feature_maps=feature_maps, level_proposals={level_name: proposals for level_name in feature_maps})
+        empty_class_logits = model.classify_proposals(feature_maps=feature_maps, proposals=proposals[:0])
+    expected_class_logits = torch.stack(tensors=[level_outputs[str(level)][0][box_index]
+                                                 for box_index, level in enumerate(proposal_levels)])
+    assert len(set(proposal_levels)) > 1
+    assert class_logits.shape == (proposals.shape[0], model.number_classes)
+    assert torch.allclose(input=class_logits, other=expected_class_logits)
+    assert empty_class_logits.shape == (0, model.number_classes)

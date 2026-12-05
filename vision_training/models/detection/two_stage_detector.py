@@ -4,6 +4,7 @@ region proposal heads and filter, the target assignment, the detection heads and
 losses and detections. Its region proposal heads and detection heads are one per level, or one head read by every
 level ('RegionProposal.shared', 'Detector.shared', as the region proposal network and box head of Mask R-CNN).
 Registered in model_registry.py for the "object_detection" task and wrapped by inference_detector.py for the exports.
+As the teacher of a knowledge distillation, it classifies the proposals sampled by its student (classify_proposals).
 """
 
 import torch
@@ -21,7 +22,8 @@ from vision_training.models.detection.detection_head import DetectionHead
 from vision_training.models.detection.target_assignment import (turn_boxes_to_transformation_targets,
                                                                 sample_positive_and_negative_training_targets,
                                                                 batch_assign_targets_to_proposals,
-                                                                add_ground_truth_proposals)
+                                                                add_ground_truth_proposals,
+                                                                compute_best_anchor_overlaps)
 from vision_training.models.detection.postprocessing import postprocess_detections
 from vision_training.losses.detection_losses import (assign_region_proposal_targets, compute_detection_losses,
                                                      compute_region_proposal_losses)
@@ -794,6 +796,52 @@ class TwoStageDetector(TaskModel):
         return {level_name: (split_outputs[0][level_position], split_outputs[1][level_position],
                              split_outputs[2][level_position])
                 for level_position, level_name in enumerate(level_proposals)}
+
+    def classify_proposals(self, feature_maps: Dict[str, torch.Tensor], proposals: torch.Tensor) -> torch.Tensor:
+        """
+        Classifies boxes given by another detector with the detection heads of this one, for the knowledge distillation
+        of the object detection, whose teacher classifies the proposals sampled by its student
+        (DetectionTrainer.forward_pass): every box is pooled from the feature map of the level of its best anchor among
+        the levels of this detector, the level a ground truth box added to the proposals takes
+        (add_ground_truth_proposals), since the levels of the two detectors may differ. The heads of every level, or
+        the head shared by the levels, are run as for the proposals of this detector (predict_level_detections).
+
+        Args:
+            feature_maps (Dict[str, torch.Tensor]): The feature maps of the levels of this detector after its neck, the
+                'backbone_output_tensor_dictionary' of forward_detection_stages, keyed by detection level.
+            proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners in the input pixels of this
+                detector).
+
+        Returns:
+            torch.Tensor: The [K, number_classes] class logits of the boxes, in their order.
+        """
+        # Level of the best anchor of every box, the boxes forming a single padded image of K objects (none without box,
+        # every head then running on no box)
+        level_anchors = self.get_level_anchors()
+        levels = sorted(level_anchors)
+        level_numbers = torch.tensor(data=levels, dtype=torch.int64, device=proposals.device)
+        proposal_levels = torch.zeros(size=(0,), dtype=torch.int64, device=proposals.device)
+        if proposals.shape[0] > 0:
+            boxes = proposals[:, 1:].unsqueeze(dim=0)
+            best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
+                padded_boxes=boxes, anchors=level_anchors[level].to(dtype=boxes.dtype)) for level in levels],
+                dim=-1)[0]
+            proposal_levels = level_numbers[best_level_overlaps.argmax(dim=-1)]
+
+        # Boxes of every level, in the order of the feature maps, classified by the heads of their level
+        level_masks = {level_name: proposal_levels == int(level_name) for level_name in feature_maps}
+        level_head_outputs = self.predict_level_detections(
+            feature_maps=feature_maps,
+            level_proposals={level_name: proposals[level_mask] for level_name, level_mask in level_masks.items()})
+
+        # Logits put back in the order of the boxes, in the type of the heads (bfloat16 under autocast)
+        class_logits = None
+        for level_name, level_mask in level_masks.items():
+            level_logits = level_head_outputs[level_name][0]
+            if class_logits is None:
+                class_logits = level_logits.new_zeros(size=(proposals.shape[0], level_logits.shape[-1]))
+            class_logits[level_mask] = level_logits.to(dtype=class_logits.dtype)
+        return class_logits
 
     def forward(self, input_tensor: torch.Tensor, image_windows: Optional[torch.Tensor] = None,
                 ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
