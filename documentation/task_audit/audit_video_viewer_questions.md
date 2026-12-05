@@ -63,6 +63,15 @@ Should a new question come up, add one entry under the series it belongs to, wit
 - **Question**: so what is the problem?
   - **Answer**: the last batch of every epoch makes the loss jump about 64 times, and its gradient pushes the units on noise from 5 images. With 1 leftover image there is no loss and no gradient. The trainer drops the last incomplete batch only for a batch-normalized head, not for the decorrelation.
   - **What the video should do**: show the jump on a loss curve over two epochs. Show the one condition of `drops_last_training_batch` that misses the decorrelation.
+- **Question**: how is this "noise" or "chance"? And does the batch need to be about as large as D, since both are 256?
+  - **Answer**: a correlation is measured on the images of the batch only. Two unrelated units can rise on the same 3 images by luck and look strongly correlated; over 256 images that luck averages out. The squared chance correlation is about 1 / (N − 1) per pair. The batch does not need to match D: both being 256 is a coincidence. A larger batch only lowers the floor.
+  - **What the video should do**: show the luck on a tiny case (two random units on 3 images, then on 256). Pick a batch size different from D, or say they are unrelated.
+
+### The smaller bugs (closing list of the bugs chapter)
+- **Scene**: `03_classification/02_the_bugs.yaml`, "The smaller bugs".
+- **Question**: what do these one-line bugs mean, and what should I do about each?
+  - **Answer**: the video lists five bugs in one sentence each, without their situation, consequence or action.
+  - **What the video should do**: give each smaller bug one or two screens: when you meet it, the problem in plain words, why it matters, and what to do (or that nothing needs doing yet).
 
 ### Where am I in the video? (every finding)
 - **Scene**: every chapter of `03_classification/` and `04_classification_part_2/`.
@@ -83,3 +92,5 @@ Should a new question come up, add one entry under the series it belongs to, wit
 - Always tell the viewer where they are: which finding, its position in the chapter, and whether a screen continues it or starts a new one.
 - Keep the same depth until the end of a video. A finding told in one screen at the end of a chapter is not understood.
 - Define every symbol of a formula (D, N) before showing it, and every bar or colour of a figure before its conclusion.
+- Explain the smaller items as well as the main ones: a list of one-line bugs at the end of a chapter leaves the viewer without context or action.
+- Avoid examples where two unrelated quantities share a value (256 units, batch of 256): the viewer assumes a link.

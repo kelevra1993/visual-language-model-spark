@@ -39,13 +39,15 @@ So that you understand why each rule exists, here is what the user said about th
 - Asked what made the videos unclear, the user picked: terms left unexplained, no reason given to care, too many findings too fast, and "Having a busy screen is not bad as long as we know what tonlook at, so highlighted".
 - "Sometimes we didn't even clearly state which metric was being used or the data that was used or the iterations, it was very hard to follow initially"
 - For classification: "two videos of 20 minutes with a buffer of 2 minutes for each video", then "Even if the duration is 5 minutes above no need to rebuild".
-- The user approved this level of detail: about 2.5 minutes per priority finding, priority findings in depth, the smaller items one sentence each, the picture first and the code line after it.
+- The user approved this level of detail: about 2.5 minutes per priority finding, priority findings in depth, the picture first and the code line after it. The smaller items were first given one sentence each; the user later rejected that (see below).
 - After watching the classification videos: "I never knew when we were moving on to another bug or another, let's say, a new problem. It just keeps on talking, but it never says, okay, we're moving on to a new one."
 - "It wasn't even tracked, or in the video if we were at bug number 1 or bug number 2 [...] I never knew if when I was in a new place, if it was related to the other slide that was presented before."
 - On the header: "When we look above, we only see audit, image classification, bugs, and accuracy 2 of 3, but that we don't even understand what that means."
 - On the decorrelation finding: "We just saw figures of full batch, something green that was small, last batch, something big that was red with numbers, but they never took the time to explain exactly everything, how it was and what it meant."
 - "Even when you look at the formula, we just only see D, but D is not explained. We don't know what it is. And then we see N, and you don't even know what it is as well."
 - "I think that initially you do things correctly in the video, but then it just becomes rushed, and I would like the same level of consistency for the whole videos."
+- On the closing list of smaller bugs: "I did not like that you were just listed at the end. You started throwing lines of bugs and you didn't take the time to explain them properly. They should have all been explained properly so that it would have been clear for me to understand what are the actions to take and what's the context."
+- On the decorrelation, where the 256 units and the batch of 256 images had the same value: "that would assume in some sense that we hope that the batch that we're going to be choosing has to be near the same [...] number as the dimensions."
 
 ## Before Starting
 Before you edit anything, read these files in this order:
@@ -93,8 +95,9 @@ Each priority finding takes about 2.5 minutes, over three to five screens, in th
 
 Further rules for the stories:
 - Explain every term the first time it is said, by what it does: a sync, a BatchNorm running statistic, an EMA, a letterbox, area interpolation, a confidence interval.
+- The skill `tutorial-videos` (section 15.7, Clarity For The Viewer) holds the same clarity rules for every narrated video.
 - Say why the viewer should care before the mechanism.
-- Give the smaller items of each section one plain sentence each, one box per sentence.
+- Explain the smaller items too, never as a list of one-liners: each gets one or two screens with its situation, the problem in plain words, why it matters, and what to do (or that nothing needs doing yet). If a part runs too long, move items to another part instead of shortening them.
 - When a measurement changed the report (B5 revised, P3 partly refuted, the L6 fix revised), say plainly what was expected, what the run showed, and what that changes for the viewer.
 - Before trusting a claim of the report, check it against the code: several reports disagree with the code, and the videos follow the code. Name any disagreement in your report.
 - Reuse the scene titles of the reference: "The test behind it", "The calculation behind it", "The fix, and what to do", "What already works", "A suggested order for the fixes", "Questions you may have".
@@ -128,6 +131,10 @@ finding, one screen with a formula and two bars left unexplained, is the example
   real numbers, one step at a time.
 - **Explain every figure before its conclusion.** Say what each bar, colour, axis and number stands for ("the green bar:
   the penalty a full batch of 256 images gets by chance alone"), then what the comparison shows.
+- **Avoid coincidental values.** Two unrelated quantities with the same value (256 hidden units and a batch of 256 images)
+  suggest a link that does not exist. Pick an example where they differ, or say plainly that they are unrelated.
+- **Explain abstract ideas with a small case first.** Before saying "noise" or "chance", show it: two unrelated units
+  that happen to rise on the same 3 images look correlated, and the effect fades with more images.
 - **Show the mechanism, not only its result.** When a value grows (a loss spike), show why it grows with a small made-up
   example first, as the multi-label class weights finding does with its batch of 64 images.
 
@@ -243,7 +250,7 @@ Before you report the work as finished, every point below must hold, and your re
 2. The layout check of `--previews-only` lists no problem, and you looked at every contact sheet.
 3. Every priority finding of the report appears in one part, in the five-step order. Every measured result has its test card, and every computed number says so.
 4. Every chapter opens with its agenda, every finding is announced and closed, and every screen of a finding carries its marker ([Navigation](#navigation)). The first chapter explains the header.
-5. No priority finding is shorter than the others: the last finding of each chapter has its five steps too, every formula symbol is defined, and every figure is explained before its conclusion ([Same Depth Until The End](#same-depth-until-the-end)).
+5. No priority finding is shorter than the others: the last finding of each chapter has its five steps too, every formula symbol is defined, and every figure is explained before its conclusion ([Same Depth Until The End](#same-depth-until-the-end)). No smaller item is a one-line entry of a list: each has its situation, problem, reason to care and action.
 6. Each part lasts 18 to 22 minutes (up to 5 more is accepted), with the narration check under 5 % word error rate for every chapter.
 7. `--check-drift` keeps every chapter of the other series.
 8. `audit_tutorials/README.md` describes the three general videos. Its conventions still match the storyboards, and its Story Format section names the general parts once they follow it.
