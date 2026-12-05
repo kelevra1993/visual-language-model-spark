@@ -1,0 +1,120 @@
+# Self-supervised learning audit, chapter 1: how documentation/task_audit/self_supervised.md was made (a static read of
+# the code, then GB10 timings, checks of a converged checkpoint and short ablations on synthetic shapes), what its
+# statuses say about the strength of the evidence, its scorecard, and where every finding acts in the task, from the
+# templates to the transfer. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts
+# are read from the report by audit_tutorials/figures/self_supervised/figures.py. Colours of the categories in every
+# audit video: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed
+# and memory.
+series: self_supervised
+series_title: "Audit · Self-Supervised Learning (SSL)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_self_supervised_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "documentation/task_audit/self_supervised.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel"
+scenes:
+  - kind: title_card
+    heading: "The self-supervised learning audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Self-Supervised Learning (SSL) · the first chapter"
+    narration:
+      - "This video walks through the audit of the self-supervised learning task, which pre-trains backbones without labels: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{self_supervised.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 measurements\n{{self_supervised.audit.first_measurement_date}} to {{self_supervised.audit.last_measurement_date}}\ntimings, a converged checkpoint,\nshort trainings", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 1}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 530, 1740, 710], text: "ablations: {{self_supervised.setup.steps:,}} steps, synthetic_shapes with {{self_supervised.setup.classes}} classes, {{self_supervised.setup.image_size}} pixels, batch {{self_supervised.setup.batch_size}}, one result per variant\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "What a measurement could settle was then timed or trained on the GB10 GPU."
+      - "Say you read a status, the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, and Hypothesis is not measured."
+      - "Suppose you plan from these numbers: the ablations trained {{self_supervised.setup.steps:,}} steps on {{self_supervised.setup.classes:words}} classes of synthetic shapes at {{self_supervised.setup.image_size}} pixels, batch {{self_supervised.setup.batch_size}}, so they give a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{self_supervised.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{self_supervised.scorecard.category_counts}}", value_labels: "{{self_supervised.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{self_supervised.scorecard.grouped_counts}}", value_labels: "{{self_supervised.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{self_supervised.scorecard.measured}} priority findings\nmeasured on the GB10\n{{self_supervised.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "{{self_supervised.scorecard.refuted_or_revised}} claims revised\nby a measurement\n\n{{self_supervised.scorecard.non_issues}} verified non-issues", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{self_supervised.scorecard.total:words}} priority findings and {{self_supervised.scorecard.grouped_total:words}} smaller items: {{self_supervised.scorecard.bugs:words}} for bugs, {{self_supervised.scorecard.accuracy:words}} for accuracy, {{self_supervised.scorecard.metrics:words}} for metrics and {{self_supervised.scorecard.speed:words}} for speed."
+      - "Of these, {{self_supervised.scorecard.measured:words}} were measured on the GB10 GPU and {{self_supervised.scorecard.static:words}} rest on the code itself."
+      - "Measurements revised {{self_supervised.scorecard.refuted_or_revised:words}} of the report's claims, and it lists {{self_supervised.scorecard.non_issues:words}} verified non-issues; the last chapter returns to both."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel"
+    elements:
+      - {type: box, box: [20, 30, 290, 170], text: "templates", font: diagram_small, outline: border}
+      - {type: arrow, points: [[293, 100], [307, 100]]}
+      - {type: box, box: [310, 30, 580, 170], text: "data set,\nbatch sampler", font: diagram_small, outline: border}
+      - {type: arrow, points: [[583, 100], [597, 100]]}
+      - {type: box, box: [600, 30, 870, 170], text: "the views:\ncreate_views", font: diagram_small, outline: border}
+      - {type: arrow, points: [[873, 100], [887, 100]]}
+      - {type: box, box: [890, 30, 1160, 170], text: "backbone,\nhead, loss", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1163, 100], [1177, 100]]}
+      - {type: box, box: [1180, 30, 1450, 170], text: "k-NN,\neffective rank", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1453, 100], [1467, 100]]}
+      - {type: box, box: [1470, 30, 1740, 170], text: "transfer,\nexport", font: diagram_small, outline: border}
+      - {type: box, box: [30, 200, 280, 270], text: "counted shapes", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [30, 285, 280, 355], text: "narrow backbone", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [30, 370, 280, 440], text: "optimizer defaults", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [320, 200, 570, 270], text: "grouped batches", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [320, 285, 570, 355], text: "startup reads", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 200, 860, 270], text: "black-bar crops", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 285, 860, 355], text: "one image at a time", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 200, 1150, 270], text: "Barlow Twins weight", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 285, 1150, 355], text: "view statistics", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1190, 200, 1440, 270], text: "wrong-class votes", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [1190, 285, 1440, 355], text: "uncentered cosine", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [1190, 370, 1440, 440], text: "head run for nothing", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1190, 455, 1440, 525], text: "CPU k-NN and rank", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1480, 200, 1730, 270], text: "equal depth refused", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
+      - {type: box, box: [20, 600, 425, 680], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 600, 860, 680], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 600, 1295, 680], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 600, 1730, 680], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Here each finding sits where it acts: red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
+      - "The templates hold contradictory augmentations, a narrow backbone and bare optimizer defaults."
+      - "Then come grouped batches, slow startup reads, crops full of black bars and views drawn one by one."
+      - "The loss has an unscaled weight, and the views skew the normalization statistics."
+      - "The evaluation lets other classes vote, compares uncentered vectors and wastes time, and the transfer refuses a weightless pooling."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 measurements", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every finding placed where it acts in the task", sentences: [2]}
+    narration:
+      - "To recap: the code was read first, then the GB10 measured what reading could not settle."
+      - "The status tells how strong a finding is, and short runs give directions, not final numbers."
+      - "And the map places each finding, from the templates to the transfer."
+      - "The next chapter opens the bugs."

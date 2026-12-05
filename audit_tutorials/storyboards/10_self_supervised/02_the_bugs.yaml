@@ -1,0 +1,121 @@
+# Self-supervised learning audit, chapter 2: the bugs of documentation/task_audit/self_supervised.md: the transfer of a
+# backbone refused between backbones of equal depth when only the weightless pooling after the last block differs, and
+# the medium and low-severity bugs (the dead bias under Barlow Twins, the samples of merged categories left out of the
+# k-NN, the projection head inside the exported encoder, the unclamped noise). Coordinates of the html scenes are in
+# pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/self_supervised/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: self_supervised
+series_title: "Audit · Self-Supervised Learning (SSL)"
+chapter: 2
+title: "The bugs"
+output_name: audit_self_supervised_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "documentation/task_audit/self_supervised.md"
+  - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
+  - "vision_training/losses/self_supervised_losses.py · compute_feature_cross_correlation"
+  - "vision_training/models/self_supervised/projection_head.py · ProjectionHead"
+  - "vision_training/data/classification/classification_dataset.py · ClassificationDataset"
+  - "vision_training/models/self_supervised/inference_encoder.py · InferenceEncoder"
+  - "vision_training/data/augmentations.py · DataAugmenter.random_noise"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A transfer refused for a pooling without weights, and the smaller bugs"
+    footnote: "Audit · Self-Supervised Learning (SSL) · the second chapter"
+    narration:
+      - "The report holds {{self_supervised.scorecard.bugs:words}} priority bug for this task, proven in the code, and {{self_supervised.scorecard.bugs_grouped:words}} smaller items."
+
+  - kind: code
+    title: "The transfer compares the final pooling"
+    code_reference: "vision_training/models/model_transfer.py · compare_backbone_architectures"
+    source:
+      file: vision_training/models/model_transfer.py
+      function: compare_backbone_architectures
+      start: "# The blocks of two backbones of which one is made of the first blocks"
+      end: "differences = \\[\\]"
+    highlights:
+      - {match: "compared_keys = ARCHITECTURE_BACKBONE_KEYS", sentences: [0]}
+      - {match: "the pooling after the last block having no weights", sentences: [1]}
+      - {match: "target_backbone_configuration=target_backbone_configuration\\) is not None:", sentences: [1]}
+      - {match: "if key_name not in \\[\"convolutions\", \"last_max_pooling\"\\]", sentences: [1]}
+    narration:
+      - "Before loading a pre-trained backbone, compare backbone architectures checks a list of keys, last max pooling among them."
+      - "Its own comment says that pooling holds no weights, yet it skips the key only when one backbone is deeper than the other."
+
+  - kind: html
+    page: diagram
+    title: "Equal depth refused, other depths load"
+    code_reference: "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 120]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/model_transfer.py, start: "    if len\\(source_blocks\\) == len\\(target_blocks\\) or", end: "        return None"}
+        highlights:
+          - {match: "if len\\(source_blocks\\) == len\\(target_blocks\\) or", sentences: [1]}
+          - {match: "return None", sentences: [1]}
+      - {type: text, position: [40, 140], text: "one cell per convolution block, the last column the max pooling after the last block", font: diagram_small, colour: dim, anchor: la}
+      - type: grid
+        box: [360, 220, 1040, 560]
+        values: "{{self_supervised.b1.block_grid}}"
+        low_colour: box
+        high_colour: aqua
+        minimum: 0
+        maximum: 1
+        column_labels: ["", "", "", "", "", "", "", "max pool"]
+        row_labels: ["source, self-supervised", "target, {{self_supervised.b1.shorter_blocks}} blocks", "target, {{self_supervised.b1.deeper_blocks}} blocks", "target, {{self_supervised.b1.target_blocks}} blocks"]
+        marks: [{row: 3, column: 7, sentences: [1], colour: red}, {row: 0, column: 7, sentences: [1], colour: red}]
+        highlight: [0]
+      - {type: box, box: [1090, 227, 1720, 297], text: "source: no final pooling", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [1090, 312, 1720, 382], text: "loads: the first blocks", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1090, 397, 1720, 467], text: "loads: extra blocks left random", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1090, 482, 1720, 552], text: "ValueError: last_max_pooling differs", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: remove last_max_pooling from ARCHITECTURE_BACKBONE_KEYS, since MaxPool2d holds no weight", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Say your self-supervised backbone has {{self_supervised.b1.source_blocks:words}} blocks without the final max pooling, and your downstream model has {{self_supervised.b1.target_blocks:words}} blocks with it."
+      - "With equal depths, count shared backbone blocks returns None, the pooling key is compared, and the transfer raises a ValueError."
+      - "A target of {{self_supervised.b1.shorter_blocks:words}} or {{self_supervised.b1.deeper_blocks:words}} blocks loads with the same difference, so the check contradicts itself."
+      - "The fix removes the key from the list."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 30
+    columns:
+      - heading: "dead parameters, lost samples"
+        lines:
+          - "Barlow Twins subtracts the batch mean:"
+          - "  embedding_layer.bias cancels,"
+          - "  {{self_supervised.b2.dead_weights:,}} weights, no gradient"
+          - "  linear biases before BatchNorm too"
+          - ""
+          - "ClassificationDataset, SSL mode:"
+          - "  categories merged into one class"
+          - "  make the sample unlabelled,"
+          - "  so it leaves the k-NN"
+      - heading: "export and augmentation"
+        lines:
+          - "InferenceEncoder keeps the model:"
+          - "  the unused projection head ships,"
+          - "  TorchScript {{self_supervised.b3.export_ratio_low}}× to {{self_supervised.b3.export_ratio_high}}× larger"
+          - ""
+          - "random_noise is not clamped"
+          - "  before the blurs and the haze"
+    narration:
+      - "Among the smaller bugs, the bias of the embedding layer gets no gradient at all under Barlow Twins, and a sample whose categories map to one class leaves the k-NN."
+      - "Imagine exporting the encoder: InferenceEncoder carries the unused projection head, up to {{self_supervised.b3.export_ratio_high}} times larger in TorchScript, and random noise reaches the blurs unclamped."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Equal depth refused when only last_max_pooling differs", sentences: [0]}
+      - {text: "Shorter or deeper targets load: the check contradicts itself", sentences: [1]}
+      - {text: "Smaller: dead bias, lost k-NN samples, export size, noise", sentences: [2]}
+    narration:
+      - "To recap: a transfer between backbones of equal depth fails when only the weightless pooling differs."
+      - "Shorter or deeper targets load anyway, so the fix is one key less in the list."
+      - "And the smaller bugs waste parameters, lose k-NN samples, bloat the export and leave noise unclamped."
+      - "The next chapter turns to accuracy and convergence."
