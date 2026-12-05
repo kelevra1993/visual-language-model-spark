@@ -1,12 +1,12 @@
 """
 Facts of the three shared pipeline audit videos (audit_tutorials/storyboards/00_general, 01_general_part_2 and
-02_general_part_3), read from documentation/task_audit/general.md by the shared reader audit_reader.py: the scorecard
-of the report (with the numbered smaller bugs the reader cannot count, counted here), the severity and status of every
-finding, and every number the three parts quote (the rotation fill, the box scales, the starved groups, the tolerance
-of the TensorRT check, the pre-activation, weight decay, projection shortcut, crop, interpolation and EMA ablations,
-the recall interval, the GPU stalls, the compiler gains, the augmentation loop and the memory findings), each read from
-the section of its finding so that a changed report changes the videos, or stops the build when a number is gone.
-Started by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
+02_general_part_3), read from documentation/task_audit/general.md and documentation/task_audit/audit_actions_taken.md
+by the shared reader audit_reader.py: the scorecard of the report (with the numbered smaller bugs counted here), the
+counts of already-implemented shared-pipeline bugs from audit_actions_taken.md, every number the three parts quote
+(keypoint offset, TensorRT tolerance ceiling, pre-activation, weight decay, projection shortcut, crop, interpolation,
+EMA, recall interval, GPU stalls, augmentation loop, compiler gains, memory, smaller-item details), and the navigation
+counts used to label every chapter, finding and story step. Started by audit_tutorials/figures/make_figures.py, which
+writes the facts to facts.json for the storyboards.
 """
 
 import re
@@ -18,8 +18,26 @@ from scipy.stats import beta, norm, t
 
 from audit_tutorials.figures.audit_reader import build_series_facts, read_report
 
-# Report of the series, in the folder of the audit reports given as the experiments folder of the build
+# Reports read from the experiments folder of the audit tutorial build (documentation/task_audit)
 REPORT_NAME = "general.md"
+ACTIONS_TAKEN_NAME = "audit_actions_taken.md"
+
+# Table row pattern for documentation/task_audit/audit_actions_taken.md under the Shared Pipeline section
+ACTION_ROW_PATTERN = re.compile(pattern=r"^\| ([^|]+) \| (Implemented|Not implemented) \| ([^|]+) \|$",
+                                flags=re.MULTILINE)
+
+# Structural counts of the three-part video navigation (chapters per part, five story steps per priority finding,
+# two parts per smaller finding, and the chapter-split counts checked against the report scorecard)
+PART_COUNT = 3
+CHAPTER_COUNT = 3
+STORY_STEP_COUNT = 5
+SMALLER_PART_COUNT = 2
+PART_1_CHAPTER_2_PRIORITY_COUNT = 1
+PART_1_CHAPTER_2_SMALLER_COUNT = 5
+PART_2_CHAPTER_1_PRIORITY_COUNT = 3
+PART_2_CHAPTER_1_SMALLER_COUNT = 3
+PART_3_CHAPTER_1_PRIORITY_COUNT = 4
+PART_3_CHAPTER_3_TOPIC_COUNT = 6
 
 # Section of the medium and low-severity shared bugs, whose items are numbered ("1. **...**") instead of the bold
 # bullets audit_reader.GROUPED_ITEM_PATTERN counts, and the pattern of one of its numbered items
@@ -58,34 +76,12 @@ FACT_PATTERNS = {
     "setup.block_count": ("B5", r"`ImageClassifier`, [0-9]+-layer ([0-9]+)-block ResNet", "integer"),
     "setup.baseline_accuracy": ("L3", r"jumped Top-1 from \*\*`([0-9.]+) %`", "percent"),
 
-    # The bilinear fill of rotate_on_device multiplies the border pixels by their coverage twice
-    "b1.coverage": ("B1", r"at \$C = ([0-9.]+)\$, a `[0-9]+` pixel", "number"),
-    "b1.pixel_value": ("B1", r"a `([0-9]+)` pixel becomes", "number"),
-    "b1.attenuated_value": ("B1", r"pixel becomes `([0-9.]+)` instead of", "number"),
-    "b1.correct_value": ("B1", r"pixel becomes `[0-9.]+` instead of `([0-9.]+)`\)", "number"),
-    "b1.seam_value": ("B1", r"seam along every border \(`([0-9.]+)` instead of", "number"),
-    "b1.seam_correct_value": ("B1", r"seam along every border \(`[0-9.]+` instead of `([0-9.]+)` at", "number"),
-
-    # The boxes scaled by the unrounded factor while the image is resized to rounded sides
-    "b2.image_width": ("B2", r"On COCO `([0-9]+)×[0-9]+` images", "integer"),
-    "b2.image_height": ("B2", r"On COCO `[0-9]+×([0-9]+)` images", "integer"),
-    "b2.image_size": ("B2", r"images at `([0-9]+)` pixels, `", "integer"),
-    "b2.scale": ("B2", r"`[0-9]+ \* ([0-9.]+) = [0-9.]+` rounds", "number"),
-    "b2.unrounded_height": ("B2", r"`[0-9]+ \* [0-9.]+ = ([0-9.]+)` rounds", "number"),
-    "b2.rounded_height": ("B2", r"` rounds to `([0-9]+)`", "integer"),
-    "b2.mismatch": ("B2", r"creating a `([0-9.]+)` network-pixel mismatch", "number"),
-    "b2.maximum_mismatch": ("B2", r"\(up to `([0-9.]+)` pixels on odd-ratio photos\)", "number"),
-    "b2.extreme_long_side": ("B2", r"\(such as `1×([0-9]+)` at `[0-9]+` pixels\)", "integer"),
-    "b2.extreme_short_side": ("B2", r"`resized_h = ([0-9]+)` \(true scale", "integer"),
-    "b2.extreme_scale": ("B2", r"`preprocess_boxes` uses `([0-9.]+)`, shrinking", "number"),
-    "b2.extreme_shrink": ("B2", r"shrinking full-height boxes by `([0-9.]+) %`", "percent"),
-
-    # The leftover pool of GroupedBatchSampler drops the small groups
-    "b8.always_dropped": ("B8", r"dropped on \*\*([0-9.]+) %\*\* of epochs", "percent"),
-    "b8.maximum_drop": ("B8", r"\(up to `([0-9.]+) %`\) while large", "percent"),
-
     # The integer COCO keypoints and the keypoints of the first column
     "b9.offset": ("B9", r"lack `\+([0-9.]+)` pixel-center offset", "number"),
+
+    # Smaller shared bugs (B10): plasma border over-scaling fraction
+    "b10.border_compensation_numerator": ("B10", r"\(`([0-9]+)/[0-9]+`, meant for zero padding\)", "integer"),
+    "b10.border_compensation_denominator": ("B10", r"\(`[0-9]+/([0-9]+)`, meant for zero padding\)", "integer"),
 
     # The tolerance the TensorRT check derives from the drift of the eager reduced precision
     "b7.difference_factor": ("B7", r"multiplies base tolerances by `([0-9]+) \* precision_scale`", "integer"),
@@ -215,10 +211,13 @@ FACT_PATTERNS = {
 
     # Smaller learning hindrances (L7)
     "l7.variance_factor": ("L7", r"gives ([0-9]+)× smaller variance than He init", "integer"),
+    "l7.se_reduction": ("L7", r"`reduction_ratio=([0-9]+)`", "integer"),
     "l7.se_layers": ("L7", r"on all ([0-9]+) layers adds", "integer"),
     "l7.se_parameters_millions": ("L7", r"adds ~([0-9.]+)M parameters", "number"),
     "l7.se_gemms": ("L7", r"parameters and ([0-9]+) tiny GEMMs", "integer"),
+    "l7.se_sigmoid": ("L7", r"`sigmoid ≈ ([0-9.]+)`", "number"),
     "l7.inception_extra_factor": ("L7", r"\(([0-9]+)× extra FLOPs/params\)", "integer"),
+    "l7.bf16_mantissa_bits": ("L7", r"`bfloat16` \(([0-9]+)-bit mantissa\)", "integer"),
 
     # Shuffled test loaders (M1)
     "m1.short_sequence_frames": ("M1", r"mixes ([0-9]+)-frame and [0-9]+-frame sequences", "integer"),
@@ -316,6 +315,7 @@ FACT_PATTERNS = {
     "p9.imagenet_classes": ("P9", r"such as ([0-9  ]+)-class ImageNet\)", "integer"),
 
     # Smaller speed items (P10), including SequenceBatchNormalization measured on the GB10
+    "p10.fp16_mask_factor": ("P10", r"binary masks cuts another ([0-9]+)×", "integer"),
     "p10.plasma_calls": ("P10", r"replacing ([0-9]+) `filter2d` calls", "integer"),
     "p10.transfers_low": ("P10", r"issues ([0-9]+)–[0-9]+ synchronous", "integer"),
     "p10.transfers_high": ("P10", r"issues [0-9]+–([0-9]+) synchronous", "integer"),
@@ -323,8 +323,13 @@ FACT_PATTERNS = {
                                             "number"),
     "p10.sequence_bf16_milliseconds": ("P10", r"in BF16 \(`([0-9.]+) ms` vs `[0-9.]+ ms`", "number"),
     "p10.bn2d_bf16_milliseconds": ("P10", r"in BF16 \(`[0-9.]+ ms` vs `([0-9.]+) ms`", "number"),
+    "p10.sequence_frames": ("P10", r"at `N=([0-9]+), C=", "integer"),
+    "p10.sequence_channels": ("P10", r"at `N=[0-9]+, C=([0-9]+),", "integer"),
+    "p10.sequence_spatial": ("P10", r", ([0-9]+)×[0-9]+`, with unused", "integer"),
     "p10.unused_stats_milliseconds": ("P10", r"alone costing `([0-9.]+) ms`/layer\)", "number"),
     "p10.sequence_fp32_slowdown": ("P10", r"and `([0-9.]+)×` slower in FP32", "number"),
+    "p10.sequence_fp32_milliseconds": ("P10", r"in FP32 \(`([0-9.]+)` vs `[0-9.]+ ms`\)", "number"),
+    "p10.bn2d_fp32_milliseconds": ("P10", r"in FP32 \(`[0-9.]+` vs `([0-9.]+) ms`\)", "number"),
 }
 
 
@@ -386,11 +391,11 @@ def check_difference(name: str, first: float, second: float, difference: float, 
 
 def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Builds the facts of the charts and worked examples from the numbers read: the bar values of the rotation fill,
-    of the ablations (and their error rates, plotted when the accuracies are close), of the GPU waits and of the
-    compiler settings, the letterbox grid of the crop scene and the share of the bars, the effective sample size of the
-    recall interval recomputed from its pixels, and the checks that every gain, ratio and total of the report agrees
-    with the numbers it was computed from.
+    Builds the facts of the charts and worked examples from the numbers read: the bar values of the ablations (and
+    their error rates, plotted when the accuracies are close), of the GPU stalls and of the compiler settings, the
+    letterbox grid of the crop scene and the share of the bars, the effective sample size of the recall interval
+    recomputed from its pixels, and the checks that every gain, ratio and total of the report agrees with the numbers
+    it was computed from.
 
     Args:
         facts (Dict[str, Any]): The facts read from the report.
@@ -401,23 +406,6 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     Raises:
         ValueError: If a gain, a ratio, a total or a worked example of the report disagrees with its numbers.
     """
-    # The double attenuation of the bilinear fill: C x S with S already weighted by the coverage, C² x I
-    coverage, pixel_value = facts["b1.coverage"], facts["b1.pixel_value"]
-    if abs(coverage * coverage * pixel_value - facts["b1.attenuated_value"]) > 1e-6 or \
-            abs(coverage * pixel_value - facts["b1.correct_value"]) > 1e-6 or \
-            abs(coverage * coverage * pixel_value + (1.0 - coverage) * pixel_value - facts["b1.seam_value"]) > 1e-6:
-        raise ValueError("The border pixel values of the rotation example do not follow from its coverage.")
-
-    # The rounded side of the resized image against the unrounded scale of the boxes
-    if abs(facts["b2.image_size"] / facts["b2.image_width"] - facts["b2.scale"]) > 1e-9 or \
-            abs(facts["b2.image_height"] * facts["b2.scale"] - facts["b2.unrounded_height"]) > 1e-6 or \
-            round(facts["b2.unrounded_height"]) != facts["b2.rounded_height"] or \
-            abs(facts["b2.rounded_height"] - facts["b2.unrounded_height"] - facts["b2.mismatch"]) > 1e-6:
-        raise ValueError("The rounding example of the box scale does not follow from its image sides.")
-    if abs(facts["b2.image_size"] / facts["b2.extreme_long_side"] - facts["b2.extreme_scale"]) > 1e-9 or \
-            abs(1.0 - facts["b2.extreme_scale"] - facts["b2.extreme_shrink"]) > 1e-6:
-        raise ValueError("The elongated image example of the box scale does not follow from its sides.")
-
     # The derived tolerance of the TensorRT check: the base tolerance times the factor times the drift ratio
     precision_scale = facts["b7.drift"] / facts["b7.base_tolerance"]
     if abs(facts["b7.base_tolerance"] * facts["b7.difference_factor"] * precision_scale -
@@ -529,8 +517,6 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
                          f"{facts['p8.copy_megabytes']}.")
 
     return {
-        "b1.border_bars": [facts["b1.correct_value"], facts["b1.attenuated_value"]],
-        "b1.seam_bars": [facts["b1.seam_correct_value"], facts["b1.seam_value"]],
         "b5.v1_error": round(1.0 - facts["b5.v1_accuracy"], 4),
         "b5.v2_error": round(1.0 - facts["b5.v2_accuracy"], 4),
         "b5.strip_leading_error": round(1.0 - facts["b5.strip_leading_accuracy"], 4),
@@ -608,10 +594,117 @@ def count_numbered_bugs(report_path: Path) -> Dict[str, Any]:
             "scorecard.grouped_count_labels": [str(count) for count in grouped_counts]}
 
 
+def read_actions_taken_facts(actions_path: Path) -> Dict[str, Any]:
+    """
+    Counts how many Shared Pipeline findings have moved out of general.md into audit_actions_taken.md as either
+    Implemented or Not implemented, so Part 1 and Part 3 report the exact count of already-fixed bugs.
+
+    Args:
+        actions_path (Path): Path to documentation/task_audit/audit_actions_taken.md.
+
+    Returns:
+        Dict[str, Any]: Counts of implemented, not-implemented and total shared-pipeline actions.
+
+    Raises:
+        FileNotFoundError: If audit_actions_taken.md does not exist.
+        ValueError: If the Shared Pipeline section is missing or holds no action rows.
+    """
+    if not actions_path.is_file():
+        raise FileNotFoundError(f"No audit actions file found at {actions_path}.")
+    text = actions_path.read_text(encoding="utf-8")
+
+    # Isolate the ## Shared Pipeline section up to the next ## heading or end of file
+    section_match = re.search(pattern=r"^## Shared Pipeline\s*$(.*?)(?=^## |\Z)", string=text,
+                              flags=re.MULTILINE | re.DOTALL)
+    if section_match is None:
+        raise ValueError(f"{actions_path} has no '## Shared Pipeline' section.")
+    rows = ACTION_ROW_PATTERN.findall(string=section_match.group(1))
+    if not rows:
+        raise ValueError(f"{actions_path} has no shared-pipeline action rows.")
+
+    implemented_count = sum(1 for _, status, _ in rows if status == "Implemented")
+    not_implemented_count = sum(1 for _, status, _ in rows if status == "Not implemented")
+    return {
+        "actions.implemented_count": implemented_count,
+        "actions.not_implemented_count": not_implemented_count,
+        "actions.total_count": len(rows),
+    }
+
+
+def build_navigation_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Computes chapter agendas, per-chapter finding totals and 1-based position markers across all three shared pipeline
+    audit parts directly from the report scorecard so no storyboard ever hardcodes a count.
+
+    Args:
+        facts (Dict[str, Any]): Complete report and scorecard facts including count_numbered_bugs.
+
+    Returns:
+        Dict[str, Any]: Navigation counts and position integers keyed under 'nav.*'.
+
+    Raises:
+        ValueError: If any chapter split exceeds the live scorecard counts of general.md.
+    """
+    part_1_chapter_3_priority = facts["scorecard.bugs"] - PART_1_CHAPTER_2_PRIORITY_COUNT
+    part_1_chapter_3_smaller = facts["scorecard.bugs_grouped"] - PART_1_CHAPTER_2_SMALLER_COUNT
+    part_2_chapter_2_priority = facts["scorecard.accuracy"] - PART_2_CHAPTER_1_PRIORITY_COUNT
+    part_2_chapter_2_smaller = facts["scorecard.accuracy_grouped"] - PART_2_CHAPTER_1_SMALLER_COUNT
+    part_2_chapter_3_priority = facts["scorecard.metrics"]
+    part_2_chapter_3_smaller = facts["scorecard.metrics_grouped"]
+    part_3_chapter_2_priority = facts["scorecard.speed"] - PART_3_CHAPTER_1_PRIORITY_COUNT
+    part_3_chapter_2_smaller = facts["scorecard.speed_grouped"]
+
+    if min(part_1_chapter_3_priority, part_1_chapter_3_smaller, part_2_chapter_2_priority, part_2_chapter_2_smaller,
+           part_3_chapter_2_priority) < 1:
+        raise ValueError("Chapter split counts no longer fit the live scorecard of documentation/task_audit/general.md.")
+
+    part_1_chapter_2_total = PART_1_CHAPTER_2_PRIORITY_COUNT + PART_1_CHAPTER_2_SMALLER_COUNT
+    part_1_chapter_3_total = part_1_chapter_3_priority + part_1_chapter_3_smaller
+    part_2_chapter_1_total = PART_2_CHAPTER_1_PRIORITY_COUNT + PART_2_CHAPTER_1_SMALLER_COUNT
+    part_2_chapter_2_total = part_2_chapter_2_priority + part_2_chapter_2_smaller
+    part_2_chapter_3_total = part_2_chapter_3_priority + part_2_chapter_3_smaller
+    part_3_chapter_2_total = part_3_chapter_2_priority + part_3_chapter_2_smaller
+
+    navigation: Dict[str, Any] = {
+        "nav.parts_total": PART_COUNT,
+        "nav.chapters_total": CHAPTER_COUNT,
+        "nav.story_steps": STORY_STEP_COUNT,
+        "nav.smaller_parts": SMALLER_PART_COUNT,
+        "nav.p1_ch2_priority": PART_1_CHAPTER_2_PRIORITY_COUNT,
+        "nav.p1_ch2_smaller": PART_1_CHAPTER_2_SMALLER_COUNT,
+        "nav.p1_ch2_total": part_1_chapter_2_total,
+        "nav.p1_ch3_priority": part_1_chapter_3_priority,
+        "nav.p1_ch3_smaller": part_1_chapter_3_smaller,
+        "nav.p1_ch3_total": part_1_chapter_3_total,
+        "nav.p2_ch1_priority": PART_2_CHAPTER_1_PRIORITY_COUNT,
+        "nav.p2_ch1_smaller": PART_2_CHAPTER_1_SMALLER_COUNT,
+        "nav.p2_ch1_total": part_2_chapter_1_total,
+        "nav.p2_ch2_priority": part_2_chapter_2_priority,
+        "nav.p2_ch2_smaller": part_2_chapter_2_smaller,
+        "nav.p2_ch2_total": part_2_chapter_2_total,
+        "nav.p2_ch3_priority": part_2_chapter_3_priority,
+        "nav.p2_ch3_smaller": part_2_chapter_3_smaller,
+        "nav.p2_ch3_total": part_2_chapter_3_total,
+        "nav.p3_ch1_total": PART_3_CHAPTER_1_PRIORITY_COUNT,
+        "nav.p3_ch2_priority": part_3_chapter_2_priority,
+        "nav.p3_ch2_smaller": part_3_chapter_2_smaller,
+        "nav.p3_ch2_total": part_3_chapter_2_total,
+        "nav.p3_ch3_total": PART_3_CHAPTER_3_TOPIC_COUNT,
+    }
+
+    # Add 1-based position integers up to the largest chapter count so markers quote {{general.nav.pos_N}}
+    maximum_position = max(PART_COUNT, CHAPTER_COUNT, STORY_STEP_COUNT, part_1_chapter_2_total, part_1_chapter_3_total,
+                           part_2_chapter_1_total, part_2_chapter_2_total, part_2_chapter_3_total,
+                           part_3_chapter_2_total, PART_3_CHAPTER_3_TOPIC_COUNT)
+    for position in range(1, maximum_position + 1):
+        navigation[f"nav.pos_{position}"] = position
+    return navigation
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
-    Reads the facts of the shared pipeline audit video from its report, the smaller bugs counted again; the video has
-    no image figure, its charts being drawn by the diagram elements of the storyboards from these facts.
+    Reads the facts of the three shared pipeline audit videos from general.md and audit_actions_taken.md, counting the
+    numbered smaller bugs and deriving all chart values and navigation markers.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
@@ -624,4 +717,6 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     report_path = experiments_folder / REPORT_NAME
     facts = build_series_facts(report_path=report_path, fact_patterns=FACT_PATTERNS, derive_facts=derive_facts)
     facts.update(count_numbered_bugs(report_path=report_path))
+    facts.update(read_actions_taken_facts(actions_path=experiments_folder / ACTIONS_TAKEN_NAME))
+    facts.update(build_navigation_facts(facts=facts))
     return facts

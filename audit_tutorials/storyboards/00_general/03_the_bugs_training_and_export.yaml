@@ -1,12 +1,8 @@
-# Shared pipeline audit, part 1, chapter 3: the bugs of documentation/task_audit/general.md in the training loop, the
-# backbone and the export, each told as a five-step story: BatchNorm running statistics poisoned before NonFiniteLossError
-# rejects a batch and NaN gradients never checked before optimizer.step(), transient errors on scheduled iterations
-# skipping saves and test evaluations, the pre-activation residual_nets_v2 double BN -> ReLU bug that GB10 measurements
-# overturned (with its full test card), frame selector EMA exports shipping trained-weight thresholds, the TensorRT
-# precision fallback widening tolerances without a cap on random noise, and the smaller bugs (one plain box per sentence,
-# verified against the current code). Coordinates of the html scenes are in pixels of the content area (1760 x 740);
-# the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the categories: red for
-# the bugs, aqua for accuracy, yellow for metrics, violet for speed, blue for test cards.
+# Shared pipeline audit, part 1, chapter 3: the 10 open bugs of documentation/task_audit/general.md in training, the
+# backbone and export (5 priority bugs in full 5-step stories + 5 smaller bugs each explained in full), rewritten with
+# full navigation (two-column chapter agenda, agenda transitions announcing every finding, top marker bars, explicit
+# closings) and uniform depth through every finding. Preserves the exact GB10 B5 baseline (INTER_AREA from 512 px,
+# weight decay 0.01 kept off norms and biases) and verified code details. Coordinates in 1760 x 740.
 series: general
 series_title: "Audit · The Shared Pipeline · Bugs"
 chapter: 3
@@ -21,294 +17,649 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
   - "vision_training/trainers/checkpointing.py · find_non_finite_tensors"
+  - "vision_training/trainers/checkpointing.py · save_checkpoint"
+  - "vision_training/models/model_transfer.py · freeze_batch_normalization_statistics"
   - "vision_training/models/components/convolution_block.py · ConvolutionBlock.compute_layers"
   - "vision_training/models/backbones/backbone.py · Backbone.__init__"
   - "vision_training/deployment/export_model.py · export_experiment"
   - "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
   - "vision_training/deployment/tensorrt_check.py · derive_precision_tolerances"
   - "vision_training/deployment/tensorrt_check.py · list_floating_node_outputs"
+  - "vision_training/deployment/export_parity.py · run_test_split_parity"
+  - "vision_training/trainers/speed_benchmark.py · create_onnx_runtime_session"
 scenes:
   - kind: title_card
     heading: "The bugs: training, backbone and export"
-    subheading: "Poisoned statistics, skipped saves, a bug that helped, wrong thresholds, a lenient check"
+    subheading: "Recovery, a bug that helped, export safety and smaller bugs"
     footnote: "Audit · The Shared Pipeline · Bugs · the third chapter"
     narration:
-      - "This chapter finishes the shared bugs: the training loop, a suspected backbone bug that running the code overturned, the export path, and the smaller bugs in a sentence each."
+      - "This last chapter of the first video finishes the shared bugs: {{general.nav.p1_ch3_priority:words}} priority findings and {{general.nav.p1_ch3_smaller:words}} smaller ones across training, the backbone, and export."
 
-  # B3, steps 1 & 2: the situation and what NaN rejection is meant to do
+  # Chapter 3 Agenda: clean two-column layout (Priority 1..5 left, Smaller 6..10 right)
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: training and export"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings (full {{general.nav.story_steps}}-step stories)", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} · BatchNorm poisoned before rejection\nand unchecked NaN gradients", font: diagram_small, outline: red, highlight: [0, 2]}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} · transient errors on scheduled steps\nskipping saves and evaluations", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} · residual_nets_v2 double BN-ReLU\n(overturned by GB10 runs)", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} · averaged frame selector shipping\ntrained-weight thresholds", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback with\nno ceiling and random-noise scans", font: diagram_small, outline: red, highlight: [0]}
+      - {type: text, position: [900, 12], text: "Smaller findings (explained in full)", font: diagram_bold, colour: border, anchor: la, appear: 1}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} · unvalidated EMA and optimizer\nstate written on checkpoint save", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen pre-trained components\nleaving Dropout in train mode", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity worker leak and\nneedless Triton restart", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race when\nexporting a live training", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark shared TensorRT\ncache and uncaught non-finite loss", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "On the left, {{general.nav.p1_ch3_priority:words}} priority bugs: poisoned BatchNorm and unchecked gradients, skipped saves, double BatchNorm-ReLU, frame-selector thresholds, and TensorRT tolerance caps."
+      - "On the right, {{general.nav.p1_ch3_smaller:words}} smaller bugs explained in full: unvalidated checkpoint state, frozen Dropout, export parity cleanup, export iteration races, and speed benchmark pitfalls."
+      - "We start with the first bug of this chapter: BatchNorm running statistics poisoned before rejection, and unchecked NaN gradients."
+
+  # ============================================================================
+  # BUG 1 OF 10 (B3): BN poisoned before NonFiniteLossError + NaN gradients
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Surviving a single corrupted batch"
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
     elements:
-      - {type: box, box: [40, 25, 1720, 175], text: "BatchNorm running statistics: running_mean and running_var track the average\nchannel behaviour across training batches so validation and deployment know how to normalize", font: diagram_text, outline: border, highlight: [0]}
-      - {type: box, box: [40, 215, 1720, 365], text: "a non-finite value (NaN, not a number, or infinity): can arise from one extreme batch\nor a sharp gradient step; one NaN weight destroys every prediction that follows", font: diagram_text, outline: border, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 405, 1720, 555], text: "what is meant to happen: if a batch produces a non-finite loss or gradient,\nskip the update completely so weights, running statistics and moving average stay clean", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 585, 1720, 710], text: "why it matters: long runs should ride out a single bad batch without losing hours of training", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} · BatchNorm poisoned and NaN gradients · steps {{general.nav.pos_1}} and {{general.nav.pos_2}} of {{general.nav.story_steps}}: situation and intent", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 126], text: "applies to: every task trained through BaseTrainer whenever a bad batch or steep gradient produces NaN or Inf", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 145, 1720, 275], text: "BatchNorm running statistics: running_mean and running_var track channel averages across training batches\nso validation and deployment can normalize new images cleanly", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 1720, 430], text: "a non-finite value (NaN, not a number, or infinity): one extreme batch or steep step can produce one,\nand a single NaN weight ruins every prediction that follows", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 455, 1720, 580], text: "what is meant to happen: skip the bad step completely so weights, BatchNorm running statistics,\noptimizer moments and averaged weights all stay clean", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 710], text: "why you should care: a single corrupted batch should never kill a run hours into training", font: diagram_text, outline: yellow, appear: 4, highlight: [4]}
     narration:
-      - "Suppose a long training hits one bad batch: first, remember what BatchNorm running statistics are — every BatchNorm layer keeps a running mean and variance of training batches so evaluation and deployment can normalize new images."
-      - "When an extreme image or steep step produces a NaN, not a number, or an infinity, a single corrupt value can spread through the whole network."
-      - "The trainer's non-finite loss guard is meant to catch such a batch and skip it cleanly, leaving the model weights, the BatchNorm running statistics, and the moving average untouched."
-      - "That guard is what keeps one bad step from aborting a run hours into training."
+      - "Suppose a long training hits one corrupted batch; this bug affects every task trained through BaseTrainer."
+      - "First, BatchNorm running statistics keep a moving mean and variance of each channel so validation and deployment know how to normalize images."
+      - "When an extreme image or steep step creates a NaN — not a number — or infinity, a single corrupt value spreads across the network."
+      - "The non-finite loss guard is meant to skip that batch completely, leaving weights, BatchNorm buffers, optimizer moments, and averaged weights untouched."
+      - "Why care? Without clean rollback, one bad batch can ruin hours of training."
 
-  # B3, steps 3, 4 & 5: what the code does instead, listing, both corruption paths, proof and fix
   - kind: html
     page: diagram
     title: "Poisoned before the check, unchecked gradients"
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} · BatchNorm poisoned and NaN gradients · steps {{general.nav.pos_3}} and {{general.nav.pos_4}} of {{general.nav.story_steps}}: code and proof", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 85]
+        box: [40, 56, 1720, 130]
         font: diagram_monospace_tiny
         source: {file: vision_training/trainers/base_trainer.py, start: "with torch.autocast\\(device_type=self.device.type, dtype=torch.bfloat16\\):", end: "model_outputs = self.forward_pass\\(batch=batch\\)"}
         highlights:
           - {match: "model_outputs = self.forward_pass\\(batch=batch\\)", sentences: [0]}
       - type: listing
-        box: [40, 105, 1720, 170]
+        box: [40, 145, 1720, 205]
         font: diagram_monospace_tiny
         source: {file: vision_training/trainers/base_trainer.py, start: "if not torch.isfinite\\(total_loss\\).item\\(\\):", end: "if not torch.isfinite\\(total_loss\\).item\\(\\):"}
         highlights:
           - {match: "if not torch.isfinite\\(total_loss\\).item\\(\\):", sentences: [0]}
-      - {type: box, box: [40, 210, 480, 350], text: "path A: corrupted batch\nforward_pass mutates\nrunning_mean, running_var", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[490, 280], [560, 280]], appear: 1}
-      - {type: box, box: [570, 210, 1120, 350], text: "loss check skips the step,\nbut the BN statistics\nnow hold NaN forever", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1130, 280], [1200, 280]], appear: 1}
-      - {type: box, box: [1210, 210, 1720, 350], text: "every validation is NaN;\nthe next save_checkpoint\naborts the run", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 380, 480, 520], text: "path B: finite loss,\nNaN or Inf gradient\nfrom backward()", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[490, 450], [560, 450]], appear: 2}
-      - {type: box, box: [570, 380, 1120, 520], text: "step_optimizer runs\noptimizer.step() without\nchecking gradients", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[1130, 450], [1200, 450]], appear: 2}
-      - {type: box, box: [1210, 380, 1720, 520], text: "weights, Adam moments\nand moving average\ncorrupted in one step", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 550, 1720, 710], text: "proven by reading the code, no run needed · fix: snapshot BatchNorm buffers before forward and restore them\non NonFiniteLossError; check gradient finiteness with torch._foreach_norm before optimizer.step()", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 235, 480, 385], text: "path A: corrupted batch\nforward_pass mutates\nrunning_mean, running_var", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[490, 310], [560, 310]], appear: 1}
+      - {type: box, box: [570, 235, 1120, 385], text: "loss check skips the step,\nbut the BN statistics\nnow hold NaN permanently", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1130, 310], [1200, 310]], appear: 1}
+      - {type: box, box: [1210, 235, 1720, 385], text: "every validation is NaN;\nthe next save_checkpoint\naborts the run", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 415, 480, 565], text: "path B: finite loss,\nNaN or Inf gradient\nfrom backward()", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[490, 490], [560, 490]], appear: 2}
+      - {type: box, box: [570, 415, 1120, 565], text: "step_optimizer runs\noptimizer.step() without\nchecking gradients", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1130, 490], [1200, 490]], appear: 2}
+      - {type: box, box: [1210, 415, 1720, 565], text: "weights, Adam moments\nand moving average\ncorrupted in one step", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 595, 1720, 710], text: "proven by reading the code, no training run needed: both mutation order and missing gradient check sit in BaseTrainer", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "Look at the order in run model iteration: in training mode, forward pass runs before the loss check, and PyTorch updates every BatchNorm running mean and variance during the forward pass itself."
-      - "So a single corrupted batch poisons the running statistics with NaN before the loss check raises; training appears to continue using batch statistics, while every validation pass turns NaN and the next checkpoint save aborts the run."
-      - "And if the loss stays finite while backward produces a NaN or infinite gradient, step optimizer calls optimizer step and updates the moving average without checking the gradients, corrupting the weights and Adam moments in one shot."
-      - "Both paths are proven by reading the code, no run needed; the fix snapshots BatchNorm buffers to restore on a skipped batch and checks gradient finiteness with foreach norm before stepping the optimizer."
+      - "Still on the first bug: in run model iteration, forward pass runs in train mode before the loss finiteness check, and PyTorch mutates BatchNorm buffers during forward itself."
+      - "So path A poisons running mean and variance with NaN before the batch is rejected: training continues on batch statistics, validation turns NaN, and the next save aborts."
+      - "In path B, if the loss stays finite while backward produces a NaN gradient, step optimizer updates weights, Adam moments, and averaged weights without checking."
+      - "Both corruption paths are proven directly by reading the code, no run needed."
 
-  # B4, steps 1 to 5: transient errors on scheduled iterations silently skipping saves and test evaluations
+  - kind: html
+    page: diagram
+    title: "The fix, and what to do"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} · BatchNorm poisoned and NaN gradients · step {{general.nav.pos_5}} of {{general.nav.story_steps}}: fix and action", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 62, 1720, 235], text: "fix (code change): snapshot BatchNorm running_mean and running_var before forward (restoring them inside\nexcept NonFiniteLossError), and check gradient finiteness via torch._foreach_norm before optimizer.step()", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 265, 1720, 440], text: "why this fix works: restoring the snapshot rolls BatchNorm back as if the bad batch never ran,\nand one fused foreach_norm check catches bad gradients before they touch any weight or moment", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 470, 1720, 695], text: "what to do until the fix lands:\n• healthy runs that never logged a NonFiniteLossError are completely unaffected\n• if a run suddenly logs NaN validation after a skipped batch, stop it and resume from the last healthy checkpoint", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "Still on the first bug: the code fix snapshots BatchNorm running buffers to restore on a skipped batch, and checks gradient finiteness with foreach norm before optimizer step."
+      - "That works because rolling back the snapshot erases the bad forward pass, and checking gradients blocks bad updates before they touch weights or optimizer state."
+      - "Healthy runs that never hit a non-finite batch are unaffected; if validation turns NaN after a skipped batch, resume from your last saved checkpoint."
+      - "That closes the first bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 2 OF 10 (B4)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (next) · transient errors on scheduled steps\nskipping saves and evaluations", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: border, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the second bug of this chapter: transient errors on scheduled steps silently skipping checkpoint saves and evaluations."
+
+  # ============================================================================
+  # BUG 2 OF 10 (B4): Transient errors skipping scheduled saves and evals
+  # ============================================================================
   - kind: html
     page: diagram
     title: "An error on a save step skips the save"
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
     elements:
-      - {type: text, position: [40, 15], text: "one shared try block inside run_training_iterations", font: diagram_small, colour: dim, anchor: la}
-      - {type: box, box: [40, 60, 330, 170], text: "training step", font: diagram_text, outline: red, highlight: [0, 1]}
-      - {type: arrow, points: [[340, 115], [395, 115]]}
-      - {type: box, box: [405, 60, 695, 170], text: "save\ncheckpoint", font: diagram_text, outline: border, highlight: [0, 1]}
-      - {type: arrow, points: [[705, 115], [760, 115]]}
-      - {type: box, box: [770, 60, 1060, 170], text: "validation\nbatch", font: diagram_text, outline: border, highlight: [0, 2]}
-      - {type: arrow, points: [[1070, 115], [1125, 115]]}
-      - {type: box, box: [1135, 60, 1425, 170], text: "console,\nMLflow", font: diagram_text, outline: border, highlight: [0, 1, 2]}
-      - {type: arrow, points: [[1435, 115], [1490, 115]]}
-      - {type: box, box: [1500, 60, 1720, 170], text: "test\nevaluation", font: diagram_small, outline: border, highlight: [0, 1, 2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} · skipped saves and evaluations · steps {{general.nav.pos_1}} to {{general.nav.pos_3}} of {{general.nav.story_steps}}: situation, intent and code", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 122], text: "applies to: every task trained through BaseTrainer · skipping one bad batch should never cancel scheduled saves", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: text, position: [40, 134], text: "one shared try block inside run_training_iterations:", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: box, box: [40, 175, 330, 275], text: "training step", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[340, 225], [395, 225]], appear: 1}
+      - {type: box, box: [405, 175, 695, 275], text: "save\ncheckpoint", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[705, 225], [760, 225]], appear: 1}
+      - {type: box, box: [770, 175, 1060, 275], text: "validation\nbatch", font: diagram_text, outline: border, appear: 1, highlight: [1, 2]}
+      - {type: arrow, points: [[1070, 225], [1125, 225]], appear: 1}
+      - {type: box, box: [1135, 175, 1425, 275], text: "console,\nMLflow", font: diagram_text, outline: border, appear: 1, highlight: [1, 2]}
+      - {type: arrow, points: [[1435, 225], [1490, 225]], appear: 1}
+      - {type: box, box: [1500, 175, 1720, 275], text: "test\nevaluation", font: diagram_small, outline: border, appear: 1, highlight: [1, 2]}
       - type: listing
-        box: [40, 200, 1720, 300]
+        box: [40, 305, 1720, 405]
         font: diagram_monospace_small
         source: {file: vision_training/trainers/base_trainer.py, start: "elif isinstance\\(error, NonFiniteLossError\\):", end: "continue"}
         highlights:
           - {match: "continue", sentences: [1]}
         appear: 1
-      - {type: box, box: [40, 330, 860, 500], text: "error during training step on a save iteration:\ncontinue skips checkpoint, summary, MLflow and\ntest evaluation; counter still advances", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 330, 1720, 500], text: "error during validation batch:\ncheckpoint was already written, yet summary\nand test evaluation are skipped until the next cycle", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 535, 1720, 710], text: "proven by reading the code, no run needed · fix: isolate training and validation in their own try blocks,\nor trigger saves and evaluations on the next healthy step against last_saved_iteration", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 435, 860, 695], text: "error on a save iteration (training step):\ncontinue jumps straight to the next iteration,\nskipping checkpoint save, console summary,\nMLflow logging and test evaluation permanently", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 435, 1720, 695], text: "error on a validation batch:\ncheckpoint was already written, yet the summary\nand test evaluation are skipped until the next\nfull saving interval comes around", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "Say a run is scheduled to save a checkpoint and run a test evaluation at periodic intervals: skipping one bad training batch is never meant to cancel the checkpoint."
-      - "Yet run training iterations wraps the training step, checkpoint save, validation, summary and test evaluation inside one try block, where catching a non-finite loss or transient error executes continue and skips all the scheduled work while the iteration counter moves on."
-      - "Even a non-finite loss during the validation batch skips both the summary and the test evaluation, after the checkpoint has already been saved, and nothing retries until the next full interval."
-      - "Proven by reading the code, no run needed; the fix isolates training and validation inside their own try blocks or runs missed saves and evaluations on the next healthy step."
+      - "Say your run saves checkpoints and evaluates the test split at fixed intervals: skipping one bad batch is never meant to drop a scheduled save."
+      - "Yet run training iterations puts the training step, checkpoint save, validation, summary, and test evaluation inside one try block, where catching an error executes continue."
+      - "If a non-finite loss hits on a scheduled save step, continue skips the checkpoint, summary, MLflow log, and test evaluation while the step counter still advances."
+      - "Even a validation-batch error skips both the summary and test evaluation after the checkpoint is saved, with no retry until the next interval."
 
-  # B5, steps 1 & 2: the situation, what pre-activation residual_nets_v2 is, and why the static audit flagged it
   - kind: html
     page: diagram
-    title: "A suspected backbone bug: double BN and ReLU"
+    title: "Proof, fix, and what to do"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} · skipped saves and evaluations · steps {{general.nav.pos_4}} and {{general.nav.pos_5}} of {{general.nav.story_steps}}: proof, fix and action", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 62, 1720, 180], text: "proven by reading the code, no run needed: the single try block and continue statement sit directly\nin BaseTrainer.run_training_iterations", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 210, 1720, 365], text: "fix (code change): isolate training and validation in their own try blocks separate from scheduled hooks,\nor trigger overdue saves and evaluations on the next healthy step using last_saved_iteration", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 395, 1720, 535], text: "why this fix works: a bad batch can skip its own weight update without ever cancelling a scheduled\ncheckpoint or hiding a test evaluation for thousands of steps", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 565, 1720, 705], text: "what to do now: if a long run ever misses a scheduled evaluation after a skipped batch,\nrun scripts/evaluation/evaluate_checkpoint.py on the nearest saved checkpoint", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "Still on the second bug: this is proven directly by reading run training iterations, no run needed."
+      - "The code fix isolates training and validation inside their own try blocks, or triggers missed saves and evaluations on the next healthy step."
+      - "That works because skipping one bad gradient step can no longer cancel a scheduled checkpoint or test evaluation."
+      - "Until it lands, if an evaluation was ever skipped, run evaluate checkpoint on the nearest saved weights."
+      - "That closes the second bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 3 OF 10 (B5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (next) · residual_nets_v2 double BN-ReLU\n(overturned by GB10 runs)", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: border, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the third bug of this chapter: a suspected backbone bug in residual nets v2 that GB10 measurements completely overturned."
+
+  # ============================================================================
+  # BUG 3 OF 10 (B5): residual_nets_v2 double BN -> ReLU (OVERTURNED ON GB10!)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "A suspected bug: double BN and ReLU"
     code_reference: "vision_training/models/components/convolution_block.py · ConvolutionBlock.compute_layers"
     elements:
-      - {type: box, box: [40, 20, 1720, 125], text: "a residual block adds its input back to its output so gradients flow cleanly through deep networks;\nin pre-activation mode (residual_nets_v2: True), BatchNorm and ReLU run before each convolution instead of after", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} · residual_nets_v2 double BN-ReLU · steps {{general.nav.pos_1}} to {{general.nav.pos_3}} of {{general.nav.story_steps}}: situation, intent and code", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "applies to: any backbone with residual_nets_v2: True · pre-activation puts BatchNorm and ReLU\nbefore each convolution instead of after so gradients pass cleanly through deep residual blocks", font: diagram_small, outline: blue, highlight: [0]}
       - {type: text, position: [40, 165], text: "what the code runs at every stage boundary between blocks:", font: diagram_small, colour: dim, anchor: la, appear: 1}
-      - {type: box, box: [40, 210, 310, 330], text: "block end\nBN → ReLU", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[320, 270], [390, 270]], appear: 1}
-      - {type: box, box: [400, 210, 670, 330], text: "MaxPool2d\nhalve size", font: diagram_text, outline: border, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[680, 270], [750, 270]], appear: 1}
-      - {type: box, box: [760, 210, 1080, 330], text: "next block start\nBN → ReLU again", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1090, 270], [1160, 270]], appear: 1}
-      - {type: box, box: [1170, 210, 1720, 330], text: "first Conv of next block", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 205, 310, 315], text: "block end\nBN → ReLU", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[320, 260], [390, 260]], appear: 1}
+      - {type: box, box: [400, 205, 670, 315], text: "MaxPool2d\nhalve size", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[680, 260], [750, 260]], appear: 1}
+      - {type: box, box: [760, 205, 1080, 315], text: "next block start\nBN → ReLU again", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1090, 260], [1160, 260]], appear: 1}
+      - {type: box, box: [1170, 205, 1720, 315], text: "first Conv of next block", font: diagram_text, outline: border, appear: 1, highlight: [1]}
       - type: listing
-        box: [40, 365, 1720, 520]
+        box: [40, 345, 1720, 505]
         font: diagram_monospace_tiny
         source: {file: vision_training/models/components/convolution_block.py, function: ConvolutionBlock.compute_layers, start: "if self.pre_activation:", end: "current_tensor = self.output_activation\\(current_tensor\\)"}
         highlights:
           - {match: "self.output_normalization", sentences: [2]}
           - {match: "self.output_activation", sentences: [2]}
         appear: 2
-      - {type: box, box: [40, 555, 1720, 710], text: "what the static audit expected: a high-severity bug wasting compute and hurting accuracy\nby running BatchNorm and ReLU twice around every max pool — so the audit tested both fixes on the GB10", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 535, 1720, 705], text: "initial static expectation: a high-severity bug wasting step time and hurting accuracy by running\nBatchNorm and ReLU twice around every max pool — so the audit tested removing either pair on the GB10", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
     narration:
-      - "Picture enabling residual nets v2, the pre-activation mode where BatchNorm and ReLU sit before each convolution instead of after so gradients pass cleanly through deep networks."
-      - "At every stage boundary, the previous block closes with BatchNorm, ReLU and a max pool, and the next block opens with another BatchNorm and ReLU right before its first convolution."
-      - "Here are the closing lines in compute layers that put the first normalization and activation before the pool while the next block prepends the second pair."
-      - "On paper, that looked like a clear bug adding extra work and hurting accuracy, so the audit tested removing either pair on the GB10 GPU."
+      - "Picture turning on residual nets v2, the pre-activation mode that puts BatchNorm and ReLU before each convolution so gradients flow cleanly."
+      - "At every stage boundary, one block ends with BatchNorm, ReLU and max pooling, and the next block immediately starts with another BatchNorm and ReLU."
+      - "Here are the lines in compute layers closing each block before pooling while the next block prepends the second pair."
+      - "On paper, that looked like a serious bug wasting compute and hurting learning, so the audit tested removing either pair on the GB10."
 
-  # B5, step 4 (first half): the test card behind the pre-activation ablation
   - kind: html
     page: diagram
     title: "The test behind it"
     code_reference: "documentation/task_audit/general.md"
-    # 1: the name of top-1 accuracy, the share of images whose highest-scored class is right
+    # 1: top-1 accuracy name
     literal_numbers: ["1"]
     elements:
-      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
-      - {type: box, box: [360, 15, 1720, 143], text: "the real ImageClassifier of the repository, {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet,\nsqueeze-and-excitation off, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [360, 158, 1720, 286], text: "synthetic {{general.l5.source_size}} pixel images of shapes downsampled to {{general.setup.image_size}} with INTER_AREA,\n{{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 301, 330, 429], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [360, 301, 1720, 429], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, a cosine learning rate, weight decay {{general.l1.moderate_weight_decay}} kept off\nnorms and biases, seed {{general.setup.first_seed}} (plus seed {{general.setup.second_seed}} for v1 vs v2)", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [360, 444, 1720, 572], text: "validation top-1 accuracy and cross-entropy at the end of training, plus milliseconds per step", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
-      - {type: box, box: [360, 587, 1720, 715], text: "ResNet-v1, repo residual_nets_v2 keeping both pairs, stripping the pair after the pool,\nand textbook pre-activation stripping the pair before the pool", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} · residual_nets_v2 double BN-ReLU · step {{general.nav.pos_4}} of {{general.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "the real ImageClassifier of the repository, {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet,\nsqueeze-and-excitation off, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "synthetic {{general.l5.source_size}} pixel images of shapes downsampled to {{general.setup.image_size}} with INTER_AREA,\n{{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, cosine learning rate, weight decay {{general.l1.moderate_weight_decay}} kept off\nnorms and biases, seed {{general.setup.first_seed}} (plus seed {{general.setup.second_seed}} for v1 vs v2)", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "validation top-1 accuracy and cross-entropy at the end of training, plus milliseconds per step", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "ResNet-v1, repo residual_nets_v2 keeping both pairs, stripping the pair after the pool,\nand textbook pre-activation stripping the pair before the pool", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "Here is the test behind it: the real ImageClassifier with a {{general.setup.layer_count}}-layer, {{general.setup.block_count}}-block ResNet and squeeze-and-excitation off, trained on the GB10 GPU."
-      - "The data: {{general.l5.source_size}} pixel synthetic shape images downsampled to {{general.setup.image_size}} with area interpolation, across {{general.setup.class_count}} classes."
-      - "The training: {{general.setup.steps:,}} steps of {{general.setup.batch_size}} images with a cosine learning rate and a weight decay of {{general.l1.moderate_weight_decay}} kept off the norms and biases, on seed {{general.setup.first_seed}}, and a second run on seed {{general.setup.second_seed}} comparing ResNet-v1 against residual nets v2."
-      - "The score: validation top-1 accuracy and cross-entropy at the end of training, alongside milliseconds per step."
-      - "And what was compared: standard ResNet-v1, the repository's residual nets v2 keeping both pairs, a fix stripping the pair after the pool, and a textbook fix stripping the pair before the pool."
+      - "Still on the third bug, here is the test behind it: the real {{general.setup.layer_count}}-layer, {{general.setup.block_count}}-block ResNet ImageClassifier on the GB10, squeeze-and-excitation off."
+      - "The data: {{general.l5.source_size}} pixel synthetic shapes downsampled to {{general.setup.image_size}} pixels with area interpolation across {{general.setup.class_count}} classes."
+      - "The training: {{general.setup.steps:,}} cosine steps of {{general.setup.batch_size}} images with weight decay {{general.l1.moderate_weight_decay}} kept off norms and biases, on seed {{general.setup.first_seed}} plus seed {{general.setup.second_seed}} for v1 versus v2."
+      - "The score: final validation top-1 accuracy, cross-entropy, and milliseconds per step."
+      - "And what was compared: ResNet-v1, the repository's residual nets v2 keeping both pairs, stripping the pair after the pool, and stripping the pair before the pool."
 
-  # B5, steps 4 (second half) & 5: what the run showed, why both pairs help, and the revised verdict
   - kind: html
     page: diagram
     title: "What the run showed, and what changes"
     code_reference: "documentation/task_audit/general.md"
-    # 1: the name of top-1 accuracy, the share of images whose highest-scored class is right
+    # 1: top-1 error and accuracy name
     literal_numbers: ["1"]
     elements:
-      - {type: text, position: [40, 20], text: "validation top-1 error (share of images missed) after {{general.setup.steps:,}} steps, seed {{general.setup.first_seed}}, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} · residual_nets_v2 double BN-ReLU · steps {{general.nav.pos_4}} and {{general.nav.pos_5}} of {{general.nav.story_steps}}: results and verdict", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 56], text: "validation top-1 error (share of images missed) after {{general.setup.steps:,}} steps, seed {{general.setup.first_seed}} — shorter bar is better", font: diagram_small, colour: dim, anchor: la}
       - type: bars
-        box: [40, 65, 1180, 410]
+        box: [40, 95, 1140, 420]
         orientation: horizontal
         values: "{{general.b5.error_bars}}"
-        labels: ["ResNet-v1", "residual_nets_v2, as today", "fix: strip after pool", "fix: strip before pool"]
+        labels: ["ResNet-v1 (grey)", "repo residual_nets_v2 (aqua)", "fix: strip after pool (red)", "fix: strip before pool (red)"]
         value_labels: ["{{general.b5.v1_error:percent}}", "{{general.b5.v2_error:percent}}", "{{general.b5.strip_leading_error:percent}}", "{{general.b5.strip_trailing_error:percent}}"]
         colours: [dim, aqua, red, red]
-        label_width: 390
+        label_width: 400
         highlight: [0, 1]
-      - {type: box, box: [1250, 60, 1720, 410], text: "the test card:\n{{general.setup.class_count}} classes, {{general.setup.image_size}} px\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}}\n\nv2 vs v1:\n{{general.b5.v2_gain:points}} (seed {{general.setup.first_seed}})\n{{general.b5.v2_gain_second_seed:points}} (seed {{general.setup.second_seed}})", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 440, 1720, 565], text: "why both pairs help: MaxPool2d takes the maximum of each pooling window, skewing channel means upward;\nthe first pair stabilizes residual sums before pooling, the second re-centres activations after pooling", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 590, 1720, 715], text: "verdict revised (High → Low): keep both pairs intact · step time costs +{{general.b5.step_time_low:percent}} to +{{general.b5.step_time_high:percent}}\n({{general.b5.v2_step_milliseconds}} vs {{general.b5.strip_leading_milliseconds}} ms), while removing either pair lost {{general.b5.strip_leading_loss:points}} or {{general.b5.strip_trailing_loss:points}}", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1220, 95, 1720, 420], text: "the test card:\n{{general.setup.class_count}} classes, {{general.setup.image_size}} px\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}}\n\nv2 vs v1:\n{{general.b5.v2_gain:points}} (seed {{general.setup.first_seed}})\n{{general.b5.v2_gain_second_seed:points}} (seed {{general.setup.second_seed}})", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 445, 1720, 565], text: "why both pairs help: MaxPool2d takes the maximum of each pooling window, skewing channel means upward;\nthe first pair stabilizes residual sums before pooling, and the second re-centres activations after pooling", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 710], text: "verdict revised (High → Low): keep BOTH pairs intact · step time costs only +{{general.b5.step_time_low:percent}} to +{{general.b5.step_time_high:percent}}\n({{general.b5.v2_step_milliseconds}} vs {{general.b5.strip_leading_milliseconds}} ms), while removing either pair lost {{general.b5.strip_leading_loss:points}} or {{general.b5.strip_trailing_loss:points}} · no code change", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "The run overturned the static expectation completely: keeping both BatchNorm and ReLU pairs reached {{general.b5.v2_accuracy:percent}} top-1 accuracy, beating ResNet-v1 by {{general.b5.v2_gain:points}} on seed {{general.setup.first_seed}} and {{general.b5.v2_gain_second_seed:points}} on seed {{general.setup.second_seed}}."
-      - "Both proposed fixes made the model worse: stripping the pair after the pool dropped {{general.b5.strip_leading_loss:points}}, and stripping the pair before the pool dropped {{general.b5.strip_trailing_loss:points}}."
-      - "Why does the extra pair help? Max pooling takes the largest feature in each pooling window, skewing channel values upward, so normalizing both before and after the pool stabilizes activations."
-      - "So the report lowered this from high to low severity: do not strip either pair — the extra step time is only {{general.b5.step_time_low:percent}} to {{general.b5.step_time_high:percent}}, while keeping both preserves checkpoints and accuracy."
+      - "Still on the third bug: each bar shows validation top-1 error, so shorter is better — grey is ResNet-v1, aqua is today's residual nets v2, and red shows both proposed fixes."
+      - "Keeping both pairs won cleanly at {{general.b5.v2_accuracy:percent}} top-1, beating ResNet-v1 by {{general.b5.v2_gain:points}} on seed {{general.setup.first_seed}} and {{general.b5.v2_gain_second_seed:points}} on seed {{general.setup.second_seed}}, while both fixes lost {{general.b5.strip_leading_loss:points}} and {{general.b5.strip_trailing_loss:points}}."
+      - "Why do both pairs help? Max pooling takes the largest feature in each window, skewing channel means upward, so normalizing before and after pooling keeps activations centred."
+      - "So the audit lowered severity from high to low: do not strip either pair — the extra step time is only {{general.b5.step_time_low:percent}} to {{general.b5.step_time_high:percent}}, and existing checkpoints stay compatible."
+      - "That closes the third bug of this chapter."
 
-  # B6, steps 1 to 5: frame selector EMA export shipping trained-weight thresholds
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 4 OF 10 (B6)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (next) · averaged frame selector shipping\ntrained-weight thresholds", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: border, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the fourth bug of this chapter: exporting an averaged frame selector silently embeds trained-weight thresholds."
+
+  # ============================================================================
+  # BUG 4 OF 10 (B6): Frame selector EMA export embeds trained-weight thresholds
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Averaged frame selector, trained thresholds"
     code_reference: "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
+    # zero: zero thresholds fallen back to when thresholds file is missing
+    literal_numbers: [zero]
     elements:
-      - {type: box, box: [40, 15, 1720, 120], text: "what is meant to happen: exporting a model with use_averaged_weights loads the decision thresholds\nevaluated on those averaged weights, just as classification, detection and instance segmentation already do", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} · averaged frame selector thresholds · steps {{general.nav.pos_1}} to {{general.nav.pos_4}} of {{general.nav.story_steps}}: situation to proof", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 145], text: "applies to: frame selection exports run with --use_averaged_weights · meant to embed the decision thresholds\ncalibrated on those averaged (EMA) weights, just as classification, detection and instance segmentation do", font: diagram_small, outline: blue, highlight: [0]}
       - type: listing
-        box: [40, 150, 1720, 260]
+        box: [40, 165, 1720, 275]
         font: diagram_monospace_small
         source: {file: vision_training/deployment/frame_selection_deployment.py, start: "thresholds_path = find_evaluation_file\\(", end: "use_averaged_weights=False, file_name=THRESHOLDS_FILE_NAME\\)"}
         highlights:
           - {match: "use_averaged_weights=False", sentences: [1]}
         appear: 1
-      - {type: box, box: [40, 300, 860, 540], text: "what you would see:\nEMA frame selector ships non-EMA thresholds,\nor, if only EMA was evaluated, zero thresholds\nwith a yellow not-evaluated warning", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [900, 300, 1720, 540], text: "proven by reading the code, no run needed:\nexport_model.py forwards the flag only to\nclassification, detection and instance segmentation", font: diagram_text, outline: border, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 590, 1720, 710], text: "fix: pass use_averaged_weights into build_decoding_settings and forward it to find_evaluation_file;\nuntil fixed, check exported frame-selector thresholds before deploying an EMA checkpoint", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-    # zero: zero thresholds fallen back to when thresholds_path is missing
-    literal_numbers: [zero]
+      - {type: box, box: [40, 305, 840, 520], text: "what you would see:\nexported EMA frame selector serves raw-weight\nthresholds — or if only EMA was evaluated,\nfalls back to zero thresholds with a yellow\nnot-evaluated warning", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 305, 1720, 520], text: "proven by reading the code, no run needed:\nexport_model.py forwards use_averaged_weights\nfor classification, detection and masks,\nbut omits it for build_decoding_settings", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 550, 1720, 705], text: "fix & action (code change): pass use_averaged_weights into build_decoding_settings and forward it to\nfind_evaluation_file · that aligns weights and thresholds · until then, inspect exported thresholds before deploying", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "Suppose you export a frame selector using its exponential moving average weights: the export should embed the decision thresholds calibrated on those averaged weights, just as classification and detection exports do."
-      - "Look at build decoding settings instead: export model never passes the averaged-weights flag to it, and the lookup hardcodes use averaged weights to false."
-      - "So your exported moving-average frame selector silently serves the raw weights' thresholds, or, if only the moving average was evaluated, falls back to zero thresholds with a yellow not-evaluated warning; proven by reading the code, no run needed."
-      - "The fix threads the flag from export experiment into find evaluation file; until it lands, inspect the embedded thresholds before deploying an averaged frame selector."
+      - "Suppose you export a frame selector using its exponential moving average weights: the export should load the thresholds calibrated on those averaged weights, as classification and detection already do."
+      - "Look at build decoding settings instead: export model omits the flag, and the lookup hardcodes use averaged weights to false."
+      - "So the exported EMA frame selector serves the trained weights' thresholds, or falls back to zero thresholds with a warning when only EMA was evaluated."
+      - "This is proven directly by reading export model and frame selection deployment, no run needed."
+      - "The code fix threads use averaged weights straight into find evaluation file so weights and thresholds match; until it lands, inspect exported thresholds before deploying."
+      - "That closes the fourth bug of this chapter."
 
-  # B7, steps 1 to 5: TensorRT precision fallback with no upper ceiling and random-noise scans
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 5 OF 10 (B7)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (next) · TensorRT tolerance fallback with\nno ceiling and random-noise scans", font: diagram_small, outline: red, highlight: [0]}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: border, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the fifth bug of this chapter: a TensorRT precision check that can widen tolerances without ceiling while testing only random noise."
+
+  # ============================================================================
+  # BUG 5 OF 10 (B7): TensorRT tolerance ceiling, noise scans, ONNX subgraphs
+  # ============================================================================
   - kind: html
     page: diagram
     title: "A TensorRT check that can accept anything"
     code_reference: "vision_training/deployment/tensorrt_check.py · derive_precision_tolerances"
+    # [0, 1], [0, 255], 0, 1, 255, zero: probability and pixel bounds
+    literal_numbers: ["[0, 1]", "[0, 255]", "0", "1", "255", zero]
+    exact_facts: [general.b7.base_tolerance]
     elements:
-      - {type: box, box: [40, 15, 1720, 115], text: "what is meant to happen: after building a fast FP16 TensorRT engine, check that its outputs stay close\nto PyTorch, loosening tolerances slightly only for normal half-precision rounding", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback · steps {{general.nav.pos_1}} to {{general.nav.pos_4}} of {{general.nav.story_steps}}: situation to proof", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 130], text: "applies to: any task exported to FP16 TensorRT · meant to catch broken engines by loosening tolerances\nonly slightly for normal half-precision rounding", font: diagram_small, outline: blue, highlight: [0]}
       - type: listing
-        box: [40, 140, 1720, 240]
+        box: [40, 148, 1720, 248]
         font: diagram_monospace_tiny
         source: {file: vision_training/deployment/tensorrt_check.py, function: derive_precision_tolerances, start: "difference_scale = 1.0 if precision_scale is None", end: "REDUCED_PRECISION_DIFFERENCE_FACTOR \\* precision_scale\\)"}
         highlights:
           - {match: "REDUCED_PRECISION_DIFFERENCE_FACTOR \\* precision_scale", sentences: [1]}
         appear: 1
-      - {type: box, box: [40, 275, 500, 445], text: "eager FP16 drift\n{{general.b7.drift}} on a {{general.b7.base_tolerance}}\nprobability tolerance", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 275, 500, 445], text: "worked calculation:\neager FP16 drift {{general.b7.drift}} on\na {{general.b7.base_tolerance}} probability tolerance", font: diagram_text, outline: border, appear: 2, highlight: [2]}
       - {type: arrow, points: [[510, 360], [580, 360]], appear: 2}
-      - {type: box, box: [590, 275, 1120, 445], text: "scale {{general.b7.precision_scale:,}} × {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR}}\nno upper ceiling in\nderive_precision_tolerances", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [590, 275, 1120, 445], text: "precision_scale = {{general.b7.precision_scale:,}}\n× factor {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR}}\nwith no upper ceiling", font: diagram_text, outline: red, appear: 2, highlight: [2]}
       - {type: arrow, points: [[1130, 360], [1200, 360]], appear: 2}
-      - {type: box, box: [1210, 275, 1720, 445], text: "derived tolerance {{general.b7.derived_tolerance:.0f}}:\nany probability in [0, 1]\npasses; equal share → 0", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 475, 860, 585], text: "overflow scan and engine check feed uniform\n[0, 255] random noise, not real image activations", font: diagram_small, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [900, 475, 1720, 585], text: "list_floating_node_outputs skips nested ONNX\nIf and Loop subgraphs · proven in code", font: diagram_small, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 620, 1720, 725], text: "fix: hard ceilings (e.g. {{general.b7.cap_probability}} probability, {{general.b7.cap_box}} px boxes, {{general.b7.cap_share}} equal share), recurse into subgraphs, probe real validation images", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
-    # [0, 1] and [0, 255]: probability and 8-bit pixel intervals; 0 and zero: lower bound of probabilities and equal share
-    literal_numbers: ["[0, 1]", "[0, 255]", "0", "1", "255", zero]
-    exact_facts: [general.b7.base_tolerance]
+      - {type: box, box: [1210, 275, 1720, 445], text: "derived tolerance = {{general.b7.derived_tolerance:.0f}}\nany probability in [0, 1]\npasses; equal share → 0", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 860, 695], text: "second gap (overflow and engine probe):\nfind_half_precision_overflows and check_tensorrt_engine\nfeed uniform [0, 255] random noise instead of real\nvalidation images with realistic activations", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 480, 1720, 695], text: "third gap (ONNX subgraphs · proven in code):\nlist_floating_node_outputs reads only top-level\ngraph.node and misses nested If or Loop subgraphs\n· every gap proven by reading code, no run needed", font: diagram_small, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "Should you export a half-precision TensorRT engine, the export checks that the engine matches eager PyTorch, widening tolerances slightly when FP16 rounding itself shifts eager outputs."
-      - "Look at derive precision tolerances: it multiplies the base tolerance by {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR:words}} times the measured FP16 drift scale, with no upper cap at all, while shrinking the required share of matching outputs all the way down to nothing."
-      - "If eager FP16 drifts by {{general.b7.drift}} on a tight {{general.b7.base_tolerance}} probability tolerance, the allowed error blows up to {{general.b7.derived_tolerance:.0f}}, so any probability between zero and one passes as healthy."
-      - "On top of that, both the overflow scan and the engine check only feed uniform random pixel noise rather than real images, and list floating node outputs ignores nested ONNX control-flow subgraphs; all proven by reading the code, no run needed."
-      - "The fix adds hard ceilings such as {{general.b7.cap_probability}} on probability error, {{general.b7.cap_box}} pixels on boxes and {{general.b7.cap_share}} on equal share, recurses into subgraphs, and probes real validation images; until then, always check test-split export parity before trusting an FP16 engine."
+      - "Should you export a half-precision TensorRT engine, the export checks engine outputs against PyTorch, loosening tolerances slightly only for normal FP16 rounding."
+      - "Look at derive precision tolerances instead: it multiplies the base tolerance by {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR:words}} times the measured drift ratio with no upper cap at all."
+      - "Worked example: if eager FP16 drifts by {{general.b7.drift}} on a {{general.b7.base_tolerance}} tolerance, precision scale reaches {{general.b7.precision_scale:,}}, pushing allowed error to {{general.b7.derived_tolerance:.0f}} so any probability between zero and one passes."
+      - "On top of that, overflow scans and engine checks feed only uniform random pixel noise, and floating-node inspection skips nested ONNX control-flow subgraphs — all proven in code."
 
-  # B10 (part 1): the smaller bugs of training, checkpoints and data records — one box per sentence, verified against code
   - kind: html
     page: diagram
-    title: "The smaller bugs: training and records"
-    code_reference: "documentation/task_audit/general.md"
+    title: "The fix, and what to do"
+    code_reference: "vision_training/deployment/tensorrt_check.py · list_floating_node_outputs"
     elements:
-      - {type: box, box: [40, 20, 1720, 145], text: "find_non_finite_tensors checks only model weights on save,\nletting NaN in EMA weights or Adam moments be written as healthy checkpoints", font: diagram_text, outline: red, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 165, 1720, 290], text: "frozen pre-trained components put BatchNorm in eval mode, yet leave Dropout layers\nin train mode, injecting random dropout noise during training", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 310, 1720, 435], text: "read_manifests_once is not re-entrant, SerializedRecords rejects negative indices,\nand fork_random_state skips NumPy's random state and omits device_type", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 455, 1720, 580], text: "classification and segmentation data sets accept duplicate sample identifiers,\nwhich later silently skip duplicate test samples during evaluate_test_split", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 600, 1720, 720], text: "note from verifying the code: the report's hypothesis on missing worker_init_fn is clean on PyTorch {{general.audit.pytorch_version}},\nwhich already seeds Python random and NumPy independently per worker", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} · TensorRT tolerance fallback · step {{general.nav.pos_5}} of {{general.nav.story_steps}}: fix and action", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 62, 1720, 235], text: "fix (code change): add hard ceilings in derive_precision_tolerances (such as {{general.b7.cap_probability}} max probability gap,\n{{general.b7.cap_box}} pixels on boxes, {{general.b7.cap_share}} minimum equal share), recurse into ONNX subgraphs, and probe real images", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 265, 1720, 435], text: "why this fix works: hard ceilings stop a broken FP16 conversion from silently grading itself as passing,\nwhile real validation images trigger true activation ranges and detection counts", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 465, 1720, 695], text: "what to do until the fix lands:\n• always run test-split export parity on real test images before deploying any FP16 TensorRT engine\n• inspect the printed derived tolerances during export to make sure they stayed tight", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
     narration:
-      - "Now the smaller bugs, a plain sentence each: first, find non-finite tensors checks only model weights on save, so NaN in averaged weights or Adam moments can still be saved."
-      - "Frozen pre-trained components switch BatchNorm to evaluation mode, yet leave Dropout layers active during training."
-      - "Read manifests once is not re-entrant, serialized records rejects negative indices, and fork random state skips NumPy's random generator and omits device type."
-      - "Classification and segmentation data sets do not reject duplicate sample identifiers, which silently drops later test samples during evaluation."
-      - "And checking the code cleared one item of the report: PyTorch already seeds Python random and NumPy separately per loader worker, so the missing worker init hypothesis does not cause correlated draws."
+      - "Still on the fifth bug: the code fix adds hard ceilings — like {{general.b7.cap_probability}} on probabilities, {{general.b7.cap_box}} pixels on boxes, and {{general.b7.cap_share}} equal share — recurses into ONNX subgraphs, and probes real images."
+      - "That works because hard caps prevent a broken FP16 build from passing itself, and real images exercise real activation ranges."
+      - "Until it lands, always run test-split export parity before trusting an FP16 TensorRT engine."
+      - "That closes the fifth bug and finishes the priority bugs of the shared pipeline."
 
-  # B10 (part 2): the smaller bugs of augmentation, manifests and export — one box per sentence
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 6 OF 10 (B10.1)
+  # ============================================================================
   - kind: html
     page: diagram
-    title: "The smaller bugs: augmentation and export"
+    title: "Next: smaller training and export bugs"
     code_reference: "documentation/task_audit/general.md"
-    # zero: category zero in binary mode and zero-area boxes
-    literal_numbers: [zero]
     elements:
-      - {type: box, box: [40, 15, 1720, 135], text: "clean_bounding_boxes keeps objects whose keypoints all moved out when the box survives,\nand keeps zero-area boxes whenever an outside keypoint stays inside", font: diagram_text, outline: red, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 155, 1720, 275], text: "count_manifest_classes crashes on unlabelled COCO splits missing an annotations key,\nand map_categories_to_classes maps category zero to foreground in binary mode", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 295, 1720, 415], text: "refine_plasma_map over-brightens borders on reflect-padded filters,\nand compute_clahe_tiles crashes reflect padding when padding equals the image size", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 435, 1720, 555], text: "export_parity leaks persistent loader workers on exit,\nand restarts Triton after a last-format failure only to stop it and overwrite its log", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 575, 1720, 710], text: "export_model re-queries the last checkpoint iteration after export, risking a race with live training;\nspeed_benchmark shares one TensorRT cache folder across precisions and leaves non-finite loss uncaught", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: text, position: [40, 12], text: "Priority findings (all done)", font: diagram_bold, colour: dim, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (done) · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings (explained in full)", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (next) · unvalidated EMA and optimizer\nstate written on checkpoint save", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
     narration:
-      - "On the data and export side: clean bounding boxes can keep objects whose keypoints all left the image, or keep zero-area boxes when a surviving keypoint overrides the mask."
-      - "Count manifest classes crashes on unlabelled COCO splits, and map categories to classes counts category zero as foreground in binary mode."
-      - "Refine plasma map over-brightens image borders on reflect-padded filters, and compute CLAHE tiles fails its reflect-padding guard when padding equals the image dimension."
-      - "Export parity deletes its trainer without shutting down persistent loader workers, and needlessly restarts Triton after the final format fails, overwriting the server log."
-      - "Last, export model re-queries the latest checkpoint iteration after export, risking a race with a running training, while speed benchmark shares one TensorRT cache across precisions and leaves non-finite loss uncaught."
+      - "We move on to the sixth bug of this chapter: unvalidated EMA weights and optimizer moments written into saved checkpoints."
+
+  # BUG 6 OF 10 (B10.1): Unvalidated EMA & optimizer state on save
+  - kind: html
+    page: diagram
+    title: "EMA and Adam state unchecked on save"
+    code_reference: "vision_training/trainers/checkpointing.py · save_checkpoint"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (smaller) · unvalidated EMA and optimizer state on save · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 155], text: "situation & scope (every task): save_checkpoint calls find_non_finite_tensors to refuse saving corrupted\nweights, so you expect any saved checkpoint on disk to resume cleanly", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 180, 840, 440], text: "what goes wrong (proven in code):\nsave_checkpoint checks only model.state_dict() —\nit never inspects averaged EMA weights or Adam\nexp_avg and exp_avg_sq moments before writing", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 440], text: "why it matters:\nif a NaN enters EMA weights or Adam moments,\nthe checkpoint still saves as healthy and breaks\nonly later when you resume or export EMA", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 475, 1720, 695], text: "fix & action (code change): pass EMA state and optimizer state tensors through the same finiteness check\nbefore writing to disk · pairs naturally with Bug {{general.nav.pos_1}}'s gradient check · healthy runs need no action", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "When save checkpoint runs on any task, you expect its finiteness guard to block corrupted checkpoints before writing them to disk."
+      - "Look at checkpointing instead: it checks only model state dict, never checking averaged EMA weights or Adam optimizer moments — proven in code."
+      - "If a NaN slips into EMA or Adam moments, the checkpoint saves cleanly and only blows up later when you resume or export."
+      - "The code fix checks EMA and optimizer tensors alongside model weights, pairing neatly with the first bug's gradient check; healthy runs need nothing today."
+      - "That closes the sixth bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 7 OF 10 (B10.2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings (all done)", font: diagram_bold, colour: dim, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (done) · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (done) · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} (next) · frozen pre-trained components\nleaving Dropout in train mode", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the seventh bug of this chapter: frozen pre-trained components leaving Dropout layers active in training mode."
+
+  # BUG 7 OF 10 (B10.2): Frozen pre-trained components leave Dropout in train() mode
+  - kind: html
+    page: diagram
+    title: "Frozen components keep Dropout active"
+    code_reference: "vision_training/models/model_transfer.py · freeze_batch_normalization_statistics"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} (smaller) · frozen components leaving Dropout in train mode · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 155], text: "situation & scope: fine-tuning runs that freeze a pre-trained head or temporal module while training\nanother part of the network (does not affect runs with nothing frozen or backbones without Dropout)", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 180, 840, 440], text: "what goes wrong (proven in code):\nfreeze_batch_normalization_statistics puts frozen\nBatchNorm layers into eval() mode, yet leaves\nnn.Dropout and nn.Dropout2d in train() mode", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 440], text: "why it matters:\nthe frozen module is meant to output fixed,\ndeterministic features; active Dropout keeps\nrandomly zeroing features fed to downstream layers", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 475, 1720, 695], text: "fix & action (code change): switch frozen components' Dropout layers to eval() alongside BatchNorm\ninside BaseTrainer's train-mode hook · only runs freezing a Dropout-bearing module are affected", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you freeze a pre-trained head or temporal module while fine-tuning another part of your network."
+      - "Freeze batch normalization statistics switches frozen BatchNorm layers to evaluation mode, yet leaves Dropout and Dropout2d layers in training mode — proven in code."
+      - "A frozen module should produce steady deterministic features, not randomly drop activations every step."
+      - "The code fix switches frozen Dropout layers to evaluation mode alongside BatchNorm; runs with nothing frozen or no Dropout in the frozen part are unaffected."
+      - "That closes the seventh bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 8 OF 10 (B10.6)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings (all done)", font: diagram_bold, colour: dim, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (done) · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (done) · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} (done) · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} (next) · export_parity worker leak and\nneedless Triton restart", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the eighth bug of this chapter: export parity leaking loader workers and overwriting Triton logs on failure."
+
+  # BUG 8 OF 10 (B10.6): export_parity worker leak and Triton restart
+  - kind: html
+    page: diagram
+    title: "Export parity worker leak and log wipe"
+    code_reference: "vision_training/deployment/export_parity.py · run_test_split_parity"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} (smaller) · export_parity cleanup and Triton log wipe · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 155], text: "situation & scope: running export_experiment with test_split_parity enabled to compare exported\nTorchScript, ONNX and TensorRT formats against PyTorch on the test split", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 180, 840, 440], text: "what goes wrong (proven in code):\n1) run_test_split_parity calls del trainer without\n   trainer.shutdown_loader_workers() in finally\n2) if the last format fails, it restarts Triton\n   only to stop it right away and wipe the log", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 440], text: "why it matters:\nstray loader worker processes can linger holding\nunified RAM, and wiping triton_server.log destroys\nthe exact error trace you need to debug the failure", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 475, 1720, 695], text: "fix & action (code change): call trainer.shutdown_loader_workers() inside a finally block,\nand skip restarting Triton when no format remains · never changes exported model weights", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # 1) and 2): numbered breakdown of the two bugs in run_test_split_parity
+    literal_numbers: ["1", "2"]
+    narration:
+      - "Say you run test-split export parity to compare TorchScript, ONNX, and TensorRT models against PyTorch."
+      - "In run test split parity, deleting trainer never shuts down persistent loader workers in a finally block, and a failure on the last format restarts Triton only to stop it immediately and wipe its log."
+      - "That leaves worker memory lingering and erases the exact Triton server log needed to diagnose why the last format failed."
+      - "Proven by reading the code: shut down loader workers inside finally and skip restarting Triton after the last format; exported weights themselves are unaffected."
+      - "That closes the eighth bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 9 OF 10 (B10.7)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings (all done)", font: diagram_bold, colour: dim, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (done) · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (done) · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} (done) · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} (done) · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} (next) · export_model iteration race when\nexporting a live training", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} · speed_benchmark cache and NaN loss", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the ninth bug of this chapter: export model re-querying the latest checkpoint iteration after exporting."
+
+  # BUG 9 OF 10 (B10.7): export_model race condition when iteration=None
+  - kind: html
+    page: diagram
+    title: "Export race against a live training run"
+    code_reference: "vision_training/deployment/export_model.py · export_experiment"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} (smaller) · export_model checkpoint iteration race · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 155], text: "situation & scope: exporting a model with iteration=None (the default, meaning latest checkpoint)\nwhile training is still running in parallel and saving newer checkpoints", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 180, 840, 440], text: "what goes wrong (proven in code):\nexport_experiment resolves checkpoint_path at the\nstart, exports it, and later calls\nget_last_checkpoint_iteration() a second time", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 440], text: "why it matters:\nif training saved a newer checkpoint in between,\nthe exported package records the newer iteration\nnumber while holding the older weights", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 475, 1720, 695], text: "fix & action (code change): parse the exact iteration once from the resolved checkpoint_path;\nuntil then, pass --iteration explicitly whenever exporting from an active training folder", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you export a checkpoint with no explicit iteration number while training is still running and writing newer checkpoints."
+      - "Export experiment loads the latest checkpoint path up front, yet calls get last checkpoint iteration again near the end — proven in code."
+      - "If training saved a newer checkpoint during export, metadata records the newer iteration while the exported files hold the older weights."
+      - "The code fix parses the iteration once from the loaded checkpoint path; until it lands, pass iteration explicitly when exporting a live run."
+      - "That closes the ninth bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 10 OF 10 (B10.8)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority findings (all done)", font: diagram_bold, colour: dim, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch3_total}} (done) · BatchNorm poisoned and NaN gradients", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 185, 860, 299], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch3_total}} (done) · skipped saves and evaluations", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 314, 860, 428], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch3_total}} (done) · residual_nets_v2 double BN-ReLU", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 443, 860, 557], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch3_total}} (done) · averaged frame selector thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 572, 860, 686], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch3_total}} (done) · TensorRT tolerance fallback cap", font: diagram_small, outline: dim}
+      - {type: text, position: [900, 12], text: "Smaller findings", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch3_total}} (done) · unvalidated EMA and optimizer state", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 185, 1720, 299], text: "Bug {{general.nav.pos_7}} of {{general.nav.p1_ch3_total}} (done) · frozen Dropout in train mode", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 314, 1720, 428], text: "Bug {{general.nav.pos_8}} of {{general.nav.p1_ch3_total}} (done) · export_parity leak and Triton restart", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 443, 1720, 557], text: "Bug {{general.nav.pos_9}} of {{general.nav.p1_ch3_total}} (done) · export_model iteration race", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 572, 1720, 686], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} (next) · speed_benchmark shared TensorRT\ncache and uncaught non-finite loss", font: diagram_small, outline: red, highlight: [0]}
+    narration:
+      - "We move on to the tenth and final bug of this chapter: speed benchmark's shared TensorRT cache folder and uncaught non-finite loss."
+
+  # BUG 10 OF 10 (B10.8): speed_benchmark shared TensorRT cache & uncaught NonFiniteLossError
+  - kind: html
+    page: diagram
+    title: "Speed benchmark cache and NaN loss"
+    code_reference: "vision_training/trainers/speed_benchmark.py · create_onnx_runtime_session"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_10}} of {{general.nav.p1_ch3_total}} (smaller) · speed_benchmark cache and non-finite loss · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 155], text: "situation & scope: running diagnosis_modes.benchmark_speed to time training and ONNX/TensorRT\ninference precisions before launching a full run (never touches normal training)", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 180, 840, 440], text: "what goes wrong (code + hypothesis):\n1) FP32 and FP16 probes share one TensorRT cache\n   folder with no precision prefix (hypothesis:\n   FP16 may reuse FP32's cached engine)\n2) training probes mutate live weights on one\n   repeated batch without catching NonFiniteLossError", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 440], text: "why it matters:\nFP16 inference timings can look falsely slow if\nthey reload an FP32 engine, and a diverging\nrepeated-batch probe aborts the whole report", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 475, 1720, 695], text: "fix & action (code change): give each precision its own TensorRT cache subfolder (or prefix),\nand catch NonFiniteLossError during training probes · never affects real training runs", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # 1) and 2): numbered points for the two speed_benchmark issues
+    literal_numbers: ["1", "2"]
+    narration:
+      - "Suppose you run benchmark speed to compare FP32 and FP16 inference and training throughput before launching a full run."
+      - "Create onnx runtime session shares one TensorRT cache folder across precisions — a hypothesis that FP16 can reuse FP32's engine — and training probes repeat one batch without catching non-finite loss."
+      - "That can make FP16 timings look artificially slow, or abort the benchmark mid-report if repeated steps diverge."
+      - "The code fix gives each precision its own cache prefix and catches non-finite loss in timing probes; real training runs are completely unaffected."
+      - "That closes the tenth bug and finishes all open shared bugs."
 
   - kind: summary
-    title: "Recap"
+    title: "Recap of the first video"
     items:
       - {text: "NaN batch poisons BatchNorm; NaN gradients reach weights", sentences: [0]}
       - {text: "Errors on scheduled steps skip saves and evaluations", sentences: [1]}
       - {text: "residual_nets_v2 double BN-ReLU helped: keep both pairs", sentences: [2]}
       - {text: "EMA frame selector exports trained-weight thresholds", sentences: [3]}
       - {text: "TensorRT fallback has no ceiling and tests random noise", sentences: [4]}
-      - {text: "Smaller bugs: checkpoints, dropout, manifests, export", sentences: [5]}
+      - {text: "Smaller bugs: checkpoints, Dropout, parity, races, benchmark", sentences: [5]}
     narration:
-      - "To recap: a bad batch poisons BatchNorm running statistics before rejection, and NaN gradients reach optimizer step unchecked."
-      - "Errors on scheduled steps silently skip checkpoint saves, summaries and test evaluations."
-      - "The double BatchNorm and ReLU of residual nets v2 turned out to beat ResNet-v1 and both proposed fixes, so keep both pairs intact."
-      - "Exporting an averaged frame selector silently ships the thresholds of the trained weights."
-      - "The TensorRT fallback can widen tolerances without limit while testing only uniform random noise."
-      - "And the smaller bugs touch checkpoints, frozen dropout, box cleaning, class counts, filters and export helpers."
+      - "To recap the first video: a bad batch poisons BatchNorm running statistics before rejection, and NaN gradients reach optimizer step unchecked."
+      - "Errors on scheduled steps silently skip checkpoint saves, summaries, and test evaluations."
+      - "Measurements proved residual nets v2's double BatchNorm and ReLU beats ResNet-v1 and both fixes, so keep both pairs intact."
+      - "Exporting an averaged frame selector silently embeds trained-weight thresholds."
+      - "The TensorRT fallback can widen tolerances without ceiling while testing only uniform random noise."
+      - "And the smaller bugs cover checkpoint validation, frozen Dropout, export parity cleanup, live export races, and benchmark caches."
       - "The second video turns to what holds accuracy back and the shared metric findings."
