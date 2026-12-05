@@ -17,13 +17,11 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| L1 | Learning | Critical | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:123-144,248-255`, `classification_head.py:137-143` | `[256, 128]` + dropout collapsed to `1.45 %` vs `97.10 %` Top-1 (`+95.65` points) at `K=2 000` on GB10; `flatten` clashes with spatial augmentations |
 | M1 | Metric / Eval | Critical | Confirmed | `classification_trainer.py:668-676,720-735`, `temperature_explorer.py:228-260` | Both per-class thresholds and logit temperature are fitted directly on the test split (selection bias); no NLL or ECE calibration metric |
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
 | P2 | Performance | Medium | Confirmed (GB10) | `image_classifier.py:103-110`, `inference_classifier.py:70-72`, `base_trainer.py:2986-3000` | Wasted `[B, K]` training softmax adds `+0.23 ms` BF16 / `+0.61 ms` FP32 at `B=256, K=21 841` (modest `<0.1 %` total share); double softmax in `InferenceClassifier` |
 | B3 | Bug | High | Confirmed | `evaluation/classification/score_curves.py:135-160` | `format_threshold_label` has binary-float floor drop, FP32 round-trip collision near `1.0`, and `OverflowError` on tiny float64 scores |
 | B4 | Bug | High | Confirmed | `classification_trainer.py:142-152`, `classification_losses.py:43-76`, `classification_checks.py:141-177` | `drops_last_training_batch()` ignores `decorrelation.activated`, causing ~64× loss spikes on small trailing batches and zero grad at $N = 1$ |
-| L2 | Learning | High | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185` | Shipped bimodal `p = 0.3` 26-op stack scored `74.54 %` vs smooth `p = 0.8` 4-op `DataAugmenter` at **`84.49 %` (`+9.95` points, `+20.97` at step 1000)** on `384 px` 35-class shapes |
 | L3 | Learning / Perf | High | Confirmed | `configurations/classification/*.yaml:228,231`, `experiment_plan.md:286-311` | `squeeze_and_excite: True` (61 per-conv SE modules) remains on in all 6 CLS configs despite the settled benchmark favoring `False` (25–33 % faster) |
 | L4 | Learning | High | Confirmed / Hypothesis | `base_trainer.py:806-844`, `configurations/classification/*.yaml:64,81-92` | Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay allows unbounded logit growth; enabling WD decays BN/LN/biases |
 | L5 | Learning | High | Confirmed | `configurations/classification/configuration_example.yaml:15-18,30,97,261` | Example template sets `class_weighting: "balanced"` on long-tailed ImageNet-22k (~1 500× weight ratio), EMA off, and val equal to test |
@@ -64,24 +62,6 @@ In order to avoid silent gradient distortion, metric corruption, and deployment 
 ## Learning Hindrances
 
 Whenever ImageNet-22k or multi-label classifiers underfit, over-saturate logits, or train more slowly than expected, examine these configuration and head design issues.
-
-### L1. Extreme 21 841-class softmax bottleneck (`[256, 128]` / `[512, 256]` + triple dropout) and `flatten` clashing with spatial augmentations
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`1.45 %` vs `97.10 %` Top-1 at `K=2 000`) and repo rank evidence (`suggestions.md:97,117`)
-- **Location:** `configurations/classification/configuration_{small,medium,large}_model.yaml:123-144,194-200,248-255`; `models/classification/classification_head.py:137-143`; `models/components/fully_connected_block.py:91-105`
-- **Mechanism:**
-  1. Small (`128` units) and Medium/Large (`256` units) squeeze **21 841 fine-grained classes** through a narrow post-ReLU non-negative penultimate layer (already corroborated by `suggestions.md:97,117`, where Medium on ImageNet-1k underfits at `59.90 %` train vs `61.30 %` val with effective rank `38`). In a controlled GB10 probe (`K=2 000` separable classes in `512-d`, 400 steps), `[256, 128]` + triple `Dropout(0.5)` collapsed to **`1.45 %` Top-1** (`8.53 %` without dropout) vs **`97.10 %` Top-1** for a direct `512 -> K` linear layer (**`+95.65` points**).
-  2. Triple `Dropout(0.2)` (before `fc1`, before `fc2`, and directly on the narrow 128/256-dim vector before the 21 841-way classifier) worsens underfitting.
-  3. `global_pooling: "flatten"` binds 4.2M–8.4M `fc1` parameters to fixed $8 \times 8$ spatial cells, directly clashing with `random_jigsaw` (2×2 quadrant scramble), `random_translation` (±25 %), `random_zoom_out`, and `random_crop` active in the ImageNet-22k configs.
-- **Fix:** Benchmark wider penultimate width (`>= 512` or `1 024`) with `global_pooling: "average"` (paired with wider final backbone channels) and dropout only before the final linear layer (or `0.0` on underfitting 22k runs).
-
-### L2. Bimodal and label-corrupting augmentation stack in ImageNet-22k configs
-- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+9.95` points final / `+20.97` points at step 1000 on `384×384` real `DataAugmenter`)
-- **Location:** `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185`; `data/augmentations.py:764-778`
-- **Mechanism:** Global `probability: 0.3` leaves `70.00 %` of training images completely unaugmented (not even flipped or cropped), while the remaining `30.00 %` draw from 26 simultaneous active ops (~6.5 stacked distortions per image on average), including label-destroying `random_colour_augmentation` (BGR/RGB channel swaps on color-defined species), `random_jigsaw`, and `random_solarize`.
-- **GB10 High-Resolution Ablation (`ImageClassifier`, `384×384` real 35-class `synthetic_shapes`, 3 000 cosine steps, `B=64`, seed 42):**
-  - **Shipped ImageNet-22k `DataAugmenter` (`p = 0.3`, 26 active ops):** step 1000 `25.97 %` (`val_ce 2.1974`), step 2000 `63.46 %` (`1.0427`), step 3000 **`74.54 %` (`val_ce 0.7726`)**.
-  - **Smooth moderate `DataAugmenter` (`p = 0.8`, 4 mild ops: `random_left_right_flip`, `random_crop`, `brightness_contrast_saturation`, `random_blur`):** step 1000 **`46.94 %` (`+20.97` points, `val_ce 1.4732`)**, step 2000 **`75.57 %` (`+12.11` points, `0.7117`)**, step 3000 **`84.49 %` (`+9.95` points, `val_ce 0.4793`)**.
-- **Fix:** Apply mild geometric augmentations (horizontal flip, crop) across most images and limit photometric transforms to 1–2 mild ops per image, turning off channel swaps and jigsaw for fine-grained natural imagery.
 
 ### L3. `squeeze_and_excite: True` stays enabled across all 6 CLS configs despite the settled benchmark
 - **Severity:** High · **Status:** Confirmed empirically on GB10 (`+44.5 %` step time on 4-block ResNet-v1) and repo benchmark (`experiment_plan.md:286-311`)
