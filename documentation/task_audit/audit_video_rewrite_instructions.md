@@ -46,6 +46,7 @@ Before you edit anything, read these files in this order:
 5. The reference storyboards, all six of them: `audit_tutorials/storyboards/01_classification/*.yaml` and `02_classification_part_2/*.yaml`, with their figure script `audit_tutorials/figures/classification/figures.py`.
 6. The current general storyboards in `audit_tutorials/storyboards/00_general/` and `audit_tutorials/figures/general/figures.py`: their facts and verified excerpts can be reused.
 7. The project memories in `~/.gemini/claude/projects/-home-robert-kelevra-Projects-visual-language-model-spark/memory/`, in particular `audit-tutorials.md`, `audit-video-story-format.md` and `tutorial-narration-examples.md`.
+8. `documentation/task_audit/audit_video_viewer_questions.md`: the questions the user asked while watching the videos. The new video answers them on screen.
 
 Then work in a git worktree of your own, created from `main` once the classification rewrite is merged:
 
