@@ -1,13 +1,14 @@
 """
 Classification losses shared by the classification-like tasks: the multi-class or multi-label loss of the logits,
-the conversion of the logits to probabilities and the balanced class weights, and the decorrelation loss of the hidden
-features of the image classifier ('ClassificationHead.decorrelation'). Used by the image classifier, the sequence
-models and the classification trainer.
+the conversion of the logits to probabilities and the balanced class weights (of the classes with one class per
+sample, of the positive targets of every class with several), and the decorrelation loss of the hidden features of the
+image classifier ('ClassificationHead.decorrelation'). Used by the image classifier, the sequence models and the
+classification trainer.
 """
 
 import torch
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from vision_training.losses.self_supervised_losses import compute_feature_cross_correlation
 
@@ -17,7 +18,10 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
     """
     Computes the classification loss of the classification-like tasks: the cross entropy of the softmax for a single
     class per sample, or the binary cross entropy of the sigmoid of every class for several classes per sample. Both
-    support label smoothing and per-class weights (e.g. to balance rare classes).
+    support label smoothing and per-class weights (e.g. to balance rare classes). With a single class per sample, the
+    weight of a class multiplies the loss of its samples. With several classes per sample, it multiplies only the loss
+    of its positive targets (the samples holding the class), its negative targets keeping 1: without label smoothing
+    this is the 'pos_weight' of the binary cross entropy, and with it every target keeps its smoothed value as optimum.
 
     Args:
         class_logits (torch.Tensor): The [N, K] class logits.
@@ -25,7 +29,8 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
             ("multi_label").
         output_mode (str): "multi_class" or "multi_label".
         label_smoothing (float): The label smoothing, 0 for none.
-        class_weights (torch.Tensor): The [K] weight of every class in the loss.
+        class_weights (torch.Tensor): The [K] weight of every class ("multi_class"), or of the positive targets of
+            every class ("multi_label").
 
     Returns:
         torch.Tensor: The scalar loss.
@@ -36,8 +41,12 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
 
     # Smooth the multi-hot targets towards 0.5, the same amount for the positive and the negative classes
     smoothed_targets = labels * (1.0 - label_smoothing) + 0.5 * label_smoothing
+
+    # Weight the positive targets of every class by its class weight and keep 1 on its negative targets, so that the
+    # balanced weights give the few samples holding a rare class as much say in its loss as the many without it
+    target_weights = torch.where(condition=labels > 0.5, input=class_weights, other=1.0)
     return torch.nn.functional.binary_cross_entropy_with_logits(input=class_logits, target=smoothed_targets,
-                                                                weight=class_weights)
+                                                                weight=target_weights)
 
 
 def compute_decorrelation_loss(hidden_features: torch.Tensor, weight: float) -> Dict[str, torch.Tensor]:
@@ -93,17 +102,38 @@ def convert_logits_to_probabilities(class_logits: torch.Tensor, output_mode: str
     return torch.sigmoid(input=class_logits)
 
 
-def compute_balanced_class_weights(class_counts: List[int]) -> torch.Tensor:
+def compute_balanced_class_weights(class_counts: List[int], number_samples: Optional[int] = None) -> torch.Tensor:
     """
-    Computes class weights inversely proportional to the class frequencies of the training split, so that every class
-    weighs the same in the loss whatever its number of samples ('ClassificationHead.class_weighting: "balanced"').
-    A class without any sample gets the weight of a class with a single one.
+    Computes the balanced class weights of the training split ('class_weighting: "balanced"' of the classification
+    head and of the segmentation loss), which the trainers set in the model for compute_classification_loss and the
+    segmentation and sequence losses.
+
+    With one class per sample (number_samples None), the weights are inversely proportional to the class frequencies,
+    so that every class weighs the same in the loss whatever its number of samples, a class without any sample getting
+    the weight of a class with a single one. With several classes per sample (number_samples given), every class is
+    its own yes-or-no question and its weight is that of its positive targets: its number of samples without the class
+    over its number of samples with it, so that its positive targets weigh as much in its binary cross entropy as its
+    negative ones. A class absent from every sample or present in every sample has nothing to balance and keeps 1.
 
     Args:
         class_counts (List[int]): The number of training samples of every class.
+        number_samples (Optional[int]): The number of training samples, given for several classes per sample only.
 
     Returns:
-        torch.Tensor: The [K] class weights, averaging 1 over the training samples.
+        torch.Tensor: The [K] float32 class weights, averaging 1 over the training samples with one class per sample.
     """
-    counts = torch.tensor(data=class_counts, dtype=torch.float64).clamp(min=1.0)
-    return (counts.sum() / (len(class_counts) * counts)).to(dtype=torch.float32)
+    counts = torch.tensor(data=class_counts, dtype=torch.float64)
+    if number_samples is None:
+        clamped_counts = counts.clamp(min=1.0)
+        return (clamped_counts.sum() / (len(class_counts) * clamped_counts)).to(dtype=torch.float32)
+
+    # A class cannot be held by more samples than the split holds
+    if class_counts and max(class_counts) > number_samples:
+        raise ValueError(f"A class is held by {max(class_counts)} training samples, more than the {number_samples} "
+                         f"samples of the training split.")
+
+    # Negative over positive samples of every class, 1 for a class without positive or without negative sample
+    negative_counts = number_samples - counts
+    positive_weights = negative_counts / counts.clamp(min=1.0)
+    balanced_classes = (counts > 0) & (negative_counts > 0)
+    return torch.where(condition=balanced_classes, input=positive_weights, other=1.0).to(dtype=torch.float32)

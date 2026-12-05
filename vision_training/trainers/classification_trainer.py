@@ -166,20 +166,54 @@ class ClassificationTrainer(BaseTrainer):
         """
         return self.class_names
 
+    def compute_class_weights(self, number_classes: int) -> torch.Tensor:
+        """
+        Gives the class weights of the loss for the current 'ClassificationHead.class_weighting' and training split,
+        set in the model when it is built and again when a checkpoint is loaded: with "balanced", the weights of the
+        classes inversely to their frequency for one class per sample, or the weights of the positive targets of every
+        class (its samples without the class over its samples with it) for several classes per sample; 1 for every
+        class with "none".
+
+        Args:
+            number_classes (int): The number of classes of the model.
+
+        Returns:
+            torch.Tensor: The [K] float32 class weights.
+        """
+        if self.class_weighting != "balanced":
+            return torch.ones(size=(number_classes,), dtype=torch.float32)
+
+        # The multi-label weights balance the samples holding every class against all the others of the split
+        training_dataset = self.train_dataloader.dataset
+        number_samples = len(training_dataset) if self.output_mode == "multi_label" else None
+        return compute_balanced_class_weights(class_counts=training_dataset.get_class_counts(),
+                                              number_samples=number_samples)
+
     def build_model(self) -> TaskModel:
         """
-        Builds the model of the task from the model registry, and weights its classes in the loss inversely to their
-        frequency in the training split when 'ClassificationHead.class_weighting' is "balanced".
+        Builds the model of the task from the model registry, with the class weights of its loss
+        (compute_class_weights).
 
         Returns:
             TaskModel: The untrained model.
         """
         model = TASK_MODEL_CLASSES[self.TASK_NAME](configuration=self.model_configuration, device=self.device,
                                                    dtype=self.dtype)
-        if self.class_weighting == "balanced":
-            class_counts = self.train_dataloader.dataset.get_class_counts()
-            model.class_weights.copy_(compute_balanced_class_weights(class_counts=class_counts))
+        model.class_weights.copy_(self.compute_class_weights(number_classes=model.class_weights.numel()))
         return model
+
+    def load_model(self, iteration: int) -> None:
+        """
+        Loads a checkpoint of the run, then sets the class weights of the current training split again: they are saved
+        in the checkpoint with the model, while a resumed run may train on changed data
+        ('ExperimentConfiguration.allow_data_change_on_resume'), and a multi-label checkpoint saved before the weights
+        of the positive targets holds the former balanced weights of its classes.
+
+        Args:
+            iteration (int): The exact iteration number identifying the checkpoint to load.
+        """
+        super().load_model(iteration=iteration)
+        self.model.class_weights.copy_(self.compute_class_weights(number_classes=self.model.class_weights.numel()))
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """

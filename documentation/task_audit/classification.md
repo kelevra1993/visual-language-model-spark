@@ -17,7 +17,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| B1 | Bug | Critical | Confirmed (GB10) | `losses/classification_losses.py:38-40,96-109` | Multi-label `class_weighting: "balanced"` passes `weight=` instead of `pos_weight=`: collapsed to `0.00 %` F1 vs `32.91 %` all-F1 (`32.62 %` rare-F1) with `pos_weight=` on real 10-class `256 px` multi-shape images |
 | L1 | Learning | Critical | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:123-144,248-255`, `classification_head.py:137-143` | `[256, 128]` + dropout collapsed to `1.45 %` vs `97.10 %` Top-1 (`+95.65` points) at `K=2 000` on GB10; `flatten` clashes with spatial augmentations |
 | M1 | Metric / Eval | Critical | Confirmed | `classification_trainer.py:668-676,720-735`, `temperature_explorer.py:228-260` | Both per-class thresholds and logit temperature are fitted directly on the test split (selection bias); no NLL or ECE calibration metric |
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
@@ -39,16 +38,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 ## Bugs
 
 In order to avoid silent gradient distortion, metric corruption, and deployment threshold mismatches in classification, resolve these verified bugs first.
-
-### B1. Multi-label `class_weighting: "balanced"` passes `weight=` instead of `pos_weight=` to BCE
-- **Severity:** Critical · **Status:** Confirmed statically and empirically on GB10 (`0.00 %` F1 finite collapse vs `32.91 %` all-F1 / `32.62 %` rare-F1 with `pos_weight=`)
-- **Location:** `vision_training/losses/classification_losses.py:38-40,96-109`; `vision_training/trainers/classification_trainer.py:176-178`; active in `configurations/classification/configuration_synthetic_counted_shapes.yaml:260,264`
-- **Mechanism:** `build_model` computes $w_k = \frac{\sum_j n_j}{K \cdot \max(n_k, 1)}$ and passes it as `weight=class_weights` to `binary_cross_entropy_with_logits`. In PyTorch, `weight` multiplies **both** the positive term and the negative term of class $k$ equally: $\ell_k = w_k [-y_k \log \sigma(z_k) - (1-y_k)\log(1-\sigma(z_k))]$. For a rare class, `weight` scales its `~97 %` negative gradients by $w_k$ too, failing to rebalance positives against negatives (which requires `pos_weight = (N - n_k) / max(n_k, 1)`), while down-weighting common classes (`w < 1.0`). Worse, an absent class ($n_k = 0$) gets huge weight $\sum n_j / K$ on `100.00 %` negative targets.
-- **GB10 Real Multi-Label Ablation (`ImageClassifier`, `256×256` real 5–6-shape images, 10 classes: 5 common at `24.52 %`–`26.23 %` pos, 5 rare at `2.61 %`–`3.22 %` pos, 2 000 cosine steps, `B=64`):**
-  - `unweighted`: `23.57 %` all-F1 (`43.94 %` common-F1, `3.20 %` rare-F1, `1.75 %` rare recall).
-  - **`repo weight=` (`w ≈ 0.50..0.60` common, `4.59..6.12` rare):** **`0.00 %` all-F1 / `0.00 %` common-F1 / `0.00 %` rare-F1** — verified 100 % finite negative collapse (not NaN; at step 200, `loss = 0.2915`, `mean_prob_common = 0.2360`, `mean_prob_rare = 0.0266`, `max_prob = 0.2886 < 0.5` across all 10 classes).
-  - **`B1 fixed pos_weight = (N - n_k) / n_k`:** **`32.91 %` all-F1 (`+9.34` points over unweighted, `+32.91` points over repo), `32.62 %` rare-F1 (`10.2×` unweighted), `52.80 %` rare recall** (`33.19 %` common-F1).
-- **Fix:** Compute `pos_weight = (total_samples - counts) / counts.clamp(min=1.0)` (zeroing absent classes) and pass `pos_weight=` in `multi_label` mode.
 
 ### B2. Float32 softmax underflow corrupts Top-k accuracy, and saturation collapses PR/ROC curves and thresholds
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -74,7 +63,6 @@ In order to avoid silent gradient distortion, metric corruption, and deployment 
 - **Fix:** Return `True` from `drops_last_training_batch()` whenever `decorrelation.activated` is `True`, and enforce `batch_size >= 2` in `check_classification_decorrelation_configuration`.
 
 ### B5. Medium and low-severity classification bugs
-- **Stale `model.class_weights` on resume with data change (`classification_trainer.py:176-178`, `base_trainer.py:3348-3350`, Medium, Confirmed):** `build_model` sets fresh `class_weights`, then `restore_last_model` overwrites the registered buffer with the old checkpoint's weights even when `allow_data_change_on_resume: True`.
 - **Shuffled test split (`loaders.py:51,94,359`, `classification_dataset.py:47,113-114`, Medium, Confirmed):** Both dataset `__init__` and test `DataLoader` shuffle the test split, making `predictions.csv`, `class_logits.npz`, and `Errors/` non-deterministic across checkpoints (cross-ref [general.md M1](general.md#m1-test-dataloaders-default-to-shuffletrue-and-all-datasets-pre-shuffle-in-__init__)).
 - **Absent classes clamped to `min=1.0` distort weighted label smoothing (`classification_losses.py:34-35,96-109`, Medium, Confirmed):** Clamping `count == 0` to `1.0` gives absent classes massive weight $N / K$; with `label_smoothing > 0`, `F.cross_entropy` places $N/K$-weighted smoothing mass on classes never seen in training. Absent classes should get weight `0.0`.
 - **`InferenceClassifier.set_logit_temperature` accepts `float("inf")` (`inference_classifier.py:54-56`, Low, Confirmed):** `not logit_temperature > 0` lets `+inf` through, collapsing probabilities to uniform or NaN. Check `not math.isfinite(logit_temperature)`.

@@ -282,7 +282,8 @@ ClassificationHead:
   output_mode: "multi_label"
   # Label smoothing, in [0, 1), 0 to disable.
   label_smoothing: 0.0
-  # Loss class weights: "none" or "balanced" (inverse to the training samples of each class).
+  # Loss class weights: "none" or "balanced" (multi_class: inverse to the training samples of each class; multi_label:
+  # weight of the positive targets of each class, its training images without the class over those with it).
   class_weighting: "balanced"
   # DeCov loss on one hidden head layer (before ReLU): weighted sum of the squared off-diagonal correlations of its
   # batch-normalized features (floor about units x (units - 1) / (N - 1) above N images); no run name token.
