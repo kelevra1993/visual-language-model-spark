@@ -1,0 +1,171 @@
+# Sequence labelling audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/sequence_labelling.md: the micro-averaged segment F1 decoded by argmax with no temporal
+# smoothing, the predictions file unpickling every sequence twice per labelled frame, the shared sequence bottlenecks
+# measured on the GB10 (their setups read from documentation/task_audit/sequence_classification.md), the float64
+# evaluation accumulator with its GPU round trips, and the error images. Coordinates of the html scenes are in pixels
+# of the content area (1760 x 740); the facts are read from the reports by
+# audit_tutorials/figures/sequence_labelling/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: sequence_labelling
+series_title: "Audit · Sequence Labelling (M2M)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_sequence_labelling_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_labelling]
+references:
+  - "documentation/task_audit/sequence_labelling.md"
+  - "documentation/task_audit/sequence_classification.md"
+  - "vision_training/evaluation/sequence/segment_metrics.py · group_sequence_predictions"
+  - "vision_training/data/serialized_records.py · SerializedRecords.find_record"
+  - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.describe_prediction"
+  - "vision_training/models/sequence/frame_encoder.py · encode_frames"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization"
+  - "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.dump_errors"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "Segments that hide events, a predictions file that unpickles, a GPU that waits"
+    footnote: "Audit · Sequence Labelling (M2M) · the fourth chapter"
+    narration:
+      - "This chapter covers how the segment metrics hide minority events, and where time and memory go."
+
+  - kind: code
+    title: "One segment count for every class"
+    code_reference: "vision_training/evaluation/sequence/segment_metrics.py · compute_segment_metrics"
+    source:
+      file: vision_training/evaluation/sequence/segment_metrics.py
+      function: compute_segment_metrics
+      start: "# True positives, false positives and false negatives of the sequence at every overlap"
+      end: "if precision \\+ recall > 0 else 0.0"
+    highlights:
+      - {match: "match_counts\\[overlap_threshold\\] \\+= count_segment_matches", sentences: [0]}
+      - {match: "precision = true_positives / max", sentences: [1]}
+      - {match: "recall = true_positives / max", sentences: [1]}
+    narration:
+      - "Compute segment metrics adds the matches of every class and every sequence into one count, so the segment F1 is micro-averaged."
+      - "Picture a test split where most segments are no_change: they dominate the segment F1 at {{constant:vision_training/evaluation/sequence/segment_metrics.py#SEGMENT_OVERLAP_THRESHOLDS[2]:percent_label}} overlap, and a minority event can fail unseen."
+
+  - kind: html
+    page: diagram
+    title: "A single-frame flicker"
+    code_reference: "vision_training/evaluation/sequence/segment_metrics.py · extract_segments"
+    # Made-up true and predicted classes of one sequence (no_change, one event, a flicker of another class), to show how
+    # one wrong frame splits an event into segments
+    example: true
+    elements:
+      - {type: text, position: [40, 40], text: "true", font: diagram_bold, anchor: la}
+      - {type: grid, box: [200, 20, 1200, 90], values: [[0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0]], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1}
+      - {type: text, position: [40, 130], text: "predicted", font: diagram_bold, anchor: la}
+      - {type: grid, box: [200, 110, 1200, 180], values: [[0, 0, 0, 1, 1, 1, 0.4, 1, 1, 1, 0, 0]], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, marks: [{row: 0, column: 6, sentences: [0]}]}
+      - {type: box, box: [1250, 20, 1720, 180], text: "the event splits:\nan extra segment for\nthe edit score and F1", font: diagram_small, outline: yellow, highlight: [0]}
+      - {type: box, box: [40, 220, 860, 360], text: "per-frame cross entropy: frames trained\nindependently, nothing against flicker", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 220, 1720, 360], text: "segments decoded by argmax:\nclass_thresholds.json ignored", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 390, 1720, 480], text: "also inherited: thresholds fitted on the test split (the image classification video), shuffled test batches (the shared pipeline video)", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 510, 1720, 720], text: "fix: macro and per-class Segment F1@50 next to the micro one, argmax and concatenation once\nto try: a smoothing loss on consecutive frame log-probabilities (truncated MSE of MS-TCN)", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Say the model flips a single frame inside a true event: argmax decoding cuts the event in pieces, punished by the edit score and the segment F1."
+      - "The per-frame cross entropy trains frames independently, so nothing discourages such flicker, and the decoding ignores the class thresholds."
+      - "The fix adds macro and per-class segment F1; the inherited threshold and shuffling issues belong to the image classification and shared pipeline videos."
+
+  - kind: code
+    title: "The predictions file, frame by frame"
+    code_reference: "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.build_prediction_rows"
+    source:
+      file: vision_training/trainers/sequence_labelling_trainer.py
+      function: SequenceLabellingTrainer.build_prediction_rows
+    highlights:
+      - {match: "frame_names = test_dataset.get_sequence_frame_names", sentences: [0]}
+      - {match: "row = \\{\"sequence\": test_dataset.describe_sample", sentences: [0]}
+      - {match: "row.update\\(self.describe_prediction", sentences: [1]}
+    narration:
+      - "For every labelled frame, build prediction rows calls get sequence frame names and describe sample, each unpickling the whole sequence record."
+      - "Then describe prediction reads every class probability as a Python float."
+
+  - kind: html
+    page: diagram
+    title: "Unpickles at every evaluation"
+    code_reference: "vision_training/data/serialized_records.py · SerializedRecords.find_record"
+    elements:
+      - {type: stack, box: [40, 90, 200, 250], count: 7, offset: 8, fill: blue, label: "one test sequence"}
+      - {type: arrow, points: [[250, 170], [400, 170]], label: "every frame", label_position: [325, 140]}
+      - {type: box, box: [410, 80, 1000, 260], text: "find_record → pickle.loads\nonce for the frame names,\nonce for the sequence name", font: diagram_text, outline: violet}
+      - {type: arrow, points: [[1010, 170], [1110, 170]]}
+      - {type: box, box: [1120, 80, 1720, 260], text: "describe_prediction:\none float() per class", font: diagram_text, outline: violet}
+      - {type: box, box: [40, 300, 860, 470], text: "the example of the report:\n{{sequence_labelling.p1.sequence_count:,}} sequences × {{sequence_labelling.p1.frames_per_sequence}} frames\n× {{sequence_labelling.p1.class_count}} classes", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [900, 300, 1720, 470], text: "{{sequence_labelling.p1.unpickle_count:,}} unpickles\nabout {{sequence_labelling.p1.scalar_reads:,}} scalar reads\nat every evaluation", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 500, 860, 590], text: "configuration_example.yaml\nevaluation.save_predictions: {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.evaluation.save_predictions}}", font: diagram_monospace_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 500, 1720, 590], text: "proven in the code, the speedup a hypothesis", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: one unpickle per sequence instead of twice per frame,\nthe probabilities converted to NumPy once, the rows streamed with csv.writer", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Imagine the test split of the report's example, {{sequence_labelling.p1.sequence_count:,}} sequences of {{sequence_labelling.p1.frames_per_sequence:words}} frames and {{sequence_labelling.p1.class_count}} classes: that makes {{sequence_labelling.p1.unpickle_count:,}} unpickles and about {{sequence_labelling.p1.scalar_reads:,}} scalar reads per evaluation."
+      - "Save predictions is on in the template, so every run pays it."
+      - "The mechanism is proven, the speedup a hypothesis: the fix unpickles each sequence once and streams the rows."
+
+  - kind: html
+    page: diagram
+    title: "The shared sequence code, measured"
+    code_reference: "vision_training/models/classification/classification_head.py · ClassificationHead.forward"
+    elements:
+      - {type: box, box: [40, 20, 580, 250], text: "lengths copied to the CPU\nbefore pack_padded_sequence\n+{{sequence_labelling.p2.recurrent_slowdown_low:percent}} to +{{sequence_labelling.p2.recurrent_slowdown_high:percent}}\nbatch {{sequence_labelling.shared_core.recurrent_batch_size}}, {{sequence_labelling.shared_core.recurrent_frames}} frames, {{sequence_labelling.shared_core.recurrent_features}} features", font: diagram_text, outline: violet, highlight: [1]}
+      - {type: box, box: [610, 20, 1150, 250], text: "mask indexing in encode_frames\n+{{sequence_labelling.p2.mask_milliseconds}} ms per forward\nbatch {{sequence_labelling.shared_core.mask_batch_size}}, {{sequence_labelling.shared_core.mask_frames}} frames", font: diagram_text, outline: violet, highlight: [1]}
+      - {type: box, box: [1180, 20, 1720, 250], text: "SequenceBatchNormalization\n{{sequence_labelling.p2.sequence_normalization_slowdown}}× slower than BatchNorm2d\nin BF16, {{sequence_labelling.shared_core.normalization_frames}} maps of {{sequence_labelling.shared_core.normalization_channels}} channels,\n{{sequence_labelling.shared_core.normalization_map_size}}×{{sequence_labelling.shared_core.normalization_map_size}} pixels", font: diagram_text, outline: violet, highlight: [1]}
+      - type: listing
+        box: [40, 290, 1720, 400]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/classification/classification_head.py, start: "        real_logits, _ = self.compute_logits\\(features=features\\[feature_mask\\]", end: "        class_logits\\[feature_mask\\] = real_logits"}
+        highlights:
+          - {match: "features=features\\[feature_mask\\]", sentences: [2]}
+          - {match: "class_logits\\[feature_mask\\] = real_logits", sentences: [2]}
+        appear: 2
+      - {type: box, box: [40, 420, 860, 560], text: "a batch-normalized head:\n{{sequence_labelling.p2.head_synchronizations}} more mask synchronizations", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 420, 1720, 560], text: "per-frame probabilities: CPU arrays\n{{sequence_labelling.p2.array_ratio_low}}× to {{sequence_labelling.p2.array_ratio_high}}× larger, sorted twice", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fixes in the sequence classification video: the lengths from collate_padded_sequences,\nlength buckets, a single collate copy, cheaper running statistics", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The labeller shares the bottlenecks of the sequence code measured on the GB10 GPU."
+      - "Copying the lengths to the CPU slowed the recurrent module by {{sequence_labelling.p2.recurrent_slowdown_low:percent}} to {{sequence_labelling.p2.recurrent_slowdown_high:percent}}, the mask of encode frames added {{sequence_labelling.p2.mask_milliseconds}} milliseconds, and sequence batch normalization ran {{sequence_labelling.p2.sequence_normalization_slowdown}} times slower in BF16."
+      - "A batch-normalized head adds {{sequence_labelling.p2.head_synchronizations:words}} mask synchronizations, and per-frame probabilities make the CPU arrays {{sequence_labelling.p2.array_ratio_low:words}} to {{sequence_labelling.p2.array_ratio_high:words}} times larger."
+      - "Their fixes are in the sequence classification video."
+
+  - kind: html
+    page: diagram
+    title: "The evaluation accumulator"
+    code_reference: "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.accumulate_evaluation_batch"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 370]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/sequence_labelling_trainer.py, start: "        probabilities = predictions\\[\"class_probabilities\"\\]\\[sample_indices\\].detach\\(\\)", end: "        accumulator\\[\"frame_positions\"\\].append"}
+        highlights:
+          - {match: "\\.cpu\\(\\)\\.double\\(\\)", sentences: [0]}
+          - {match: "\\.to\\(device=labels.device\\)", sentences: [1]}
+      - type: listing
+        box: [40, 390, 1720, 480]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/sequence_classification_trainer.py, start: "        if augmented_batch\\[\"labels\"\\].dim\\(\\) == 2:", end: "index=frame_orders.to"}
+        highlights:
+          - {match: "torch.gather", sentences: [2]}
+        appear: 2
+      - {type: box, box: [900, 500, 1720, 590], text: "argmax computed {{sequence_labelling.p3.argmax_count}} times on the whole test split", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 500, 860, 590], text: "dump_errors, off by default: synchronizations per\nsequence, a whole frame grid PNG per wrong frame", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: .float(), the identifiers indexed on the CPU, the gather only with shuffle_frames on,\na single argmax, dump_errors stopped once its folders are full", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Accumulate evaluation batch keeps the frame probabilities in float64, twice the memory of float32, a cast the image classifier already dropped."
+      - "It sends the sequence identifiers to the GPU only to copy them back, and the argmax runs {{sequence_labelling.p3.argmax_count:words}} times over the whole test split."
+      - "In training, a gather reorders the labels at every step, even with frame shuffling off."
+      - "The fix casts to float, indexes on the CPU, guards the gather and takes one argmax; error dumps should stop once their folders are full."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Segment F1: micro-averaged, decoded by argmax", sentences: [0]}
+      - {text: "The predictions file unpickles twice per frame", sentences: [1]}
+      - {text: "Shared sequence bottlenecks, measured on the GB10", sentences: [2]}
+      - {text: "float64, GPU round trips, a gather every step", sentences: [3]}
+    narration:
+      - "To recap: the segment F1 sums every class into one count, so read it next to per-class metrics."
+      - "The predictions file unpickles every sequence twice per labelled frame, at every evaluation."
+      - "The shared sequence code makes the GPU wait, as measured on the GB10."
+      - "And the accumulator keeps float64 and round-trips to the GPU, while a gather runs at every step."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
