@@ -1,7 +1,7 @@
 """
 Tests of the classification evaluation of vision_training/evaluation/classification: the confusion matrix and metrics
 against hand-computed values, a class predicted but absent lowering the macro F1 as in scikit-learn, the top-k
-accuracy, the multi-label metrics, the class thresholds of threshold_finder.py and the sparse confusion matrix of the
+accuracy ranked on the logits, the multi-label metrics, the class thresholds of threshold_finder.py and the sparse confusion matrix of the
 evaluations of many classes against the dense one.
 """
 
@@ -13,7 +13,8 @@ from sklearn.metrics import balanced_accuracy_score, f1_score
 from vision_training.evaluation.classification.classification_metrics import (compute_confusion_matrix,
                                                                               compute_metrics_from_confusion_matrix,
                                                                               compute_multi_label_metrics,
-                                                                              compute_top_k_accuracy)
+                                                                              compute_top_k_accuracy,
+                                                                              select_top_classes)
 from vision_training.evaluation.classification.threshold_finder import find_class_thresholds
 
 
@@ -71,14 +72,33 @@ def test_class_predicted_but_absent_lowers_the_macro_f1() -> None:
 
 def test_top_k_accuracy() -> None:
     """
-    Verifies the top-k accuracy: a sample counts as right when its true class is among its top_k most probable
-    classes, top_k being clipped to the number of classes.
+    Verifies the top-k accuracy: a sample counts as right when its true class is among its top_k classes of highest
+    logit, top_k being clipped to the number of classes.
     """
-    probabilities = torch.tensor(data=[[0.5, 0.3, 0.2], [0.1, 0.2, 0.7], [0.6, 0.3, 0.1]])
+    class_logits = torch.log(torch.tensor(data=[[0.5, 0.3, 0.2], [0.1, 0.2, 0.7], [0.6, 0.3, 0.1]]))
     labels = torch.tensor(data=[1, 2, 2])
-    assert compute_top_k_accuracy(probabilities=probabilities, labels=labels, top_k=1) == pytest.approx(expected=1 / 3)
-    assert compute_top_k_accuracy(probabilities=probabilities, labels=labels, top_k=2) == pytest.approx(expected=2 / 3)
-    assert compute_top_k_accuracy(probabilities=probabilities, labels=labels, top_k=10) == 1.0
+    for top_k, expected in [(1, 1 / 3), (2, 2 / 3), (10, 1.0)]:
+        top_classes = select_top_classes(class_logits=class_logits, top_k=top_k)
+        assert compute_top_k_accuracy(top_classes=top_classes, labels=labels) == pytest.approx(expected=expected)
+
+
+def test_top_k_accuracy_ranks_the_classes_far_below_the_top_one_on_their_logits() -> None:
+    """
+    Verifies that the top-k classes are ranked on the logits when the float32 softmax rounds every class but the top
+    one to exactly 0 (more than about 103 below the top logit): the true class, third by its logit, stays in the top 3,
+    where a ranking on the probabilities would pick the classes after the first among tied zeros.
+    """
+    # The made-up logits of the audit video, class 4 on top and the true class 7 the third highest
+    class_logits = torch.tensor(data=[[-150.0, -120.0, -140.0, -130.0, 0.0, -125.0, -128.0, -121.0]])
+    labels = torch.tensor(data=[7])
+    probabilities = torch.softmax(input=class_logits, dim=1)
+    # Every probability but the top one ties at exactly 0, so no ranking on them can follow the logits
+    assert torch.count_nonzero(input=probabilities) == 1
+
+    # Ranked on the logits: classes 4, 1 and 7, the true class counted as right
+    top_classes = select_top_classes(class_logits=class_logits, top_k=3)
+    assert top_classes.tolist() == [[4, 1, 7]]
+    assert compute_top_k_accuracy(top_classes=top_classes, labels=labels) == 1.0
 
 
 def test_multi_label_metrics() -> None:

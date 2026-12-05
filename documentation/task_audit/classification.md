@@ -21,7 +21,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 | M1 | Metric / Eval | Critical | Confirmed | `classification_trainer.py:668-676,720-735`, `temperature_explorer.py:228-260` | Both per-class thresholds and logit temperature are fitted directly on the test split (selection bias); no NLL or ECE calibration metric |
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
 | P2 | Performance | Medium | Confirmed (GB10) | `image_classifier.py:103-110`, `inference_classifier.py:70-72`, `base_trainer.py:2986-3000` | Wasted `[B, K]` training softmax adds `+0.23 ms` BF16 / `+0.61 ms` FP32 at `B=256, K=21 841` (modest `<0.1 %` total share); double softmax in `InferenceClassifier` |
-| B2 | Bug | High | Confirmed | `classification_metrics.py:142-143`, `classification_trainer.py:334,646,668-683` | Float32 softmax underflow (`p = 0`) corrupts Top-k tie-breaking; saturation (`p = 1`) collapses PR/ROC curves and thresholds |
 | B3 | Bug | High | Confirmed | `evaluation/classification/score_curves.py:135-160` | `format_threshold_label` has binary-float floor drop, FP32 round-trip collision near `1.0`, and `OverflowError` on tiny float64 scores |
 | B4 | Bug | High | Confirmed | `classification_trainer.py:142-152`, `classification_losses.py:43-76`, `classification_checks.py:141-177` | `drops_last_training_batch()` ignores `decorrelation.activated`, causing ~64× loss spikes on small trailing batches and zero grad at $N = 1$ |
 | L2 | Learning | High | Confirmed (GB10) | `configurations/classification/configuration_{small,medium,large}_model.yaml:119-185` | Shipped bimodal `p = 0.3` 26-op stack scored `74.54 %` vs smooth `p = 0.8` 4-op `DataAugmenter` at **`84.49 %` (`+9.95` points, `+20.97` at step 1000)** on `384 px` 35-class shapes |
@@ -38,14 +37,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 ## Bugs
 
 In order to avoid silent gradient distortion, metric corruption, and deployment threshold mismatches in classification, resolve these verified bugs first.
-
-### B2. Float32 softmax underflow corrupts Top-k accuracy, and saturation collapses PR/ROC curves and thresholds
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/trainers/classification_trainer.py:334,640,646-647,668-670,682-683`; `vision_training/evaluation/classification/classification_metrics.py:128-144`; `threshold_finder.py:37-51`; `score_curves.py:257-273`
-- **Mechanism:**
-  1. In float32 softmax, any class whose logit is more than `103.3` below $z_{\max}$ underflows to exact `0.0`. `probabilities.topk(k=5, dim=1)` breaks ties among `0.0` probabilities by lowest class index (`0, 1, 2, 3`), corrupting Top-5 accuracy when logits grow large (common with `weight_decay: 0.0`).
-  2. Any top-1 logit margin $> 16.64$ saturates float32 softmax to exact `1.0`. All saturated true positives and false positives tie at `1.0` in `find_score_threshold`, preventing `target_precision: 0.99` from finding a cut even when raw logits cleanly separate them.
-- **Fix:** Compute `compute_top_k_accuracy` and `argmax` directly on `class_logits`, and support logit-based ranking (or float64 softmax) during evaluation curves and threshold search.
 
 ### B3. `format_threshold_label` has binary-float floor drop, FP32 round-trip collision, and `OverflowError`
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -101,7 +92,7 @@ Whenever ImageNet-22k or multi-label classifiers underfit, over-saturate logits,
 ### L4. Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay in all CLS configs
 - **Severity:** High · **Status:** Confirmed config & code / Hypothesis on top-1 gain
 - **Location:** `configurations/classification/*.yaml:64,81-92`; `trainers/base_trainer.py:806-844`
-- **Mechanism:** Zero weight decay and zero label smoothing allow unbounded classifier logit growth (directly causing B2 softmax saturation and forcing post-hoc temperature scaling). Zero warmup on 61-layer models increases early run-to-run variance, and constant LR prevents late-stage loss basin convergence. Note that turning `weight_decay > 0` on should first be paired with [general.md L1](general.md#l1-global-weight_decay-is-applied-to-normalization-layers-biases-and-embeddings) so BN/LN/biases stay undecayed.
+- **Mechanism:** Zero weight decay and zero label smoothing allow unbounded classifier logit growth (directly causing the B2 softmax saturation of [audit_actions_taken.md](audit_actions_taken.md) and forcing post-hoc temperature scaling). Zero warmup on 61-layer models increases early run-to-run variance, and constant LR prevents late-stage loss basin convergence. Note that turning `weight_decay > 0` on should first be paired with [general.md L1](general.md#l1-global-weight_decay-is-applied-to-normalization-layers-biases-and-embeddings) so BN/LN/biases stay undecayed.
 
 ### L5. `configuration_example.yaml` defaults harm out-of-the-box runs
 - **Severity:** High · **Status:** Confirmed by static code proof

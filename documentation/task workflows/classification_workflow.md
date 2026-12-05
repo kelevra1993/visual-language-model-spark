@@ -237,7 +237,7 @@ run_test_evaluation(iteration) -> evaluate_test_split()  [STAGE 4]   whole test 
 ├── for each test batch:
 │   ├── prepare_batch()
 │   ├── predict_batch() -> ImageClassifier.forward() without labels
-│   ├── accumulate_evaluation_batch() -> dump_errors() -> reserve_error_image() + build_input_image()
+│   ├── accumulate_evaluation_batch() -> select_top_classes(), dump_errors() -> reserve_error_image() + build_input_image()
 │   └── save_sample_images() -> build_sample_image()
 ├── compute_evaluation_results()               EvaluationResults dictionary for the reporter
 │   ├── compute_confusion_matrix()             [K, K], sparse above 1,000 classes
@@ -1160,13 +1160,14 @@ class_probabilities   [8, 9] torch.float32      (no 'classification_loss' key)
 ```
 
 ### Step 4.5 — `accumulate_evaluation_batch()`
-It moves the kept samples (the `sample_indices` of 4.1) to the CPU and appends them, freeing GPU memory after every batch: probabilities as `float32` (half the memory of `float64`), labels, identifiers, and logits as `float32` with `per_class_report` (4.13). Identifiers let the predictions file and error images name each image. With `error_dumps.activated` it calls `dump_errors()` while the images are still there.
+It moves the kept samples (the `sample_indices` of 4.1) to the CPU and appends them, freeing GPU memory after every batch: probabilities as `float32` (half the memory of `float64`), labels, identifiers, the indices of the 5 classes of highest logit in multi-class mode (`select_top_classes()`, for 4.11), and logits as `float32` with `per_class_report` (4.13). Identifiers let the predictions file and error images name each image. With `error_dumps.activated` it calls `dump_errors()` while the images are still there.
 
 The accumulator at the end of the loop is below.
 ```text
 'probabilities':      625 tensors, the first [8, 9] torch.float32      5,000 images / batch of 8
 'labels':             625 tensors, the first [8] torch.int64
 'sample_identifiers': 625 tensors, the first [8] torch.int64
+'top_classes':        625 tensors, the first [8, 5] torch.int64
 'error_counts':       8 pairs, square-TO-triangle, circle-TO-triangle, ..., 20 images each
 ```
 
@@ -1239,7 +1240,9 @@ macro F1          = (8 x 0.0 + 0.1975) / 9               = 0.0219
 ```
 
 ### Step 4.11 — `compute_top_k_accuracy()`
-The share of test images whose true class is among the 5 highest probabilities (`TOP_K_ACCURACY_CLASSES` of `classification_metrics.py`, fixed for every classification-like task). It tells whether the right class is at least close. With fewer classes than k, k is clipped and the result is 1.
+The share of test images whose true class is among the 5 most probable classes (`TOP_K_ACCURACY_CLASSES` of `classification_metrics.py`, fixed for every classification-like task). It tells whether the right class is at least close. With fewer classes than k, k is clipped and the result is 1.
+
+The classes are ranked on the logits during the test loop (`select_top_classes()`, 4.5), not on the probabilities. The softmax keeps the order of the classes, but in `float32` it rounds every class more than about 103 below the top logit to exactly 0. Ranked on those tied zeros, the classes after the first would be picked in no order of their logits. Only the `[N, 5]` indices are kept, not the `[N, K]` logits.
 
 The output below was recorded with `top_k: 2`.
 ```text

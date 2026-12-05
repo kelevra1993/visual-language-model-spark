@@ -13,6 +13,7 @@ import torch
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX, SAMPLE_IDENTIFIERS_KEY
+from vision_training.evaluation.classification.classification_metrics import select_top_classes
 from vision_training.evaluation.recall_intervals import (compute_bootstrap_recall_intervals,
                                                          describe_bootstrap_interval, sum_counts_by_group)
 from vision_training.evaluation.sequence.segment_metrics import compute_segment_metrics, group_sequence_predictions
@@ -63,33 +64,35 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
 
     def create_evaluation_accumulator(self, iteration: int) -> Dict[str, Any]:
         """
-        Creates the lists of class probabilities and labels of the labelled frames, of the sequence and position of
-        every labelled frame, and of the exact matches of the sequences, filled during the evaluation of the test split,
-        with the folder and the counts of the error images.
+        Creates the lists of class probabilities, top-k classes and labels of the labelled frames, of the sequence and
+        position of every labelled frame, and of the exact matches of the sequences, filled during the evaluation of the
+        test split, with the folder and the counts of the error images.
 
         Args:
             iteration (int): The training iteration of the evaluated checkpoint, which names its evaluation folder.
 
         Returns:
-            Dict[str, Any]: The empty 'probabilities', 'labels', 'frame_sequence_identifiers', 'frame_positions' and
-                'exact_matches' lists, the 'errors_folder' of the error images and their empty 'error_counts'.
+            Dict[str, Any]: The empty 'probabilities', 'top_classes', 'labels', 'frame_sequence_identifiers',
+                'frame_positions' and 'exact_matches' lists, the 'errors_folder' of the error images and their empty
+                'error_counts'.
         """
-        return {"probabilities": [], "labels": [], "frame_sequence_identifiers": [], "frame_positions": [],
-                "exact_matches": [],
+        return {"probabilities": [], "top_classes": [], "labels": [], "frame_sequence_identifiers": [],
+                "frame_positions": [], "exact_matches": [],
                 "errors_folder": self.get_evaluation_folder(iteration=iteration) / "Errors",
                 "error_counts": {}}
 
     def accumulate_evaluation_batch(self, accumulator: Dict[str, Any], batch: Dict[str, Any],
                                     predictions: Dict[str, Any], sample_indices: List[int]) -> None:
         """
-        Keeps the class probabilities and the labels of the labelled frames of the kept sequences of a test batch on
-        the CPU, with the sequence and the position of every labelled frame, which name the frames in the predictions
-        file and place them for the segment metrics, and whether every labelled frame of each sequence is right, for
-        the sequences holding a labelled frame only.
+        Keeps the class probabilities, the indices of the top_k classes ranked on the logits (select_top_classes) and
+        the labels of the labelled frames of the kept sequences of a test batch on the CPU, with the sequence and the
+        position of every labelled frame, which name the frames in the predictions file and place them for the segment
+        metrics, and whether every labelled frame of each sequence is right, for the sequences holding a labelled frame
+        only.
 
         Args:
-            accumulator (Dict[str, Any]): The 'probabilities', 'labels', 'frame_sequence_identifiers', 'frame_positions'
-                and 'exact_matches' lists, extended in place.
+            accumulator (Dict[str, Any]): The 'probabilities', 'top_classes', 'labels', 'frame_sequence_identifiers',
+                'frame_positions' and 'exact_matches' lists, extended in place.
             batch (Dict[str, Any]): The prepared test batch.
             predictions (Dict[str, Any]): The sequence labeller outputs.
             sample_indices (List[int]): The indices of the sequences to keep.
@@ -98,6 +101,8 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
         labels = batch["labels"][sample_indices]
         labelled_frames = labels != IGNORED_LABEL_INDEX
         accumulator["probabilities"].append(probabilities[labelled_frames].cpu().double())
+        accumulator["top_classes"].append(select_top_classes(
+            class_logits=predictions["class_logits"][sample_indices].detach()[labelled_frames], top_k=self.top_k).cpu())
         accumulator["labels"].append(labels[labelled_frames].cpu())
 
         # Sequence and position of every labelled frame, in the order of the frames kept above

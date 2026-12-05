@@ -560,7 +560,7 @@ images [4, 8, 3, 64, 64]   class_probabilities [4, 2], every row [0.4922, 0.5078
 ```
 
 ### Step 4.4 — `accumulate_evaluation_batch()`
-The classification hook keeps the probabilities, labels and pair identifiers on the CPU, and `dump_errors()` runs while the frames are in the batch.
+The classification hook keeps the probabilities, labels, pair identifiers and the indices of the classes of highest logit (`select_top_classes()`) on the CPU, and `dump_errors()` runs while the frames are in the batch.
 
 ### Step 4.5 — `dump_errors()` → `reserve_error_image()` + `build_input_image()`
 `build_input_image()` draws the before grid above the after grid (Step 2.22). The file is named after the pair and the probability of the predicted class.
