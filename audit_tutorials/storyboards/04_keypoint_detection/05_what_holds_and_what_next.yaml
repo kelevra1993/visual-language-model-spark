@@ -1,0 +1,104 @@
+# Keypoint detection audit, chapter 5: what holds up after the measurements of
+# documentation/task_audit/keypoint_detection.md (it lists no verified non-issues: the rounded tag distance kept after
+# its naive fix was refuted, the bilinear tag sampling kept after the nearest-cell fix was revised, the push weight
+# caveat, the severities the measurements moved), a suggested order of the fixes from their cost and effect, the
+# questions a viewer may have with their answers, and the recap of the whole video. Coordinates of the html scenes are
+# in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/keypoint_detection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: keypoint_detection
+series_title: "Audit · Keypoint Detection (KPT)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_keypoint_detection_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [keypoint_detection]
+references:
+  - "documentation/task_audit/keypoint_detection.md"
+  - "vision_training/models/keypoints/keypoint_grouping.py · match_candidates_to_objects"
+  - "vision_training/models/keypoints/keypoint_detector.py · extract_keypoint_candidates"
+  - "vision_training/losses/keypoint_losses.py · compute_heatmap_loss"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "What the measurements kept, an order for the fixes, and your questions"
+    footnote: "Audit · Keypoint Detection (KPT) · the fifth chapter"
+    narration:
+      - "This last chapter lists what holds, suggests an order for the fixes, and answers your questions."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "documentation/task_audit/keypoint_detection.md"
+    elements:
+      - {type: box, box: [40, 20, 1720, 150], text: "np.round of the tag distance shields existing models from phantom objects:\nthe naive continuous distance lost {{keypoint_detection.b3.smallest_loss_points:.2f}} to {{keypoint_detection.b3.largest_loss_points:.2f}} points · naive fix refuted", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 180, 1720, 310], text: "the bilinear tag upsampling earns its smoothing: the nearest-cell gather lost {{keypoint_detection.b8.loss_points}} points\nfix revised: F.grid_sample of the bilinear values at the peaks only", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 340, 1720, 470], text: "a fixed push needs a lower weight: at equal weights, separation +{{keypoint_detection.b2.probe_inter_gain:percent}},\naccuracy {{keypoint_detection.b2.probe_accuracy_before:percent}} → {{keypoint_detection.b2.probe_accuracy_after:percent}} · tag_push_weight {{keypoint_detection.b2.push_weight_low}}–{{keypoint_detection.b2.push_weight_high}}", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 500, 1720, 630], text: "severities moved by the measurements: the branch input {{keypoint_detection.B7.severity}},\nthe rounding {{keypoint_detection.B3.severity}}, the Hungarian matching {{keypoint_detection.B1.severity}}", font: diagram_text, outline: border, appear: 4, highlight: [4]}
+      - {type: text, position: [40, 680], text: "no verified non-issues in this report: what holds comes from the GB10 measurements", font: diagram_small, colour: dim, anchor: la, highlight: [0]}
+    narration:
+      - "The report lists no verified non-issues; what holds up comes from its measurements."
+      - "The rounded tag distance shields existing models from phantom objects, so it stays until the tags separate."
+      - "The bilinear tag upsampling earns its smoothing, so its revised fix samples the peaks bilinearly."
+      - "A fixed push needs a lower weight, or objects widen."
+      - "And the measurements moved severities: the branch input up to critical, the rounding down to medium."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/keypoint_detection.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "no retraining", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "grouping: invalid-edge mask, channels by best score, weighted mean tags,\nempty channels skipped, np.round kept", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "memory now", font: diagram_bold, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "@torch.compile on compute_heatmap_loss, the sigmoid at inference only,\npeak-only tag sampling", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "next training", font: diagram_bold, fill: red, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "detached heatmaps into the branch · push and pull over images with pairs, its half,\na lower push weight · COCO images without keypoints filtered", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "then", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 440, 1720, 560], text: "offset head, suppression on the logits, split heatmap and tag branches, flip pairs,\nthe sizes of unmatched detections, each measured on your data", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 360, 700], text: "last, if ever", font: diagram_bold, fill: dim, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "the continuous tag distance, once tags separate and phantoms are filtered", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the grouping changes, which need no retraining and already beat the repository."
+      - "Then the memory: compile the heatmap loss, and drop the training sigmoid and the full tag maps."
+      - "The next training takes the branch, push and data fixes together, then the target, head and augmentation changes, each measured on your data."
+      - "And the continuous tag distance comes last, if ever."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/keypoint_detection.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "Should I switch to continuous\ntag distances?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "Not on an existing model: −{{keypoint_detection.b3.largest_loss_points}} points at worst.\nKeep np.round, add the mask and the order.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Do my checkpoints need\nretraining to gain?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "Not for the grouping fixes.\nThe branch, push and target fixes do.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Can a pair of runs at batch\n{{keypoint_detection.p1.sixty_fourth_batch_size}} share the GPU?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Compile the loss first: eager, ~{{keypoint_detection.p1.sixty_fourth_batch_gibibytes:.2f}} GiB\nper run for the loss alone; compiled, {{keypoint_detection.p1.memory_ratio}}× less.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Will COCO gain\n{{keypoint_detection.b7.ema_gain:points}} too?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Unknown: short synthetic runs.\nExpect the direction, measure the size.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Should you switch an existing model to continuous tag distances?"
+      - "No: that lost up to {{keypoint_detection.b3.largest_loss_points}} points; keep the rounding, and add the mask and the order."
+      - "Suppose your checkpoints are trained: do they need retraining to gain?"
+      - "Not for the grouping fixes; the branch, push and target fixes need a new run."
+      - "Can a pair of runs at batch {{keypoint_detection.p1.sixty_fourth_batch_size:words}} share the GPU?"
+      - "Compile the heatmap loss first: eager, it alone projects to {{keypoint_detection.p1.sixty_fourth_batch_gibibytes:.2f}} gibibytes per run, compiled {{keypoint_detection.p1.memory_ratio}} times less."
+      - "Imagine a COCO run: will it gain {{keypoint_detection.b7.ema_gain:points}} too?"
+      - "Nobody knows: short synthetic runs give the direction, so measure the size on your data."
+
+  - kind: summary
+    title: "Recap of the keypoint detection audit"
+    items:
+      - {text: "Grouping first, np.round kept: gains without retraining", sentences: [0]}
+      - {text: "Branch fed detached heatmaps: the largest gain", sentences: [1]}
+      - {text: "Push over images with pairs, its half, a lower weight", sentences: [2]}
+      - {text: "Compile the heatmap loss before a large batch", sentences: [3]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [4]}
+    narration:
+      - "To recap the whole audit: fix the grouping first and keep the rounded distance, since it gains without retraining."
+      - "Feed the higher resolution branch detached heatmaps, the largest measured gain."
+      - "Average the push over images with pairs, with its half factor and a lower weight."
+      - "Compile the heatmap loss before any large batch."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
