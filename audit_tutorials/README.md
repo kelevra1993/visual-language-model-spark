@@ -88,6 +88,6 @@ priority finding as a story; the remaining task series are to follow. Each story
 - Shows what is meant to happen with a simple picture (made-up values in an `example: true` scene), then what the code does instead, with the line that causes it lit in a `listing`.
 - Says what you would see in your results and how the audit proved it. A measured result first gets a test card, the scene "The test behind it": one row per sentence for the model, the data, the training length (steps and batch size), the score (which metric, on which images) and what was compared; a size computed without a run gets "The calculation behind it" instead, and a result computed rather than run says so.
 - Ends on the fix and what to do if one of your runs is affected.
-- Explains every term the first time it is said (logits, F1, softmax, cache, sync), and lights the part of a busy screen being talked about (`highlight` on every element, one box per sentence for the smaller items instead of a text panel).
-- Gives the smaller items one plain sentence each.
+- Explains every term the first time it is said (logits, F1, softmax, cache, sync), and lights the part of a busy screen being talked about (`highlight` on every element, never a `text_panel`).
+- Explains the smaller items in full too (situation, plain problem, why it matters and action) rather than one-line lists, opens each chapter with an agenda, announces and closes every finding, and marks every screen with the finding position and story step (as in `classification_part_2`, whose facts are read by `figures/classification_part_2/figures.py`).
 - Defines the scores it uses once, before the findings ("The scores used in this video").
