@@ -55,6 +55,24 @@ Should a new question come up, add one entry under the series it belongs to, wit
   - **Answer**: rank the top-k on the logits, which the evaluation already keeps. The softmax never changes the order of the classes, so ranking on logits gives the same top-k with no ties.
   - **What the video should do**: state that the softmax keeps the order. Show the one-line change of `compute_top_k_accuracy`.
 
+### Decorrelation loss spike on the last batch (finding B4)
+- **Scene**: `03_classification/02_the_bugs.yaml`, "A loss spike at the end of every epoch".
+- **Question**: what do the green and red bars, and the formula D (D − 1) / (N − 1), mean?
+  - **Answer**: D is the number of hidden units of the decorrelated layer (256). N is the number of images in the batch. Even unrelated units look a little correlated on a few images, by chance. Summed over all pairs of units, that chance part is about D (D − 1) / (N − 1). The green bar is that floor for a full batch of 256 images (256). The red bar is the floor for a last batch of 5 leftover images (16,320), about 64 times higher.
+  - **What the video should do**: define D and N on screen before the formula. Compute it once with real numbers. Say what each bar stands for before saying it is too high. Give this finding its five steps, like the first findings.
+- **Question**: so what is the problem?
+  - **Answer**: the last batch of every epoch makes the loss jump about 64 times, and its gradient pushes the units on noise from 5 images. With 1 leftover image there is no loss and no gradient. The trainer drops the last incomplete batch only for a batch-normalized head, not for the decorrelation.
+  - **What the video should do**: show the jump on a loss curve over two epochs. Show the one condition of `drops_last_training_batch` that misses the decorrelation.
+
+### Where am I in the video? (every finding)
+- **Scene**: every chapter of `03_classification/` and `04_classification_part_2/`.
+- **Question**: are we still on the same bug, or did a new one start? Which bug is this?
+  - **Answer**: the videos never say it. A new finding starts without any announcement, and no screen shows its position.
+  - **What the video should do**: open each chapter with an agenda of its findings ("Bug 1 of 4", …). Announce each new finding ("We move on to the second bug"), close it, and mark every screen with the finding, its plain name and the step of its story. See "Navigation" in `audit_video_rewrite_instructions.md`.
+- **Question**: what does the header "Audit · Image Classification · Bugs and accuracy · 2 of 3" mean?
+  - **Answer**: the task, the part of the video, and the chapter of that part (chapter 2 of 3). The video never says so.
+  - **What the video should do**: explain the header in the first chapter, and list the chapters with what each covers.
+
 ## Lessons For The Next Rewrites
 - Label every axis and every row of a made-up example (class index, logit, probability). Say what each number is before saying what goes wrong.
 - When the problem is a comparison (ranked on probabilities and ranked on logits), show both results next to each other, not only the broken one.
@@ -62,3 +80,6 @@ Should a new question come up, add one entry under the series it belongs to, wit
 - Avoid words with two meanings in boxes ("once fixed"). Write the plain action ("retrain after the fix").
 - When a finding names a shipped configuration, check its real data and say whether it is harmed.
 - Say early which runs the finding concerns (multi-label only, single-label only) and whether the fix is a setting or a code change.
+- Always tell the viewer where they are: which finding, its position in the chapter, and whether a screen continues it or starts a new one.
+- Keep the same depth until the end of a video. A finding told in one screen at the end of a chapter is not understood.
+- Define every symbol of a formula (D, N) before showing it, and every bar or colour of a figure before its conclusion.

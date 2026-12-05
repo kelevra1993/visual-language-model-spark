@@ -6,6 +6,8 @@
 - [Before Starting](#before-starting)
 - [The Task: The Shared Pipeline Video](#the-task-the-shared-pipeline-video)
 - [The Story Of One Finding](#the-story-of-one-finding)
+- [Navigation](#navigation)
+- [Same Depth Until The End](#same-depth-until-the-end)
 - [The Test Card](#the-test-card)
 - [Screens](#screens)
 - [Narration](#narration)
@@ -22,7 +24,10 @@ If you are an agent asked to rewrite one of the narrated audit videos of `audit_
 the user expects and how to produce it. The first target is the shared pipeline video (`general`). The two image
 classification videos (`audit_tutorials/storyboards/01_classification/` and `02_classification_part_2/`) were already
 rewritten under these rules, and the user approved their format. Use them as the reference implementation: when this
-file and those storyboards seem to disagree, follow the storyboards and say so in your report.
+file and those storyboards seem to disagree, follow the storyboards and say so in your report. Two exceptions, found
+while the user watched them: they never tell the viewer where they are, and their later findings are rushed. For those
+two points, follow [Navigation](#navigation) and [Same Depth Until The End](#same-depth-until-the-end), not the
+classification storyboards.
 
 Claude reviews your work afterwards. Do not commit, merge or push, and do not upload anything to Google Drive. Claude
 does the upload once the review passes.
@@ -35,6 +40,12 @@ So that you understand why each rule exists, here is what the user said about th
 - "Sometimes we didn't even clearly state which metric was being used or the data that was used or the iterations, it was very hard to follow initially"
 - For classification: "two videos of 20 minutes with a buffer of 2 minutes for each video", then "Even if the duration is 5 minutes above no need to rebuild".
 - The user approved this level of detail: about 2.5 minutes per priority finding, priority findings in depth, the smaller items one sentence each, the picture first and the code line after it.
+- After watching the classification videos: "I never knew when we were moving on to another bug or another, let's say, a new problem. It just keeps on talking, but it never says, okay, we're moving on to a new one."
+- "It wasn't even tracked, or in the video if we were at bug number 1 or bug number 2 [...] I never knew if when I was in a new place, if it was related to the other slide that was presented before."
+- On the header: "When we look above, we only see audit, image classification, bugs, and accuracy 2 of 3, but that we don't even understand what that means."
+- On the decorrelation finding: "We just saw figures of full batch, something green that was small, last batch, something big that was red with numbers, but they never took the time to explain exactly everything, how it was and what it meant."
+- "Even when you look at the formula, we just only see D, but D is not explained. We don't know what it is. And then we see N, and you don't even know what it is as well."
+- "I think that initially you do things correctly in the video, but then it just becomes rushed, and I would like the same level of consistency for the whole videos."
 
 ## Before Starting
 Before you edit anything, read these files in this order:
@@ -88,6 +99,38 @@ Further rules for the stories:
 - Before trusting a claim of the report, check it against the code: several reports disagree with the code, and the videos follow the code. Name any disagreement in your report.
 - Reuse the scene titles of the reference: "The test behind it", "The calculation behind it", "The fix, and what to do", "What already works", "A suggested order for the fixes", "Questions you may have".
 
+## Navigation
+So that the viewer always knows which finding they are in, and whether a new screen continues it or starts another:
+- **Explain the header once.** In the first chapter of every video, say what the title line and the footnote show: the
+  task, the part, and "chapter 2 of 3". List the chapters of the video and what each covers.
+- **Open every chapter with its agenda.** One screen listing the findings of the chapter in order, each with its
+  position ("Bug 1 of 4", "Bug 2 of 4") and a plain name ("the class weights of multi-label runs").
+- **Announce every new finding.** Before its first screen, come back to the agenda with the new finding highlighted, and
+  say it: "We move on to the second bug of this chapter: …". Never start a new finding without that sentence.
+- **Mark every screen of a finding.** Each screen carries a small marker with the finding position, its plain name, and
+  the step of its story, such as "Bug 2 of 4 · the class weights of multi-label runs · step 3 of 5: what the code does
+  instead". The narration of a screen that continues the finding says so: "Still on the same bug: …".
+- **Name the bigger problem.** When several findings belong to one larger problem (the float32 probabilities behind a
+  wrong top-k and unreachable thresholds), say so when the second one starts, and keep the name of the problem in the
+  marker.
+- **Close every finding.** One sentence ends it ("That closes the second bug.") before the next is announced.
+- **Count within the video.** The position counts the findings of this video ("Bug 2 of 4"). It is not the audit
+  identifier (B1, P4), which gets renumbered (see [Narration](#narration)). Every count still comes from a source:
+  compute it in the figure script, since the builder refuses typed numbers.
+
+## Same Depth Until The End
+The first findings of the classification videos were told in full, and the later ones were rushed. The decorrelation
+finding, one screen with a formula and two bars left unexplained, is the example not to follow:
+- Every priority finding gets the full five steps and about 2.5 minutes, the last one of a chapter as much as the first.
+  If the time budget runs short, move a finding to another part instead of shortening it.
+- **Define every symbol of a formula** on the screen and in the narration before the formula is used, by what it counts:
+  "D, the number of hidden units of the layer; N, the number of images in the batch". Then give the formula a value with
+  real numbers, one step at a time.
+- **Explain every figure before its conclusion.** Say what each bar, colour, axis and number stands for ("the green bar:
+  the penalty a full batch of 256 images gets by chance alone"), then what the comparison shows.
+- **Show the mechanism, not only its result.** When a value grows (a loss spike), show why it grows with a small made-up
+  example first, as the multi-label class weights finding does with its batch of 64 images.
+
 ## The Test Card
 Whenever a result comes from a run, the user must know what was run before seeing any number. So every measured
 result is preceded by a scene titled "The test behind it": five rows, one per narration sentence, each row appearing
@@ -127,7 +170,7 @@ On a busy screen, the viewer must know where to look:
 - Voice `af_heart`, `en-us`, `pace: 1.0` in every storyboard.
 - Avoid "wait": the voice makes it sound like "weight". Say "stall" or "sits idle". Avoid "weighting" (heard "waiting"): say "class weights", "positive weight".
 - Write "pre-trained" and "data set". Units go in full words in narration ("milliseconds", "gigabytes", "points").
-- Name functions and files, never audit item numbers (B1, P4), since those get renumbered.
+- Name functions and files, never audit item numbers (B1, P4), since those get renumbered. The position of a finding in the video ("the second bug of this chapter") is not an audit number: say it, as [Navigation](#navigation) asks.
 - Each recap restates every item of its card in order, one sentence each (the first opening with "To recap:"), with `sentences: [i]` on every item, at most 7 items, then one sentence announcing the next chapter.
 - Keep the cross-series conventions of `audit_tutorials/README.md`: footnotes `Audit · The Shared Pipeline · <part> · the <ordinal> chapter`, the first sentence of the first chapter, and the closing sentence of the last part: "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
 
@@ -199,10 +242,12 @@ Before you report the work as finished, every point below must hold, and your re
 1. `--check-references` prints "References of the storyboards found in the repository" for the three parts.
 2. The layout check of `--previews-only` lists no problem, and you looked at every contact sheet.
 3. Every priority finding of the report appears in one part, in the five-step order. Every measured result has its test card, and every computed number says so.
-4. Each part lasts 18 to 22 minutes (up to 5 more is accepted), with the narration check under 5 % word error rate for every chapter.
-5. `--check-drift` keeps every chapter of the other series.
-6. `audit_tutorials/README.md` describes the three general videos. Its conventions still match the storyboards, and its Story Format section names the general parts once they follow it.
-7. `git diff` holds no leftover: no debug print, no temporary script inside the repository, no stray TODO.
+4. Every chapter opens with its agenda, every finding is announced and closed, and every screen of a finding carries its marker ([Navigation](#navigation)). The first chapter explains the header.
+5. No priority finding is shorter than the others: the last finding of each chapter has its five steps too, every formula symbol is defined, and every figure is explained before its conclusion ([Same Depth Until The End](#same-depth-until-the-end)).
+6. Each part lasts 18 to 22 minutes (up to 5 more is accepted), with the narration check under 5 % word error rate for every chapter.
+7. `--check-drift` keeps every chapter of the other series.
+8. `audit_tutorials/README.md` describes the three general videos. Its conventions still match the storyboards, and its Story Format section names the general parts once they follow it.
+9. `git diff` holds no leftover: no debug print, no temporary script inside the repository, no stray TODO.
 
 ## Handing Back
 Once the checks pass, leave everything uncommitted in your worktree and end with a short report:
@@ -218,6 +263,7 @@ So that nothing comes as a surprise, the review covers:
 - Every test card checked against the report section of its finding: model, data, steps, batch, score, split and comparison.
 - The contact sheets of every chapter, for highlights, overlaps and readability.
 - The rendered videos at a few points, and the durations.
+- The agenda, announcement, marker and closing of every finding, and the depth of the last finding of every chapter.
 - The renumbered cache and output folders, with `--check-drift`.
 
 Claude then commits, merges into `main` and pushes when the user asks, renames the Drive folders and uploads the three videos.
