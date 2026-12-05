@@ -1,0 +1,133 @@
+# Semantic segmentation audit, chapter 5: what already works (the verified non-issues of
+# documentation/task_audit/semantic_segmentation.md), what the GB10 measurements changed (the separable pooling of the
+# boundary metrics refuted, the uncapped balanced weights worse than none), a suggested order of the fixes from their
+# cost and effect, the questions a viewer may have with their answers, and the recap of the whole video. Coordinates of
+# the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/semantic_segmentation/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: semantic_segmentation
+series_title: "Audit · Semantic Segmentation (SEG)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_semantic_segmentation_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [semantic_segmentation]
+references:
+  - "documentation/task_audit/semantic_segmentation.md"
+  - "vision_training/evaluation/segmentation/segmentation_metrics.py · compute_pixel_confusion_matrix"
+  - "vision_training/utilities/mask_morphology.py · dilate_masks"
+  - "vision_training/models/segmentation/sliding_window.py · segment_image_by_tiles"
+  - "vision_training/evaluation/segmentation/boundary_metrics.py · compute_boundary_counts"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "What works, what the measurements changed, an order for the fixes"
+    footnote: "Audit · Semantic Segmentation (SEG) · the fifth chapter"
+    narration:
+      - "This last chapter lists what already works, what the measurements changed, an order for the fixes, and your questions."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "documentation/task_audit/semantic_segmentation.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 170], text: "masks resized with INTER_NEAREST_EXACT, uncovered pixels filled with IGNORED_LABEL_INDEX = {{semantic_segmentation.non_issues.ignored_label}}", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 200, 1720, 340], text: "compute_pixel_confusion_matrix accumulates in torch.int64", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 1720, 510], text: "mask_morphology.py runs on the GPU with F.max_pool2d, ignored pixels and borders left out", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 540, 1720, 680], text: "sliding_window.py already batches its tiles, up to tiles_per_batch", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "Masks are resized with exact nearest interpolation, and the pixels an augmentation uncovers get the ignored label."
+      - "The confusion matrix counts in int64, the mask morphology runs on the GPU, and the sliding window batches its tiles."
+
+  - kind: html
+    page: diagram
+    title: "What the measurements changed"
+    code_reference: "vision_training/evaluation/segmentation/boundary_metrics.py · compute_boundary_counts"
+    elements:
+      - {type: text, position: [40, 20], text: "boundary dilation at a tolerance of {{semantic_segmentation.p4.tolerance}}, milliseconds", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 60, 800, 220]
+        orientation: horizontal
+        values: "{{semantic_segmentation.p4.time_bars}}"
+        labels: ["square window, today", "separable passes"]
+        value_labels: ["{{semantic_segmentation.p4.current_milliseconds}} ms", "{{semantic_segmentation.p4.separable_milliseconds}} ms"]
+        colours: [aqua, red]
+        label_width: 300
+        highlight: [1]
+      - {type: text, position: [40, 270], text: "peak memory", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - type: bars
+        box: [40, 310, 800, 470]
+        orientation: horizontal
+        values: "{{semantic_segmentation.p4.memory_bars}}"
+        labels: ["square window, today", "separable passes"]
+        value_labels: ["{{semantic_segmentation.p4.current_gibibytes}} GiB", "{{semantic_segmentation.p4.separable_gibibytes}} GiB"]
+        colours: [aqua, red]
+        label_width: 300
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1100, 60, 1740, 470], text: "{{semantic_segmentation.p4.speed_ratio}}× the speed\n{{semantic_segmentation.p4.memory_ratio}}× the memory\n\ndowngraded to low:\nthe simple loop stays,\nunless compiled or at a\ntolerance of {{semantic_segmentation.p4.large_tolerance}} or more", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 530, 1740, 690], text: "the obvious fix for the imbalance, uncapped balanced weights:\nforeground mean IoU {{semantic_segmentation.small.balanced_foreground:percent}} against {{semantic_segmentation.small.stabilized_foreground:percent}} without weights", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Separable passes for the boundary dilation looked cheaper than a square window."
+      - "At a tolerance of {{semantic_segmentation.p4.tolerance:words}}, they took {{semantic_segmentation.p4.separable_milliseconds}} milliseconds against {{semantic_segmentation.p4.current_milliseconds}}, with {{semantic_segmentation.p4.memory_ratio}} times the memory, so the simple loop stays."
+      - "And uncapped balanced weights, the obvious answer to the imbalance, did no better than no weights."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/semantic_segmentation.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "the recipe: a wider last level, deep_supervision_weights, warmup, cosine decay", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "a Mean Foreground IoU next to Mean IoU, evenly spread tile starts", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "accuracy code", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "square-root class weights, projection shortcuts, foreground Log-Dice,\neach measured on your data before it becomes a default", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 440, 1720, 560], text: "the gathered Dice, one shared softmax, batch metrics without stalls", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 360, 700], text: "guards", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "the pixel count cache keyed by the masks, eval mode in InferenceSegmenter, drop_last", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "Should you start fixing today, this order is a suggestion from the cost and the effect of each fix: first the configuration lines, a wider last level, deep supervision, warmup and cosine decay."
+      - "Then the numbers you trust: foreground means and evenly spread tiles."
+      - "Then the code the ladder measured, dampened weights, projection shortcuts and the foreground Log-Dice, with the cheap speed fixes."
+      - "The smaller guards close the list."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/semantic_segmentation.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "My run reports a high\nMean IoU: is it good?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "Read the foreground classes: background alone\ngave a collapsed binary model {{semantic_segmentation.m1.collapsed_mean_iou:percent}}.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Is soft Dice a safe default\nagainst imbalance?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "Not with many classes as written: its foreground\ngradient is weak. Prefer a foreground Log-Dice.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Worth turning on\nbalanced class weights?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Not uncapped: they over-predicted foreground.\nSquare-root weights reached {{semantic_segmentation.small.sqrt_foreground:percent}}.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Will my data gain\n{{semantic_segmentation.ladder.logdice_total_gain:points}}?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Unknown: short synthetic runs.\nExpect the direction, measure the size.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Suppose your run reports a high Mean IoU: is it good?"
+      - "Read the foreground classes: background alone gave a collapsed binary model {{semantic_segmentation.m1.collapsed_mean_iou:percent}}."
+      - "Is soft Dice a safe default against imbalance?"
+      - "Not with many classes as written: its foreground gradient is weak; prefer a foreground Log-Dice."
+      - "Is it worth turning on balanced class weights?"
+      - "Not uncapped: they over-predicted foreground, while square-root weights reached {{semantic_segmentation.small.sqrt_foreground:percent}}."
+      - "Will your data gain {{semantic_segmentation.ladder.logdice_total_gain:points}}?"
+      - "Nobody knows: the runs were short and synthetic, so expect the direction and measure the size."
+
+  - kind: summary
+    title: "Recap of the semantic segmentation audit"
+    items:
+      - {text: "Many classes: change the recipe first", sentences: [0]}
+      - {text: "The first rung: {{semantic_segmentation.ladder.stabilized_gain:points}}", sentences: [1]}
+      - {text: "A foreground mean next to Mean IoU", sentences: [2]}
+      - {text: "One-hot Dice and stalls: time and memory, not accuracy", sentences: [3]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [4]}
+    narration:
+      - "To recap the whole audit: on many classes, fix the recipe first, because it collapses to background."
+      - "The first rung of changes brought most of the gain, {{semantic_segmentation.ladder.stabilized_gain:points}}."
+      - "Report a foreground mean next to the Mean IoU."
+      - "The one-hot Dice and the stalls cost time and memory, not accuracy."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

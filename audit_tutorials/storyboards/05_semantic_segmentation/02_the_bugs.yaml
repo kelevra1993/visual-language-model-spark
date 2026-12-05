@@ -1,0 +1,141 @@
+# Semantic segmentation audit, chapter 2: the bugs of documentation/task_audit/semantic_segmentation.md: the denominator
+# of the weighted and smoothed cross entropy (which the code shows to be PyTorch's own weighted mean), the duplicated
+# tile of compute_tile_starts (the tile starts computed by the real function in the figure script), and the medium and
+# low-severity bugs. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read
+# from the report by audit_tutorials/figures/semantic_segmentation/figures.py. Colours of the categories: red for the
+# bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: semantic_segmentation
+series_title: "Audit · Semantic Segmentation (SEG)"
+chapter: 2
+title: "The bugs"
+output_name: audit_semantic_segmentation_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [semantic_segmentation]
+references:
+  - "documentation/task_audit/semantic_segmentation.md"
+  - "vision_training/losses/segmentation_losses.py · compute_segmentation_cross_entropy"
+  - "vision_training/models/segmentation/sliding_window.py · segment_image_by_tiles"
+  - "vision_training/trainers/segmentation_trainer.py · SegmentationTrainer.get_class_pixel_counts"
+  - "vision_training/models/segmentation/inference_segmenter.py · InferenceSegmenter.forward"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A denominator under question, a duplicated tile, smaller slips"
+    footnote: "Audit · Semantic Segmentation (SEG) · the second chapter"
+    narration:
+      - "The report holds {{semantic_segmentation.scorecard.bugs:words}} high-severity bugs, both proven in the code, and {{semantic_segmentation.scorecard.bugs_grouped:words}} smaller ones; for the first, the code tells a more nuanced story."
+
+  - kind: code
+    title: "The denominator of the cross entropy"
+    code_reference: "vision_training/losses/segmentation_losses.py · compute_segmentation_cross_entropy"
+    source:
+      file: vision_training/losses/segmentation_losses.py
+      function: compute_segmentation_cross_entropy
+      start: "# Weighted and smoothed cross entropy of every pixel"
+      end: "return pixel_losses.sum\\(\\) / pixel_weights.sum\\(\\)"
+    highlights:
+      - {match: "label_smoothing=label_smoothing, reduction=\"none\"", sentences: [0]}
+      - {match: "pixel_weights = class_weights\\[target_classes\\] \\* labelled_pixels", sentences: [0]}
+      - {match: "return pixel_losses.sum\\(\\) / pixel_weights.sum\\(\\)", sentences: [0]}
+    narration:
+      - "Suppose you turn on label smoothing with balanced class weights: compute segmentation cross entropy divides the smoothed pixel losses of PyTorch by the weights of the true classes."
+
+  - kind: html
+    page: diagram
+    title: "What the smoothing term weighs"
+    code_reference: "vision_training/losses/segmentation_losses.py · compute_segmentation_cross_entropy"
+    elements:
+      - {type: text, position: [40, 20], text: "a background pixel under balanced weights, label smoothing {{semantic_segmentation.b1.label_smoothing}}", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 900, 290]
+        orientation: horizontal
+        values: "{{semantic_segmentation.b1.weight_bars}}"
+        labels: ["its class weight", "with smoothing"]
+        value_labels: ["{{semantic_segmentation.b1.background_weight}}", "{{semantic_segmentation.b1.smoothed_background_weight:.3f}}"]
+        colours: [dim, red]
+        label_width: 260
+        highlight: [0]
+      - {type: box, box: [1180, 60, 1720, 300], text: "{{semantic_segmentation.b1.background_inflation}}× its own weight\nthe report: the denominator\nshould count it", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 340, 1720, 540], text: "the code: PyTorch's weighted mean divides by this same sum\na denominator scales the whole batch, it moves no loss between classes\nwith focal_gamma on, the focal factor also scales the smoothing terms", font: diagram_text, outline: border, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix (report): divide by the smoothed weight of every labelled pixel\nlabel_smoothing and class_weighting are both off in the shipped configurations", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The report reads that denominator as the bug: the smoothing term weights every class, so at {{semantic_segmentation.b1.label_smoothing}} a background pixel carries {{semantic_segmentation.b1.background_inflation}} times its own weight."
+      - "The code tells a more nuanced story: PyTorch's own weighted mean divides by this same sum, and a denominator scales the whole batch, so it cannot move loss between classes."
+      - "The focal factor, though, also scales the smoothing terms, as the report notes."
+      - "Both settings are off in the shipped configurations; the fix of the report divides by the smoothed weight of every pixel."
+
+  - kind: code
+    title: "The starts of the tiles"
+    code_reference: "vision_training/models/segmentation/sliding_window.py · compute_tile_starts"
+    source:
+      file: vision_training/models/segmentation/sliding_window.py
+      function: compute_tile_starts
+    highlights:
+      - {match: "tile_starts = list\\(range\\(0, length - tile_size, tile_size - overlap\\)\\)", sentences: [0]}
+      - {match: "return tile_starts \\+ \\[length - tile_size\\]", sentences: [0]}
+    narration:
+      - "Faced with a test image larger than the input, compute tile starts steps by the tile size minus the overlap, then adds a last tile flush with the edge."
+
+  - kind: html
+    page: diagram
+    title: "A tile repeated a pixel apart"
+    code_reference: "vision_training/models/segmentation/sliding_window.py · segment_image_by_tiles"
+    elements:
+      - {type: text, position: [40, 20], text: "one side of {{semantic_segmentation.b2.tile_length}} pixels, tiles of {{semantic_segmentation.b2.tile_size}}, overlap {{semantic_segmentation.b2.overlap}} · starts from the real compute_tile_starts", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 105], text: "today", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: "{{semantic_segmentation.b2.current_boxes[0]}}", text: "start {{semantic_segmentation.b2.current_starts[0]}}", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: "{{semantic_segmentation.b2.current_boxes[1]}}", text: "start {{semantic_segmentation.b2.current_starts[1]}}", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: "{{semantic_segmentation.b2.current_boxes[2]}}", text: "start {{semantic_segmentation.b2.current_starts[2]}}", font: diagram_small, outline: red, highlight: [0]}
+      - {type: text, position: [40, 215], text: "tiles per pixel", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [300, 190, 1700, 240], values: "{{semantic_segmentation.b2.current_coverage}}", show_values: true, value_format: integer, font: diagram_monospace_small, low_colour: box, high_colour: red, minimum: 0, maximum: 3, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 375], text: "the fix", font: diagram_bold, colour: aqua, anchor: la}
+      - {type: box, box: "{{semantic_segmentation.b2.even_boxes[0]}}", text: "start {{semantic_segmentation.b2.even_starts[0]}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: "{{semantic_segmentation.b2.even_boxes[1]}}", text: "start {{semantic_segmentation.b2.even_starts[1]}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: "{{semantic_segmentation.b2.even_boxes[2]}}", text: "start {{semantic_segmentation.b2.even_starts[2]}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: text, position: [40, 485], text: "tiles per pixel", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - {type: grid, box: [300, 460, 1700, 510], values: "{{semantic_segmentation.b2.even_coverage}}", show_values: true, value_format: integer, font: diagram_monospace_small, low_colour: box, high_colour: aqua, minimum: 0, maximum: 3, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1720, 720], text: "today {{semantic_segmentation.b2.tiles_evaluated}} tiles per square image · a pair per side overlaps {{semantic_segmentation.b2.two_tile_overlap}} pixels, under {{semantic_segmentation.b2.overlap}}\nfix: {{semantic_segmentation.b2.fixed_tiles_evaluated}} evenly spread tiles, even weights, no duplicate", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "For a side of {{semantic_segmentation.b2.tile_length}} pixels, tiles of {{semantic_segmentation.b2.tile_size}} and an overlap of {{semantic_segmentation.b2.overlap}}, it returns starts at {{semantic_segmentation.b2.current_starts[0]:words}}, {{semantic_segmentation.b2.current_starts[1]}} and {{semantic_segmentation.b2.current_starts[2]}}: the last pair of tiles sits one pixel apart."
+      - "The right part of the overlap then counts twice, and a square image costs {{semantic_segmentation.b2.tiles_evaluated:words}} tile passes where the report counts {{semantic_segmentation.b2.tiles_needed:words}}."
+      - "The code adds a nuance: a pair of tiles per side overlaps by only {{semantic_segmentation.b2.two_tile_overlap}} pixels, under the setting, so the even starts of the fix still make {{semantic_segmentation.b2.fixed_tiles_evaluated:words}} tiles, with even weights."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 34
+    columns:
+      - heading: "data and training"
+        lines:
+          - "class_pixel_counts.json cache"
+          - "  keyed by folder, count, mapping:"
+          - "  stale balanced weights after"
+          - "  masks regenerated in place"
+          - ""
+          - "training loader drop_last=False"
+          - "  a single-image last batch"
+          - "  skews BatchNorm and Dice"
+      - heading: "inference and export"
+        lines:
+          - "InferenceSegmenter.forward"
+          - "  KeyError without .eval()"
+          - "  argmax of the logits"
+          - "export_parity, tiled images"
+          - "  duplicate sample rows"
+          - "build_sample_image"
+          - "  INTER_NEAREST, not the exact one"
+          - "  masks at network resolution"
+    narration:
+      - "Among the smaller bugs: a pixel count cache blind to regenerated masks, an inference segmenter failing outside evaluation mode, repeated parity rows, an inexact sample resize, and a last batch of one image."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Smoothing denominator: PyTorch's own mean, a scale", sentences: [0]}
+      - {text: "compute_tile_starts: a duplicate tile, uneven weights", sentences: [1]}
+      - {text: "Smaller: pixel count cache, eval mode, parity rows, samples", sentences: [2]}
+    narration:
+      - "To recap: the smoothing denominator matches the mean of PyTorch, so it rescales the loss without moving it."
+      - "Compute tile starts repeats a tile a pixel apart, and even starts even the weights."
+      - "And the smaller bugs touch the pixel count cache, the evaluation mode, the parity rows and the samples."
+      - "The next chapter turns to accuracy and convergence, where this audit found its largest effects."

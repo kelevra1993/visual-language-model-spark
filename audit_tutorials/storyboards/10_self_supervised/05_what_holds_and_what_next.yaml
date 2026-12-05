@@ -1,0 +1,120 @@
+# Self-supervised learning audit, chapter 5: what already works (the verified non-issues of
+# documentation/task_audit/self_supervised.md: the loss math, the collapse measure, the single forward pass of both
+# views, the independent views and the k-NN without self-overlap), what the GB10 measurements changed in the report (the
+# narrower projector and the output normalization refuted, the centering found regime-dependent), a suggested order of
+# the fixes from their cost and effect, the questions a viewer may have with their answers, and the recap of the whole
+# video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the
+# report by audit_tutorials/figures/self_supervised/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: self_supervised
+series_title: "Audit · Self-Supervised Learning (SSL)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_self_supervised_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "documentation/task_audit/self_supervised.md"
+  - "vision_training/losses/self_supervised_losses.py · compute_info_nce_loss"
+  - "vision_training/losses/self_supervised_losses.py · compute_barlow_twins_loss"
+  - "vision_training/losses/self_supervised_losses.py · compute_embedding_standard_deviation"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.forward"
+  - "vision_training/evaluation/self_supervised/representation_metrics.py · compute_effective_rank"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "What works, what the measurements changed, what to fix first"
+    footnote: "Audit · Self-Supervised Learning (SSL) · the fifth chapter"
+    narration:
+      - "This last chapter lists what already works, what the measurements changed, an order for the fixes, and your questions."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_info_nce_loss"
+    elements:
+      - {type: box, box: [40, 20, 1720, 140], text: "InfoNCE: float32 outside autocast, the exact {{self_supervised.non_issues.info_nce_denominator}} self-masked denominator, symmetric pairs", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 1720, 280], text: "Barlow Twins: float32, eps = {{self_supervised.non_issues.barlow_epsilon}} inside the square root, safe on a collapse", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 300, 1720, 420], text: "compute_embedding_standard_deviation: the exact {{self_supervised.non_issues.collapse_measure}} collapse measure", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 440, 1720, 560], text: "both views in one forward pass on one GPU: the {{self_supervised.non_issues.batch_leak}} does not apply", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 700], text: "create_views: {{self_supervised.non_issues.independent_views}} per view · the k-NN: {{self_supervised.non_issues.no_self_overlap}}", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The loss math holds: InfoNCE and Barlow Twins run in float32 outside autocast, with an exact masked denominator and a collapse-safe epsilon."
+      - "The collapse watch is the exact SimSiam measure, both views share one forward pass, and k-NN queries never meet themselves."
+
+  - kind: html
+    page: diagram
+    title: "What the measurements changed"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    elements:
+      - {type: box, box: [40, 20, 420, 170], text: "narrower\nprojector", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [450, 20, 1720, 170], text: "expected to help Barlow Twins\nk-NN {{self_supervised.l2.narrow_gap:points}}: keep D wide, scale the weight", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 200, 420, 350], text: "output\nBatchNorm", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [450, 200, 1720, 350], text: "expected to help SimCLR, at D = {{self_supervised.l6.embedding_size}}\nk-NN {{self_supervised.l6.knn_gap:points}}: keep the plain head", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 380, 420, 530], text: "centering", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [450, 380, 1720, 530], text: "{{self_supervised.m2.status_gain_low:points}} to {{self_supervised.m2.status_gain_high:points}} on short runs\n{{self_supervised.m2.small_change:points}} and {{self_supervised.m2.large_change:points}} converged: an option", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 570, 1720, 700], text: "severity now: {{self_supervised.L2.severity}}, {{self_supervised.L6.severity}}, {{self_supervised.M2.severity}}\na refuted hypothesis is evidence too", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "The measurements also revised {{self_supervised.scorecard.refuted_or_revised:words}} claims: a narrower Barlow Twins projector and an output BatchNorm on SimCLR both lost accuracy."
+      - "And centering helped short runs but not a converged checkpoint, so each finding dropped a step in severity."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "templates: number_neighbours at most the references per class, no flips or black out\nunder flatten · the transfer: last_max_pooling out of ARCHITECTURE_BACKBONE_KEYS", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "evaluation: represent instead of the whole model, centering as an option,\na check refusing grouped batches under Barlow Twins", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "crops inside the image window: {{self_supervised.l1.window_knn_gain:points}} on letterboxed shapes", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 440, 1720, 560], text: "batched views, {{self_supervised.p1.slowdown_low}}× to {{self_supervised.p1.slowdown_high}}× slower now · k-NN and rank on the GPU · a bounded reference selection", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 360, 700], text: "measure first", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 580, 1720, 700], text: "the Barlow Twins weight scaled, a wider ImageNet backbone, warmup and decoupled weight decay", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the template lines and the transfer key, minutes of work."
+      - "Then the evaluation: represent instead of the whole model, centering as an option, a guard on grouped batches."
+      - "Then the window crops and the batched views; the Barlow Twins weight and the wider backbone get measured on your data first."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "Barlow Twins at batch {{self_supervised.l2.simclr_batch_limit}}:\nswitch to SimCLR?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "On these short runs SimCLR led,\n{{self_supervised.l2.simclr_knn:percent}} against {{self_supervised.l2.wide_knn:percent}}: the report prefers it.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Are my past k-NN\nnumbers wrong?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "With the ImageNet template they read low:\ncompare runs only at equal settings.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Will crops inside the window\ngain {{self_supervised.l1.window_knn_gain:points}} for me?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Only letterboxed data has bars to remove,\nand the runs were short: measure it.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "An effective rank near one\nearly in a run: a collapse?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Not necessarily: unsettled batch\nstatistics can cause it; watch the trend.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Suppose you train Barlow Twins at batch {{self_supervised.l2.simclr_batch_limit}}: should you switch to SimCLR?"
+      - "On these short runs SimCLR led, {{self_supervised.l2.simclr_knn:percent}} against {{self_supervised.l2.wide_knn:percent}}, and the report prefers it there."
+      - "Are your past k-NN numbers wrong?"
+      - "With the ImageNet template they read low; compare runs only at equal settings."
+      - "Will crops inside the image window gain {{self_supervised.l1.window_knn_gain:points}} for you?"
+      - "Only letterboxed data has bars to remove, and the runs were short: measure it."
+      - "Faced with an effective rank near one at the first evaluations, is it a collapse?"
+      - "Not necessarily: unsettled batch statistics can cause it, so watch the trend."
+
+  - kind: summary
+    title: "Recap of the self-supervised learning audit"
+    items:
+      - {text: "Crop the views inside the image window", sentences: [0]}
+      - {text: "Barlow Twins: a wide projector, a scaled weight", sentences: [1]}
+      - {text: "Templates: fewer voters, no flips under flatten", sentences: [2]}
+      - {text: "Only the backbone at evaluation; batched views", sentences: [3]}
+      - {text: "Transfer whatever the final pooling", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+    narration:
+      - "To recap the whole audit: crop the views inside the image window."
+      - "Keep the Barlow Twins projector wide, and scale its weight instead."
+      - "Fix the templates: no more voters than references, no flips under flatten."
+      - "Run only the backbone at evaluation, and batch the views."
+      - "Let a backbone transfer whatever its final pooling."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

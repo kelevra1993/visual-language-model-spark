@@ -1,0 +1,197 @@
+# Shared pipeline audit, chapter 6: the speed and memory findings of documentation/task_audit/general.md on the path of
+# the data from the disk to the GPU: the per-image loop of the augmentation and of the self-supervised views, the CUDA
+# waits of the box cleaning and of the frame shuffling found op by op on the GB10, the parsed manifests held through the
+# construction of the trainer, the repeated scans and copies of the sampler and of the serialized records, the
+# augmented sequence padding and the collation copies, the copies of the single loader worker, and the smaller speed
+# items. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the
+# report by audit_tutorials/figures/general/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: general
+series_title: "Audit · The Shared Pipeline"
+chapter: 6
+title: "Metrics, speed and memory: data"
+output_name: audit_general_06_metrics_speed_and_memory_data
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/data/augmentations.py · DataAugmenter.create_views"
+  - "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+  - "vision_training/data/manifest_cache.py · read_manifests_once"
+  - "vision_training/data/serialized_records.py · SerializedRecords"
+  - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+  - "vision_training/data/preprocessing.py · preprocess_boxes"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory: data"
+    subheading: "Loops, stalls, copies and memory held too long"
+    footnote: "Audit · The Shared Pipeline · the sixth chapter"
+    narration:
+      - "This chapter follows the data from the disk to the GPU, where the augmentation, the loading and the memory lose time."
+
+  - kind: code
+    title: "The augmentation runs image by image"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
+    source:
+      file: vision_training/data/augmentations.py
+      start: "# Decide independently for every sample whether it is augmented"
+      end: "instance_masks=sample_instance_masks, keypoints=sample_keypoints\\)"
+    highlights:
+      - {match: "for sample_index in range\\(images.shape\\[0\\]\\):", sentences: [0]}
+      - {match: "sample_report\\) = self.augment_sample\\(image=sample_image", sentences: [0]}
+    narration:
+      - "augment batch augments image by image, and create views does it for both views: {{general.p2.sequential_passes}} passes in a row at batch {{general.p2.large_batch}}, each a burst of tiny kernels."
+
+  - kind: html
+    page: diagram
+    title: "Measured against a batched baseline"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.create_views"
+    elements:
+      - {type: text, position: [40, 20], text: "create_views, milliseconds per batch at {{general.p2.image_size}} pixels", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 60, 1250, 540]
+        orientation: horizontal
+        groups: ["batch {{general.p2.small_batch}}", "batch {{general.p2.middle_batch}}", "batch {{general.p2.large_batch}}"]
+        label_width: 200
+        series:
+          - {name: "per-image loop, as today", colour: violet, values: "{{general.p2.loop_bars}}", value_labels: ["{{general.p2.views_small}}", "{{general.p2.views_middle}}", "{{general.p2.views_large}}"]}
+          - {name: "batched baseline", colour: aqua, values: "{{general.p2.batched_bars}}", value_labels: ["{{general.p2.batched_small}}", "{{general.p2.batched_middle}}", "{{general.p2.batched_large}}"]}
+        highlight: [0]
+      - {type: box, box: [1460, 60, 1720, 300], text: "{{general.p2.views_ratio_low}}× to\n{{general.p2.views_ratio_high}}×\nslower", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [1460, 320, 1720, 540], text: "augment_batch\n{{general.p2.augment_milliseconds}} against\n{{general.p2.augment_batched}} ms", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: augment the active samples together, batching the photometric types and the grids of the geometric ones;\nBGR weights used directly, black-out masks drawn on the GPU", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "At {{general.p2.image_size}} pixels, create views took {{general.p2.views_large}} milliseconds at batch {{general.p2.large_batch}} against {{general.p2.batched_large}} batched: {{general.p2.views_ratio_low}} to {{general.p2.views_ratio_high}} times slower across batch sizes."
+      - "augment batch took {{general.p2.augment_milliseconds}} milliseconds against {{general.p2.augment_batched}}, {{general.p2.augment_ratio}} times slower."
+      - "The fix augments the active samples together, batching the photometric types and the sampling grids."
+
+  - kind: html
+    page: diagram
+    title: "Where the augmentation stalls"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.shuffle_frames"
+    elements:
+      - {type: box, box: [40, 30, 580, 330], text: "image-only ops\n{{general.p3.syncing_image_ops}} of {{general.p3.image_op_count}} stall\nequalize, random_hue\nincluded", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [610, 30, 1150, 330], text: "box tasks\nclean_bounding_boxes:\n{{general.p3.clean_syncs:.0f}} stalls per image\n{{general.p3.geometric_total:.0f}} with a geometric type", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 30, 1720, 330], text: "sequences\nshuffle_frames:\n{{general.p3.shuffle_syncs:.0f}} stall\nper sequence", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - type: listing
+        box: [40, 370, 1720, 400]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/augmentations.py, start: "number_real_frames = int\\(sequence_mask\\[sample_index, block_start:block_end\\].sum\\(\\)\\)", end: "number_real_frames = int\\(sequence_mask\\[sample_index, block_start:block_end\\].sum\\(\\)\\)"}
+        highlights:
+          - {match: "int\\(sequence_mask", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 440, 1720, 560], text: "torch.cuda.set_sync_debug_mode(\"warn\") on PyTorch {{general.audit.pytorch_version}}:\nthe suspicion on equalize and random_hue refuted, severity critical → high", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 720], text: "fix: shuffle_frames vectorized with masked_fill and argsort, box cleaning without boolean indexing,\nscalar slices instead of per-image torch.tensor([...]) copies", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Every augmentation op was run under the CUDA sync debug mode: none of the {{general.p3.image_op_count}} image-only ops stalls the GPU, equalize and random hue included."
+      - "The stalls come from clean bounding boxes, {{general.p3.clean_syncs:.0f}} per image of the box tasks, {{general.p3.geometric_total:.0f}} with a geometric type, and from shuffle frames, one per sequence."
+      - "That refuted the original suspicion and lowered the severity from critical to high."
+      - "The fix vectorizes the frame shuffle and the box cleaning on the GPU."
+
+  - kind: code
+    title: "Manifests held through the whole construction"
+    code_reference: "vision_training/main.py · main"
+    source:
+      file: vision_training/main.py
+      function: main
+      start: "# Load configuration and build the trainer of its task"
+      end: "trainer.run_training_loop\\(\\)"
+    highlights:
+      - {match: "with read_manifests_once\\(\\):", sentences: [0]}
+      - {match: "trainer = trainer_class\\(experiment_configuration=experiment_configuration", sentences: [0]}
+    narration:
+      - "main builds the whole trainer inside read manifests once, so the parsed manifests stay in memory through the model, the checkpoint and the diagnosis modes."
+      - "Imagine benchmark speed sizing the largest batch: the report puts these manifests at {{general.p5.low_gibibytes:words}} to {{general.p5.high_gibibytes:words}} gibibytes it cannot use; the fix frees them right after the experiment information."
+
+  - kind: html
+    page: diagram
+    title: "Records scanned and copied again"
+    code_reference: "vision_training/data/grouped_batch_sampler.py · build_grouped_batch_sampler"
+    literal_numbers: [million]  # the unit of the fact p6.unpickles_millions, which the report gives in millions
+    elements:
+      - {type: box, box: [40, 30, 1720, 170], text: "build_grouped_batch_sampler: {{general.p6.minimum_scans}} to {{general.p6.maximum_scans}} passes over every record\nup to {{general.p6.unpickles_millions}} million unpickles on ImageNet-22k", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 200, 860, 380], text: "SerializedRecords.__init__\nstream.getvalue(): peak RAM\ndoubled on construction", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 200, 1720, 380], text: "SerializedRecords.__getitem__\n.tobytes(): a copy of the\nrecord at every fetch", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 420, 1720, 540], text: "fix: one pass in the sampler, stream.getbuffer(), pickle.loads on a memoryview slice", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "build grouped batch sampler unpickles every record {{general.p6.minimum_scans:words}} to {{general.p6.maximum_scans:words}} times at startup, up to {{general.p6.unpickles_millions}} million unpickles on ImageNet-22k."
+      - "Serialized records also doubles its peak memory on construction and copies each record at every fetch; the fix is one pass and copy-free views."
+
+  - kind: html
+    page: diagram
+    title: "Padding augmented, batches copied"
+    code_reference: "vision_training/trainers/sequence_classification_trainer.py · SequenceClassificationTrainer.augment_batch"
+    # Made-up sequence lengths of a padded batch, to show the share of padding frames the augmentation still processes
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "a padded batch [B, T, 3, H, W]: real frames bright, padding dark", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 60, 1000, 340], values: [[1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 0, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 0, 0, 0], [1, 1, 0, 0, 0, 0, 0, 0]], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [1060, 60, 1720, 340], text: "DataAugmenter gets\nno sequence_mask:\nevery slot augmented,\nthe padding dropped\nby encode_frames", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 380, 1720, 500], text: "on the CPU: read_sequence_frames, torch.cat, torch.stack copy the batch {{general.p7.minimum_copies}} to {{general.p7.maximum_copies}} times", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 560, 1720, 720], text: "fix: augment the real frames indexed by sequence_mask,\none preallocated zero-filled batch in collate_padded_sequences", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "Suppose a batch mixes short and long sequences: the trainers augment every padded slot, so up to {{general.p7.padding_waste:percent}} of that work goes to frames that encode frames drops."
+      - "On the CPU, the batch is copied {{general.p7.minimum_copies:words}} to {{general.p7.maximum_copies:words}} times; the fix augments the real frames only and fills one preallocated tensor."
+
+  - kind: html
+    page: diagram
+    title: "One loader worker, avoidable copies"
+    code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.__getitem__"
+    elements:
+      - {type: text, position: [40, 20], text: "NUMBER_LOADER_WORKERS = {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}}, cv2 on one thread", font: diagram_small, colour: dim, anchor: la}
+      - type: listing
+        box: [40, 60, 1720, 90]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/detection/coco_dataset.py, start: "image_tensor = torch.from_numpy\\(np.array\\(object=resized_image\\)\\).permute\\(2, 0, 1\\)", end: "image_tensor = torch.from_numpy\\(np.array\\(object=resized_image\\)\\).permute\\(2, 0, 1\\)"}
+        highlights:
+          - {match: "np.array\\(object=resized_image\\)", sentences: [0]}
+      - {type: box, box: [40, 130, 860, 330], text: "a copy of every image\n{{general.p8.copy_megabytes}} MiB per batch of\n{{general.p8.copy_batch_size}} at {{general.p8.copy_image_size}} pixels", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 130, 1720, 330], text: "a permuted view: torch.stack\ntransposes HWC to CHW\nslowly on the CPU", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 360, 860, 540], text: "preprocess_boxes loops\nin Python over every\ncoordinate", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 360, 1720, 540], text: "original_resolution:\nevery RLE mask decoded twice", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: no extra copy, contiguous uint8 HWC collated and permuted on the GPU,\nboxes scaled with NumPy slices, the decoded masks resized", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "With one loader worker, every CPU cost counts: the COCO data set copies each resized image again, {{general.p8.copy_megabytes}} mebibytes per batch of {{general.p8.copy_batch_size}} at {{general.p8.copy_image_size:,}} pixels."
+      - "Its permuted view makes stacking transpose slowly, boxes are scaled in Python loops, and some masks are decoded twice; the fix removes them."
+
+  - kind: text_panel
+    title: "Smaller speed items"
+    font_size: 32
+    columns:
+      - heading: "augmentation and loading"
+        lines:
+          - "rotate_on_device, CLAHE, plasma:"
+          - "  allocations to spare"
+          - "idle test and reference workers"
+          - "per-image .to(device) transfers"
+          - "SHA-256 and data.json read twice"
+          - "  on resume"
+      - heading: "training step"
+        lines:
+          - "SequenceBatchNormalization"
+          - "  {{general.p10.sequence_normalization_slowdown}}× slower than BatchNorm2d"
+          - "EMA lists rebuilt every step"
+          - "per-tensor checks, synchronous"
+          - "  torch.save"
+    narration:
+      - "The smaller speed items include spare allocations, idle test workers, double hashing on resume, and a sequence batch normalization {{general.p10.sequence_normalization_slowdown}} times slower than BatchNorm, covered in the sequence classification video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Augmentation image by image: up to {{general.p2.views_ratio_high}}× slower", sentences: [0]}
+      - {text: "The stalls are in box cleaning and frame shuffling", sentences: [1]}
+      - {text: "Manifests held through the whole construction", sentences: [2]}
+      - {text: "Sampler rescans, record copies", sentences: [3]}
+      - {text: "Padding augmented, batches copied", sentences: [4]}
+      - {text: "One worker: copies and loops on the CPU", sentences: [5]}
+    narration:
+      - "To recap: the augmentation loops image by image, up to {{general.p2.views_ratio_high}} times slower than batched."
+      - "The stalls come from box cleaning and frame shuffling, not image-only ops."
+      - "The manifests stay in memory through the whole construction."
+      - "The sampler rescans its records, which are copied at every fetch."
+      - "Sequence padding is augmented and batches are copied several times."
+      - "And the single loader worker pays for copies and Python loops."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

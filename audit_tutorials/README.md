@@ -65,4 +65,13 @@ Should a new report be added, `sequence_comparison` is the series to copy: its f
 with `build_series_facts` of `audit_reader.py`, and its five chapters follow the order of every audit video (how the
 audit was made, the bugs, accuracy and convergence, metrics speed and memory, what holds and what to fix first). The
 category colours are the same in every video: red for the bugs, aqua for accuracy and convergence, yellow for metrics
-and evaluation, violet for speed and memory.
+and evaluation, violet for speed and memory. The shared pipeline video splits its bugs and its metrics chapters in two,
+which gives it seven chapters.
+
+So that the videos read as one set, every series also keeps:
+- The title-card footnote `Audit · <Task> (<CODE>) · the <ordinal> chapter`, without a code for the shared pipeline.
+- The first sentence of the first chapter, "This video walks through the audit of the <task> task, …: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+- The scene titles "How the evidence was gathered", "The scorecard", "Where the findings act", "What already works", "A suggested order for the fixes" and "Questions you may have".
+- The closing sentences of the chapters: "The next chapter opens the bugs.", "The next chapter turns to accuracy and convergence.", "The next chapter covers the metrics, the speed and the memory.", "The last chapter gathers what already works, an order for the fixes, and your questions." and, last of the video, "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
+- "Stall" rather than "wait" for the GPU, since the voice makes "wait" sound like "weight".
+- A finding of another report named by its video ("covered in the shared pipeline video").

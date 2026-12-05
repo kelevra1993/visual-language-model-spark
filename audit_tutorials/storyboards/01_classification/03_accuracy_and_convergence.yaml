@@ -1,0 +1,198 @@
+# Image classification audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/classification.md: the narrow head of the ImageNet-22k configurations and its GB10 probe,
+# the bimodal augmentation stack and its GB10 ablation at 384 pixels, squeeze and excitation kept on against the
+# repository benchmark, the constant Adam without weight decay or schedule, the defaults of the example template, and
+# the medium-severity hindrances. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the
+# facts are read from the report and the configurations by audit_tutorials/figures/classification/figures.py. Colours of
+# the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: classification
+series_title: "Audit · Image Classification (CLS)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_classification_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [classification]
+# top-1: the name of the accuracy of the most probable class; million: the unit of the first-layer weights the report
+# writes in millions (4.2M to 8.4M), read as facts
+literal_numbers: [top-1, million]
+references:
+  - "documentation/task_audit/classification.md"
+  - "documentation/architecture_benchmarking/experiment_plan.md"
+  - "documentation/suggestions.md"
+  - "vision_training/models/classification/classification_head.py · ClassificationHead"
+  - "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.build_optimizer"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "A narrow head, a bimodal augmentation, defaults the benchmark already settled"
+    footnote: "Audit · Image Classification (CLS) · the third chapter"
+    narration:
+      - "This chapter covers what limits learning: the head, the augmentation, the backbone modules, the optimizer and the template."
+
+  - kind: html
+    page: diagram
+    title: "A narrow head for many classes"
+    code_reference: "vision_training/models/classification/classification_head.py · ClassificationHead.__init__"
+    elements:
+      - {type: text, position: [40, 20], text: "the Medium ImageNet-22k model: flatten pooling, a dropout before every layer", font: diagram_small, colour: dim, anchor: la}
+      - {type: cuboid, box: [60, 90, 190, 220], depth: 26, fill: blue, label: "{{classification.l1.map_size}}×{{classification.l1.map_size}}×{{classification.configuration.medium_last_channels}}", highlight: [3]}
+      - {type: arrow, points: [[240, 150], [380, 150]], label: "flatten", label_position: [310, 125]}
+      - {type: box, box: [390, 100, 640, 200], text: "{{classification.configuration.medium_map_features:,}}\nfeatures", font: diagram_small, outline: blue, highlight: [3]}
+      - {type: arrow, points: [[650, 150], [720, 150]]}
+      - {type: box, box: [730, 100, 960, 200], text: "dropout\nfc {{classification.configuration.medium_first_units}}", font: diagram_small, outline: border}
+      - {type: arrow, points: [[970, 150], [1040, 150]]}
+      - {type: box, box: [1050, 100, 1280, 200], text: "dropout\nfc {{classification.configuration.medium_units}}", font: diagram_small, outline: red, highlight: [0]}
+      - {type: arrow, points: [[1290, 150], [1360, 150]]}
+      - {type: box, box: [1370, 100, 1740, 200], text: "dropout\n{{classification.l1.class_count:,}} classes", font: diagram_small, outline: border, highlight: [0]}
+      - type: bars
+        box: [40, 280, 1000, 520]
+        orientation: horizontal
+        values: "{{classification.l1.probe_bars}}"
+        labels: ["{{classification.l1.probe_head}}, dropouts", "{{classification.l1.probe_head}}, no dropout", "direct linear layer"]
+        value_labels: ["{{classification.l1.narrow_dropout:percent}}", "{{classification.l1.narrow_no_dropout:percent}}", "{{classification.l1.direct_linear:percent}}"]
+        colours: [red, yellow, aqua]
+        label_width: 300
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1290, 260, 1740, 400], text: "GB10 probe, top-1:\n{{classification.l1.probe_classes:,}} classes, {{classification.l1.probe_features}}-d features\n{{classification.l1.probe_steps}} steps, dropout {{classification.l1.probe_dropout}}", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [1290, 420, 1740, 540], text: "ImageNet-1k Medium run:\n{{classification.l1.train_accuracy:percent}} train, {{classification.l1.validation_accuracy:percent}} val\neffective rank {{classification.l1.effective_rank}}", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix to benchmark: a penultimate width of {{classification.l1.fix_width}} or more, average pooling, dropout only before the last layer", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The ImageNet-22k files squeeze {{classification.l1.class_count:,}} classes through a narrow head: {{classification.configuration.small_units}} final units for Small, {{classification.configuration.medium_units}} for Medium and Large, with a dropout before every layer."
+      - "A GB10 probe of the head alone, {{classification.l1.probe_classes:,}} separable classes over {{classification.l1.probe_steps}} steps, reached {{classification.l1.narrow_dropout:percent}} top-1 with dropouts of {{classification.l1.probe_dropout}}, against {{classification.l1.direct_linear:percent}} for a direct linear layer."
+      - "The files use less dropout, but the Medium ImageNet-1k run agrees: it underfits, at an effective rank of {{classification.l1.effective_rank}}."
+      - "Flatten also pins {{classification.l1.first_layer_low_millions}} to {{classification.l1.first_layer_high_millions}} million weights to map cells that jigsaw moves; the fix to benchmark is a wider head with average pooling."
+
+  - kind: html
+    page: diagram
+    title: "A bimodal augmentation stack"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
+    elements:
+      - {type: box, box: [40, 40, 560, 170], text: "{{classification.configuration.unaugmented_share:percent_label}} of the images:\nno augmentation at all", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 190, 560, 320], text: "the rest: about {{classification.configuration.mean_stacked_types}}\nof {{classification.l2.active_types}} types at once", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 340, 560, 520], text: "label-changing types on:\nBGR to RGB channel swap,\njigsaw, solarize", font: diagram_small, outline: yellow, highlight: [1]}
+      - type: grouped_bars
+        box: [640, 60, 1300, 520]
+        maximum: 1
+        orientation: vertical
+        groups: ["step {{classification.l2.first_step:,}}", "step {{classification.l2.second_step:,}}", "step {{classification.l2.steps:,}}"]
+        series:
+          - {name: "shipped stack", colour: red, values: "{{classification.l2.shipped_values}}", value_labels: ["{{classification.l2.shipped_first:percent}}", "{{classification.l2.shipped_second:percent}}", "{{classification.l2.shipped_final:percent}}"]}
+          - {name: "smooth stack", colour: aqua, values: "{{classification.l2.smooth_values}}", value_labels: ["{{classification.l2.smooth_first:percent}}", "{{classification.l2.smooth_second:percent}}", "{{classification.l2.smooth_final:percent}}"]}
+        appear: 2
+        highlight: [3]
+      - {type: box, box: [1340, 40, 1740, 520], text: "GB10: the real\nImageClassifier and\nDataAugmenter\n{{classification.l2.image_size}} pixel shapes\n{{classification.l2.class_count}} classes\n{{classification.l2.steps:,}} cosine steps\nbatch {{classification.l2.batch_size}}, seed {{classification.l2.seed}}\nshipped: p {{classification.l2.shipped_probability}}\nsmooth: p {{classification.l2.smooth_probability}}, {{classification.l2.smooth_types}} types", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix: flips and crops on most images, a couple of mild photometric types, no channel swap or jigsaw", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "These files augment an image with a probability of {{config:vision_training/configurations/classification/configuration_medium_model.yaml#Data.data_augmentation.probability}}: {{classification.configuration.unaugmented_share:percent_label}} of the images see no change, the rest about {{classification.configuration.mean_stacked_types}} of {{classification.l2.active_types:words}} types at once."
+      - "Picture a species told apart by its colour: a channel swap changes what the label means."
+      - "On the GB10 GPU, the ImageClassifier trained on {{classification.l2.image_size}} pixel shapes of {{classification.l2.class_count:words}} classes, {{classification.l2.steps:,}} cosine steps at batch {{classification.l2.batch_size:words}}."
+      - "The shipped stack ended at {{classification.l2.shipped_final:percent}}; a smooth one, {{classification.l2.smooth_types:words}} mild types at probability {{classification.l2.smooth_probability}}, reached {{classification.l2.smooth_final:percent}}, {{classification.l2.final_gain:points}}."
+      - "The fix: flips and crops on most images, few mild photometric types."
+
+  - kind: html
+    page: diagram
+    title: "Squeeze and excitation stays on"
+    code_reference: "vision_training/configurations/classification/configuration_medium_model.yaml · Backbone.modules.squeeze_and_excite"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 190]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/classification/configuration_medium_model.yaml, keys: [Backbone.modules.squeeze_and_excite]}
+        highlights:
+          - {key: Backbone.modules.squeeze_and_excite, sentences: [0]}
+      - {type: text, position: [40, 190], text: "repository benchmark: test error over the last evaluations, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 265, 1000, 425]
+        orientation: horizontal
+        values: "{{classification.l3.error_bars}}"
+        labels: ["on", "off"]
+        value_labels: ["{{classification.l3.on_error:percent}}", "{{classification.l3.off_error:percent}}"]
+        colours: [red, aqua]
+        label_width: 120
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1260, 230, 1740, 425], text: "off: {{classification.l3.faster_low:percent_label}} to {{classification.l3.faster_high:percent_label}} faster,\n{{classification.l3.memory_low:percent_label}} to {{classification.l3.memory_high:percent_label}} less memory\nGB10, {{classification.l3.probe_blocks}}-block ResNet:\n+{{classification.l3.step_time:percent}} step time with it", font: diagram_small, outline: violet, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 440, 1740, 540], text: "one module per convolution: {{classification.l3.module_count}} in the ImageNet-22k models, {{classification.configuration.example_convolutions}} or {{classification.configuration.synthetic_shapes_convolutions}} in the others · {{classification.l3.launches}} launches per setting", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix: squeeze_and_excite: False for new classification runs", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Every classification file keeps squeeze and excitation on, one module per convolution, {{classification.l3.module_count}} in the ImageNet-22k models."
+      - "The repository benchmark, {{classification.l3.launches:words}} launches each, found off level, {{classification.l3.off_last_mean:percent}} against {{classification.l3.on_last_mean:percent}} late in training, and {{classification.l3.faster_low:percent_label}} to {{classification.l3.faster_high:percent_label}} faster."
+      - "A GB10 probe measured {{classification.l3.step_time:percent}} more step time with it; the fix turns it off."
+
+  - kind: yaml
+    title: "Constant Adam, no weight decay"
+    code_reference: "vision_training/configurations/classification/configuration_medium_model.yaml · Optimization"
+    source:
+      file: vision_training/configurations/classification/configuration_medium_model.yaml
+      keys: [Optimization.optimizer, Optimization.weight_decay, Optimization.learning_rate_schedule, Optimization.warmup_iterations, ClassificationHead.label_smoothing]
+      comments: false
+    highlights:
+      - {key: Optimization.weight_decay, sentences: [0, 2]}
+      - {key: Optimization.learning_rate_schedule, sentences: [0]}
+      - {key: Optimization.warmup_iterations, sentences: [0]}
+      - {key: ClassificationHead.label_smoothing, sentences: [1]}
+    narration:
+      - "Every file trains with constant Adam: no warmup, no weight decay, no learning rate decay."
+      - "Without label smoothing either, nothing bounds the logits, feeding the saturated softmax; the gain of a schedule is a hypothesis."
+      - "Weight decay must then skip norms and biases, covered in the shared pipeline video."
+
+  - kind: yaml
+    title: "The example template"
+    code_reference: "vision_training/configurations/classification/configuration_example.yaml · ClassificationHead.class_weighting"
+    source:
+      file: vision_training/configurations/classification/configuration_example.yaml
+      keys: [ExperimentConfiguration.validation_data_folder, ExperimentConfiguration.validation_iteration_ratio, Optimization.exponential_moving_average.activated, ClassificationHead.class_weighting]
+    highlights:
+      - {key: ClassificationHead.class_weighting, sentences: [0]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [1]}
+      - {key: ExperimentConfiguration.validation_iteration_ratio, sentences: [1]}
+      - {key: ExperimentConfiguration.validation_data_folder, sentences: [1]}
+    narration:
+      - "Should you start from configuration example, you get balanced weighting on long-tailed ImageNet-22k, a tail class weighing about {{classification.l5.weight_ratio:,}} times a head class."
+      - "It leaves the weight average off, and validates every {{config:vision_training/configurations/classification/configuration_example.yaml#ExperimentConfiguration.validation_iteration_ratio}} iterations on the test images, read again."
+      - "The fix aligns it with the Small, Medium and Large files."
+
+  - kind: text_panel
+    title: "Medium-severity hindrances"
+    # zero: the default bias of nn.Linear the multi-label head starts from
+    literal_numbers: [zero]
+    font_size: 34
+    columns:
+      - heading: "backbone"
+        lines:
+          - "flat channel pyramid:"
+          - "  heavy work at high resolution,"
+          - "  a narrow final width"
+          - "channel-changing blocks of"
+          - "  a pair of layers: no shortcut"
+          - "  (the shared pipeline video)"
+      - heading: "multi-label head"
+        lines:
+          - "class biases start near zero:"
+          - "  every sigmoid at one half,"
+          - "  large negative gradients early"
+          - "to try: biases at the log odds"
+          - "  of each class prior"
+    narration:
+      - "Medium items remain: blocks without shortcuts, for the shared pipeline video, and multi-label biases starting every sigmoid at one half, where class prior log odds would steady the start."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A narrow head: {{classification.l1.narrow_dropout:percent}} against {{classification.l1.direct_linear:percent}} in the probe", sentences: [0]}
+      - {text: "Augmentation: {{classification.l2.final_gain:points}} with a smooth stack", sentences: [1]}
+      - {text: "Squeeze and excitation: off is level, and faster", sentences: [2]}
+      - {text: "Constant Adam: nothing bounds the logits", sentences: [3]}
+      - {text: "The template: weighting, no EMA, validation on test", sentences: [4]}
+      - {text: "Smaller: shortcuts, multi-label biases", sentences: [5]}
+    narration:
+      - "To recap: a narrow head with dropout collapsed in the probe."
+      - "A smooth augmentation beat the shipped stack by {{classification.l2.final_gain:points}}."
+      - "Squeeze and excitation off matched on accuracy and ran faster."
+      - "Constant Adam lets the logits grow."
+      - "The template weights a long tail and validates on test."
+      - "And the smaller items touch shortcuts and multi-label biases."
+      - "The next chapter covers the metrics, the speed and the memory."

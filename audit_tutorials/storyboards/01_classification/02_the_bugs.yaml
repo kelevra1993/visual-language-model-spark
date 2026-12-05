@@ -1,0 +1,181 @@
+# Image classification audit, chapter 2: the bugs of documentation/task_audit/classification.md: the multi-label
+# balanced weights given to the binary cross entropy as weight= instead of pos_weight= (with its GB10 ablation), the
+# float32 softmax that underflows and saturates, the threshold labels of format_threshold_label, the trailing batch of
+# the decorrelation loss, and the medium and low-severity bugs. Coordinates of the html scenes are in pixels of the
+# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/classification/figures.py.
+# Colours of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: classification
+series_title: "Audit · Image Classification (CLS)"
+chapter: 2
+title: "The bugs"
+output_name: audit_classification_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [classification]
+references:
+  - "documentation/task_audit/classification.md"
+  - "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
+  - "vision_training/evaluation/classification/classification_metrics.py · compute_top_k_accuracy"
+  - "vision_training/evaluation/classification/threshold_finder.py · find_score_threshold"
+  - "vision_training/losses/classification_losses.py · compute_decorrelation_loss"
+  - "vision_training/configuration_processing/classification_checks.py · check_classification_decorrelation_configuration"
+  - "vision_training/models/classification/inference_classifier.py · InferenceClassifier.set_logit_temperature"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "Misweighted labels, saturated probabilities, labels that drift, a spiking loss"
+    footnote: "Audit · Image Classification (CLS) · the second chapter"
+    narration:
+      - "The report holds {{classification.scorecard.bugs:words}} priority bugs for this task, the first one critical, and {{classification.scorecard.bugs_grouped:words}} smaller ones."
+
+  - kind: code
+    title: "Balanced weights in the wrong argument"
+    code_reference: "vision_training/losses/classification_losses.py · compute_classification_loss"
+    source:
+      file: vision_training/losses/classification_losses.py
+      function: compute_classification_loss
+    highlights:
+      - {match: "binary_cross_entropy_with_logits", sentences: [0]}
+      - {match: "weight=class_weights\\)$", sentences: [0, 1]}
+    narration:
+      - "Suppose a multi-label run turns on balanced weighting: compute classification loss passes the weights to binary cross entropy as weight."
+      - "That scales the positive and the negative term alike, so a rare class, mostly negatives, never gets its positives rebalanced."
+
+  - kind: html
+    page: diagram
+    title: "The multi-label weighting ablation"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: text, position: [40, 20], text: "test F1 after training, higher is better", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 100, 1000, 520]
+        orientation: horizontal
+        groups: ["all classes", "rare classes"]
+        label_width: 220
+        series:
+          - {name: "unweighted", colour: dim, values: ["{{classification.b1.unweighted_all_f1}}", "{{classification.b1.unweighted_rare_f1}}"], value_labels: ["{{classification.b1.unweighted_all_f1:percent}}", "{{classification.b1.unweighted_rare_f1:percent}}"]}
+          - {name: "weight=, the code", colour: red, values: ["{{classification.b1.repo_all_f1}}", "{{classification.b1.repo_rare_f1}}"], value_labels: ["{{classification.b1.repo_all_f1:percent}}", "{{classification.b1.repo_rare_f1:percent}}"]}
+          - {name: "pos_weight=, the fix", colour: aqua, values: ["{{classification.b1.fixed_all_f1}}", "{{classification.b1.fixed_rare_f1}}"], value_labels: ["{{classification.b1.fixed_all_f1:percent}}", "{{classification.b1.fixed_rare_f1:percent}}"]}
+        highlight: [1, 2]
+      - {type: box, box: [1280, 40, 1740, 520], text: "GB10: the real\nImageClassifier\n{{classification.b1.image_size}} pixel multi-shape\nimages, {{classification.b1.class_count}} classes\n{{classification.b1.rare_count}} rare: {{classification.b1.rare_positive_low:percent}}\nto {{classification.b1.rare_positive_high:percent}} positives\n{{classification.b1.steps:,}} cosine steps\nbatch {{classification.b1.batch_size}}", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix: pos_weight = negatives / positives of each class, no weight for an absent class, passed as pos_weight= in multi_label mode", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "On the GB10 GPU, the ImageClassifier trained on {{classification.b1.image_size}} pixel images of {{classification.b1.class_count:words}} shape classes, {{classification.b1.rare_count:words}} rare, {{classification.b1.steps:,}} cosine steps at batch {{classification.b1.batch_size:words}}."
+      - "Unweighted, it reached an F1 of {{classification.b1.unweighted_all_f1:percent}}; with the weights of the code, every class collapsed to {{classification.b1.repo_all_f1:percent}}."
+      - "The fix, a pos weight of negatives over positives, lifted it to {{classification.b1.fixed_all_f1:percent}}, and the rare-class F1 {{classification.b1.rare_f1_ratio}} times."
+      - "The counted shapes configuration ships this combination."
+
+  - kind: html
+    page: diagram
+    title: "Float32 probabilities run out of digits"
+    code_reference: "vision_training/evaluation/classification/classification_metrics.py · compute_top_k_accuracy"
+    # Made-up logits of one image over eight classes, to show what the float32 softmax keeps of them
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "made-up logits of one image, minus the top logit · class 7 is the true one", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [300, 90, 1100, 170], values: [[-150, -120, -140, -130, 0, -125, -128, -121]], show_values: true, decimals: 0, column_labels: ["0", "1", "2", "3", "4", "5", "6", "7"], row_labels: ["logits"], low_colour: box, high_colour: aqua, minimum: -150, maximum: 0, marks: [{row: 0, column: 7, sentences: [1]}], highlight: [0]}
+      - {type: grid, box: [300, 190, 1100, 270], values: [[0, 0, 0, 0, 1, 0, 0, 0]], show_values: true, decimals: 0, row_labels: ["float32 softmax"], low_colour: box, high_colour: red, minimum: 0, maximum: 1, marks: [{row: 0, column: 7, sentences: [1]}], highlight: [1]}
+      - {type: box, box: [1150, 80, 1740, 280], text: "top-5 by logits: 4, 1, 7, 5, 6\ntop-5 by probabilities:\n4, then four tied zeros\nin no logit order", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 320, 860, 520], text: "more than {{classification.b2.underflow_gap}} below the top:\nexactly zero, the ranking is lost", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 320, 1740, 520], text: "top margin above {{classification.b2.saturation_margin}}: exactly one\nright and wrong predictions tie,\nno threshold reaches the target", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix: top-k and argmax on class_logits; logits or float64 for the curves and the threshold search", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Evaluation ranks float32 softmax probabilities, which run out of digits as logits grow."
+      - "A class more than {{classification.b2.underflow_gap}} below the top becomes exactly zero, and top-k picks among tied zeros in no logit order."
+      - "A top margin above {{classification.b2.saturation_margin}} gives exactly one, so right and wrong predictions tie and no threshold can split them."
+      - "Nothing in the configurations bounds the logits; the fix ranks on them."
+
+  - kind: html
+    page: diagram
+    title: "Threshold labels that drift"
+    code_reference: "vision_training/evaluation/classification/score_curves.py · format_threshold_label"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 290]
+        font: diagram_monospace
+        source: {file: vision_training/evaluation/classification/score_curves.py, function: format_threshold_label, start: "# Round down with more and more decimals", end: "return f\"\\{threshold:"}
+        highlights:
+          - {match: "rounded_threshold = math.floor", sentences: [1]}
+          - {match: "rounded_threshold > next_lower_score", sentences: [2]}
+      - {type: box, box: [40, 320, 580, 550], text: "binary floor:\n{{classification.b3.floor_threshold}} written {{classification.b3.floor_label}}\nsame samples kept:\ncosmetic", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [610, 320, 1150, 550], text: "float64 guard, float32 scores:\n{{classification.b3.round_trip_label}} passes against\n{{classification.b3.round_trip_next_score}}, yet equals\nit in float32", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1180, 320, 1720, 550], text: "tiny float64 scores:\nthe decimal scaling leaves\nthe float range:\nOverflowError", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 1720, 710], text: "fix: decimal.Decimal floor rounding, capped decimals, separation checked after a float32 round trip", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Format threshold label writes the thresholds shown on curves and report tables, rounded down while above the next lower score."
+      - "Its binary floor can drop a digit, but keeps the same samples: cosmetic."
+      - "Its guard compares in float64, so near one a label can equal the next lower score once read as float32."
+      - "And tiny float64 scores make its decimal scaling overflow."
+      - "Class thresholds json keeps exact values, so only copied labels are at risk, and decimal rounding fixes them."
+
+  - kind: html
+    page: diagram
+    title: "The trailing batch of the decorrelation loss"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.drops_last_training_batch"
+    # The ones of the noise floor D(D - 1) / (N - 1), written in the docstring of compute_decorrelation_loss
+    literal_numbers: ["1"]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 60]
+        font: diagram_monospace
+        source: {file: vision_training/trainers/classification_trainer.py, start: "        return self.model_configuration\\[\"ClassificationHead\"\\]\\[\"fully_connected_normalization\"\\] == \"batch\"", end: "        return self.model_configuration\\[\"ClassificationHead\"\\]\\[\"fully_connected_normalization\"\\] == \"batch\""}
+        highlights:
+          - {match: "== \"batch\"", sentences: [0]}
+      - {type: text, position: [40, 110], text: "noise floor of the decorrelation sum: D (D − 1) / (N − 1), at D = {{classification.b4.units}} units", font: diagram_text, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 160, 1100, 400]
+        orientation: horizontal
+        values: "{{classification.b4.floor_bars}}"
+        labels: ["full batch of {{classification.b4.full_batch}}", "trailing batch of {{classification.b4.trailing_images}}"]
+        value_labels: ["{{classification.b4.full_floor:,}}", "{{classification.b4.trailing_floor:,}}"]
+        colours: [aqua, red]
+        label_width: 300
+        appear: 1
+        highlight: [1, 2]
+      - {type: box, box: [1380, 140, 1740, 400], text: "about {{classification.b4.spike}}× the floor,\nevery epoch\none image left:\nno loss, no gradient", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 1740, 540], text: "decorrelation off and layer normalization in every configuration file: latent until a run turns it on", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 1740, 710], text: "fix: drop the last batch whenever decorrelation.activated, and require a batch size above one in the decorrelation check", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Drops last training batch leaves out the last incomplete batch only for batch-normalized head layers, which no classification file uses."
+      - "Say a run turns the decorrelation loss on: its noise floor grows as one over the batch size minus one."
+      - "A trailing batch of {{classification.b4.trailing_images:words}} lifts it about {{classification.b4.spike}} times, and a single image gives no gradient."
+      - "Decorrelation is off in every file, so this is latent; the fix drops the last batch whenever it is on."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 34
+    columns:
+      - heading: "training and loss"
+        lines:
+          - "class_weights of a resumed run:"
+          - "  stale after a data change"
+          - "absent classes weighted N / K,"
+          - "  spread by label smoothing"
+          - "shuffled test split:"
+          - "  the shared pipeline video"
+      - heading: "evaluation and deployment"
+        lines:
+          - "set_logit_temperature"
+          - "  accepts infinity"
+          - "duplicate class names overwrite"
+          - "  each other in the thresholds"
+          - "helper tensors without device,"
+          - "  single-class multi-label refused"
+    narration:
+      - "Smaller bugs touch resumed class weights, absent classes, an infinite temperature and duplicate class names; the shuffled test split goes to the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Multi-label weights passed as weight=: F1 down to {{classification.b1.repo_all_f1:percent}}", sentences: [0]}
+      - {text: "Float32 softmax: zeros tie in top-k, ones tie at the threshold", sentences: [1]}
+      - {text: "Threshold labels: a float32 round trip, an overflow", sentences: [2]}
+      - {text: "Trailing batches spike the decorrelation loss", sentences: [3]}
+      - {text: "Smaller: stale weights, absent classes, infinite temperature", sentences: [4]}
+    narration:
+      - "To recap: multi-label weights passed as weight collapse training, and pos weight fixes it."
+      - "Float32 probabilities underflow and saturate, corrupting top-k and the thresholds."
+      - "Threshold labels can admit an extra sample, or overflow."
+      - "Trailing batches inflate the decorrelation loss."
+      - "And the smaller bugs touch resuming, absent classes and the temperature."
+      - "The next chapter turns to accuracy and convergence."

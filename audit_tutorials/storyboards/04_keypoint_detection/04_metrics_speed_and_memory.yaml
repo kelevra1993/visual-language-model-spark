@@ -1,0 +1,146 @@
+# Keypoint detection audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/keypoint_detection.md: the grouping order, mean tag and deployment cutoff with their
+# zero-retraining check on a converged checkpoint, the score-less matching of the summary metrics, the memory and time
+# of the heatmap loss measured on the GB10 eager and compiled, the unused sigmoid heatmaps, the waits of the targets,
+# the HRNet overhead, and the grouping skipping its empty channels. Coordinates of the html scenes are in pixels of the
+# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/keypoint_detection/figures.py.
+# Colours of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: keypoint_detection
+series_title: "Audit · Keypoint Detection (KPT)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_keypoint_detection_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [keypoint_detection]
+references:
+  - "documentation/task_audit/keypoint_detection.md"
+  - "vision_training/models/keypoints/keypoint_grouping.py · group_keypoint_candidates"
+  - "vision_training/evaluation/keypoints/object_keypoint_similarity.py · match_ground_truth_objects"
+  - "vision_training/losses/keypoint_losses.py · compute_heatmap_loss"
+  - "vision_training/data/keypoints/heatmap_targets.py · build_keypoint_targets"
+  - "vision_training/trainers/keypoint_trainer.py · KeypointTrainer.group_candidates"
+  - "vision_training/models/keypoints/hrnet.py · HighResolutionNetwork"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "A grouping order that costs points, a loss that fills the memory, a CPU loop"
+    footnote: "Audit · Keypoint Detection (KPT) · the fourth chapter"
+    narration:
+      - "This chapter covers how the grouping scores objects, then where time and memory go."
+
+  - kind: html
+    page: diagram
+    title: "The grouping order and its mean tag"
+    code_reference: "vision_training/models/keypoints/keypoint_grouping.py · group_keypoint_candidates"
+    elements:
+      - {type: box, box: [40, 20, 560, 210], text: "channels in manifest order:\nnose, eyes, ears seed\nthe objects first", font: diagram_small, outline: yellow, highlight: [0]}
+      - {type: box, box: [600, 20, 1120, 210], text: "np.mean of the tags: a peak\nof {{keypoint_detection.m1.weak_score}} weighs like\none of {{keypoint_detection.m1.strong_score}}", font: diagram_small, outline: yellow, highlight: [0]}
+      - {type: box, box: [1160, 20, 1720, 210], text: "deployment: score sum / {{keypoint_detection.m1.keypoint_count}}\n{{keypoint_detection.m1.visible_keypoints}} keypoints reach {{keypoint_detection.m1.best_score}}\n< {{keypoint_detection.m1.object_score_threshold}}: never kept", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 250, 1120, 450], text: "converged checkpoint, {{keypoint_detection.m1.image_count:,}} test images, no retraining:\nmAP@0.5 {{keypoint_detection.m1.repository_map_half:percent}} → {{keypoint_detection.m1.map_half:percent}}, {{keypoint_detection.m1.gain_half:points}}\nmAP@0.75 {{keypoint_detection.m1.repository_map_three_quarters:percent}} → {{keypoint_detection.m1.map_three_quarters:percent}}, {{keypoint_detection.m1.gain_three_quarters:points}}\nmAP@[0.5:0.95] {{keypoint_detection.b3.repository_map:percent}} → {{keypoint_detection.m1.map:percent}}, {{keypoint_detection.m1.gain:points}}", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 250, 1720, 450], text: "Matched Objects, PCK@0.05,\nMean OKS: matched without\nscores, over every fragment", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: channels by descending best score, score-weighted mean tags, with the invalid-edge mask and np.round kept", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The grouping takes keypoints in manifest order, letting noisy head keypoints seed objects, and its mean tag weighs a peak of {{keypoint_detection.m1.weak_score:.2f}} like one of {{keypoint_detection.m1.strong_score}}."
+      - "Ordering the channels by best score and weighting the mean, with the invalid-edge mask, beat the repository without retraining: {{keypoint_detection.m1.gain_half:points}} at the loosest threshold."
+      - "Imagine a COCO person with {{keypoint_detection.m1.visible_keypoints:words}} visible keypoints at deployment: it scores at most {{keypoint_detection.m1.best_score:.2f}}, under the threshold of {{keypoint_detection.m1.object_score_threshold}}, so it is never kept."
+      - "And Matched Objects, PCK and Mean OKS ignore the scores, so noise fragments inflate them."
+
+  - kind: html
+    page: diagram
+    title: "The heatmap loss fills the memory"
+    code_reference: "vision_training/losses/keypoint_losses.py · compute_heatmap_loss"
+    elements:
+      - {type: text, position: [40, 15], text: "peak memory of the loss alone, half resolution, BF16, GiB", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 60, 860, 440]
+        orientation: vertical
+        values: "{{keypoint_detection.p1.memory_bars}}"
+        labels: "{{keypoint_detection.p1.memory_bar_labels}}"
+        value_labels: "{{keypoint_detection.p1.memory_labels}}"
+        colours: [violet, violet, violet, red]
+        appear: 1
+        highlight: [1]
+      - {type: text, position: [960, 15], text: "batch {{keypoint_detection.p1.compile_batch_size}}, eager against torch.compile", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [960, 60, 1640, 240]
+        orientation: horizontal
+        values: "{{keypoint_detection.p1.time_bars}}"
+        labels: ["eager", "compiled"]
+        value_labels: ["{{keypoint_detection.p1.eager_milliseconds:.2f}} ms", "{{keypoint_detection.p1.compiled_milliseconds}} ms"]
+        colours: [violet, aqua]
+        label_width: 150
+        value_width: 180
+        appear: 2
+        highlight: [2]
+      - type: bars
+        box: [960, 260, 1640, 440]
+        orientation: horizontal
+        values: "{{keypoint_detection.p1.compile_memory_bars}}"
+        labels: ["eager", "compiled"]
+        value_labels: ["{{keypoint_detection.p1.eager_gibibytes}} GiB", "{{keypoint_detection.p1.compiled_gibibytes}} GiB"]
+        colours: [violet, aqua]
+        label_width: 150
+        value_width: 180
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [40, 480, 1720, 580], text: "one FP32 map [{{keypoint_detection.p1.tensor_batch_size}}, {{keypoint_detection.p1.tensor_channels}}, {{keypoint_detection.p1.tensor_side}}, {{keypoint_detection.p1.tensor_side}}]: {{keypoint_detection.p1.tensor_gibibytes:.2f}} GiB (the report writes {{keypoint_detection.p1.report_tensor_gigabytes}}, its size in decimal gigabytes)", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: @torch.compile on compute_heatmap_loss, or the positive terms on the positive cells only", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Should you raise the batch to {{keypoint_detection.p1.tensor_batch_size}}, compute heatmap loss keeps several full FP32 maps of {{keypoint_detection.p1.tensor_gibibytes:.2f}} gibibytes each."
+      - "Measured on the GB10 GPU at half resolution, the loss alone took {{keypoint_detection.p1.thirty_second_batch_gibibytes}} gibibytes at batch {{keypoint_detection.p1.thirty_second_batch_size:words}}, projected to {{keypoint_detection.p1.sixty_fourth_batch_gibibytes:.2f}} at {{keypoint_detection.p1.sixty_fourth_batch_size:words}}."
+      - "Compiled, it ran {{keypoint_detection.p1.speedup}} times faster with {{keypoint_detection.p1.memory_ratio}} times less memory, {{keypoint_detection.p1.compiled_gibibytes:.2f}} instead of {{keypoint_detection.p1.eager_gibibytes:.2f}} gibibytes."
+
+  - kind: html
+    page: diagram
+    title: "More waste in every training step"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · KeypointDetector.forward"
+    elements:
+      - {type: box, box: [40, 30, 860, 280], text: "sigmoid heatmaps of every training step,\nread by no loss: {{keypoint_detection.p2.low_gibibytes}}–{{keypoint_detection.p2.high_gibibytes}} GiB\nat batch {{keypoint_detection.p1.tensor_batch_size}}, {{keypoint_detection.p1.tensor_channels}} channels\nfix: the sigmoid at inference only", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 30, 1720, 280], text: "build_keypoint_targets: {{keypoint_detection.p3.synchronizations}} stalls\non the CPU per step, a copy per image,\nimage_windows sent to the GPU unused\nfix: torch.where instead of boolean masks", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 320, 1720, 500], text: "HRNet: {{keypoint_detection.p5.squeeze_blocks}} squeeze and excitation blocks, a hidden convolution of ~{{keypoint_detection.p5.hidden_gigaflops}} GFLOPs\nat half resolution, eager NCHW kernels without torch.compile or channels_last\nthe speedups of these fixes: hypotheses", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1720, 680], text: "sizes in GiB: the report writes {{keypoint_detection.p2.report_low_gigabytes}}–{{keypoint_detection.p2.report_high_gigabytes}}, decimal gigabytes", font: diagram_small, outline: border, text_colour: dim}
+    narration:
+      - "Training also computes sigmoid heatmaps no loss reads, {{keypoint_detection.p2.low_gibibytes}} to {{keypoint_detection.p2.high_gibibytes}} gibibytes at batch {{keypoint_detection.p1.tensor_batch_size}}."
+      - "Build keypoint targets stalls the GPU on the CPU {{keypoint_detection.p3.synchronizations:words}} times per step, through boolean indexing that torch where can replace."
+      - "And HRNet runs {{keypoint_detection.p5.squeeze_blocks}} squeeze and excitation blocks uncompiled; the speedups there are hypotheses."
+
+  - kind: html
+    page: diagram
+    title: "Grouping on the CPU"
+    code_reference: "vision_training/trainers/keypoint_trainer.py · KeypointTrainer.group_candidates"
+    elements:
+      - {type: text, position: [40, 20], text: "grouping time, {{keypoint_detection.p4.image_count:,}} test images of the converged checkpoint", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 1100, 330]
+        orientation: horizontal
+        values: "{{keypoint_detection.p4.time_bars}}"
+        labels: ["repository", "empty channels skipped"]
+        value_labels: ["{{keypoint_detection.p4.seconds_before}} s", "{{keypoint_detection.p4.seconds_after}} s"]
+        colours: [violet, aqua]
+        label_width: 320
+        value_width: 150
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1200, 70, 1720, 330], text: "{{keypoint_detection.p4.empty_share_low:percent_label}} to {{keypoint_detection.p4.empty_share_high:percent_label}} of channels empty\n~{{keypoint_detection.p4.trivial_share:percent_label}} of active ones:\na single candidate", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 380, 1720, 500], text: "{{keypoint_detection.p4.speedup}}× faster, the same OKS mAP to the last bit", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: skip the empty channels, an argmin for a single candidate, a thread pool across images", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "Group keypoint candidates solves a Hungarian matching for every channel of a class, even empty or single-candidate ones."
+      - "Skipping them cut the grouping of {{keypoint_detection.p4.image_count:,}} test images from {{keypoint_detection.p4.seconds_before:.2f}} to {{keypoint_detection.p4.seconds_after:.2f}} seconds, {{keypoint_detection.p4.speedup}} times faster, with the same mAP."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Grouping by score order, weighted tags: no retraining", sentences: [0]}
+      - {text: "Deployment cutoff drops persons with few keypoints", sentences: [1]}
+      - {text: "Compiled heatmap loss: {{keypoint_detection.p1.memory_ratio}}× less memory", sentences: [2]}
+      - {text: "Unused sigmoids, CPU stalls, HRNet overhead", sentences: [3]}
+      - {text: "Empty channels skipped: {{keypoint_detection.p4.speedup}}× faster grouping", sentences: [4]}
+    narration:
+      - "To recap: ordering the channels by score and weighting the mean tag gains without retraining."
+      - "The deployment cutoff drops any COCO person with few visible keypoints."
+      - "Compiling the heatmap loss cut its memory {{keypoint_detection.p1.memory_ratio}} times."
+      - "Unused sigmoids, CPU stalls and HRNet overhead cost time and memory, not accuracy."
+      - "And skipping empty channels made the grouping {{keypoint_detection.p4.speedup}} times faster."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

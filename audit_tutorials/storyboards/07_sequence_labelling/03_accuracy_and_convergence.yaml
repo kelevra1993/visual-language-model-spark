@@ -1,0 +1,98 @@
+# Sequence labelling audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/sequence_labelling.md: the launches of the benchmark sweep stalled at the score of a model
+# predicting only no_change, the unclipped recurrent gradients and the default forget-gate bias the report links them
+# to, the temporal convolution and Transformer without their normalizations, then the medium-severity hindrances (the
+# template dropping its benchmark winner, batch normalization mixing future frames into causal runs). Coordinates of
+# the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/sequence_labelling/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: sequence_labelling
+series_title: "Audit · Sequence Labelling (M2M)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_sequence_labelling_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_labelling]
+references:
+  - "documentation/task_audit/sequence_labelling.md"
+  - "documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md"
+  - "vision_training/configuration_processing/common_checks.py · REMOVED_SETTINGS"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
+  - "vision_training/models/sequence/temporal_modules.py · TemporalConvolutionModule"
+  - "vision_training/configuration_processing/sequence_checks.py"
+  - "documentation/task_audit/sequence_classification.md"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Stalled runs, missing guards, and a template behind its own benchmark"
+    footnote: "Audit · Sequence Labelling (M2M) · the third chapter"
+    narration:
+      - "This chapter covers what keeps a sequence labeller from learning: stalled runs, temporal modules without their guards, and a template behind its own benchmark."
+
+  - kind: html
+    page: diagram
+    title: "Stalled runs and missing guards"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule"
+    elements:
+      - {type: box, box: [40, 20, 860, 150], text: "{{sequence_labelling.l1.collapse_count}} launches of the sweep stalled at the score\nof a model predicting only no_change", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: text, position: [40, 180], text: "benchmark sweep of the task: test Macro F1 of the temporal modules", font: diagram_small, colour: dim, anchor: la, appear: 4}
+      - type: bars
+        box: [40, 220, 640, 410]
+        orientation: horizontal
+        values: "{{sequence_labelling.l1.sweep_bars}}"
+        labels: ["temporal convolution", "LSTM"]
+        value_labels: ["{{sequence_labelling.l1.temporal_convolution_f1:percent}}", "{{sequence_labelling.l1.lstm_f1:percent}}"]
+        colours: [red, aqua]
+        label_width: 270
+        maximum: 0.25
+        appear: 4
+        highlight: [4]
+      - {type: box, box: [40, 440, 860, 560], text: "template: Adam at {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.learning_rate}}, {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#Optimization.warmup_iterations}} warm-up iterations,\nclass_weighting {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ClassificationHead.class_weighting}}", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 20, 1720, 150], text: "no gradient clipping: the setting\ngradient_clipping_norm was removed", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 170, 1720, 300], text: "nn.LSTM built with its default\nforget-gate bias", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 320, 1720, 450], text: "temporal convolution: no residual, no norm,\nno Dropout1d, dropout doubled by the head", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [900, 470, 1720, 560], text: "Pre-LN Transformer: no final LayerNorm", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: clip the gradient norm, a forget-gate bias of one, residuals and normalization\nin the temporal convolution, a final LayerNorm in the Transformer", font: diagram_text, outline: aqua, appear: 5, highlight: [5]}
+    narration:
+      - "Suppose a run sticks at predicting no_change everywhere: the benchmark sweep of this task recorded {{sequence_labelling.l1.collapse_count:words}} launches stalled at exactly that score."
+      - "The report links them to recurrent gradients never clipped, the clipping setting being removed, under constant Adam, no warm-up and balanced weights."
+      - "The LSTM also keeps its default forget-gate bias, which lets long-range gradients fade."
+      - "That link is a reading of the code: the stalls were recorded, not their cause, while the forget-gate change was measured in the sequence classification video."
+      - "The bare temporal convolution lacks residuals and normalization, which the report sees behind its plateau at {{sequence_labelling.l1.temporal_convolution_f1:percent}} Macro F1 against {{sequence_labelling.l1.lstm_f1:percent}} for the LSTM; the Transformer misses its final LayerNorm."
+      - "The fix clips the gradient norm, sets the forget-gate bias to one, and adds the missing residuals and normalizations."
+
+  - kind: html
+    page: diagram
+    title: "Medium-severity hindrances"
+    code_reference: "vision_training/configurations/sequence_labelling/configuration_example.yaml"
+    elements:
+      - type: listing
+        box: [40, 20, 860, 330]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/sequence_labelling/configuration_example.yaml, keys: [ExperimentConfiguration.batch_size, Optimization.exponential_moving_average.activated, ClassificationHead.fully_connected_normalization], comments: false}
+        highlights:
+          - {key: ExperimentConfiguration.batch_size, sentences: [0]}
+          - {key: Optimization.exponential_moving_average.activated, sentences: [0]}
+          - {key: ClassificationHead.fully_connected_normalization, sentences: [0]}
+      - {type: box, box: [900, 20, 1720, 330], text: "the benchmark winner\n{{sequence_labelling.l3.winner_macro_f1:percent}} Macro F1\nbatch_size {{sequence_labelling.l3.winner_batch_size}}, weight average on,\nfully_connected_normalization {{sequence_labelling.l3.winner_head_normalization}}", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 350, 1720, 430], text: "the template also turns random_crop on, and no temporal augmentation exists", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 460, 1720, 590], text: "causal runs: batch normalization in the backbone and the head averages every real frame of the batch, about {{sequence_labelling.l2.own_sequence_share:percent}}\nof a frame's statistics from its own sequence at batch {{sequence_labelling.l2.batch_size}}, future frames included ({{sequence_labelling.l2.batch_one_share:percent}} at batch one);\nsequence_checks.py refuses only the sequence normalization for causal modules", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: layer normalization in the backbone and the head for strictly causal online deployments", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The template ships without the settings of its benchmark winner, {{sequence_labelling.l3.winner_macro_f1:percent}} Macro F1: a weight average, a layer-normalized head and a batch of {{sequence_labelling.l3.winner_batch_size:words}}."
+      - "Faced with a causal deployment, mind that batch normalization averages every frame of the batch, about {{sequence_labelling.l2.own_sequence_share:percent}} from the frame's own sequence, future frames included: layer normalization suits online use better."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Stalls at no_change: unclipped gradients, default forget bias", sentences: [0]}
+      - {text: "Temporal convolution and Transformer miss their norms", sentences: [1]}
+      - {text: "The template drops its benchmark winner", sentences: [2]}
+      - {text: "Causal runs: batch statistics see the future", sentences: [3]}
+    narration:
+      - "To recap: {{sequence_labelling.l1.collapse_count:words}} sweep launches stalled at no_change, which the report blames on unclipped gradients and the default forget-gate bias, unmeasured."
+      - "The temporal convolution lacks residuals and normalization, and the Transformer its final LayerNorm."
+      - "The template ships without the weight average, the normalized head and the batch size of its benchmark winner."
+      - "And causal runs should prefer layer normalization, since batch statistics mix in future frames."
+      - "The next chapter covers the metrics, the speed and the memory."

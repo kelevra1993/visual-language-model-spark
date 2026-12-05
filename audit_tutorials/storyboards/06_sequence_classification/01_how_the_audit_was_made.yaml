@@ -1,0 +1,113 @@
+# Sequence classification audit, chapter 1: how documentation/task_audit/sequence_classification.md was made (a static
+# read of the code, then short GB10 probes of the real temporal modules and layers), what its statuses say about the
+# strength of the evidence, its scorecard, and where every finding acts on the path of a sequence through the task.
+# Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/sequence_classification/figures.py. Colours of the categories in every audit video: red for
+# the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
+series: sequence_classification
+series_title: "Audit · Sequence Classification (M2O)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_sequence_classification_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_classification]
+references:
+  - "documentation/task_audit/sequence_classification.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+scenes:
+  - kind: title_card
+    heading: "The sequence classification audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Sequence Classification (M2O) · the first chapter"
+    narration:
+      - "This video walks through the audit of the sequence classification task, which gives one class per sequence of frames: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{sequence_classification.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes\n{{sequence_classification.audit.first_measurement_date}} to {{sequence_classification.audit.last_measurement_date}}\nthe real temporal modules\nand normalization layers", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 520, 1740, 720], text: "convergence probes: accuracy at step {{sequence_classification.l2.compare_step}} and {{sequence_classification.l2.final_step}}, synthetic sequences of {{sequence_classification.l2.minimum_frames}} to {{sequence_classification.l2.maximum_frames}} frames\ntimings: one module or layer at fixed shapes\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "What reading could not settle was then run on the GB10 GPU, with the real temporal modules and layers."
+      - "The status is the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, and Hypothesis is not measured."
+      - "Say a probe gained many points: it was a short synthetic run, so read it as a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{sequence_classification.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{sequence_classification.scorecard.category_counts}}", value_labels: "{{sequence_classification.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{sequence_classification.scorecard.grouped_counts}}", value_labels: "{{sequence_classification.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{sequence_classification.scorecard.measured}} priority findings\nmeasured on the GB10\n{{sequence_classification.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "{{sequence_classification.scorecard.non_issues}} verified non-issues:\nthe padding safety of\nthe shared sequence code", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{sequence_classification.scorecard.total:words}} priority findings and {{sequence_classification.scorecard.grouped_total:words}} smaller items: {{sequence_classification.scorecard.bugs:words}} bugs, {{sequence_classification.scorecard.accuracy:words}} on accuracy, {{sequence_classification.scorecard.speed:words}} on speed, and metrics only among the smaller items."
+      - "Of these, {{sequence_classification.scorecard.measured:words}} were measured on the GB10 GPU and {{sequence_classification.scorecard.static:words}} are proven in the code."
+      - "And {{sequence_classification.scorecard.non_issues:words}} verified non-issues cover the padding safety of the shared sequence code."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
+    elements:
+      - {type: box, box: [20, 30, 340, 170], text: "template\nconfiguration", font: diagram_small, outline: border}
+      - {type: arrow, points: [[344, 100], [366, 100]]}
+      - {type: box, box: [370, 30, 690, 170], text: "data set, collate,\naugmentation", font: diagram_small, outline: border}
+      - {type: arrow, points: [[694, 100], [716, 100]]}
+      - {type: box, box: [720, 30, 1040, 170], text: "frame encoder:\nbackbone, normalization", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1044, 100], [1066, 100]]}
+      - {type: box, box: [1070, 30, 1390, 170], text: "temporal module,\nhead, training", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1394, 100], [1416, 100]]}
+      - {type: box, box: [1420, 30, 1740, 170], text: "benchmark,\nexport, serving", font: diagram_small, outline: border}
+      - {type: box, box: [40, 200, 320, 270], text: "flatten into the GRU", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 200, 670, 270], text: "long sequences dropped", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 285, 670, 355], text: "unbucketed padding", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 200, 1020, 270], text: "GPU stalls on the CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [740, 285, 1020, 355], text: "slow sequence norm", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1090, 200, 1370, 270], text: "final states only", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [1090, 285, 1370, 355], text: "no clipping, forget bias", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [1090, 370, 1370, 440], text: "Transformer, TCN gaps", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [1440, 200, 1720, 270], text: "benchmark frames", font: diagram_small, outline: red, text_colour: red, appear: 5, highlight: [5]}
+      - {type: box, box: [1440, 285, 1720, 355], text: "no mask when served", font: diagram_small, outline: red, text_colour: red, appear: 5, highlight: [5]}
+      - {type: box, box: [20, 560, 425, 640], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 560, 860, 640], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 560, 1295, 640], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 560, 1730, 640], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Picture the path of one sequence, each finding placed where it acts: red for bugs, aqua for accuracy, violet for speed."
+      - "The template flattens every frame map into one huge GRU layer."
+      - "The data set drops long sequences uncounted, and pads every batch."
+      - "The frame encoder stalls the GPU, and the sequence normalization runs slowly."
+      - "The recurrent module keeps only its final states and trains unclipped; the Transformer and the convolution miss pieces."
+      - "And the benchmark and the served model mistake padding for real frames."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 measurements", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every finding placed on the path of a sequence", sentences: [2]}
+    narration:
+      - "To recap: the audit read the code first, then measured what reading could not settle."
+      - "The status tells how strong a finding is; short runs give directions, not final numbers."
+      - "And the map places each finding, from the template to the served model."
+      - "The next chapter opens the bugs."

@@ -1,0 +1,195 @@
+# Semantic segmentation audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/semantic_segmentation.md: the background class averaged into the headline Mean IoU and
+# boundary means, the int64 one-hot and the waits of the Dice loss with its GB10 timing, the waits of the batch metrics
+# of every training step, the Lovász sorts and repeated softmaxes, the contended probability histograms, and the
+# medium-severity metric and speed items. Coordinates of the html scenes are in pixels of the content area
+# (1760 x 740); the facts are read from the report by audit_tutorials/figures/semantic_segmentation/figures.py. Colours
+# of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: semantic_segmentation
+series_title: "Audit · Semantic Segmentation (SEG)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_semantic_segmentation_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [semantic_segmentation]
+references:
+  - "documentation/task_audit/semantic_segmentation.md"
+  - "vision_training/evaluation/segmentation/boundary_metrics.py · compute_boundary_metrics"
+  - "vision_training/losses/segmentation_losses.py · compute_lovasz_softmax_loss"
+  - "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter.compute_mask_losses"
+  - "vision_training/evaluation/segmentation/segmentation_metrics.py · compute_pixel_score_histograms"
+  - "vision_training/models/segmentation/sliding_window.py · segment_image_by_tiles"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "A mean that counts background, a loss that copies, a step that stalls"
+    footnote: "Audit · Semantic Segmentation (SEG) · the fourth chapter"
+    narration:
+      - "This chapter covers a headline mean that counts background, then where training and evaluation lose time and memory."
+
+  - kind: html
+    page: diagram
+    title: "Background in the headline mean"
+    code_reference: "vision_training/evaluation/segmentation/segmentation_metrics.py · compute_segmentation_metrics"
+    elements:
+      - type: listing
+        box: [40, 15, 1720, 165]
+        font: diagram_monospace_small
+        source: {file: vision_training/evaluation/segmentation/segmentation_metrics.py, start: "    averaged_classes = union_counts > 0", end: "\"mean_iou\": float\\(intersection_over_union"}
+        highlights:
+          - {match: "averaged_classes = union_counts > 0", sentences: [0]}
+          - {match: "\"mean_iou\": float\\(intersection_over_union\\[averaged_classes\\]", sentences: [0]}
+      - {type: text, position: [200, 195], text: "true mask", font: diagram_small, colour: dim, anchor: ma, appear: 1}
+      - {type: grid, box: [60, 230, 340, 510], values: "{{semantic_segmentation.m1.true_grid}}", low_colour: box, high_colour: yellow, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: text, position: [540, 195], text: "prediction", font: diagram_small, colour: dim, anchor: ma, appear: 1}
+      - {type: grid, box: [400, 230, 680, 510], values: "{{semantic_segmentation.m1.predicted_grid}}", low_colour: box, high_colour: yellow, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: box, box: [740, 210, 1720, 340], text: "IoU background {{semantic_segmentation.m1.collapsed_background:percent}} · IoU foreground {{semantic_segmentation.m1.foreground_iou:percent}}\nMean IoU {{semantic_segmentation.m1.collapsed_mean_iou:percent}}, no object found", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [740, 370, 1720, 500], text: "the background contour is the outline of every object:\nwrong foreground classes still score near {{semantic_segmentation.m1.boundary_background:percent}}", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: report a Mean Foreground IoU and foreground boundary IoU and F1 next to the all-class means", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The headline Mean IoU averages every class with a non-empty union, background included, and so do the boundary means."
+      - "Picture a binary model painting everything background on images {{semantic_segmentation.m1.collapsed_background:percent}} background: it scores {{semantic_segmentation.m1.collapsed_mean_iou:percent}} Mean IoU without finding an object."
+      - "The background contour outlines all objects together, so wrong foreground classes still give it a boundary IoU near {{semantic_segmentation.m1.boundary_background:percent}}."
+      - "The fix reports foreground means next to the all-class ones."
+
+  - kind: code
+    title: "The Dice loss builds a one-hot"
+    code_reference: "vision_training/losses/segmentation_losses.py · compute_dice_loss"
+    source:
+      file: vision_training/losses/segmentation_losses.py
+      function: compute_dice_loss
+      start: "# Probabilities and one-hot targets"
+      end: "return 1.0 - dice_coefficients.mean\\(\\)"
+    highlights:
+      - {match: "targets = torch.nn.functional.one_hot", sentences: [0]}
+      - {match: "if not bool\\(present_classes.any\\(\\)\\):", sentences: [0]}
+      - {match: "intersections\\[present_classes\\]", sentences: [0]}
+    narration:
+      - "Compute dice loss builds an int64 one-hot of every pixel and class, then stalls the GPU twice: to test for present classes, and to index them."
+
+  - kind: html
+    page: diagram
+    title: "One-hot against gather and scatter"
+    code_reference: "vision_training/losses/segmentation_losses.py · compute_dice_loss"
+    elements:
+      - {type: text, position: [40, 20], text: "one-hot targets", font: diagram_small, colour: dim, anchor: la}
+      - {type: cuboid, box: [80, 90, 260, 270], depth: 40, fill: violet, label: "[B, H, W, K] int64", highlight: [0]}
+      - {type: box, box: [40, 350, 500, 510], text: "{{semantic_segmentation.p1.measured_one_hot_gibibytes}} GiB at B={{semantic_segmentation.p1.batch_size}}\nbefore its float copy", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: text, position: [580, 20], text: "milliseconds, forward and backward", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [580, 60, 1150, 240]
+        orientation: horizontal
+        values: "{{semantic_segmentation.p1.time_bars}}"
+        labels: ["one-hot", "gather, scatter"]
+        value_labels: ["{{semantic_segmentation.p1.current_milliseconds}} ms", "{{semantic_segmentation.p1.gather_milliseconds}} ms"]
+        colours: [red, aqua]
+        label_width: 220
+        highlight: [0, 1]
+      - {type: text, position: [580, 290], text: "peak memory", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - type: bars
+        box: [580, 330, 1150, 510]
+        orientation: horizontal
+        values: "{{semantic_segmentation.p1.memory_bars}}"
+        labels: ["one-hot", "gather, scatter"]
+        value_labels: ["{{semantic_segmentation.p1.current_gibibytes}} GiB", "{{semantic_segmentation.p1.gather_gibibytes}} GiB"]
+        colours: [red, aqua]
+        label_width: 220
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1400, 60, 1740, 510], text: "GB10, BF16\nB={{semantic_segmentation.p1.batch_size}}, K={{semantic_segmentation.p1.class_count}}\n{{semantic_segmentation.p1.image_size}} pixels\n\n{{semantic_segmentation.p1.speedup}}× faster\n{{semantic_segmentation.p1.memory_reduction:percent}} less\nmax difference\n{{semantic_segmentation.p1.maximum_difference}}", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: gather the true-class probability, scatter_add_ the sums,\naverage the present classes without a branch: no stall", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "At a batch of {{semantic_segmentation.p1.batch_size:words}}, {{semantic_segmentation.p1.class_count:words}} classes and {{semantic_segmentation.p1.image_size}} pixels, forward and backward took {{semantic_segmentation.p1.current_milliseconds}} milliseconds and {{semantic_segmentation.p1.current_gibibytes:.2f}} gibibytes."
+      - "Gathering the true-class probability and scattering the sums took {{semantic_segmentation.p1.gather_milliseconds}} milliseconds and {{semantic_segmentation.p1.gather_gibibytes:.2f}} gibibytes: {{semantic_segmentation.p1.speedup}} times faster, {{semantic_segmentation.p1.memory_reduction:percent}} less memory, the same values."
+      - "A branchless mean over the present classes removes both stalls."
+
+  - kind: html
+    page: diagram
+    title: "Every step stalls on its batch metrics"
+    code_reference: "vision_training/trainers/segmentation_trainer.py · SegmentationTrainer.compute_batch_metrics"
+    elements:
+      - type: listing
+        box: [40, 15, 1720, 235]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/segmentation_trainer.py, start: "        with torch.no_grad\\(\\):", end: "\"mean_iou\": torch.tensor\\(data=metrics\\[\"mean_iou\"\\]\\)\\}"}
+        highlights:
+          - {match: "compute_pixel_confusion_matrix\\(class_maps=", sentences: [0]}
+          - {match: "metrics = compute_segmentation_metrics", sentences: [0]}
+          - {match: "\"mean_iou\": torch.tensor", sentences: [0]}
+      - type: listing
+        box: [40, 255, 1720, 365]
+        font: diagram_monospace_small
+        source: {file: vision_training/evaluation/segmentation/segmentation_metrics.py, start: "    labelled_pixels = masks != IGNORED_LABEL_INDEX", end: "number_classes=number_classes\\)"}
+        highlights:
+          - {match: "class_maps\\[labelled_pixels\\]", sentences: [0]}
+      - {type: box, box: [40, 390, 1720, 530], text: "then compute_segmentation_metrics: float(), .any() and a .tolist() of every per-class list\nall dropped but pixel accuracy and mean IoU · the step already stalls once on its finite-loss check", font: diagram_text, outline: violet, highlight: [0, 1]}
+      - {type: box, box: [40, 570, 1720, 720], text: "fix: ignored pixels into a dummy bin of torch.bincount, a tensor-only helper returning GPU scalars\nthe exact speed-up: a hypothesis", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "Say you train a long run: every step calls compute batch metrics, a boolean mask over the labelled pixels, then floats and lists copied to the CPU, to keep a pair of numbers."
+      - "The step already stalls once on its finite-loss check, so the gain is a hypothesis; the fix is a bincount with a dummy bin, and GPU scalars."
+
+  - kind: html
+    page: diagram
+    title: "Sorts, softmaxes and histograms"
+    code_reference: "vision_training/evaluation/segmentation/segmentation_metrics.py · compute_pixel_score_histograms"
+    elements:
+      - {type: box, box: [40, 20, 860, 240], text: "compute_lovasz_softmax_loss, off by default\none sort per class over every labelled pixel\n{{semantic_segmentation.p3.milliseconds}} ms, {{semantic_segmentation.p3.gibibytes}} GiB per step at B={{semantic_segmentation.p3.batch_size}}\nover {{semantic_segmentation.p3.large_batch_milliseconds}} ms at B={{semantic_segmentation.p3.large_batch_size}}", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 20, 1720, 240], text: "a softmax per loss: focal cross entropy,\nDice and Lovász, up to {{semantic_segmentation.p3.softmax_count}} copies\nfix: one softmax in compute_mask_losses,\nshared by every active loss", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 280], text: "compute_pixel_score_histograms at B={{semantic_segmentation.p5.batch_size}}, K={{semantic_segmentation.p5.class_count}}, {{semantic_segmentation.p5.image_size}} pixels, milliseconds", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - type: bars
+        box: [40, 320, 900, 500]
+        orientation: horizontal
+        values: "{{semantic_segmentation.p5.time_bars}}"
+        labels: ["uniform probabilities", "{{semantic_segmentation.p5.background_share:percent_label}} background"]
+        value_labels: ["{{semantic_segmentation.p5.uniform_milliseconds:.2f}} ms", "{{semantic_segmentation.p5.skewed_milliseconds}} ms"]
+        colours: [aqua, red]
+        label_width: 300
+        appear: 2
+        highlight: [2, 3]
+      - {type: box, box: [1150, 300, 1720, 510], text: "{{semantic_segmentation.p5.slowdown}}× slower\nmost probabilities are tiny:\nthe atomic adds queue\non the first bin", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 570, 1720, 720], text: "fix: none in the report for the histograms\nthey run with the per-class report only, for its ROC and precision-recall curves", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "The Lovász loss, off by default, sorts every labelled pixel once per class: {{semantic_segmentation.p3.milliseconds}} milliseconds and {{semantic_segmentation.p3.gibibytes:.2f}} gibibytes per step at a batch of {{semantic_segmentation.p3.batch_size:words}}."
+      - "Each loss also takes its own softmax; the fix computes it once in compute mask losses."
+      - "At evaluation, the per-class report bins every pixel probability, and with {{semantic_segmentation.p5.background_share:percent_label}} background most pixels queue on the first bin."
+      - "The histograms took {{semantic_segmentation.p5.skewed_milliseconds}} milliseconds against {{semantic_segmentation.p5.uniform_milliseconds:.2f}} on uniform probabilities, {{semantic_segmentation.p5.slowdown}} times slower; the report leaves the fix open."
+
+  - kind: text_panel
+    title: "The smaller items"
+    font_size: 32
+    columns:
+      - heading: "metrics"
+        lines:
+          - "tiles: uniform weights,"
+          - "  probabilities averaged, not logits"
+          - "boundary_tolerance in fixed pixels;"
+          - "  painted absent classes unscored"
+          - "batch mean_iou averaged over the"
+          - "  logging interval: it drifts"
+      - heading: "speed and memory"
+        lines:
+          - "deep supervision: logits upsampled"
+          - "  to full size, +{{semantic_segmentation.p6.deep_supervision_overhead:percent_label}} wall time"
+          - "count_class_pixels on one thread"
+          - "original_resolution: masks read on"
+          - "  the main process, large GPU tensors"
+          - "tiled probability_sums on the GPU"
+          - "shared: the shared pipeline video"
+    narration:
+      - "Among the smaller metric items, tiles blend uniformly in probability space, the boundary tolerance is a fixed pixel count, and the logged batch mean drifts."
+      - "On speed, deep supervision upsamples its logits to full size, {{semantic_segmentation.p6.deep_supervision_overhead:percent_label}} more wall time, and the shared optimizations are covered in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Mean IoU counts background: report foreground means", sentences: [0]}
+      - {text: "Dice one-hot: {{semantic_segmentation.p1.speedup}}× slower than gather and scatter", sentences: [1]}
+      - {text: "Batch metrics stall every step", sentences: [2]}
+      - {text: "Lovász sorts, repeated softmaxes, contended histograms", sentences: [3]}
+    narration:
+      - "To recap: report foreground means, since background alone can give a high Mean IoU."
+      - "The one-hot Dice takes {{semantic_segmentation.p1.speedup}} times the time of a gathered one."
+      - "The batch metrics stall every training step on the CPU."
+      - "And the Lovász sorts, the repeated softmaxes and the contended histograms cost time, not accuracy."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

@@ -1,0 +1,325 @@
+# Self-supervised learning audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/self_supervised.md: the views cropped across the black bars of the letterboxed canvas and
+# their GB10 ablation, the unscaled Barlow Twins weight and the projector width ablation that revised its fix, the
+# counted shapes templates flipping and blacking out what their flattened map keeps, the narrow ImageNet-22k backbone and
+# the optimization defaults, the output normalization refuted at an embedding of 128 with the view statistics and the
+# fixed blur, the grouped batches unchecked under Barlow Twins, and the smaller transfer item. Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/self_supervised/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: self_supervised
+series_title: "Audit · Self-Supervised Learning (SSL)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_self_supervised_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "documentation/task_audit/self_supervised.md"
+  - "vision_training/data/preprocessing.py · preprocess_image"
+  - "vision_training/data/augmentations.py · DataAugmenter.random_crop"
+  - "vision_training/data/augmentations.py · DataAugmenter.draw_area_crop"
+  - "vision_training/losses/self_supervised_losses.py · compute_barlow_twins_loss"
+  - "vision_training/models/self_supervised/projection_head.py · ProjectionHead"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.create_optimizer"
+  - "vision_training/data/augmentations.py · DataAugmenter.random_blur"
+  - "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler"
+  - "vision_training/configuration_processing/self_supervised_checks.py · check_grouped_batches_configuration"
+  - "vision_training/models/model_transfer.py · load_pretrained_component"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Black bars in the views, a loss weight, templates that contradict themselves"
+    footnote: "Audit · Self-Supervised Learning (SSL) · the third chapter"
+    narration:
+      - "This chapter covers what limits the representations: {{self_supervised.scorecard.accuracy:words}} priority findings, {{self_supervised.audit.accuracy_measured:words}} of them measured on the GB10 GPU."
+
+  - kind: html
+    page: diagram
+    title: "Crops of a letterboxed canvas"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.random_crop"
+    # Made-up canvas and crops: a wide image letterboxed into the square input and two crops drawn on it, to show that
+    # both views inherit bars of the same orientation
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "a wide image, letterboxed (keep_ratio: True)", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 70, 400, 430], values: [[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0]], low_colour: "#000000", high_colour: blue, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [85, 115, 265, 295], fill: null, outline: accent, width: 4, appear: 1}
+      - {type: box, box: [175, 250, 355, 430], fill: null, outline: magenta, width: 4, appear: 1}
+      - {type: arrow, points: [[410, 200], [510, 180]], appear: 1}
+      - {type: arrow, points: [[410, 360], [510, 470]], appear: 1}
+      - {type: text, position: [640, 40], text: "first view", font: diagram_small, colour: accent, anchor: ma, appear: 1}
+      - {type: grid, box: [520, 70, 760, 310], values: [[0, 0, 0, 0], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]], low_colour: "#000000", high_colour: blue, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: text, position: [640, 345], text: "second view", font: diagram_small, colour: magenta, anchor: ma, appear: 1}
+      - {type: grid, box: [520, 375, 760, 615], values: [[1, 1, 1, 1], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]], low_colour: "#000000", high_colour: blue, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: box, box: [820, 70, 1720, 300], text: "both views come from one padded canvas:\nbars of the same orientation and thickness,\na free cue for matching the pair", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [820, 340, 1720, 600], text: "a large file: resized to {{self_supervised.l1.canvas_size}} pixels on the CPU,\nthen a crop of about {{self_supervised.l1.smallest_crop_pixels}} pixels\nenlarged back on the GPU", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 640, 1720, 730], text: "fix: crop inside the image window, or from the source image, or keep_ratio: False for the views", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The ImageNet template letterboxes each image into a square of {{config:vision_training/configurations/self_supervised/configuration_example.yaml#Data.image_settings.size}} pixels, then random crop zooms anywhere on that canvas, black bars included."
+      - "Picture a wide panorama: both views come from one padded canvas, so both carry the same bars, a free cue for matching the pair."
+      - "Large files are also resampled twice: shrunk on the CPU, then cropped and enlarged."
+      - "The fix crops inside the image window, or straight from the source image."
+
+  - kind: html
+    page: diagram
+    title: "The black bars, measured"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    elements:
+      - {type: text, position: [40, 10], text: "mean black share of a view, random_crop alone, {{self_supervised.l1.views_per_ratio}} views per aspect ratio", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 60, 560, 270]
+        orientation: horizontal
+        values: "{{self_supervised.l1.black_share_bars}}"
+        labels: "{{self_supervised.l1.aspect_labels}}"
+        value_labels: ["{{self_supervised.l1.black_share_bars[0]:percent}}", "{{self_supervised.l1.black_share_bars[1]:percent}}", "{{self_supervised.l1.black_share_bars[2]:percent}}"]
+        colours: [red, red, red]
+        label_width: 110
+        highlight: [0]
+      - {type: box, box: [900, 60, 1720, 270], text: "{{self_supervised.l1.over_half_share:percent}} of the {{self_supervised.l1.aspect_third}} views\nare more than half black", font: diagram_text, outline: red, highlight: [0]}
+      - type: grouped_bars
+        box: [40, 320, 1180, 720]
+        orientation: horizontal
+        groups: ["k-NN", "linear probe"]
+        label_width: 170
+        maximum: 0.5
+        series:
+          - {name: "repository crop, across the bars", colour: dim, values: ["{{self_supervised.l1.repository_knn}}", "{{self_supervised.l1.repository_linear}}"], value_labels: ["{{self_supervised.l1.repository_knn:percent}}", "{{self_supervised.l1.repository_linear:percent}}"]}
+          - {name: "crop inside the window", colour: aqua, values: ["{{self_supervised.l1.window_knn}}", "{{self_supervised.l1.window_linear}}"], value_labels: ["{{self_supervised.l1.window_knn:percent}}", "{{self_supervised.l1.window_linear:percent}}"]}
+          - {name: "square images, no bars", colour: blue, values: ["{{self_supervised.l1.square_knn}}", "{{self_supervised.l1.square_linear}}"], value_labels: ["{{self_supervised.l1.square_knn:percent}}", "{{self_supervised.l1.square_linear:percent}}"]}
+        appear: 1
+        highlight: [2, 3]
+      - {type: box, box: [1240, 320, 1720, 720], text: "{{self_supervised.setup.steps:,}} steps, batch {{self_supervised.setup.batch_size}}\nsynthetic_shapes, {{self_supervised.setup.classes}} classes\n{{self_supervised.setup.image_size}} pixels, letterboxed\nat {{self_supervised.l1.letterbox_ratio}}, half landscape,\nhalf portrait\n\nk-NN {{self_supervised.l1.window_knn_gain:points}}\nlinear {{self_supervised.l1.window_linear_gain:points}}", font: diagram_small, outline: aqua, appear: 1, highlight: [1, 2]}
+    narration:
+      - "On the GB10, views drawn with random crop alone averaged {{self_supervised.l1.black_share_first:percent}} to {{self_supervised.l1.black_share_third:percent}} black pixels, more for wider images."
+      - "Then a short training compared both crops on shapes letterboxed both ways."
+      - "Cropping inside the image window raised k-NN accuracy from {{self_supervised.l1.repository_knn:percent}} to {{self_supervised.l1.window_knn:percent}}, {{self_supervised.l1.window_knn_gain:points}}, and the linear probe by {{self_supervised.l1.window_linear_gain:points}}."
+      - "Square images without bars reached {{self_supervised.l1.square_knn:percent}}, for reference."
+
+  - kind: html
+    page: diagram
+    title: "An unscaled redundancy weight"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_barlow_twins_loss"
+    # The 1 of D - 1, the off-diagonal terms of a feature in the redundancy term
+    literal_numbers: ["1"]
+    # The weight of the template is quoted with its three decimals
+    exact_facts: ["config:vision_training/configurations/self_supervised/configuration_example.yaml#ProjectionHead.barlow_twins.off_diagonal_weight"]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 250]
+        font: diagram_monospace_small
+        source: {file: vision_training/losses/self_supervised_losses.py, start: "        diagonal = torch.diagonal\\(input=cross_correlation\\)", end: "        barlow_twins_loss = invariance_term"}
+        highlights:
+          - {match: "redundancy_term = off_diagonal.pow", sentences: [0]}
+          - {match: "barlow_twins_loss = invariance_term \\+ off_diagonal_weight \\* redundancy_term", sentences: [0]}
+      - {type: text, position: [40, 280], text: "redundancy pressure per feature, (D − 1) × off_diagonal_weight", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - type: bars
+        box: [40, 320, 900, 570]
+        orientation: horizontal
+        values: "{{self_supervised.l2.pressure_bars}}"
+        labels: ["paper, D = {{self_supervised.l2.paper_dimension}}", "template, D = {{self_supervised.l2.template_dimension}}", "synthetic shapes, D = {{self_supervised.l2.small_dimension}}"]
+        value_labels: ["{{self_supervised.l2.paper_pressure}}", "{{self_supervised.l2.template_pressure_recomputed}}", "{{self_supervised.l2.small_pressure_recomputed}}"]
+        colours: [dim, red, red]
+        label_width: 330
+        appear: 1
+        highlight: [1, 2]
+      - {type: box, box: [1000, 320, 1720, 440], text: "template: {{self_supervised.l2.template_weaker}}× weaker than the paper", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1000, 460, 1720, 570], text: "the synthetic shapes file trains SimCLR:\nthe weight is unused there", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "Barlow Twins weights the sum of its off-diagonal terms by {{config:vision_training/configurations/self_supervised/configuration_example.yaml#ProjectionHead.barlow_twins.off_diagonal_weight}}, a value set in the paper for {{self_supervised.l2.paper_dimension:,}} features."
+      - "Each feature feels about D minus one times that weight: at the template width of {{self_supervised.l2.template_dimension:,}}, {{self_supervised.l2.template_weaker:words}} times less."
+      - "The synthetic shapes file would get {{self_supervised.l2.small_weaker:words}} times less, but it trains SimCLR."
+
+  - kind: html
+    page: diagram
+    title: "A narrower projector, measured"
+    code_reference: "documentation/task_audit/self_supervised.md"
+    # The 1 of the scaling 1 / (D - 1) of the revised fix
+    literal_numbers: ["1"]
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1180, 460]
+        orientation: horizontal
+        groups: ["k-NN", "linear probe"]
+        label_width: 170
+        maximum: 0.5
+        series:
+          - {name: "wide, D = {{self_supervised.l2.wide_dimension}}, w = {{self_supervised.l2.wide_weight}}", colour: aqua, values: ["{{self_supervised.l2.wide_knn}}", "{{self_supervised.l2.wide_linear}}"], value_labels: ["{{self_supervised.l2.wide_knn:percent}}", "{{self_supervised.l2.wide_linear:percent}}"]}
+          - {name: "narrow, D = {{self_supervised.l2.narrow_dimension}}, w = {{self_supervised.l2.narrow_weight}}", colour: red, values: ["{{self_supervised.l2.narrow_knn}}", "{{self_supervised.l2.narrow_linear}}"], value_labels: ["{{self_supervised.l2.narrow_knn:percent}}", "{{self_supervised.l2.narrow_linear:percent}}"]}
+          - {name: "SimCLR, same runs", colour: blue, values: ["{{self_supervised.l2.simclr_knn}}", "{{self_supervised.l2.simclr_linear}}"], value_labels: ["{{self_supervised.l2.simclr_knn:percent}}", "{{self_supervised.l2.simclr_linear:percent}}"]}
+        highlight: [1, 3]
+      - {type: box, box: [1240, 40, 1720, 460], text: "{{self_supervised.setup.steps:,}} steps, batch {{self_supervised.l2.batch_size}}\n{{self_supervised.l2.classes}} classes, {{self_supervised.l2.image_size}} pixels\n\npressure per feature:\n{{self_supervised.l2.wide_pressure}} wide, {{self_supervised.l2.narrow_pressure}} narrow\n\nnarrow: {{self_supervised.l2.narrow_gap:points}} k-NN", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: box, box: [40, 500, 1720, 580], text: "an earlier {{self_supervised.l2.toy_steps}}-step probe at batch {{self_supervised.l2.toy_batch}}: the narrow projector raised the effective rank, overturned by the longer run", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 730], text: "revised fix: scale the weight by 1 / (D − 1) and keep D wide (not run yet)\nprefer SimCLR at batch {{self_supervised.l2.simclr_batch_limit}} or less", font: diagram_text, outline: aqua, appear: 2, highlight: [2, 3]}
+    narration:
+      - "The report first narrowed the projector from {{self_supervised.l2.wide_dimension:,}} to {{self_supervised.l2.narrow_dimension}} features, raising the weight to {{self_supervised.l2.narrow_weight}}, about the same pressure per feature."
+      - "After {{self_supervised.setup.steps:,}} steps, the wide projector won, {{self_supervised.l2.wide_knn:percent}} against {{self_supervised.l2.narrow_knn:percent}} in k-NN: {{self_supervised.l2.narrow_gap:points}} for the narrow one."
+      - "An earlier, shorter probe had pointed the other way; the revised fix scales the weight by one over D minus one and keeps the projector wide."
+      - "That variant was not run, and SimCLR beat both at {{self_supervised.l2.simclr_knn:percent}}, so the report prefers it at batches up to {{self_supervised.l2.simclr_batch_limit}}."
+
+  - kind: yaml
+    title: "The counted shapes templates"
+    code_reference: "vision_training/configurations/self_supervised/configuration_counted_shapes_simclr.yaml · ProjectionHead.global_pooling"
+    source:
+      file: vision_training/configurations/self_supervised/configuration_counted_shapes_simclr.yaml
+      keys: [Data.data_augmentation.types.random_left_right_flip, Data.data_augmentation.types.random_up_down_flip, Data.data_augmentation.types.random_black_out, ProjectionHead.global_pooling, ProjectionHead.fully_connected]
+    highlights:
+      - {key: ProjectionHead.global_pooling, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_left_right_flip, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_up_down_flip, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_black_out, sentences: [0]}
+    narration:
+      - "Suppose you count shapes with the counted shapes templates: they flatten the map to keep where the shapes are, yet flip both ways and black out the second view."
+
+  - kind: html
+    page: diagram
+    title: "Flips, black out, and a head of millions"
+    code_reference: "vision_training/configurations/self_supervised/configuration_counted_shapes_barlow_twins.yaml · ProjectionHead.fully_connected"
+    # A unit word after the parameter counts of the heads, read from the report in millions
+    literal_numbers: [million]
+    elements:
+      - {type: text, position: [40, 10], text: "flip state of the first view (rows) and the second (columns), each flip drawn with p = {{self_supervised.l3.flip_probability}}", font: diagram_small, colour: dim, anchor: la}
+      - type: grid
+        box: [300, 90, 620, 410]
+        values: "{{self_supervised.l3.orientation_grid}}"
+        low_colour: red
+        high_colour: aqua
+        minimum: 0
+        maximum: 1
+        row_labels: ["none", "left-right", "up-down", "both"]
+        column_labels: ["none", "LR", "UD", "both"]
+        highlight: [0]
+      - {type: box, box: [40, 450, 640, 570], text: "{{self_supervised.l3.flipped_pairs:percent}} of positive pairs\nflipped against each other", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [700, 60, 1720, 200], text: "random_black_out, second view only:\nabout {{self_supervised.l3.black_out_share:percent}} of it zeroed, the counts may differ", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - type: bars
+        box: [700, 250, 1260, 470]
+        orientation: horizontal
+        values: "{{self_supervised.l3.parameter_bars}}"
+        labels: ["backbone", "SimCLR head", "Barlow Twins head"]
+        value_labels: ["about {{self_supervised.l3.backbone_parameters:,}}", "{{self_supervised.l3.simclr_head_millions}} million", "{{self_supervised.l3.barlow_head_millions}} million"]
+        colours: [blue, red, red]
+        label_width: 230
+        value_width: 150
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [1450, 250, 1720, 470], text: "{{self_supervised.l3.head_share_low}} to {{self_supervised.l3.head_share_high}} %\nof the weights,\nthrown away\nafter training", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 730], text: "fix: no flips or black out under flatten, or average pooling, and a smaller head\nproven in the files; the effect on counting is a hypothesis", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "With both flips at one half, only {{self_supervised.l3.same_orientation:percent}} of pairs keep their orientation, so positions are lost or the projector must undo the flips."
+      - "Black out zeroes about {{self_supervised.l3.black_out_share:percent}} of the second view, which can change the count it shows."
+      - "And the head holds {{self_supervised.l3.simclr_head_millions}} to {{self_supervised.l3.barlow_head_millions}} million parameters over a backbone of about {{self_supervised.l3.backbone_parameters:,}}."
+      - "The fix drops flips and black out under flatten, or pools by average; its effect on counting is a hypothesis."
+
+  - kind: html
+    page: diagram
+    title: "A narrow template, bare optimizer defaults"
+    code_reference: "vision_training/configurations/self_supervised/configuration_example.yaml · Backbone.convolutions"
+    elements:
+      - {type: text, position: [40, 10], text: "ImageNet-22k template: {{self_supervised.l4.block_count}} blocks of {{self_supervised.l4.width}} channels, average pooling", font: diagram_small, colour: dim, anchor: la}
+      - {type: cuboid, box: [40, 90, 110, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: cuboid, box: [150, 90, 220, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: cuboid, box: [260, 90, 330, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: cuboid, box: [370, 90, 440, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: cuboid, box: [480, 90, 550, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: cuboid, box: [590, 90, 660, 220], depth: 24, fill: blue, label: "{{self_supervised.l4.width}}", highlight: [0]}
+      - {type: arrow, points: [[710, 155], [800, 155]], label: "average", label_position: [755, 125]}
+      - {type: box, box: [810, 100, 990, 210], text: "{{self_supervised.l4.width}}\nvalues", font: diagram_text, outline: red, highlight: [0]}
+      - {type: arrow, points: [[1000, 155], [1080, 155]], appear: 1}
+      - {type: box, box: [1090, 60, 1290, 250], text: "{{self_supervised.l4.projector_width}}", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [1310, 60, 1510, 250], text: "{{self_supervised.l4.projector_width}}", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [1530, 60, 1730, 250], text: "{{self_supervised.l4.projector_width}}", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 275], text: "effective rank at most {{self_supervised.l4.width}} for {{self_supervised.l4.class_count:,}} classes · a projector {{self_supervised.l4.expansion}}× wider than its input", font: diagram_small, colour: red, anchor: la, appear: 1}
+      - type: listing
+        box: [40, 330, 980, 590]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/self_supervised/configuration_example.yaml, keys: [Optimization.optimizer, Optimization.weight_decay, Optimization.learning_rate_schedule, Optimization.warmup_iterations, Optimization.exponential_moving_average.activated], comments: false}
+        highlights:
+          - {key: Optimization.optimizer, sentences: [2]}
+          - {key: Optimization.weight_decay, sentences: [2, 3]}
+          - {key: Optimization.learning_rate_schedule, sentences: [2]}
+          - {key: Optimization.warmup_iterations, sentences: [2]}
+          - {key: Optimization.exponential_moving_average.activated, sentences: [2]}
+        appear: 2
+      - {type: box, box: [1040, 330, 1720, 590], text: "the same in all {{self_supervised.l5.configuration_count}} templates\n\nweight decay, once on, also decays\nnormalization layers and biases:\nthe shared pipeline video", font: diagram_small, outline: aqua, appear: 2, highlight: [2, 3]}
+      - {type: box, box: [40, 615, 1720, 730], text: "fix: a widening pyramid, {{self_supervised.l4.width}} up to {{self_supervised.l4.pyramid_top}} channels · warmup, decoupled weight decay off the\nnormalization layers and biases, weight averaging · the gain on k-NN is a hypothesis", font: diagram_small, outline: aqua, appear: 3, highlight: [1, 3]}
+    narration:
+      - "The ImageNet template keeps all {{self_supervised.l4.block_count:words}} blocks at {{self_supervised.l4.width}} channels, so its representation has rank {{self_supervised.l4.width}} at most, for {{self_supervised.l4.class_count:,}} classes."
+      - "A projector {{self_supervised.l4.expansion}} times wider follows; the fix is a widening pyramid, up to {{self_supervised.l4.pyramid_top}} channels."
+      - "All {{self_supervised.l5.configuration_count:words}} templates also train with a constant Adam: no warmup, no weight decay, no weight averaging."
+      - "Weight decay would also hit the normalization layers, as the shared pipeline video shows; the k-NN gain is a hypothesis."
+
+  - kind: html
+    page: diagram
+    title: "An output BatchNorm refuted, darker views"
+    code_reference: "vision_training/models/self_supervised/projection_head.py · ProjectionHead"
+    elements:
+      - {type: text, position: [40, 10], text: "SimCLR, embedding {{self_supervised.l6.embedding_size}}: the plain linear output against BatchNorm1d without affine terms", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 50, 1180, 440]
+        orientation: horizontal
+        groups: ["k-NN", "k-NN, centered", "linear probe"]
+        label_width: 220
+        maximum: 0.5
+        series:
+          - {name: "plain output, the repository", colour: aqua, values: ["{{self_supervised.l6.plain_knn}}", "{{self_supervised.l6.plain_centered}}", "{{self_supervised.l6.plain_linear}}"], value_labels: ["{{self_supervised.l6.plain_knn:percent}}", "{{self_supervised.l6.plain_centered:percent}}", "{{self_supervised.l6.plain_linear:percent}}"]}
+          - {name: "with output BatchNorm", colour: red, values: ["{{self_supervised.l6.normalized_knn}}", "{{self_supervised.l6.normalized_centered}}", "{{self_supervised.l6.normalized_linear}}"], value_labels: ["{{self_supervised.l6.normalized_knn:percent}}", "{{self_supervised.l6.normalized_centered:percent}}", "{{self_supervised.l6.normalized_linear:percent}}"]}
+        highlight: [0, 1]
+      - {type: box, box: [1240, 50, 1720, 440], text: "{{self_supervised.setup.steps:,}} steps\nsynthetic_shapes,\n{{self_supervised.setup.classes}} classes\nthe plain head led at\nevery checkpoint\n\nk-NN {{self_supervised.l6.knn_gap:points}}\nlinear {{self_supervised.l6.linear_gap:points}}", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [40, 480, 870, 590], text: "colour jitter ×{{self_supervised.l6.jitter_low}} to ×{{self_supervised.l6.jitter_high}}, mean ×{{self_supervised.l6.jitter_mean}}\na darkening plasma shadow, black out on the second view", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 480, 1720, 590], text: "random_blur: sigma always {{self_supervised.l6.blur_sigma}}\na {{self_supervised.l6.blur_kernel}}×{{self_supervised.l6.blur_kernel}} kernel, cut at {{self_supervised.l6.blur_cut}} of the peak", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 615, 1720, 730], text: "keep the plain output on narrow heads · fix: a random blur sigma in a wider kernel\nsmaller: a frozen transferred backbone keeps these statistics; EMA weights dropped when the target has none", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The report expected a BatchNorm without affine terms after the SimCLR head to help, but at an embedding of {{self_supervised.l6.embedding_size}} it hurt."
+      - "The plain head led at every checkpoint, {{self_supervised.l6.plain_knn:percent}} against {{self_supervised.l6.normalized_knn:percent}} in k-NN after {{self_supervised.setup.steps:,}} steps."
+      - "Still standing: darker jitter, a darkening plasma shadow and black out skew the batch statistics, and random blur always uses sigma {{self_supervised.l6.blur_sigma}}."
+      - "Smaller: a frozen transferred backbone keeps those statistics, and the transfer drops the EMA weights when the target runs without them."
+
+  - kind: html
+    page: diagram
+    title: "Grouped batches, unchecked"
+    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler"
+    # Made-up pass: one row per batch, one shade per camera, to show grouped and leftover batches and a camera filling
+    # two blocks of a batch
+    example: true
+    elements:
+      - {type: text, position: [40, 10], text: "an example pass: one row per batch, one shade per camera", font: diagram_small, colour: dim, anchor: la}
+      - type: grid
+        box: [340, 60, 1000, 340]
+        values: [[0.15, 0.15, 0.15, 0.15, 0.85, 0.85, 0.85, 0.85], [0.1, 0.55, 0.9, 0.3, 0.7, 0.2, 0.6, 0.4], [0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4], [0.8, 0.25, 0.5, 0.95, 0.05, 0.65, 0.35, 0.75]]
+        low_colour: blue
+        high_colour: yellow
+        minimum: 0
+        maximum: 1
+        row_labels: ["grouped", "random leftover", "grouped, one camera", "random leftover"]
+        marks: [{row: 2, column: 0, sentences: [1]}, {row: 2, column: 4, sentences: [1]}]
+        highlight: [0]
+      - {type: box, box: [1060, 60, 1720, 130], text: "Barlow Twins: unchecked, needs random batches", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [1060, 145, 1720, 215], text: "batch statistics swing between both kinds", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1060, 230, 1720, 300], text: "no batch key: one camera, two blocks", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1060, 315, 1720, 385], text: "groups smaller than a block: never grouped", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1060, 400, 1720, 470], text: "validation: another ratio, loss not comparable", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 730], text: "fix implied: refuse grouped batches under barlow_twins in self_supervised_checks.py\nthe starving small groups: the shared pipeline video", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Grouped batches build each batch from camera blocks, hard negatives for SimCLR, and nothing stops them under Barlow Twins, which expects random batches."
+      - "Grouped and random batches alternate, swinging the batch statistics, and with no batch key one camera can fill two blocks of a batch."
+      - "Small groups never join a grouped batch, a shared pipeline topic, and validation mixes both kinds in another ratio."
+      - "The report implies a first fix: refusing grouped batches under Barlow Twins."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Crops across black bars; inside the window: {{self_supervised.l1.window_knn_gain:points}}", sentences: [0]}
+      - {text: "Barlow Twins weight unscaled; a narrower projector hurt", sentences: [1]}
+      - {text: "Counted shapes: flips and black out against flatten", sentences: [2]}
+      - {text: "A narrow ImageNet backbone, bare optimizer defaults", sentences: [3]}
+      - {text: "Output BatchNorm refuted; darker views, a fixed blur", sentences: [4]}
+      - {text: "Grouped batches unchecked under Barlow Twins", sentences: [5]}
+    narration:
+      - "To recap: letterboxed crops carry black bars, and cropping inside the image window gained {{self_supervised.l1.window_knn_gain:points}}."
+      - "The Barlow Twins weight is unscaled, and narrowing the projector hurt, so scale the weight instead."
+      - "The counted shapes templates flip and black out what flatten tries to keep."
+      - "The ImageNet template is narrow, and every template trains with bare defaults."
+      - "An output BatchNorm was refuted, while darker views and a fixed blur remain."
+      - "And grouped batches go unchecked under Barlow Twins."
+      - "The next chapter covers the metrics, the speed and the memory."

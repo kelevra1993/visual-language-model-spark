@@ -1,0 +1,175 @@
+# Frame selection audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/frame_selection.md: the confidence thresholds fitted and scored on the test split then
+# deployed to Triton, the sequences missing a wanted class that the data set refuses, so that the low-confidence flag
+# never meets them, the medium and low-severity items, the GPU waiting for the CPU in every training step (measured on
+# the GB10), and the evaluation loop copying sequence by sequence and decoding more than once. Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/frame_selection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: frame_selection
+series_title: "Audit · Frame Selection (SEL)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_frame_selection_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [frame_selection]
+references:
+  - "documentation/task_audit/frame_selection.md"
+  - "vision_training/evaluation/sequence/frame_selection_metrics.py · find_selection_thresholds"
+  - "vision_training/evaluation/sequence/frame_selection_metrics.py · compute_selection_metrics"
+  - "vision_training/losses/sequence_losses.py · compute_frame_selection_loss"
+  - "vision_training/models/classification/classification_head.py · ClassificationHead.forward"
+  - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+  - "vision_training/models/sequence/frame_selection_decoding.py · compute_frame_ranks"
+  - "vision_training/deployment/frame_selection_deployment.py · write_frame_selection_decoder"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "Thresholds that promise too much, a GPU that stalls, an evaluation that repeats itself"
+    footnote: "Audit · Frame Selection (SEL) · the fourth chapter"
+    narration:
+      - "This chapter covers what makes the evaluation less trustworthy, then where time is lost."
+
+  - kind: html
+    page: diagram
+    title: "Thresholds fitted on the test split, then deployed"
+    code_reference: "vision_training/trainers/frame_selection_trainer.py · FrameSelectionTrainer.compute_evaluation_results"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 170]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/frame_selection_trainer.py, start: "        # Confidence threshold of every wanted class for the decoding of the run", end: "target_precision=self.target_precision\\)"}
+        highlights:
+          - {match: "class_thresholds = find_selection_thresholds\\(probabilities=probabilities", sentences: [0]}
+      - {type: box, box: [40, 220, 440, 400], text: "the test\nsequences", font: diagram_text, outline: yellow, highlight: [0]}
+      - {type: arrow, points: [[450, 310], [520, 310]]}
+      - {type: box, box: [530, 220, 960, 400], text: "thresholds fitted:\nfind_selection_thresholds", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[970, 280], [1030, 260]]}
+      - {type: arrow, points: [[970, 340], [1030, 360]], appear: 1}
+      - {type: box, box: [1040, 200, 1720, 300], text: "recall at the target precision\nreported on the same sequences", font: diagram_small, outline: yellow, highlight: [0]}
+      - {type: box, box: [1040, 320, 1720, 420], text: "class_thresholds.json\ninto the Triton decoder, as is", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 450, 1720, 560], text: "selection bias: the promised {{frame_selection.m1.target_precision:percent_label}} precision is optimistic, production can fall below it", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: fit class_thresholds.json on a held-out validation split, report the test precision and recall at those frozen thresholds", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Say you trust the recall of a run: find selection thresholds fitted every threshold on the test sequences, then measured that recall on them."
+      - "Class thresholds json then goes straight into the Triton decoder, so its promised precision of {{config:vision_training/configurations/frame_selection/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision:percent_label}} is optimistic, and production can fall below it."
+      - "The fix fits them on a held-out validation split."
+
+  - kind: html
+    page: diagram
+    title: "Sequences missing a class are refused"
+    code_reference: "vision_training/data/sequence/sequence_dataset.py · describe_selection_problem"
+    # Made-up sequences of twelve frames: the wanted frames bright, to show a sequence the data set accepts and one it
+    # refuses
+    example: true
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 130]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/sequence/sequence_dataset.py, start: "    # Wanted classes holding another number of frames than the selection chooses", end: "    return \", \".join\\(wrong_counts\\)"}
+        highlights:
+          - {match: "if frame_labels.count\\(class_index\\) != frames_per_class\\]", sentences: [1]}
+      - {type: grid, box: [380, 180, 1100, 240], values: [[0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0]], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [1]}
+      - {type: text, position: [360, 210], text: "every class present: accepted", font: diagram_small, colour: dim, anchor: rm}
+      - {type: grid, box: [380, 270, 1100, 330], values: [[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0]], low_colour: box, high_colour: red, minimum: 0, maximum: 1, highlight: [1, 2]}
+      - {type: text, position: [360, 300], text: "a class missing: refused", font: diagram_small, colour: dim, anchor: rm}
+      - {type: box, box: [1160, 170, 1720, 340], text: "low_confidence exists\nfor exactly this case", font: diagram_text, outline: yellow, highlight: [0]}
+      - {type: box, box: [40, 380, 860, 560], text: "in production the decoder still\nforces a pick for the missing class,\nagainst a threshold never calibrated\non such a sequence", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 380, 1720, 560], text: "compute_frame_selection_loss and\ncompute_selection_metrics already\nhandle a class without true frames", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: accept sequences missing a wanted class in validation and test, so the thresholds calibrate on forced picks", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The low confidence flag exists to catch a sequence with no good frame of a class."
+      - "Yet the data set refuses any split where a wanted class is not present exactly frames per class times."
+      - "Faced with a production sequence missing a view, the decoder forces a pick, judged by an uncalibrated threshold."
+      - "The loss and the metrics already handle a class without true frames, so the fix accepts such sequences in validation and test."
+
+  - kind: html
+    page: diagram
+    title: "The GPU stalls on the CPU"
+    code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 270]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/frame_encoder.py, start: "    sequence_grouping = \\{\"frames_per_sequence\": None, \"number_sequences\": batch_size,", end: "    frame_features\\[sequence_mask\\] = frame_vectors"}
+        highlights:
+          - {match: "\\[sequence_mask\\]", sentences: [1]}
+      - type: listing
+        box: [40, 285, 1720, 330]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)", end: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)"}
+        highlights:
+          - {match: "\\.cpu\\(\\)", sentences: [2]}
+      - {type: box, box: [40, 360, 560, 570], text: "boolean masks in\nencode_frames\n{{frame_selection.p1.encoder_synchronizations}} synchronizations\n+{{frame_selection.p1.mask_milliseconds}} ms, +{{frame_selection.p1.mask_slowdown:percent}}", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [620, 360, 1140, 570], text: "lengths copied to the CPU\nbefore pack_padded_sequence\n+{{frame_selection.p1.recurrent_slowdown_low:percent}} to +{{frame_selection.p1.recurrent_slowdown_high:percent}}", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 360, 1720, 570], text: "ClassificationHead:\n{{frame_selection.p1.head_synchronizations}} more, with batch\nnormalization only;\nthe template: {{config:vision_training/configurations/frame_selection/configuration_example.yaml#ClassificationHead.fully_connected_normalization}}", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: collate_padded_sequences already knows every length on the CPU:\npass the lengths and the indices of the real frames from there", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Every training step stalls the GPU on the CPU up to {{frame_selection.p1.maximum_synchronizations:words}} times."
+      - "Boolean masks in encode frames cost {{frame_selection.p1.encoder_synchronizations:words}} of them, measured at {{frame_selection.p1.mask_milliseconds}} milliseconds, {{frame_selection.p1.mask_slowdown:percent}} of a forward."
+      - "Copying the lengths to the CPU before packing slowed the recurrent module by {{frame_selection.p1.recurrent_slowdown_low:percent}} to {{frame_selection.p1.recurrent_slowdown_high:percent}}."
+      - "The head adds {{frame_selection.p1.head_synchronizations:words}} more with batch normalization only, which the template leaves off."
+      - "The collate function already knows every length, so passing them from there removes the stalls."
+
+  - kind: html
+    page: diagram
+    title: "An evaluation that copies and decodes again"
+    code_reference: "vision_training/trainers/frame_selection_trainer.py · FrameSelectionTrainer.get_sequence_predictions"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 140]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/frame_selection_trainer.py, start: "        number_real_frames = int\\(batch\\[\"sequence_mask\"\\]\\[sample_index\\].sum\\(\\)\\)", end: "        return probabilities.numpy\\(\\), frame_labels"}
+        highlights:
+          - {match: "int\\(batch|\\.double\\(\\)\\.cpu\\(\\)|frame_labels = batch", sentences: [0]}
+      - {type: box, box: [40, 180, 560, 440], text: "every test sequence\non its own:\n{{frame_selection.p2.synchronizations_per_sequence}} synchronizations each,\nfloat64, {{frame_selection.p2.memory_factor}}× the memory", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [620, 180, 1140, 440], text: "error_dumps on:\nread and decoded again\nper sequence, then all\ndecoded for the metrics", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1200, 180, 1720, 440], text: "compute_frame_ranks:\na [T, T, W] comparison,\nquadratic in the frames", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 470, 1720, 560], text: "proven in the code; the speed-up is a hypothesis, not measured", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: one float32 transfer of [B, T, K] per batch, the decoded selections reused for the error images, ranks by sorting", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The evaluation reads every test sequence on its own, with {{frame_selection.p2.synchronizations_per_sequence:words}} GPU synchronizations each, and keeps the probabilities in float64, {{frame_selection.p2.memory_factor:words}} times the memory."
+      - "With error dumps on, every sequence is read and decoded again, before the metrics decode them all."
+      - "And compute frame ranks compares every pair of frames, quadratic in the length."
+      - "The fix, whose speed-up is a hypothesis, moves one float32 tensor per batch, reuses the decoded selections, and ranks by sorting."
+
+  - kind: text_panel
+    title: "The smaller items"
+    font_size: 32
+    columns:
+      - heading: "metrics"
+        lines:
+          - "long test sequences dropped,"
+          - "  no count in Results.txt"
+          - "exact frame match only:"
+          - "  an adjacent frame scores"
+          - "  like a far one"
+          - "find_selection_thresholds"
+          - "  rescales the recall afterwards"
+      - heading: "speed"
+        lines:
+          - "Triton decoder: one CPU instance"
+          - "  for every request"
+          - "full argsort for the candidates,"
+          - "  a loop per class"
+          - "padding unbucketed and augmented"
+          - "benchmark_speed: padded exports"
+          - "  divided by real frames"
+    narration:
+      - "Among the smaller items, long test sequences are dropped uncounted, exact matching scores an adjacent frame like a far one, and the Triton decoder runs a single CPU instance."
+      - "The padding and benchmark frames are covered in the sequence classification and sequence comparison videos."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Thresholds fitted and scored on the test split, then deployed", sentences: [0]}
+      - {text: "Sequences missing a class refused: the flag never calibrated", sentences: [1]}
+      - {text: "The GPU stalls on the CPU in every training step", sentences: [2]}
+      - {text: "Evaluation: per-sequence copies, decoding repeated", sentences: [3]}
+    narration:
+      - "To recap: the thresholds are fitted and read on the test split, then deployed as they are."
+      - "Sequences missing a class are refused, so the flag never meets the case it exists for."
+      - "Masks and length copies stall the GPU, though the collate function knows the lengths."
+      - "And the evaluation copies sequence by sequence and decodes more than once."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

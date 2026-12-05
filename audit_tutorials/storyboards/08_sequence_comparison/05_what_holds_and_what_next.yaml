@@ -18,6 +18,7 @@ references:
   - "vision_training/models/sequence/frame_encoder.py · encode_frames"
   - "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule"
   - "scripts/evaluation/evaluate_checkpoint.py · parse_evaluation_arguments"
+  - "vision_training/utilities/os_utilities.py · enable_expandable_cuda_segments"
 scenes:
   - kind: title_card
     heading: "What holds, what to fix first"
@@ -49,16 +50,16 @@ scenes:
       - {type: box, box: [390, 20, 1720, 140], text: "the template: test_data_folder → manifests/test, random_crop off", font: diagram_text, outline: aqua, highlight: [0]}
       - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
       - {type: box, box: [390, 160, 1720, 280], text: "benchmark frames counted alike, thresholds fitted on validation,\nthe dropped pairs counted in Results.txt", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 300, 360, 420], text: "memory now", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 300, 1720, 420], text: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True for variable-length runs", font: diagram_monospace_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 300, 360, 420], text: "memory", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "length buckets, the real frames augmented only\nexpandable segments: already on at the start of every training launch", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [40, 440, 360, 560], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
       - {type: box, box: [390, 440, 1720, 560], text: "a spatial pre-pool option for fixed cameras, an independent members augmentation,\neach measured on your data before it becomes a default", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
       - {type: box, box: [40, 580, 360, 700], text: "speed, guards", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [390, 580, 1720, 700], text: "lengths from the collate, length buckets · the attention width checked, MemberFusion transferred", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "lengths from the collate · the attention width checked, MemberFusion transferred", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "This order is a suggestion from the cost and the effect of each fix: first the template lines, minutes of work that stop optimistic test numbers at the source."
+      - "This order follows the cost and the effect of each fix: first the template lines, minutes of work that stop optimistic test numbers at the source."
       - "Then the numbers you trust: benchmark frames counted alike, thresholds fitted on validation, and the dropped pairs counted."
-      - "Expandable segments need only an environment variable, so they can be set today for variable-length runs."
+      - "For the memory, length buckets come next; the launch already turns expandable segments on."
       - "The accuracy options come next, each measured on your data first, then the speed work and the guards."
 
   - kind: html
@@ -92,7 +93,7 @@ scenes:
       - {role: command, text: ".venv/bin/python scripts/evaluation/evaluate_checkpoint.py --experiment_folder <run folder> --test_data_folder <data>/sequence_comparison/manifests/test"}
       - {role: comment, text: "# The results go to a folder of their own next to the Evaluation folder of the training"}
     narration:
-      - "Evaluate checkpoint takes the run folder and any test folder, and writes its results to a folder of their own inside the run, so the evaluations of both splits never mix."
+      - "Evaluate checkpoint takes the run folder and any test folder, and writes to a folder of its own inside the run, so both evaluations never mix."
 
   - kind: summary
     title: "Recap of the sequence comparison audit"
@@ -101,12 +102,12 @@ scenes:
       - {text: "Re-read the benchmark rows and the thresholds", sentences: [1]}
       - {text: "Never flatten under a cross attention unchecked", sentences: [2]}
       - {text: "Spatial pool for fixed cameras: {{sequence_comparison.l1.swap_gain:points}}", sentences: [3]}
-      - {text: "Padding and waits: time and memory, not accuracy", sentences: [4]}
+      - {text: "Padding and stalls: time and memory, not accuracy", sentences: [4]}
       - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
     narration:
       - "To recap the whole audit: fix the template first, because every number of a run depends on its test folder."
       - "Re-read the export rows of the benchmark and the promised precision of the thresholds."
       - "Never combine flatten with the cross attention until its width is checked."
       - "For fixed cameras and localized changes, a spatial pool gained {{sequence_comparison.l1.swap_gain:points}}, worth adding as an option."
-      - "The padding and the CPU waits cost time and memory, not accuracy."
-      - "And every measured gain comes from short synthetic runs, so confirm it on your own data before changing a default."
+      - "The padding and the CPU stalls cost time and memory, not accuracy."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

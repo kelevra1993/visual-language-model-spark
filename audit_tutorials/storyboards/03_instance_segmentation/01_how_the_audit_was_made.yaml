@@ -1,0 +1,118 @@
+# Instance segmentation audit, chapter 1: how documentation/task_audit/instance_segmentation.md was made (a static read
+# of the code, then idle-GPU probes, converged-checkpoint checks and ablations of the real InstanceSegmenter on the
+# GB10), what its statuses say about the strength of the evidence, its scorecard, and where every finding acts on the
+# path of an image through the task, the detector being the one of the object detection video. Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/instance_segmentation/figures.py. Colours of the categories in every audit video: red for the
+# bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
+series: instance_segmentation
+series_title: "Audit · Instance Segmentation (INS)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_instance_segmentation_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [instance_segmentation]
+references:
+  - "documentation/task_audit/instance_segmentation.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+scenes:
+  - kind: title_card
+    heading: "The instance segmentation audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Instance Segmentation (INS) · the first chapter"
+    narration:
+      - "This video walks through the audit of the instance segmentation task, which finds every object and paints its mask: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/instance_segmentation.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{instance_segmentation.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes, checkpoint\nchecks and ablations\n{{instance_segmentation.audit.first_measurement_date}} to {{instance_segmentation.audit.last_measurement_date}}\nthe real InstanceSegmenter", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 520, 1740, 720], text: "ablations: {{instance_segmentation.l1.class_count}} synthetic shape classes, {{instance_segmentation.l1.image_size}} pixels, {{instance_segmentation.l1.steps:,}} cosine steps, batch {{instance_segmentation.l1.batch_size}}, seed {{instance_segmentation.l1.seed}}\nconverged checks: {{instance_segmentation.m1.checkpoint}} of a synthetic shapes run\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "The claims a measurement could settle then ran on the GB10 GPU: idle-GPU probes, converged-checkpoint checks, and ablations of the real InstanceSegmenter."
+      - "The report gives every finding a severity, a status, its lines and a fix."
+      - "The status is the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, and Hypothesis is not measured."
+      - "Say you read a gain in this video: it comes from {{instance_segmentation.l1.steps:,}} steps at {{instance_segmentation.l1.image_size}} pixels on synthetic shapes with one seed, a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{instance_segmentation.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{instance_segmentation.scorecard.category_counts}}", value_labels: "{{instance_segmentation.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{instance_segmentation.scorecard.grouped_counts}}", value_labels: "{{instance_segmentation.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{instance_segmentation.scorecard.measured}} priority findings\nmeasured on the GB10\n{{instance_segmentation.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "{{instance_segmentation.scorecard.refuted_or_revised}} refuted, revised\nor nuanced by\nthe measurements\n{{instance_segmentation.scorecard.non_issues}} verified non-issues", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{instance_segmentation.scorecard.total:words}} priority findings and {{instance_segmentation.scorecard.grouped_total:words}} smaller items: {{instance_segmentation.scorecard.bugs:words}} bugs, {{instance_segmentation.scorecard.accuracy:words}} on accuracy, {{instance_segmentation.scorecard.metrics:words}} on metrics and {{instance_segmentation.scorecard.speed:words}} on speed."
+      - "Of the priority findings, {{instance_segmentation.scorecard.measured:words}} were measured on the GPU, and {{instance_segmentation.scorecard.static:words}} rest on the code itself."
+      - "The measurements refuted, revised or nuanced {{instance_segmentation.scorecard.refuted_or_revised:words}} of them, and the report adds {{instance_segmentation.scorecard.non_issues:words}} verified non-issues; the last chapter gathers both."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/instance_segmentation/instance_segmenter.py · InstanceSegmenter"
+    elements:
+      - {type: box, box: [20, 30, 340, 170], text: "template, loader,\naugmentation", font: diagram_small, outline: border}
+      - {type: arrow, points: [[344, 100], [366, 100]]}
+      - {type: box, box: [370, 30, 690, 170], text: "detector, shared with\nobject detection", font: diagram_small, outline: border}
+      - {type: arrow, points: [[694, 100], [716, 100]]}
+      - {type: box, box: [720, 30, 1040, 170], text: "mask head:\nimage branch, predictor", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1044, 100], [1066, 100]]}
+      - {type: box, box: [1070, 30, 1390, 170], text: "training step:\ntargets, validation", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1394, 100], [1416, 100]]}
+      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation,\npasting, export", font: diagram_small, outline: border}
+      - {type: box, box: [40, 200, 320, 270], text: "template defaults", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 285, 320, 355], text: "crowds as objects", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 320, 440], text: "masks expanded early", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 200, 670, 355], text: "its own findings:\nthe object detection\nvideo", font: diagram_small, outline: dim, text_colour: dim, appear: 1, highlight: [1]}
+      - {type: box, box: [740, 200, 1020, 270], text: "transfer refused", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 285, 1020, 355], text: "empty batches", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 370, 1020, 440], text: "box accuracy lost", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 455, 1020, 525], text: "every class computed", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1090, 200, 1370, 270], text: "targets per image", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1090, 285, 1370, 355], text: "validation masks", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 200, 1720, 270], text: "paste leak", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 285, 1720, 355], text: "border fall-off", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 370, 1720, 440], text: "empty masks", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 455, 1720, 525], text: "overlaps recomputed", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 540, 1720, 610], text: "export padding", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 650, 425, 720], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 650, 860, 720], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 650, 1295, 720], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 650, 1730, 720], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Picture an image on its way through the task: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
+      - "The template ships weak defaults and the loader keeps crowds as objects; the detector's own findings stay in the object detection video."
+      - "The mask head refuses a pre-trained start, sees empty batches, costs box accuracy and computes every class."
+      - "Then validation predicts masks for nothing, and the evaluation and export paste, bin and pad them."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 measurements", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every finding placed on the path of an image", sentences: [2]}
+    narration:
+      - "To recap: the audit read the code first, then measured what reading could not settle."
+      - "The status tells how strong a finding is, and the short runs give directions rather than final numbers."
+      - "And the map shows where each finding acts, from the template to the export."
+      - "The next chapter opens the bugs."

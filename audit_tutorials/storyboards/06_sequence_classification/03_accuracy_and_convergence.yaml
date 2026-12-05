@@ -1,0 +1,247 @@
+# Sequence classification audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/sequence_classification.md: the template flattening its frame maps into a GRU whose first
+# layer holds almost the whole model, the recurrent module keeping only its final states, the training without gradient
+# clipping and with a forget gate bias near zero, the rest of the optimization recipe every sequence task shares (the
+# constant learning rate, the dropout and the weight decay), their GB10 probe, the gaps of the Transformer and of the
+# temporal convolution, and the medium-severity hindrances. Coordinates of the html scenes are in pixels of the content
+# area (1760 x 740); the facts are read from the report by audit_tutorials/figures/sequence_classification/figures.py.
+# Colours of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_classification
+series_title: "Audit · Sequence Classification (M2O)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_sequence_classification_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_classification]
+references:
+  - "documentation/task_audit/sequence_classification.md"
+  - "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule"
+  - "vision_training/models/sequence/temporal_modules.py · TemporalConvolutionModule"
+  - "vision_training/models/sequence/temporal_modules.py · AttentionPooling"
+  - "vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Where the template puts its weights, what the recurrent module drops, its recipe"
+    footnote: "Audit · Sequence Classification (M2O) · the third chapter"
+    narration:
+      - "This chapter covers what slows or limits learning, including the optimization recipe every sequence task shares."
+
+  - kind: yaml
+    title: "The template flattens into the GRU"
+    code_reference: "vision_training/configurations/sequence_classification/configuration_example.yaml"
+    source:
+      file: vision_training/configurations/sequence_classification/configuration_example.yaml
+      keys: [Data.image_settings.size, Backbone.convolutions, Backbone.last_max_pooling, TemporalModel.type, TemporalModel.hidden_size, TemporalModel.number_layers, ClassificationHead.global_pooling]
+      comments: false
+    highlights:
+      - {key: Data.image_settings.size, sentences: [0]}
+      - {key: Backbone.convolutions, sentences: [0]}
+      - {key: Backbone.last_max_pooling, sentences: [0]}
+      - {key: ClassificationHead.global_pooling, sentences: [1]}
+      - {key: TemporalModel.type, sentences: [1]}
+      - {key: TemporalModel.hidden_size, sentences: [1]}
+      - {key: TemporalModel.number_layers, sentences: [1]}
+    narration:
+      - "Suppose you start from the template: frames of {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#Data.image_settings.size}} pixels cross {{sequence_classification.l1.block_count:words}} blocks, the last without max pooling, and end as {{sequence_classification.l1.map_size}} by {{sequence_classification.l1.map_size}} maps."
+      - "The head flattens each map into a bidirectional GRU of {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#TemporalModel.number_layers:words}} layers and {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#TemporalModel.hidden_size}} units."
+
+  - kind: html
+    page: diagram
+    title: "Almost the whole model in one layer"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule.__init__"
+    # The GRU has three gates, each with one input weight matrix (nn.GRU), a number of the method
+    literal_numbers: ["three"]
+    elements:
+      - {type: text, position: [40, 20], text: "last map of a {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#Data.image_settings.size}} pixel frame", font: diagram_small, colour: dim, anchor: la}
+      - {type: cuboid, box: [60, 80, 220, 240], depth: 30, fill: blue, label: "{{sequence_classification.l1.map_size}}×{{sequence_classification.l1.map_size}}×{{sequence_classification.l1.channels}}", highlight: [0]}
+      - {type: arrow, points: [[280, 160], [420, 160]], label: "flatten", label_position: [350, 135]}
+      - {type: box, box: [430, 100, 800, 220], text: "{{sequence_classification.l1.frame_features:,}} features\nper frame", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[810, 160], [930, 160]]}
+      - {type: box, box: [940, 60, 1720, 260], text: "first GRU layer, input weights:\nthree gates × {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#TemporalModel.hidden_size}} units × {{sequence_classification.l1.frame_features:,}} × both directions\n= {{sequence_classification.l1.layer_zero_parameters:,}}", font: diagram_text, outline: red, highlight: [0]}
+      - type: bars
+        box: [40, 310, 1080, 540]
+        orientation: horizontal
+        values: "{{sequence_classification.l1.parameter_bars}}"
+        labels: ["backbone", "first GRU layer"]
+        value_labels: ["about {{sequence_classification.l1.backbone_parameters:,}}", "{{sequence_classification.l1.layer_zero_parameters:,}}"]
+        colours: [blue, red]
+        label_width: 240
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1350, 310, 1720, 540], text: "{{sequence_classification.l1.model_share:percent_label}} of the model\nbatch {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#ExperimentConfiguration.batch_size}}, no weight decay,\nno temporal dropout, no EMA", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: last_max_pooling: True (or a sixth block), and an optional linear projection\nwith LayerNorm before the GRU or LSTM when the input is far wider than the state", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Flattened, a frame gives {{sequence_classification.l1.frame_features:,}} features, and the input weights of the first GRU layer hold {{sequence_classification.l1.layer_zero_parameters:,}} parameters."
+      - "That is {{sequence_classification.l1.model_share:percent_label}} of the model, against about {{sequence_classification.l1.backbone_parameters:,}} in the backbone; the synthetic configuration notes that a larger flattened GRU stayed at chance."
+      - "The fix pools after the last block, or projects the frames with a LayerNorm first."
+
+  - kind: html
+    page: diagram
+    title: "The recurrent module keeps two states"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule.forward"
+    # Made-up sequence of the grid: the frames of one sequence with a short cue in the middle
+    example: true
+    elements:
+      - {type: text, position: [40, 15], text: "the frames of one sequence, a short cue in the middle", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 50, 1240, 130], values: [[0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, highlight: [2]}
+      - {type: arrow, points: [[40, 160], [1240, 160]], label: "forward", label_position: [640, 185], highlight: [0]}
+      - {type: arrow, points: [[1240, 220], [40, 220]], label: "backward", label_position: [640, 245], highlight: [0]}
+      - {type: box, box: [1290, 40, 1720, 260], text: "kept: the forward state\nafter the last frame and\nthe backward state\nafter the first frame", font: diagram_small, outline: red, highlight: [0]}
+      - type: listing
+        box: [40, 290, 1720, 410]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "hidden_state = final_state\\[0\\] if isinstance", end: "return last_layer_states.transpose"}
+        highlights:
+          - {match: "last_layer_states = hidden_state", sentences: [0]}
+        appear: 0
+      - {type: box, box: [40, 440, 860, 570], text: "dropped: frame_outputs [B, T, 2H],\nthe output of every frame", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 440, 1720, 570], text: "TransformerTemporalModule and\nTemporalConvolutionModule: masked mean", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: masked mean, max or attention pooling over pad_packed_sequence(packed_outputs)", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "For one class per sequence, the recurrent module returns only the final state of each direction."
+      - "Every frame output is dropped, while the Transformer and the convolution average theirs."
+      - "Imagine a cue of {{sequence_classification.l2.cue_frames:words}} frames in the middle of {{sequence_classification.l2.maximum_frames:words}}: it must survive the whole recurrence."
+      - "The fix pools the frame outputs with a masked mean, maximum or attention."
+
+  - kind: html
+    page: diagram
+    title: "No clipping, no forget gate bias"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_step"
+    elements:
+      - type: listing
+        box: [40, 5, 1720, 100]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/base_trainer.py, start: "        # Backward pass and optimizer step", end: "        self.step_optimizer\\(iteration=iteration\\)$"}
+        highlights:
+          - {match: "training_loss.backward\\(\\)", sentences: [0]}
+      - type: listing
+        box: [40, 110, 1720, 170]
+        font: diagram_monospace_small
+        source: {file: vision_training/configuration_processing/common_checks.py, start: "\"Optimization.gradient_clipping_norm\"", end: "gradients of the backward pass as they are"}
+        highlights:
+          - {match: "gradients are never clipped", sentences: [0]}
+      - type: listing
+        box: [40, 180, 1720, 290]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "self.recurrent_network = recurrent_class\\(input_size=input_features", end: "bidirectional=bidirectional, device=device, dtype=dtype\\)"}
+        highlights:
+          - {match: "recurrent_class\\(input_size=input_features", sentences: [2]}
+      - {type: box, box: [40, 320, 860, 560], text: "backpropagation through up to\n{{config:vision_training/configurations/sequence_classification/configuration_example.yaml#Data.sequence_settings.maximum_sequence_length}} frames, never clipped:\none large step saturates the gates\n{{sequence_classification.l3.collapse_count}} collapses in the labelling sweep", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 320, 1720, 560], text: "default forget gate bias:\nthe gradient shrinks as {{sequence_classification.l3.gate_decay}}^T,\nabout {{sequence_classification.l3.decay_value}} at T = {{sequence_classification.l3.decay_frames}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: gradient norm clipping ({{sequence_classification.l3.clip_low}} to {{sequence_classification.l3.clip_high}}), and LSTM forget gate biases at +{{sequence_classification.l3.forget_bias}}", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The training step backpropagates, then steps: the clipping setting was removed, and gradients are never clipped."
+      - "Over up to {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#Data.sequence_settings.maximum_sequence_length:words}} frames, one large step can saturate the gates; the sequence labelling sweep saw {{sequence_classification.l3.collapse_count:words}} collapses."
+      - "The LSTM keeps the default forget gate bias, so its gradient roughly halves every frame and vanishes after {{sequence_classification.l3.decay_frames:words}}."
+      - "The fix clips the gradient norm and starts the forget gate at plus {{sequence_classification.l3.forget_bias:words}}."
+
+  - kind: yaml
+    title: "The rest of the shared recipe"
+    code_reference: "vision_training/configurations/sequence_classification/configuration_example.yaml · Optimization"
+    source:
+      file: vision_training/configurations/sequence_classification/configuration_example.yaml
+      keys: [ExperimentConfiguration.learning_rate, Optimization.optimizer, Optimization.weight_decay, Optimization.learning_rate_schedule, Optimization.warmup_iterations, Optimization.exponential_moving_average.activated, TemporalModel.dropout_rate, ClassificationHead.fully_connected_normalization, ClassificationHead.dropout_rate]
+      comments: false
+    highlights:
+      - {key: ExperimentConfiguration.learning_rate, sentences: [0]}
+      - {key: Optimization.learning_rate_schedule, sentences: [0]}
+      - {key: Optimization.warmup_iterations, sentences: [0]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [0]}
+      - {key: TemporalModel.dropout_rate, sentences: [1]}
+      - {key: ClassificationHead.dropout_rate, sentences: [1]}
+      - {key: ClassificationHead.fully_connected_normalization, sentences: [1]}
+      - {key: Optimization.weight_decay, sentences: [2]}
+    narration:
+      - "Around it, Adam runs at a constant learning rate, with no warm-up and no moving average."
+      - "Temporal dropout is off, and a single-layer GRU or LSTM ignores it silently anyway; the head drops {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#ClassificationHead.dropout_rate:percent_label}} of its inputs."
+      - "Weight decay is off; once set, it also hits norms, biases and embeddings, covered in the shared pipeline video."
+      - "The sequence labelling and comparison videos point here for this recipe."
+
+  - kind: html
+    page: diagram
+    title: "The recurrent probe"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: text, position: [40, 15], text: "validation accuracy at step {{sequence_classification.l2.compare_step}}", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 60, 1000, 450]
+        orientation: horizontal
+        values: "{{sequence_classification.l2.probe_bars}}"
+        labels: ["final states, the repository", "forget gate bias +{{sequence_classification.l3.forget_bias:.0f}}", "masked mean of the outputs", "masked max of the outputs"]
+        value_labels: ["{{sequence_classification.l2.endpoint_accuracy:percent}}", "{{sequence_classification.l3.forget_accuracy:percent}}", "{{sequence_classification.l2.mean_accuracy:percent}}", "{{sequence_classification.l2.max_accuracy:percent}}"]
+        colours: [dim, aqua, aqua, aqua]
+        label_width: 330
+        maximum: 1
+        highlight: [1, 2]
+      - {type: box, box: [1300, 40, 1720, 450], text: "the real\nRecurrentTemporalModule\n{{sequence_classification.l2.layer_count}}-layer BiLSTM,\ngradients clipped\n{{sequence_classification.l2.minimum_frames}} to {{sequence_classification.l2.maximum_frames}} frames\na cue of {{sequence_classification.l2.cue_frames}} frames\nin the middle", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 490, 1720, 650], text: "at step {{sequence_classification.l2.final_step}}: final states {{sequence_classification.l2.endpoint_final_accuracy:percent}}, forget gate bias {{sequence_classification.l3.forget_final_accuracy:percent}}\nthe masked max reached the same peak {{sequence_classification.l2.peak_speedup}}× sooner: a gain in convergence speed", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The forget gate bias and the pooling were measured in one GB10 probe: the real recurrent module, a bidirectional LSTM with clipped gradients, on {{sequence_classification.l2.minimum_frames:words}} to {{sequence_classification.l2.maximum_frames:words}} frames with a cue in the middle."
+      - "At step {{sequence_classification.l2.compare_step}}, the final states reached {{sequence_classification.l2.endpoint_accuracy:percent}}, the forget gate bias {{sequence_classification.l3.forget_accuracy:percent}}, {{sequence_classification.l3.forget_gain:points}}."
+      - "Pooling the outputs did better: {{sequence_classification.l2.mean_accuracy:percent}} with the masked mean, {{sequence_classification.l2.max_accuracy:percent}} with the masked max."
+      - "By step {{sequence_classification.l2.final_step}}, the final states had caught up to {{sequence_classification.l2.endpoint_final_accuracy:percent}}, so the gain is faster convergence, not a higher ceiling."
+
+  - kind: html
+    page: diagram
+    title: "Gaps in the other temporal modules"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule.__init__"
+    elements:
+      - type: listing
+        box: [40, 5, 1720, 165]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "encoder_layer = nn.TransformerEncoderLayer\\(d_model=hidden_size", end: "enable_nested_tensor=False\\)"}
+        highlights:
+          - {match: "norm_first=True", sentences: [0]}
+          - {match: "self.encoder = nn.TransformerEncoder", sentences: [0]}
+      - {type: box, box: [40, 200, 580, 560], text: "TransformerTemporalModule\nnormalizes before each layer,\nnever after the last one:\nthe head gets unnormalized\noutputs", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [610, 200, 1150, 560], text: "TemporalConvolutionModule\nConv1d → ReLU → Dropout\nno residual, no normalization,\nelement-wise dropout,\nthen the dropout of the head", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 200, 1720, 560], text: "flattened vectors, wide and\nnon-negative, enter the GRU\nand the Linear → Tanh of\nAttentionPooling unnormalized:\nTanh saturates at initialization", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "proven in the code, effect not measured · the missing pieces: a final LayerNorm, residuals,\nnormalization and Dropout1d in the convolution, a LayerNorm before the recurrent and attention layers", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The Transformer normalizes before each layer but never after the last, so the head gets unnormalized outputs."
+      - "The temporal convolution stacks convolutions, ReLU and element-wise dropout, without residuals or normalization."
+      - "And flattened vectors reach the recurrent layers and the attention pooling unnormalized, saturating its Tanh."
+      - "All proven in the code; their effect was not measured."
+
+  - kind: text_panel
+    title: "Smaller items"
+    font_size: 28
+    columns:
+      - heading: "frame batch normalization"
+        lines:
+          - "BatchNorm2d over correlated frames:"
+          - "  a batch holds few scenes"
+          - "  a {{sequence_classification.l5.long_frames}}-frame sequence weighs {{sequence_classification.l5.weight_ratio}}×"
+          - "  a {{sequence_classification.l5.short_frames}}-frame one"
+          - "convolution biases before the norm:"
+          - "  the shared pipeline video"
+      - heading: "template and augmentation"
+        lines:
+          - "dated defaults: learning rate,"
+          - "  warm-up, EMA, dropout above"
+          - "random_crop on: it can crop"
+          - "  away a localized motion cue"
+          - "no temporal crop, frame dropout"
+          - "  or speed jitter"
+    narration:
+      - "Among the smaller items: frame batch normalization sees few scenes and favours long sequences, the template defaults are dated, and random crop can cut a localized cue."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Flatten into the GRU: {{sequence_classification.l1.model_share:percent_label}} of the model in one layer", sentences: [0]}
+      - {text: "The recurrent module keeps only its final states", sentences: [1]}
+      - {text: "No clipping, a default forget gate bias", sentences: [2]}
+      - {text: "Constant learning rate, no dropout, no weight decay", sentences: [3]}
+      - {text: "Probe: {{sequence_classification.l2.max_gain:points}} at step {{sequence_classification.l2.compare_step}}, a gain in speed", sentences: [4]}
+      - {text: "Transformer and convolution miss their normalization", sentences: [5]}
+    narration:
+      - "To recap: the first GRU layer of the template is almost the whole model."
+      - "The recurrent module drops every frame output."
+      - "Nothing clips its gradients, and its forget gate bias keeps its default."
+      - "The shared recipe adds a constant learning rate, no temporal dropout and no weight decay."
+      - "In the probe, pooled outputs gained {{sequence_classification.l2.max_gain:points}} at step {{sequence_classification.l2.compare_step}}, in speed rather than final accuracy."
+      - "And the Transformer and the convolution miss their normalization."
+      - "The next chapter covers the metrics, the speed and the memory."

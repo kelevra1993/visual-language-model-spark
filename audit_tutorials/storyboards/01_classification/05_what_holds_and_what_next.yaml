@@ -1,0 +1,116 @@
+# Image classification audit, chapter 5: what already works (the report lists no verified non-issues, so what its
+# measurements and the code show to work: the multi-class weighting, the large-K memory guards of the evaluation, the
+# check of the saved temperature thresholds at export, the measured fixes), what the GB10 measurements changed in the
+# report, a suggested order of the fixes from their cost and effect, the questions a viewer may have with their answers,
+# and the recap of the whole video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the
+# facts are read from the report by audit_tutorials/figures/classification/figures.py. Colours of the categories: red
+# for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: classification
+series_title: "Audit · Image Classification (CLS)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_classification_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [classification]
+# top-1: the name of the accuracy of the most probable class
+literal_numbers: [top-1]
+references:
+  - "documentation/task_audit/classification.md"
+  - "vision_training/losses/classification_losses.py · compute_classification_loss"
+  - "vision_training/evaluation/classification/temperature_explorer.py · build_positive_masks"
+  - "vision_training/deployment/export_model.py · read_saved_temperature"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "The parts that work, an order for the fixes, and your questions"
+    footnote: "Audit · Image Classification (CLS) · the fifth chapter"
+    narration:
+      - "This last chapter lists what already works, suggests an order for the fixes, and answers the questions this report raises."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_evaluation_results"
+    elements:
+      - {type: box, box: [40, 30, 1720, 160], text: "multi-class weighting: cross_entropy(weight=...) weights each image by its class, as balanced intends;\nthe collapse is a multi-label bug", font: diagram_text, outline: aqua, highlight: [1]}
+      - {type: box, box: [40, 190, 1720, 320], text: "large-K guards: float32 probabilities, a sparse confusion matrix above {{constant:vision_training/evaluation/classification/classification_metrics.py#MAXIMUM_DENSE_CONFUSION_CLASSES:,}} classes,\nboolean positives, curves and explorer only with the per-class report (off in the ImageNet-22k files)", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 350, 1720, 480], text: "export: the saved temperature thresholds are checked against class_thresholds.json\nand the class count of the exported model", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 510, 1720, 640], text: "the measured fixes held: pos_weight lifted the rare-class F1 {{classification.b1.rare_f1_ratio}}×, the smooth augmentation {{classification.l2.final_gain:points}}", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "No verified non-issues are listed, so here is what measurements and code show to work."
+      - "Multi-class weighting does what balanced intends, and the code already guards large-K evaluations: float32 probabilities, a sparse confusion matrix, boolean positives, curves on demand."
+      - "The export checks saved thresholds against their evaluation, and the measured fixes held."
+
+  - kind: html
+    page: diagram
+    title: "What the measurements changed"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 180], text: "training softmax: proposed as {{classification.p2.previous_severity}}, timed at under {{classification.p2.step_share:percent_label}} of a step,\nlowered to {{classification.P2.severity}}", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 210, 1720, 360], text: "augmentation gain: {{classification.l2.first_gain:points}} at step {{classification.l2.first_step:,}}, {{classification.l2.second_gain:points}} at {{classification.l2.second_step:,}}, {{classification.l2.final_gain:points}} at {{classification.l2.steps:,}}\nthe gap narrows as training goes on", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 390, 1720, 540], text: "the multi-label collapse is finite, not NaN:\nthe highest probability stays at {{classification.b1.maximum_probability}}, below the decision threshold", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 570, 1720, 710], text: "still hypotheses: the top-1 gain of a schedule, the speedup of the large-K fix", font: diagram_text, outline: dim, appear: 1, highlight: [1]}
+    narration:
+      - "The measurements also changed the report: the training softmax went from {{classification.p2.previous_severity}} to {{classification.P2.severity}}, the multi-label collapse kept a finite loss, every probability under the threshold, and the augmentation gain shrank as training went on."
+      - "The gain of a schedule and the speedup of the large-K fix remain hypotheses."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 160], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 160], text: "pos_weight in multi_label mode, squeeze_and_excite: False,\nthe example template aligned, drop_last with decorrelation", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 190, 360, 330], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 190, 1720, 330], text: "thresholds and temperature on a calibration split, top-k and thresholds\non logits, multi-label F1, exact threshold labels", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 360, 500], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 360, 1720, 500], text: "a smooth augmentation, a wider head with average pooling, warmup and decay:\neach measured on your data first", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 530, 360, 670], text: "speed, memory", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 530, 1720, 670], text: "streamed large-K metrics, the explorer sliced first, error images from the CPU copies,\nno training softmax", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the one-line changes."
+      - "Then the numbers you trust: a calibration split, rankings on logits, multi-label F1."
+      - "Say you have a free week: test the head and the augmentation on your data, then speed up the evaluation."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "My multi-label run used\nbalanced weighting: broken?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "Check its F1: the measured run collapsed.\nRetrain with pos_weight.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Can I trust the precision\nmy thresholds promise?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "Expect less in production,\nmost for classes with few positives.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Switch my ImageNet-22k run\nto the smooth augmentation?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Try a short run first: synthetic shapes\ngive a direction, not your number.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Remove the training\nsoftmax for speed?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Not for speed: under {{classification.p2.step_share:percent_label}} of a step.\nRemove it because nothing reads it.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Suppose your multi-label run used balanced weighting: is it broken?"
+      - "Check its F1; the measured run collapsed, so retrain with pos weight."
+      - "Can you trust the precision your thresholds promise?"
+      - "Expect less in production, most for classes with few positives."
+      - "Should your ImageNet-22k run switch augmentation now?"
+      - "Try a short run first: synthetic shapes give a direction, not your number."
+      - "Is the training softmax worth removing for speed?"
+      - "Not for speed, under {{classification.p2.step_share:percent_label}} of a step; remove it because nothing reads it."
+
+  - kind: summary
+    title: "Recap of the image classification audit"
+    items:
+      - {text: "Multi-label balanced weights: use pos_weight", sentences: [0]}
+      - {text: "Rank and threshold on logits, not saturated float32", sentences: [1]}
+      - {text: "Thresholds and temperature: a calibration split", sentences: [2]}
+      - {text: "Head and augmentation: the largest measured gaps", sentences: [3]}
+      - {text: "Settled defaults: squeeze and excitation off, template aligned", sentences: [4]}
+      - {text: "Large-K evaluation: memory and time, not accuracy", sentences: [5]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [6]}
+    narration:
+      - "To recap the whole audit: multi-label runs with balanced weighting need pos weight."
+      - "Rank and threshold on logits, since float32 probabilities saturate."
+      - "Fit thresholds and temperature on a calibration split."
+      - "The head and the augmentation gave the largest measured gaps."
+      - "Squeeze and excitation off and an aligned template are cheap, settled changes."
+      - "The large-K evaluation costs memory and time, not accuracy."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

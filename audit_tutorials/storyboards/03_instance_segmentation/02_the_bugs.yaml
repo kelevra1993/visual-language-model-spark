@@ -1,0 +1,140 @@
+# Instance segmentation audit, chapter 2: the bugs of documentation/task_audit/instance_segmentation.md: the pre-trained
+# mask heads refused for the image branch of the template (and the unchecked skip channels), the pasting that leaves
+# probabilities outside the boxes (measured again by the figure script with the real paste_instance_masks), the empty
+# batches into the batch normalization refuted on the GB10, and the medium-severity bugs, two of them left to the object
+# detection and shared pipeline videos. Coordinates of the html scenes are in pixels of the content area (1760 x 740);
+# the facts are read from the report by audit_tutorials/figures/instance_segmentation/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: instance_segmentation
+series_title: "Audit · Instance Segmentation (INS)"
+chapter: 2
+title: "The bugs"
+output_name: audit_instance_segmentation_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [instance_segmentation]
+# "zero" names a probability of nothing and the zero-area boxes of the report, a term of the pasting, not a count
+literal_numbers: [zero]
+references:
+  - "documentation/task_audit/instance_segmentation.md"
+  - "vision_training/models/model_transfer.py · compare_detection_heads"
+  - "vision_training/models/instance_segmentation/mask_head.py · MaskFineInputs"
+  - "vision_training/models/instance_segmentation/mask_operations.py · build_interpolation_weights"
+  - "vision_training/models/instance_segmentation/instance_segmenter.py · InstanceSegmenter.predict_box_mask_logits"
+  - "vision_training/data/detection/coco_masks.py · compute_segmentation_bounding_box"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A transfer refused, a paste that leaks, an empty batch that holds"
+    footnote: "Audit · Instance Segmentation (INS) · the second chapter"
+    narration:
+      - "The report holds {{instance_segmentation.scorecard.bugs:words}} priority bugs for this task and {{instance_segmentation.scorecard.bugs_grouped:words}} smaller ones; the GB10 GPU refuted one of them."
+
+  - kind: html
+    page: diagram
+    title: "A pre-trained mask head is refused"
+    code_reference: "vision_training/configuration_processing/instance_segmentation_checks.py · check_mask_head_fine_inputs"
+    elements:
+      - type: listing
+        box: [40, 20, 1720, 250]
+        font: diagram_monospace_small
+        source: {file: vision_training/configuration_processing/instance_segmentation_checks.py, start: "    # The image branch is not transferred with the mask heads", end: "mask heads, got "}
+        highlights:
+          - {match: "must be \\[0, 0\\] when", sentences: [0]}
+      - {type: box, box: [40, 300, 600, 560], text: "mask_heads_dictionary\nin TRANSFERABLE_COMPONENTS:\ntransferred, frozen,\nits own learning rate", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [630, 300, 1190, 560], text: "mask_fine_inputs, the image branch\n{{config:vision_training/configurations/instance_segmentation/configuration_example.yaml#MaskHead.image_branch_convolutions}} in the template\nleft out of the transfer", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1220, 300, 1720, 560], text: "backbone skips instead:\ncompare_detection_heads\nchecks which blocks,\nnever their channels", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: transfer, freeze and group mask_fine_inputs with the mask heads, and compare the skip channels", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you start a mask head from a trained run: with the image branch of the template on, this check refuses MaskHead pretrained."
+      - "The branch lives in mask fine inputs, outside what the transfer covers; the check says so, so this is a missing feature, not a silent failure."
+      - "With backbone skips instead, compare detection heads checks which blocks are skipped, never their channels."
+      - "The fix transfers mask fine inputs with the heads and compares those channels."
+
+  - kind: html
+    page: diagram
+    title: "The paste leaks past the box"
+    code_reference: "vision_training/models/instance_segmentation/mask_operations.py · paste_instance_masks"
+    elements:
+      - type: curve
+        box: [150, 40, 900, 470]
+        x_range: [-14, 14]
+        y_range: [0, 1.05]
+        x_ticks: "{{instance_segmentation.paste.x_ticks}}"
+        y_ticks: "{{instance_segmentation.paste.y_ticks}}"
+        x_label: "pixels across the left edge of a {{instance_segmentation.b3.box_size}} pixel box"
+        y_label: "pasted probability"
+        series:
+          - {name: "solid mask", colour: aqua, points: "{{instance_segmentation.paste.solid_profile}}", highlight: [0, 1]}
+          - {name: "threshold {{instance_segmentation.b3.example_threshold}}", colour: red, points: "{{instance_segmentation.paste.low_threshold_line}}", highlight: [2]}
+          - {name: "threshold {{instance_segmentation.m1.default_threshold}}", colour: dim, points: "{{instance_segmentation.paste.default_threshold_line}}", highlight: [2]}
+      - {type: arrow, points: [[525, 40], [525, 470]], colour: dim, head: none, dash: [8, 8]}
+      - {type: text, position: [330, 200], text: "outside the box", font: diagram_small, colour: dim, anchor: mm}
+      - {type: text, position: [790, 200], text: "inside the box", font: diagram_small, colour: dim, anchor: mm}
+      - {type: box, box: [1180, 40, 1740, 300], text: "a solid mask, {{instance_segmentation.b3.box_size}} pixel box:\n{{instance_segmentation.b3.leaked_pixels:,}} pixels above zero outside\n{{instance_segmentation.b3.pixels_above_probe:,}} at {{instance_segmentation.b3.probe_probability}} or more\npeak {{instance_segmentation.b3.peak}}", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 330, 1740, 530], text: "measured on the GB10,\nthe same counts reproduced by\nthe figure script of this video\nwith the repository code", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1740, 720], text: "fix: set the pasted probabilities outside the box to zero, which changes nothing at the default threshold", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Paste instance masks resamples a mask with tent weights that reach zero only half a cell outside its box, as in Detectron2."
+      - "Picture a solid mask in a {{instance_segmentation.b3.box_size}} pixel box: {{instance_segmentation.b3.leaked_pixels:,}} pixels outside stay above zero, peaking at {{instance_segmentation.b3.peak:.2f}}, while the docstring promises zero."
+      - "The default threshold of {{config:vision_training/configurations/instance_segmentation/configuration_example.yaml#MaskHead.inference.mask_threshold}} drops them all, but at {{instance_segmentation.b3.example_threshold}} masks spill into the letterbox padding; this video's figure script reproduces the count."
+      - "The fix zeroes the outside, harmless at the default threshold."
+
+  - kind: html
+    page: diagram
+    title: "Empty batches into batch normalization"
+    code_reference: "vision_training/models/instance_segmentation/instance_segmenter.py · InstanceSegmenter.predict_box_mask_logits"
+    elements:
+      - {type: cuboid, box: [80, 130, 280, 330], depth: 40, fill: violet, label: "{{instance_segmentation.b2.empty_shape}}", highlight: [0]}
+      - {type: arrow, points: [[350, 230], [520, 230]]}
+      - {type: box, box: [530, 120, 1040, 340], text: "BatchNorm2d in training mode:\nevery per-level head runs,\neven on a level\nwithout proposals", font: diagram_small, outline: red, highlight: [0]}
+      - {type: arrow, points: [[1050, 230], [1190, 230]], appear: 1}
+      - {type: box, box: [1200, 120, 1720, 340], text: "PyTorch {{instance_segmentation.b2.pytorch_build}}\nFP32, BF16, FP16, with backward:\nno exception, no NaN,\nrunning statistics untouched", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 420, 1720, 540], text: "{{instance_segmentation.B2.status}} · the object detection video reaches the same verdict for its heads", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix, as hygiene only: skip the heads when a batch has no positive proposal, for older PyTorch or export backends", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Every per-level mask head runs even without proposals, so batch normalization in training mode receives an empty tensor."
+      - "The audit expected a crash or NaNs, but on the GB10, PyTorch {{instance_segmentation.b2.pytorch_version}} handled it cleanly, with the running statistics untouched."
+      - "So the bug is refuted; a guard stays as hygiene for older versions and export backends."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 30
+    columns:
+      - heading: "shared with other videos"
+        lines:
+          - "zero-area letterbox boxes"
+          - "  survive NMS, reach the mask head:"
+          - "  the object detection video"
+          - ""
+          - "unrounded letterbox scale:"
+          - "  polygons and boxes drift"
+          - "  from images and RLE masks:"
+          - "  the shared pipeline video"
+      - heading: "this task"
+        lines:
+          - "error captions print network"
+          - "  mask IoUs under highlights"
+          - "  matched at original resolution"
+          - ""
+          - "compute_segmentation_bounding_box"
+          - "  keeps polygon vertices outside"
+          - "  the image: anchor_recall.csv"
+          - "  and fallback boxes"
+    narration:
+      - "Among the smaller bugs, zero-area boxes belong to the object detection video, and the letterbox rounding to the shared pipeline video."
+      - "This task adds captions that disagree with their highlights, and polygon vertices outside the image kept in the boxes."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "The template's mask head design refuses a pre-trained start", sentences: [0]}
+      - {text: "Pasting leaves probabilities outside every box", sentences: [1]}
+      - {text: "Empty batches into batch normalization: refuted", sentences: [2]}
+      - {text: "Smaller: shared letterbox bugs, captions, polygon boxes", sentences: [3]}
+    narration:
+      - "To recap: the winning mask head design cannot start from a trained run, and the check says so."
+      - "Pasting leaves probabilities outside every box, harmless only at the default threshold."
+      - "Empty batches into batch normalization are safe on the PyTorch the audit ran."
+      - "And the smaller bugs are shared with other videos, or touch captions and polygon boxes."
+      - "The next chapter turns to accuracy and convergence."

@@ -1,0 +1,228 @@
+# Object detection audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/object_detection.md: the evaluation score threshold and detections per image measured on a
+# converged run, the class thresholds fitted and scored on the test split, the GPU waiting for the CPU in every training
+# step, the decoding and postprocessing nobody reads, the sort of every anchor to sample a few, the evaluation and
+# export bottlenecks, and the smaller metric and speed items. Coordinates of the html scenes are in pixels of the
+# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/object_detection/figures.py.
+# Colours of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: object_detection
+series_title: "Audit · Object Detection (DET)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_object_detection_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [object_detection]
+# The intersection over union thresholds of the mAP names (mAP@0.5, mAP@[0.5:0.95]), said as "at 0.5" like the object
+# detection tutorials (fixed by the COCO metric, not by a run)
+literal_numbers: ["0.5", "0.95"]
+references:
+  - "documentation/task_audit/object_detection.md"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.save_error_analysis"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.accumulate_evaluation_batch"
+  - "vision_training/models/detection/postprocessing.py · keep_cluster_boxes"
+  - "vision_training/evaluation/detection/mean_average_precision.py · match_detections_to_ground_truth"
+  - "vision_training/evaluation/detection/detection_confusion.py · match_image_detections"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "Truncated curves, thresholds fitted on test, a GPU that stalls"
+    footnote: "Audit · Object Detection (DET) · the fourth chapter"
+    narration:
+      - "This chapter covers what makes the evaluation less trustworthy, then where time and memory go."
+
+  - kind: html
+    page: diagram
+    title: "A score threshold that cuts the curves"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.evaluation_context"
+    elements:
+      - type: listing
+        box: [40, 10, 860, 130]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/object_detection/configuration_small_model.yaml, keys: [ExperimentConfiguration.evaluation.score_threshold], comments: false}
+        highlights:
+          - {key: ExperimentConfiguration.evaluation.score_threshold, sentences: [0]}
+      - type: listing
+        box: [900, 10, 1720, 130]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/object_detection/configuration_small_model.yaml, keys: [Detector.inference.maximum_detections], comments: false}
+        highlights:
+          - {key: Detector.inference.maximum_detections, sentences: [0]}
+      - {type: text, position: [40, 170], text: "{{object_detection.m1.checkpoint}} of the converged {{object_detection.m1.class_count}}-class shapes run, {{object_detection.m1.test_images:,}} test images: detections kept", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 210, 1040, 470]
+        orientation: horizontal
+        values: "{{object_detection.m1.detection_bars}}"
+        labels: ["score ≥ {{object_detection.m1.repository_threshold}}, at most {{object_detection.m1.repository_maximum}}", "score ≥ {{object_detection.m1.low_threshold}}, at most {{object_detection.m1.repository_maximum}}", "score ≥ {{object_detection.m1.low_threshold}}, at most {{object_detection.m1.wide_maximum}}"]
+        value_labels: ["{{object_detection.m1.repository_detections:,}} · {{object_detection.m1.repository_map:percent}}", "{{object_detection.m1.low_detections:,}} · {{object_detection.m1.low_map:percent}}", "{{object_detection.m1.wide_detections:,}} · {{object_detection.m1.wide_map:percent}}"]
+        colours: [dim, yellow, yellow]
+        label_width: 420
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1300, 210, 1740, 470], text: "values: detections\n· mAP@[0.5:0.95]\n\nmAP@0.5: {{object_detection.m1.gain50:points}}\nmAP@[0.5:0.95]:\n{{object_detection.m1.gain:points}}", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 500, 1740, 580], text: "Open Images: the softmax splits the probability of overlapping classes (Vehicle, Car, Wheel): a larger gain expected", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1740, 720], text: "fix: evaluate with score_threshold {{object_detection.m1.low_threshold}} and at most {{object_detection.m1.wide_maximum}} detections on Open Images; no retraining needed", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    exact_facts: [object_detection.m1.low_threshold]
+    narration:
+      - "The evaluation keeps detections from a score of {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.evaluation.score_threshold}}, at most {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#Detector.inference.maximum_detections:words}} per image, cutting the low end of the precision-recall curves."
+      - "On the converged shapes run, a threshold of {{object_detection.m1.low_threshold}} kept {{object_detection.m1.low_detections:,}} detections instead of {{object_detection.m1.repository_detections:,}}, adding {{object_detection.m1.gain50:points}} at 0.5."
+      - "Picture Open Images, where the softmax splits a car between car, vehicle and wheel: the report expects more there."
+
+  - kind: yaml
+    title: "Thresholds fitted on the test split"
+    code_reference: "vision_training/configurations/object_detection/configuration_small_model.yaml · ExperimentConfiguration.test_data_folder"
+    source:
+      file: vision_training/configurations/object_detection/configuration_small_model.yaml
+      keys: [ExperimentConfiguration.validation_data_folder, ExperimentConfiguration.test_data_folder, ExperimentConfiguration.evaluation.target_precision]
+    highlights:
+      - {key: ExperimentConfiguration.evaluation.target_precision, sentences: [0]}
+      - {key: ExperimentConfiguration.validation_data_folder, sentences: [0]}
+      - {key: ExperimentConfiguration.test_data_folder, sentences: [0]}
+    narration:
+      - "Class thresholds json is fitted on the test split and scored on it, and the shipped files even point validation to the test folder."
+      - "The precision by score table reads fixed scores instead, but the exported thresholds keep the optimism; the fix fits them on a held-out split."
+
+  - kind: html
+    page: diagram
+    title: "Synchronizations in every step"
+    code_reference: "vision_training/models/detection/two_stage_detector.py · TwoStageDetector._rearrange_predictions_by_batch"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 220]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/detection/two_stage_detector.py, start: "        for batch_index in range\\(batch_size\\):", end: "                    rearranged_predictions\\[tensor_name\\].append"}
+        highlights:
+          - {match: "image_indices = torch.where\\(squeezed_indices == batch_index\\)", sentences: [1]}
+      - type: bars
+        box: [40, 260, 1100, 430]
+        orientation: horizontal
+        values: "{{object_detection.p1.time_bars}}"
+        labels: ["training step", "in cudaStreamSynchronize"]
+        value_labels: ["{{object_detection.p1.step_milliseconds:.2f}} ms", "{{object_detection.p1.wait_milliseconds}} ms, {{object_detection.p1.wait_share:percent_label}}"]
+        colours: [dim, violet]
+        label_width: 300
+        highlight: [0]
+      - {type: box, box: [1160, 250, 1720, 440], text: "per training step:\n{{object_detection.p1.synchronizations}} cudaStreamSynchronize\n{{object_detection.p1.nonzero_calls}} aten::nonzero\n{{object_detection.p1.item_calls}} aten::item", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 470, 1720, 580], text: "_rearrange_predictions_by_batch: a torch.where per image and stacked copies that training never reads\n_prepare_detector_inputs masks {{object_detection.p1.masked_tensors}} tensors; every level and loss adds boolean masks", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: skip the rearrangement in training, compute the nonzero indices once,\nmasked weighted sums in the losses instead of boolean indexing", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The torch profiler counted {{object_detection.p1.synchronizations:words}} synchronizations and {{object_detection.p1.nonzero_calls:words}} nonzero calls per step: {{object_detection.p1.wait_milliseconds}} of {{object_detection.p1.step_milliseconds:.2f}} milliseconds lost to stalls, {{object_detection.p1.wait_share:percent_label}}."
+      - "Faced with that, start with rearrange predictions by batch: a where per image, and copies training never reads."
+      - "The fix skips it in training, computes nonzero indices once and uses masked sums."
+
+  - kind: html
+    page: diagram
+    title: "Decoding and postprocessing nobody reads"
+    code_reference: "vision_training/models/detection/detection_head.py · DetectionHead.predict_from_pooled_features"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 120]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/detection/detection_head.py, start: "        detection_boxes = apply_regression_predictions\\(", end: "            boxes=proposal_boxes\\[:, 1:\\]\\)"}
+        highlights:
+          - {match: "detection_boxes = apply_regression_predictions\\(", sentences: [0]}
+      - type: listing
+        box: [40, 140, 1720, 220]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/detection/two_stage_detector.py, start: "        if not self.training:$", end: "            model_output_dictionary.update\\(postprocess_detections\\("}
+        highlights:
+          - {match: "if not self.training:$", sentences: [1]}
+      - {type: box, box: [40, 260, 860, 560], text: "training: every class of every\nsampled proposal decoded,\n{{object_detection.p2.decoded_boxes:,}} boxes at batch {{object_detection.p2.decoded_batch}}\n\n+{{object_detection.p2.decode_milliseconds}} ms, +{{object_detection.p2.decode_gibibytes}} GiB at batch {{object_detection.p2.decode_batch}},\n{{object_detection.p2.decode_proposals}} proposals, {{object_detection.p2.decode_classes}} classes", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 260, 1720, 560], text: "validation loss: eval mode with\nground truth, so postprocess_detections\nruns, then its detections are dropped\n\n+{{object_detection.p2.validation_milliseconds}} ms at batch {{object_detection.p2.validation_batch}},\n{{object_detection.p2.validation_image_size}} pixels, {{object_detection.p2.validation_classes}} classes", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: decode only when not self.training; postprocess only when not training\nand without ground truth", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The head decodes every class of every proposal even in training, where nothing reads them: {{object_detection.p2.decode_milliseconds}} milliseconds per step."
+      - "And the validation loss runs in evaluation mode, so it also postprocesses, then discards, its detections, {{object_detection.p2.validation_milliseconds}} milliseconds more; the fix gates both."
+
+  - kind: html
+    page: diagram
+    title: "Sorting every anchor to sample a few"
+    code_reference: "vision_training/models/detection/target_assignment.py · sample_positive_and_negative_training_targets"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 120]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/detection/target_assignment.py, start: "    random_order = torch.argsort", end: "    ranks = torch.empty_like"}
+        highlights:
+          - {match: "random_order = torch.argsort", sentences: [0]}
+      - {type: text, position: [260, 150], text: "milliseconds per step", font: diagram_small, colour: dim, anchor: ma}
+      - type: bars
+        box: [60, 240, 460, 480]
+        orientation: vertical
+        values: "{{object_detection.p4.time_bars}}"
+        labels: ["argsort", "random top-k"]
+        value_labels: ["{{object_detection.p4.current_milliseconds}}", "{{object_detection.p4.random_milliseconds}}"]
+        colours: [red, aqua]
+        appear: 1
+        highlight: [1]
+      - {type: text, position: [740, 150], text: "gibibytes per step", font: diagram_small, colour: dim, anchor: ma}
+      - type: bars
+        box: [540, 240, 940, 480]
+        orientation: vertical
+        values: "{{object_detection.p4.memory_bars}}"
+        labels: ["argsort", "random top-k"]
+        value_labels: ["{{object_detection.p4.current_gibibytes}}", "{{object_detection.p4.random_gibibytes}}"]
+        colours: [red, aqua]
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1020, 170, 1720, 470], text: "batch {{object_detection.p4.batch}} × {{object_detection.p4.anchors:,}} anchors:\n{{object_detection.p4.sorted_elements:,}} keys sorted\nto keep {{object_detection.p4.samples}} anchors per image\n\n{{object_detection.p4.speedup}}× faster, {{object_detection.p4.saved_milliseconds}} ms\nsaved per step", font: diagram_text, outline: violet, highlight: [0, 1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: a pair of torch.topk calls on masked random keys, giving compact index tensors directly", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "To sample {{object_detection.p4.samples:words}} anchors per image, the trainer sorts random keys over all {{object_detection.p4.sorted_elements:,}} anchors of a batch of {{object_detection.p4.batch:words}}."
+      - "That took {{object_detection.p4.current_milliseconds}} milliseconds on the GB10, against {{object_detection.p4.random_milliseconds}} for a random top-k draw, the fix."
+
+  - kind: html
+    page: diagram
+    title: "Evaluation and export bottlenecks"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.accumulate_evaluation_batch"
+    elements:
+      - {type: box, box: [40, 20, 860, 180], text: "accumulate_evaluation_batch\n{{object_detection.p5.synchronizations_low}} to {{object_detection.p5.synchronizations_high}} GPU synchronizations per batch", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 20, 1720, 180], text: "keep_cluster_boxes\na torch.equal synchronization\nat every Cluster-NMS iteration", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 210, 860, 370], text: "the confusion matrices\nPython loops over images\nand detections", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 210, 1720, 370], text: "mean_average_precision.py\n{{object_detection.p5.buckets:,}} buckets of threshold,\nsize and class, empty ones included", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 400, 1720, 540], text: "InferenceDetector with Detector.shared False: every level head runs on every proposal,\n{{object_detection.p5.head_waste}}× the head work of the export", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: one bulk transfer per batch, a convergence check every few iterations, empty buckets skipped,\nvectorized matching, and Detector.shared True; proven in the code, not timed", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The evaluation synchronizes up to {{object_detection.p5.synchronizations_high}} times per batch, checks Cluster-NMS convergence every iteration and loops in Python."
+      - "And with one head per level, the export runs every head on every proposal, all proven in the code, not timed."
+
+  - kind: text_panel
+    title: "Smaller metric and speed items"
+    font_size: 28
+    columns:
+      - heading: "metrics"
+        lines:
+          - "mean_average_precision.py: the"
+          - "  PASCAL VOC matching, kept on"
+          - "  purpose by its docstring;"
+          - "  the confusion matrix: COCO"
+          - "network-resolution size bins"
+          - "  divide by the whole square,"
+          - "  not the letterbox window"
+      - heading: "speed"
+        lines:
+          - "backbone, SE and neck unfused:"
+          - "  torch.compile, channels_last"
+          - "  (Hypothesis on the speedup)"
+          - "box preprocessing in Python"
+          - "  in the loader workers:"
+          - "  the shared pipeline video"
+    narration:
+      - "The mAP keeps PASCAL VOC matching on purpose, the confusion matrix matches like COCO, and the size bins divide by the whole square."
+      - "Fusing the backbone is a hypothesis; the host preprocessing is covered in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Score threshold {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.evaluation.score_threshold}}: truncated curves", sentences: [0]}
+      - {text: "Thresholds fitted and scored on the test split", sentences: [1]}
+      - {text: "{{object_detection.p1.wait_share:percent_label}} of a step in synchronizations", sentences: [2]}
+      - {text: "Decoding, postprocessing and sorting nobody needs", sentences: [3]}
+      - {text: "Evaluation loops and heads run in vain", sentences: [4]}
+    narration:
+      - "To recap: the evaluation threshold cuts the low end of the curves, a fix without retraining."
+      - "The exported class thresholds are fitted and scored on the same test split."
+      - "Synchronizations block {{object_detection.p1.wait_share:percent_label}} of every training step."
+      - "Training decodes, postprocesses and sorts what nobody needs."
+      - "And the evaluation and the export lose time in loops and in heads run in vain."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

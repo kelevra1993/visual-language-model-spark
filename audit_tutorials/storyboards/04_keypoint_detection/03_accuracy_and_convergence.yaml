@@ -1,0 +1,146 @@
+# Keypoint detection audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/keypoint_detection.md: the COCO training images without keypoints and the focal loss of an
+# empty batch, the push term without its factor of one half and the tuning caveat of its GB10 probe, the single
+# projection of the heatmaps and tags, the flips and rotations, and the medium-severity hindrances. Coordinates of the
+# html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/keypoint_detection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: keypoint_detection
+series_title: "Audit · Keypoint Detection (KPT)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_keypoint_detection_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [keypoint_detection]
+references:
+  - "documentation/task_audit/keypoint_detection.md"
+  - "vision_training/data/detection/coco_dataset.py"
+  - "vision_training/losses/keypoint_losses.py · compute_heatmap_loss"
+  - "vision_training/losses/keypoint_losses.py · compute_tag_losses"
+  - "vision_training/models/keypoints/hrnet.py · build_prediction_head"
+  - "vision_training/configuration_processing/common_checks.py · REMOVED_SETTINGS"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Empty images, a weak push, one shared projection, no flips"
+    footnote: "Audit · Keypoint Detection (KPT) · the third chapter"
+    narration:
+      - "This chapter covers what limits learning, from the data to the losses and the head."
+
+  - kind: html
+    page: diagram
+    title: "Training images without keypoints"
+    code_reference: "vision_training/losses/keypoint_losses.py · compute_heatmap_loss"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 70]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/keypoint_detection/configuration_example.yaml, start: "# COCO 2017 person keypoints", end: "batches of 16 per epoch"}
+        highlights:
+          - {match: "all 118,287 train images \\(56,599 with keypoints\\)", sentences: [0]}
+      - type: bars
+        box: [40, 130, 1000, 330]
+        orientation: horizontal
+        values: "{{keypoint_detection.l1.image_bars}}"
+        labels: ["with keypoints", "without keypoints"]
+        value_labels: ["{{keypoint_detection.l1.keypoint_images:,}}", "{{keypoint_detection.l1.empty_images:,}}"]
+        colours: [aqua, red]
+        label_width: 260
+        highlight: [0]
+      - {type: box, box: [1100, 130, 1720, 330], text: "{{keypoint_detection.l1.empty_share:percent}} of the COCO\ntraining images, kept\nby the data set", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 380, 860, 560], text: "an empty batch: the focal sum\ndivided by one instead of ~{{keypoint_detection.l1.spike}}", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 380, 1720, 560], text: "gradients never clipped:\nOptimization.gradient_clipping_norm\nis a removed setting", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: filter the images without keypoints from the training split, and an EMA of the positive count\nfor the focal denominator · proven in the code, the COCO gain a hypothesis", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Picture the COCO template: {{keypoint_detection.l1.empty_images:,}} of its {{keypoint_detection.l1.total_images:,}} training images, {{keypoint_detection.l1.empty_share:percent}}, hold no keypoint, and none are filtered."
+      - "They waste compute, and an empty batch divides the focal loss by one instead of about {{keypoint_detection.l1.spike}}, with gradients never clipped."
+      - "The fix filters them from training and steadies the denominator; the gain on COCO is a hypothesis."
+
+  - kind: html
+    page: diagram
+    title: "The push without its half"
+    code_reference: "vision_training/losses/keypoint_losses.py · compute_tag_losses"
+    # The push weight of the third training of the report, quoted whole since it differs from the default in the third decimal
+    exact_facts: [keypoint_detection.b2.third_run_push_weight]
+    elements:
+      - {type: text, position: [40, 20], text: "gradient of one push term against the tag distance", font: diagram_small, colour: dim, anchor: la}
+      - type: curve
+        box: [140, 60, 760, 400]
+        series:
+          - {name: "exp(-d²), the repository", colour: red, points: "{{keypoint_detection.l2.repository_points}}", highlight: [1]}
+          - {name: "exp(-d²/2), Associative Embedding", colour: aqua, points: "{{keypoint_detection.l2.official_points}}", highlight: [1]}
+        x_range: "{{keypoint_detection.l2.distance_range}}"
+        y_range: "{{keypoint_detection.l2.gradient_range}}"
+        x_ticks: "{{keypoint_detection.l2.distance_ticks}}"
+        y_ticks: "{{keypoint_detection.l2.gradient_ticks}}"
+        x_label: "tag distance between objects"
+        y_label: "gradient"
+        highlight: [0]
+      - {type: box, box: [1240, 60, 1720, 200], text: "at {{keypoint_detection.l2.distance}}: {{keypoint_detection.l2.official_gradient}} against\n{{keypoint_detection.l2.repository_gradient}}, {{keypoint_detection.l2.gradient_ratio}}× weaker", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 480, 860, 590], text: "COCO mix probe, {{keypoint_detection.b2.probe_steps}} steps, equal weights: separation\n+{{keypoint_detection.b2.probe_inter_gain:percent}}, accuracy {{keypoint_detection.b2.probe_accuracy_before:percent}} → {{keypoint_detection.b2.probe_accuracy_after:percent}}", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 480, 1720, 590], text: "branch fix, push weight {{keypoint_detection.b2.third_run_push_weight}}, {{keypoint_detection.b7.image_size}} px:\nseparation +{{keypoint_detection.b2.third_run_inter_gain:percent}}", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 620, 1720, 720], text: "fix: torch.exp(-0.5*tag_differences**2), with a lower tag_push_weight", font: diagram_monospace_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Compute tag losses pushes with exp of minus d squared, where Associative Embedding halves the exponent."
+      - "At a tag distance of {{keypoint_detection.l2.distance}}, its gradient is {{keypoint_detection.l2.gradient_ratio}} times weaker, right where tags should clear the tag threshold of {{keypoint_detection.l2.tag_threshold}}."
+      - "Say you fix it with the averaging at equal weights: a COCO mix probe separated objects {{keypoint_detection.b2.probe_inter_gain:percent}} more, but accuracy fell from {{keypoint_detection.b2.probe_accuracy_before:percent}} to {{keypoint_detection.b2.probe_accuracy_after:percent}}."
+      - "With the branch fix and a push weight of {{keypoint_detection.b2.third_run_push_weight}}, separation rose {{keypoint_detection.b2.third_run_inter_gain:percent}} instead."
+
+  - kind: html
+    page: diagram
+    title: "One projection for heatmaps and tags"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · KeypointDetector"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 200]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/keypoint_detection/configuration_example.yaml, keys: [HRNet.base_width, KeypointHead.hidden_width], comments: true}
+        highlights:
+          - {key: HRNet.base_width, sentences: [0]}
+          - {key: KeypointHead.hidden_width, sentences: [0]}
+      - {type: box, box: [40, 260, 420, 420], text: "{{keypoint_detection.l3.coco_input_channels}} features\nof the HRNet branch", font: diagram_text, outline: border, appear: 0}
+      - {type: arrow, points: [[430, 340], [680, 340]], label: "pointwise conv", label_position: [555, 310]}
+      - {type: box, box: [690, 260, 1170, 420], text: "{{keypoint_detection.l3.coco_output_channels}} maps:\n{{keypoint_detection.m1.keypoint_count}} heatmaps, {{keypoint_detection.m1.keypoint_count}} tags", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [1230, 260, 1720, 420], text: "the benchmark plan:\n{{keypoint_detection.l3.stage_input_channels}} → {{keypoint_detection.l3.stage_output_channels}} in one layer", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: separate light heatmap and tag branches from the same hidden width · gain: a hypothesis", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The template sets no hidden width, so one pointwise convolution turns {{keypoint_detection.l3.coco_input_channels}} features into {{keypoint_detection.l3.coco_output_channels}} heatmaps and tags, a rank-deficient projection."
+      - "The benchmark plan projects {{keypoint_detection.l3.stage_input_channels}} channels to {{keypoint_detection.l3.stage_output_channels}} through one layer; the fix splits heatmap and tag branches, a hypothesis."
+
+  - kind: text_panel
+    title: "Flips, rotation and the other hindrances"
+    font_size: 30
+    columns:
+      - heading: "augmentation, hypotheses"
+        lines:
+          - "no left and right keypoint swap:"
+          - "  horizontal flips stay off"
+          - "rotation within ±{{keypoint_detection.l4.rotation_degrees}}°,"
+          - "  HigherHRNet ±{{keypoint_detection.l4.reference_rotation_degrees}}°"
+          - "flips on COCO, by the report:"
+          - "  +{{keypoint_detection.l4.flip_gain_low}} to {{keypoint_detection.l4.flip_gain_high}} AP"
+      - heading: "medium items"
+        lines:
+          - "heatmap losses of both strides"
+          - "  summed: their weight doubles"
+          - "  with the branch on"
+          - "weight decay on normalization"
+          - "  layers: shared pipeline video"
+    narration:
+      - "Flips stay off without a left and right keypoint swap, and rotation stops at {{keypoint_detection.l4.rotation_degrees:words}} degrees against {{keypoint_detection.l4.reference_rotation_degrees:words}} in HigherHRNet; both are hypotheses."
+      - "Summing both heatmap strides doubles their weight, and weight decay on normalization is covered in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "{{keypoint_detection.l1.empty_share:percent}} of COCO training images without keypoints", sentences: [0]}
+      - {text: "Push without its half: {{keypoint_detection.l2.gradient_ratio}}× weaker gradient", sentences: [1]}
+      - {text: "Fixing the push needs a lower push weight", sentences: [2]}
+      - {text: "One narrow projection, flips off", sentences: [3]}
+    narration:
+      - "To recap: more than half the COCO training images hold no keypoint."
+      - "The push lacks its half factor, its gradient {{keypoint_detection.l2.gradient_ratio}} times weaker."
+      - "Fixing the push needs a lower weight, or objects widen."
+      - "And heatmaps and tags share one narrow projection, while flips stay off."
+      - "The next chapter covers the metrics, the speed and the memory."

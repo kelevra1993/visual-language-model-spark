@@ -1,0 +1,158 @@
+# Frame selection audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/frame_selection.md: the selection loss on raw logits that the decoders do not share, its
+# worked example of a near-zero loss with a wrong pick, the GB10 ablation of the real FrameSelector (the refuted log
+# softmax, the log-odds, the balanced per-frame loss), the unselected frames outnumbering the wanted ones under an
+# unweighted loss and a batch accuracy that hides a collapse, and the flip and crop of the template. Coordinates of the
+# html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/frame_selection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: frame_selection
+series_title: "Audit · Frame Selection (SEL)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_frame_selection_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [frame_selection]
+references:
+  - "documentation/task_audit/frame_selection.md"
+  - "vision_training/models/sequence/frame_selector.py · FrameSelector.forward"
+  - "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.compute_batch_metrics"
+  - "vision_training/configurations/frame_selection/configuration_example.yaml · ClassificationHead.class_weighting"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "A loss the decoders do not share, and what fixing it gained"
+    footnote: "Audit · Frame Selection (SEL) · the third chapter"
+    narration:
+      - "This chapter covers what limits learning, with the ablation that measured the fixes."
+
+  - kind: code
+    title: "The selection loss on raw logits"
+    code_reference: "vision_training/losses/sequence_losses.py · compute_frame_selection_loss"
+    source:
+      file: vision_training/losses/sequence_losses.py
+      function: compute_frame_selection_loss
+      start: "real_frames = labels != IGNORED_LABEL_INDEX"
+      end: "return \\(class_losses"
+    highlights:
+      - {match: "logits = class_logits.float\\(\\)", sentences: [0]}
+      - {match: "frame_log_probabilities = torch.log_softmax\\(input=masked_logits, dim=1\\)", sentences: [0, 1]}
+    narration:
+      - "For every wanted class, the selection loss takes a softmax of the raw logits over the frames."
+      - "The per-frame softmax, the ranking and both decoders ignore an offset added to every logit of a frame; this loss does not."
+
+  - kind: html
+    page: diagram
+    title: "A tiny loss, a wrong pick"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - type: grid
+        box: [260, 90, 820, 330]
+        values: "{{frame_selection.l1.example_logits_grid}}"
+        show_values: true
+        decimals: 0
+        font: diagram_text
+        row_labels: ["true frame", "other frame"]
+        column_labels: ["wanted", "unselected", "other class"]
+        low_colour: box
+        high_colour: aqua
+        marks: [{row: 0, column: 0, sentences: [0, 1]}, {row: 1, column: 0, sentences: [0, 1]}, {row: 0, column: 1, sentences: [2]}]
+      - {type: text, position: [540, 380], text: "logits of the example of the report", font: diagram_small, colour: dim, anchor: ma}
+      - {type: box, box: [900, 60, 1720, 200], text: "selection loss, wanted column over the frames:\n{{frame_selection.l1.example_loss}}, almost no gradient", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 230, 1720, 400], text: "per frame: p(wanted) {{frame_selection.l1.example_true_probability_rounded:.2f}} against {{frame_selection.l1.example_other_probability_rounded:.2f}}\nHungarian gain {{frame_selection.l1.example_true_gain_rounded}} against +{{frame_selection.l1.example_other_gain_rounded}}\nevery decoder: {{frame_selection.l1.example_accuracy:percent}} right", font: diagram_text, outline: red, appear: 2, highlight: [2, 3]}
+      - {type: box, box: [40, 440, 1720, 560], text: "raising every logit of a frame, unselected included, lowers this loss without helping any decoder", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: the selection loss on the log-odds, logits − logits[unselected], the Hungarian gain itself; never log_softmax", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Imagine the report's example: the true frame has a wanted logit of {{frame_selection.l1.example_true_wanted_logit}}, the other frame only {{frame_selection.l1.example_other_wanted_logit}}."
+      - "Over the frames, the true one wins by far, so the selection loss is tiny."
+      - "But its unselected logit is {{frame_selection.l1.example_true_unselected_logit}}: per frame, its wanted probability is {{frame_selection.l1.example_true_probability_rounded:.2f}} against {{frame_selection.l1.example_other_probability_rounded:.2f}}, and its Hungarian gain is {{frame_selection.l1.example_true_gain_rounded:words}} against {{frame_selection.l1.example_other_gain_rounded:words}}."
+      - "Every decoder picks the wrong frame, yet the loss barely moves."
+      - "The fix trains the loss on the log-odds, the wanted minus the unselected logit: the Hungarian gain itself."
+
+  - kind: html
+    page: diagram
+    title: "The ablation on the real FrameSelector"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: text, position: [40, 20], text: "test errors after {{frame_selection.l1.steps:,}} steps, shorter is better", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 70, 1000, 580]
+        orientation: horizontal
+        groups: ["current: raw logits", "log_softmax, refuted", "per-frame loss + log-odds", "log-odds only", "balanced loss + log-odds"]
+        label_width: 330
+        series:
+          - {name: "Hungarian selection error", colour: aqua, values: "{{frame_selection.l1.hungarian_errors}}", value_labels: "{{frame_selection.l1.hungarian_error_labels}}"}
+          - {name: "sequences not fully right", colour: dim, values: "{{frame_selection.l1.sequence_errors}}", value_labels: "{{frame_selection.l1.sequence_error_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1240, 40, 1740, 330], text: "the real FrameSelector\n{{frame_selection.l1.model}}\n{{frame_selection.l1.data_name}}\n{{frame_selection.l1.image_size}}×{{frame_selection.l1.image_size}} pixels, seed {{frame_selection.l1.seed}}\n{{frame_selection.l1.train_sequences:,}} / {{frame_selection.l1.test_sequences}} sequences\nbatch {{frame_selection.l1.batch_size}}, cosine schedule", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [1240, 360, 1740, 580], text: "balanced loss + log-odds\naccuracy {{frame_selection.f3.hungarian_gain:points}}\nfully right {{frame_selection.f3.exact_gain:points}}\nsequence errors halved", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1740, 720], text: "an earlier {{frame_selection.l1.probe_steps}}-step probe: {{frame_selection.l1.probe_repo:percent}} for the current loss, {{frame_selection.l1.probe_log_odds:percent}} with the log-odds, {{frame_selection.l1.probe_log_softmax:percent}} with log_softmax", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "The chart shows the test errors of {{frame_selection.l1.variant_count:words}} variants after {{frame_selection.l1.steps:,}} steps, so shorter is better."
+      - "Log softmax, a tempting fix, was refuted: it ended at {{frame_selection.f4.exact:percent}} fully right sequences, below the current loss at {{frame_selection.f1.exact:percent}}."
+      - "The log-odds alone lifted the Hungarian selection accuracy from {{frame_selection.f1.hungarian:percent}} to {{frame_selection.f5.hungarian:percent}}."
+      - "Adding a balanced per-frame loss lifted fully right sequences to {{frame_selection.f3.exact:percent}}, halving their errors from {{frame_selection.f3.repo_sequence_error:percent}} to {{frame_selection.f3.sequence_error:percent}}."
+
+  - kind: html
+    page: diagram
+    title: "Unselected frames everywhere, a blind batch accuracy"
+    code_reference: "vision_training/configurations/frame_selection/configuration_example.yaml · ClassificationHead.class_weighting"
+    elements:
+      - {type: text, position: [40, 20], text: "a sequence of {{frame_selection.l2.sequence_frames}} frames, {{frame_selection.l2.wanted_classes}} wanted classes, {{frame_selection.l2.frames_per_class}} frame each", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 60, 1720, 120], values: "{{frame_selection.l2.frame_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [40, 160, 840, 310], text: "{{frame_selection.l2.background_share:percent}} of the frames unselected\nclass_weighting: none in the template", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [880, 160, 1720, 310], text: "batch Accuracy about {{frame_selection.l2.background_share:percent}}\nfor a model predicting unselected everywhere", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: text, position: [40, 340], text: "Hungarian selection accuracy at step {{frame_selection.f1.early_step}}", font: diagram_small, colour: dim, anchor: la, appear: 3}
+      - type: bars
+        box: [40, 375, 1050, 575]
+        orientation: horizontal
+        values: "{{frame_selection.l1.step400_bars}}"
+        labels: ["log_softmax", "current loss", "log-odds only", "balanced + log-odds"]
+        value_labels: "{{frame_selection.l1.step400_labels}}"
+        colours: [dim, dim, aqua, aqua]
+        label_width: 260
+        appear: 3
+        highlight: [3]
+      - {type: box, box: [1300, 360, 1720, 575], text: "{{frame_selection.f3.step400_gain:points}} at step {{frame_selection.f1.early_step}}\nover the current loss\n{{frame_selection.l2.exact_gain_over_log_odds:points}} fully right\nover log-odds only", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: track the batch Selection Accuracy during training, and benchmark balanced class weighting with the log-odds loss", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Picture a sequence of {{frame_selection.l2.sequence_frames:words}} frames, {{frame_selection.l2.wanted_classes:words}} wanted classes and one frame each: {{frame_selection.l2.background_share:percent}} of its frames are unselected."
+      - "With class weighting at none, the per-frame loss pushes the wanted probabilities down, against the selection loss."
+      - "The batch accuracy reads about {{frame_selection.l2.background_share:percent}} even for a model predicting unselected everywhere."
+      - "In the ablation, the balanced loss with the log-odds led by {{frame_selection.f3.step400_gain:points}} at step {{frame_selection.f1.early_step}}, and beat the log-odds alone on fully right sequences."
+      - "The fix tracks the selection accuracy and benchmarks balanced weighting."
+
+  - kind: yaml
+    title: "Flip and crop on by default"
+    code_reference: "vision_training/configurations/frame_selection/configuration_example.yaml · Data.data_augmentation"
+    source:
+      file: vision_training/configurations/frame_selection/configuration_example.yaml
+      keys: [Data.data_augmentation.probability, Data.data_augmentation.types.random_crop, Data.data_augmentation.types.random_left_right_flip]
+    highlights:
+      - {key: Data.data_augmentation.types.random_left_right_flip, sentences: [0]}
+      - {match: "# Geometric augmentations : off when a class depends on an orientation", sentences: [0]}
+      - {key: Data.data_augmentation.types.random_crop, sentences: [1]}
+      - {match: "# Random Crop : ", sentences: [1]}
+      - {key: Data.data_augmentation.probability, sentences: [2]}
+    narration:
+      - "The template turns the flip on, in the geometric block whose comment asks to keep these types off for orientation-dependent classes."
+      - "Random crop is on too, cutting up to {{frame_selection.l3.crop_cut:percent_label}} of each side, which can remove the framing a class is judged on."
+      - "In the code, a type fires only once its sequence is augmented: {{frame_selection.l3.flip_share:percent_label}} of the sequences are flipped and {{frame_selection.l3.crop_share:percent_label}} cropped, less than the report suggests."
+      - "The fix turns both off; unclipped recurrent gradients and the other shared sequence issues are covered in the sequence classification video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "The selection loss on raw logits ignores the decoders", sentences: [0]}
+      - {text: "Log-odds: {{frame_selection.f5.hungarian_gain:points}} accuracy; log_softmax refuted", sentences: [1]}
+      - {text: "Balanced loss + log-odds: sequence errors halved", sentences: [2]}
+      - {text: "Imbalance hides behind the batch accuracy", sentences: [3]}
+      - {text: "Flip and crop on by default", sentences: [4]}
+    narration:
+      - "To recap: the selection loss on raw logits can be tiny while every decoder picks wrong."
+      - "The log-odds gained {{frame_selection.f5.hungarian_gain:points}} of Hungarian accuracy; log softmax lost fully right sequences."
+      - "Adding a balanced per-frame loss halved the sequences with a wrong pick."
+      - "Most frames are unselected, and the batch accuracy hides a collapsed model."
+      - "And the template flips and crops, which can break view or framing labels."
+      - "The next chapter covers the metrics, the speed and the memory."
