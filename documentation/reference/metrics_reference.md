@@ -128,7 +128,7 @@ A per-class metric is averaged in one of two ways.
 A low macro F1 next to a high accuracy points at a few weak classes, listed first in the per-class table.
 
 ### Top-k Accuracy
-Top-k accuracy tells whether the true class is among the first guesses: `Top-5 Accuracy`, `compute_top_k_accuracy`, k being `TOP_K_ACCURACY_CLASSES` = 5. A large gap with the accuracy means errors between close classes. With 5 classes or fewer it is always 100.00 %.
+Top-k accuracy tells whether the true class is among the first guesses: `Top-5 Accuracy`, `compute_top_k_accuracy`, k being `TOP_K_ACCURACY_CLASSES` = 5. A large gap with the accuracy means errors between close classes. With 5 classes or fewer it is always 100.00 %. The classes are ranked on the logits (`select_top_classes`): a `float32` softmax rounds every class more than about 103 below the top logit to exactly 0, and a ranking on those tied zeros would follow no logit order.
 
 ### ROC Curve And ROC AUC
 The ROC AUC tells how well the scores of one class separate its samples from all others, whatever the threshold. It appears in `roc_curves.png`, the `ROC AUC` column and `Macro ROC AUC` (`vision_training/evaluation/classification/score_curves.py`). 50 % is chance, 100 % a perfect ranking. It ignores how rare the class is; read the average precision for a rare class.

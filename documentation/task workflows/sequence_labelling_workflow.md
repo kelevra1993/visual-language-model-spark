@@ -464,7 +464,7 @@ class_logits [4, 6, 71] torch.float32     class_probabilities [4, 6, 71] torch.f
 ```
 
 ### Step 4.4 — `accumulate_evaluation_batch()` → `compute_sequence_exact_matches()`
-It keeps the labelled frames (`labels != -100`) with their sequence and position. `compute_sequence_exact_matches()` tells, for every sequence holding a labelled frame, whether all are right. `dump_errors()` then runs while the frames are in the batch.
+It keeps the labelled frames (`labels != -100`) with their sequence and position, and the indices of the 5 classes of highest logit of every labelled frame (`select_top_classes()`) for the top-5 accuracy. `compute_sequence_exact_matches()` tells, for every sequence holding a labelled frame, whether all are right. `dump_errors()` then runs while the frames are in the batch.
 
 ### Step 4.5 — `dump_errors()` → `build_frame_prediction_captions()` + `build_frame_grid()`
 Every wrong frame gives one image: the grid of its sequence, every frame captioned with its number and `true/predicted` (`X ` before a wrong frame, `none` for an unlabelled one), under a bar `frame <index> : <true> -> <predicted> <score>`. It is saved as `Errors/<TRUE>-TO-<PREDICTED>/<sequence>_frame<index>_<score>.png`, at most `maximum_per_class_pair` per pair.

@@ -238,18 +238,23 @@ def test_evaluation_keeps_the_probabilities_in_float32() -> None:
     """
     trainer = object.__new__(ClassificationTrainer)
     trainer.per_class_report, trainer.error_dumps_configuration = False, {"activated": False}
-    accumulator = {"probabilities": [], "labels": [], "sample_identifiers": [], "logits": []}
+    trainer.output_mode, trainer.top_k = "multi_class", 2
+    accumulator = {"probabilities": [], "labels": [], "sample_identifiers": [], "top_classes": [], "logits": []}
 
     # A test batch of 6 samples over 5 classes, the samples 0, 2, 3 and 5 kept
     generator = torch.Generator().manual_seed(7)
-    class_probabilities = torch.softmax(input=torch.randn(size=(6, 5), generator=generator), dim=-1)
+    class_logits = torch.randn(size=(6, 5), generator=generator)
+    class_probabilities = torch.softmax(input=class_logits, dim=-1)
     batch = {"labels": torch.tensor(data=[0, 1, 2, 3, 4, 0]), SAMPLE_IDENTIFIERS_KEY: torch.arange(end=6)}
     trainer.accumulate_evaluation_batch(accumulator=accumulator, batch=batch,
-                                        predictions={"class_probabilities": class_probabilities},
+                                        predictions={"class_probabilities": class_probabilities,
+                                                     "class_logits": class_logits},
                                         sample_indices=[0, 2, 3, 5])
     kept_probabilities = accumulator["probabilities"][0]
     assert kept_probabilities.dtype == torch.float32
     assert torch.equal(input=kept_probabilities, other=class_probabilities[[0, 2, 3, 5]])
+    # Only the indices of the top_k classes of the kept samples, ranked on their logits
+    assert torch.equal(input=accumulator["top_classes"][0], other=class_logits[[0, 2, 3, 5]].topk(k=2, dim=1).indices)
 
     # The thresholds only sort and compare the probabilities, so float32 and float64 give the same thresholds
     kept_labels = batch["labels"][[0, 2, 3, 5]]
@@ -306,7 +311,9 @@ def evaluate_dense_and_sparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     class_logits = 3.0 * torch.randn(size=(300, 12), generator=generator)
     labels = torch.randint(low=0, high=9, size=(300,), generator=generator)
     accumulator = {"probabilities": [torch.softmax(input=class_logits, dim=-1)], "labels": [labels],
-                   "sample_identifiers": [torch.arange(end=300)], "logits": [class_logits], "error_counts": {}}
+                   "sample_identifiers": [torch.arange(end=300)],
+                   "top_classes": [class_logits.topk(k=5, dim=1).indices], "logits": [class_logits],
+                   "error_counts": {}}
 
     # Dense evaluation, then the sparse one of the same split with the limit lowered below its 12 classes
     dense_results = build_evaluation_trainer(evaluation_root=tmp_path / "dense", number_classes=12,

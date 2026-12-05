@@ -650,7 +650,7 @@ The preparation of training (Step 3.11); `predict_batch()` runs the model with t
 
 
 ### Step 4.4 — `accumulate_evaluation_batch()`
-The classification hook keeps the probabilities (`float32`), labels and sequence identifiers on the CPU, and runs `dump_errors()` while the frames are still in the batch.
+The classification hook keeps the probabilities (`float32`), labels, sequence identifiers and the indices of the 5 classes of highest logit (`select_top_classes()`) on the CPU, and runs `dump_errors()` while the frames are still in the batch.
 
 ### Step 4.5 — `dump_errors()` → `reserve_error_image()` + `build_input_image()`
 As for the classification, every wrong prediction is written in `Errors/<TRUE>-TO-<PREDICTED>/`, at most `maximum_per_class_pair` per pair. `build_input_image()` lays out the real frames on a numbered grid of 4 columns (4 pixel gray gap) under a caption bar with both classes and the predicted probability. The height follows the length (72 pixels for 1 row, 140 for 2, 208 for 3). The file is named after the sequence and that probability.
@@ -709,7 +709,7 @@ macro F1          = (3 x 0.0 + 0.3806) / 4                    = 0.0951
 ```
 
 ### Step 4.9 — `compute_top_k_accuracy()`
-The share of sequences whose true class is among the 5 most probable (`TOP_K_ACCURACY_CLASSES`). With 5 classes or fewer, as here, every sequence counts as right.
+The share of sequences whose true class is among the 5 most probable (`TOP_K_ACCURACY_CLASSES`), ranked on the logits as for the classification (`classification_workflow.md`, Step 4.11). With 5 classes or fewer, as here, every sequence counts as right.
 
 **Example output** (recorded with `top_k: 2`)
 ```text

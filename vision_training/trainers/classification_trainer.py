@@ -25,7 +25,8 @@ from vision_training.evaluation.classification.classification_metrics import (MA
                                                                               compute_confusion_matrix,
                                                                               compute_metrics_from_confusion_matrix,
                                                                               compute_multi_label_metrics,
-                                                                              compute_top_k_accuracy)
+                                                                              compute_top_k_accuracy,
+                                                                              select_top_classes)
 from vision_training.evaluation.classification.class_metrics_report import (build_class_metric_scalars,
                                                                              build_class_metrics_rows,
                                                                              build_class_metrics_table,
@@ -370,18 +371,18 @@ class ClassificationTrainer(BaseTrainer):
 
     def create_evaluation_accumulator(self, iteration: int) -> Dict[str, Any]:
         """
-        Creates the lists of class probabilities, labels and sample identifiers filled during the evaluation of the
-        test split, with the folder and the counts of the error images.
+        Creates the lists of class probabilities, labels, sample identifiers and top-k classes filled during the
+        evaluation of the test split, with the folder and the counts of the error images.
 
         Args:
             iteration (int): The training iteration of the evaluated checkpoint, which names its evaluation folder.
 
         Returns:
-            Dict[str, Any]: The empty 'probabilities', 'labels', 'sample_identifiers' and 'logits' lists (the logits
-                kept for the temperature explorer only), the 'errors_folder' of the error images and their empty
-                'error_counts' per class pair.
+            Dict[str, Any]: The empty 'probabilities', 'labels', 'sample_identifiers', 'top_classes' (multi-class mode
+                only) and 'logits' lists (the logits kept for the temperature explorer only), the 'errors_folder' of
+                the error images and their empty 'error_counts' per class pair.
         """
-        return {"probabilities": [], "labels": [], "sample_identifiers": [], "logits": [],
+        return {"probabilities": [], "labels": [], "sample_identifiers": [], "top_classes": [], "logits": [],
                 "errors_folder": self.get_evaluation_folder(iteration=iteration) / "Errors",
                 "error_counts": {}}
 
@@ -401,15 +402,17 @@ class ClassificationTrainer(BaseTrainer):
                                     predictions: Dict[str, Any], sample_indices: List[int]) -> None:
         """
         Keeps the class probabilities, the labels and the identifiers of the kept samples of a test batch on the CPU,
-        the identifiers naming the samples in the predictions file, and the class logits when the temperature explorer
-        is written, and saves the misclassified samples as images when the error images are on. The probabilities are
-        kept in float32, the precision the model computes them in: float64 would add no digit and double the [N, K]
-        table of the test split (4.4 instead of 8.7 GB for the 50,000 test images of ImageNet-1k over 21,842 classes),
-        the metrics, thresholds and curves only sorting, comparing and counting them.
+        the identifiers naming the samples in the predictions file, in multi-class mode the indices of their top_k
+        classes ranked on the logits (select_top_classes, the float32 probabilities tying at 0 far below the top class),
+        and the class logits when the temperature explorer is written, and saves the misclassified samples as images
+        when the error images are on. The probabilities are kept in float32, the precision the model computes them in:
+        float64 would add no digit and double the [N, K] table of the test split (4.4 instead of 8.7 GB for the 50,000
+        test images of ImageNet-1k over 21,842 classes), the metrics, thresholds and curves only sorting, comparing and
+        counting them.
 
         Args:
-            accumulator (Dict[str, Any]): The 'probabilities', 'labels', 'sample_identifiers' and 'logits' lists,
-                extended in place.
+            accumulator (Dict[str, Any]): The 'probabilities', 'labels', 'sample_identifiers', 'top_classes' and
+                'logits' lists, extended in place.
             batch (Dict[str, Any]): The prepared test batch.
             predictions (Dict[str, Any]): The classifier outputs.
             sample_indices (List[int]): The indices of the samples to keep.
@@ -417,6 +420,10 @@ class ClassificationTrainer(BaseTrainer):
         accumulator["probabilities"].append(predictions["class_probabilities"][sample_indices].detach().cpu().float())
         accumulator["labels"].append(batch["labels"][sample_indices].detach().cpu())
         accumulator["sample_identifiers"].append(batch[SAMPLE_IDENTIFIERS_KEY][sample_indices].detach().cpu())
+        # Top-k classes ranked on the logits on the device, only [B, top_k] indices leaving it
+        if self.output_mode == "multi_class":
+            accumulator["top_classes"].append(select_top_classes(
+                class_logits=predictions["class_logits"][sample_indices].detach(), top_k=self.top_k).cpu())
         if self.saves_temperature_explorer():
             accumulator["logits"].append(predictions["class_logits"][sample_indices].detach().cpu().float())
 
@@ -726,8 +733,8 @@ class ClassificationTrainer(BaseTrainer):
             metrics = compute_metrics_from_confusion_matrix(confusion_matrix=confusion_matrix)
             headline_metrics = {"Accuracy": metrics["accuracy"], "Balanced Accuracy": metrics["balanced_accuracy"],
                                 "Macro F1": metrics["macro_f1"],
-                                f"Top-{self.top_k} Accuracy": compute_top_k_accuracy(probabilities=probabilities,
-                                                                                     labels=labels, top_k=self.top_k)}
+                                f"Top-{self.top_k} Accuracy": compute_top_k_accuracy(
+                                    top_classes=torch.cat(tensors=accumulator["top_classes"], dim=0), labels=labels)}
             # One-hot positives for the class thresholds, set as booleans without the int64 one-hot table, and the
             # confusion matrix saved as a table (its non-zero cells in 'confusion_cells.csv' when sparse)
             positive_masks = build_positive_masks(labels=labels, output_mode=self.output_mode,

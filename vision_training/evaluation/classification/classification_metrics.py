@@ -125,21 +125,38 @@ def compute_metrics_from_confusion_matrix(confusion_matrix: torch.Tensor) -> Dic
             "true_positives": true_positives.tolist()}
 
 
-def compute_top_k_accuracy(probabilities: torch.Tensor, labels: torch.Tensor, top_k: int) -> float:
+def select_top_classes(class_logits: torch.Tensor, top_k: int) -> torch.Tensor:
     """
-    Computes the share of samples whose true class is among the top_k most probable predicted classes.
+    Ranks the classes of every test sample on its class logits and keeps the indices of the top_k first, the input of
+    the top-k accuracy of the classification-like evaluations. The ranking is made on the logits rather than on the
+    float32 softmax: the softmax keeps the order of the classes, but rounds every class more than about 103 below the
+    top logit to exactly 0, so the classes after the first would be picked among tied zeros. Called on every test batch,
+    so that only [N, top_k] indices are kept for the whole test split instead of its [N, K] logits.
 
     Args:
-        probabilities (torch.Tensor): The [N, K] class probabilities.
+        class_logits (torch.Tensor): The [..., K] class logits of the samples.
+        top_k (int): The number of classes kept (clipped to the number of classes).
+
+    Returns:
+        torch.Tensor: The [..., min(top_k, K)] indices of the classes of highest logit, highest first.
+    """
+    return class_logits.topk(k=min(top_k, class_logits.shape[-1]), dim=-1).indices
+
+
+def compute_top_k_accuracy(top_classes: torch.Tensor, labels: torch.Tensor) -> float:
+    """
+    Computes the share of samples whose true class is among their top_k most probable predicted classes, ranked on the
+    logits by select_top_classes during the evaluation of the test split.
+
+    Args:
+        top_classes (torch.Tensor): The [N, top_k] indices of the classes of highest logit of every sample.
         labels (torch.Tensor): The [N] true class indices.
-        top_k (int): The number of most probable classes considered (clipped to the number of classes).
 
     Returns:
         float: The top-k accuracy, 0 without samples.
     """
     if len(labels) == 0:
         return 0.0
-    top_classes = probabilities.topk(k=min(top_k, probabilities.shape[1]), dim=1).indices
     return float((top_classes == labels.unsqueeze(dim=1)).any(dim=1).to(dtype=torch.float64).mean())
 
 
