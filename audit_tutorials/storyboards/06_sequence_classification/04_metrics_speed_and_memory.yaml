@@ -1,0 +1,168 @@
+# Sequence classification audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/sequence_classification.md: the missing logit temperature of the sequence classifiers, the
+# GPU waiting for the CPU in every forward pass and its GB10 timings, the unbucketed padding with its augmentation and
+# collate copies, SequenceBatchNormalization and its GB10 timings against BatchNorm2d, and the smaller evaluation and
+# optimizer items. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from
+# the report by audit_tutorials/figures/sequence_classification/figures.py. Colours of the categories: red for the bugs,
+# aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_classification
+series_title: "Audit · Sequence Classification (M2O)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_sequence_classification_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_classification]
+references:
+  - "documentation/task_audit/sequence_classification.md"
+  - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+  - "vision_training/data/sequence/sequence_dataset.py · read_sequence_frames"
+  - "vision_training/data/augmentations.py · DataAugmenter.shuffle_frames"
+  - "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "A missing temperature, a GPU that waits, padding that is copied, a slow normalization"
+    footnote: "Audit · Sequence Classification (M2O) · the fourth chapter"
+    narration:
+      - "This chapter covers the one metric gap, then where time and memory go, with the speed measured on the GB10 GPU."
+
+  - kind: code
+    title: "No temperature for sequence classifiers"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.saves_temperature_explorer"
+    source:
+      file: vision_training/trainers/classification_trainer.py
+      function: ClassificationTrainer.saves_temperature_explorer
+      docstring: true
+    highlights:
+      - {match: "sharing this trainer have no logit temperature", sentences: [0]}
+      - {match: "return self.TASK_NAME == \"classification\"", sentences: [0]}
+    narration:
+      - "Should you deploy at a target precision of {{config:vision_training/configurations/sequence_classification/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision:percent_label}}, know that the logit temperature exists for image classification only: sequence thresholds ship uncalibrated."
+      - "They also inherit test-split thresholds, from the image classification video, and the shuffled test loader, from the shared pipeline video."
+
+  - kind: html
+    page: diagram
+    title: "The GPU waits for the CPU"
+    code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
+    elements:
+      - type: listing
+        box: [40, 5, 1720, 245]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/frame_encoder.py, start: "    sequence_grouping = \\{\"frames_per_sequence\": None, \"number_sequences\": batch_size,", end: "    frame_features\\[sequence_mask\\] = frame_vectors"}
+        highlights:
+          - {match: "\\[sequence_mask\\]", sentences: [1]}
+      - type: listing
+        box: [40, 255, 1720, 305]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)", end: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)"}
+        highlights:
+          - {match: "\\.cpu\\(\\)", sentences: [2]}
+      - {type: text, position: [40, 318], text: "bidirectional LSTM, B={{sequence_classification.p1.recurrent_batch}}, T={{sequence_classification.p1.recurrent_frames}}, F={{sequence_classification.p1.recurrent_features}}", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - type: bars
+        box: [40, 350, 820, 570]
+        orientation: horizontal
+        values: "{{sequence_classification.p1.recurrent_bars}}"
+        labels: ["no mask", "full masks", "variable masks"]
+        value_labels: ["{{sequence_classification.p1.recurrent_maskless}} ms", "{{sequence_classification.p1.recurrent_full}} ms (+{{sequence_classification.p1.recurrent_full_slowdown:percent_label}})", "{{sequence_classification.p1.recurrent_variable}} ms (+{{sequence_classification.p1.recurrent_variable_slowdown:percent_label}})"]
+        colours: [aqua, violet, violet]
+        label_width: 220
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [1180, 330, 1720, 570], text: "encode_frames:\n{{sequence_classification.p1.encoder_mask_synchronizations}} mask synchronizations\n+{{sequence_classification.p1.mask_milliseconds}} ms, +{{sequence_classification.p1.mask_slowdown:percent_label}}\nat B={{sequence_classification.p1.encoder_batch}}, T={{sequence_classification.p1.encoder_frames}}", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: lengths passed from collate_padded_sequences, frame_sequence_indices built for sequence normalization only,\nthe maskless path taken when every length is equal", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Every forward pass stops the GPU several times to wait for the CPU."
+      - "Encode frames runs {{sequence_classification.p1.encoder_mask_synchronizations:words}} boolean mask indexings, one for a grouping batch normalization never reads: {{sequence_classification.p1.mask_milliseconds}} milliseconds, {{sequence_classification.p1.mask_slowdown:percent_label}}, at {{sequence_classification.p1.encoder_batch:words}} sequences of {{sequence_classification.p1.encoder_frames:words}} frames."
+      - "The recurrent module copies the lengths to the CPU before packing, slowing the LSTM by {{sequence_classification.p1.recurrent_full_slowdown:percent_label}}, and {{sequence_classification.p1.recurrent_variable_slowdown:percent_label}} with variable lengths."
+      - "Yet the collate built the mask on the CPU: passing the lengths from there removes the waits."
+
+  - kind: html
+    page: diagram
+    title: "Padding, augmented and copied"
+    code_reference: "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+    elements:
+      - {type: text, position: [40, 10], text: "an example batch: one {{sequence_classification.p2.long_frames}}-frame sequence among {{sequence_classification.p2.short_frames}}-frame ones · real frames bright, padding dark", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 45, 1720, 235], values: "{{sequence_classification.p2.padding_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [40, 270, 580, 560], text: "no length buckets:\nevery temporal module\nruns the padding", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [610, 270, 1150, 560], text: "the GPU augmentation\ntransforms the padding,\nits torch.stack copies the batch:\nabout {{sequence_classification.p2.extra_megabytes}} MB more at\nB={{sequence_classification.p2.batch_size}}, T={{sequence_classification.p2.frames}}, {{sequence_classification.p2.image_size}} pixels", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 270, 1720, 560], text: "collate_padded_sequences:\nevery frame copied {{sequence_classification.p2.copy_count}} times\nread_sequence_frames,\ntorch.cat, default_collate", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: noisy length buckets, one preallocated [B, T_max, C, H, W] tensor in the collate, the real frames augmented only\nthe waste is proven in the code, the speedup is a hypothesis", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Picture one sequence of {{sequence_classification.p2.long_frames:words}} frames among short ones: batches are not grouped by length, so it pads the whole batch, and every temporal module runs the padding."
+      - "The GPU augmentation transforms the padding too, and its stack copies about {{sequence_classification.p2.extra_megabytes}} megabytes more at {{sequence_classification.p2.batch_size:words}} sequences of {{sequence_classification.p2.frames:words}} frames, {{sequence_classification.p2.image_size}} pixels."
+      - "The collate copies every frame {{sequence_classification.p2.copy_count:words}} times on the CPU."
+      - "The fix buckets by length and augments real frames only; the speedup is a hypothesis."
+
+  - kind: code
+    title: "Inside SequenceBatchNormalization"
+    code_reference: "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization.forward"
+    source:
+      file: vision_training/models/components/sequence_normalization.py
+      function: SequenceBatchNormalization.forward
+      start: "computation_dtype = "
+      end: "sequence_variances = centred_input.square\\(\\).mean\\(dim=\\(0, 2, 3\\), keepdim=True\\)"
+    highlights:
+      - {match: "statistics_input = input_tensor.to\\(dtype=computation_dtype\\)", sentences: [0]}
+      - {match: "# Running statistics of the whole batch, never used", sentences: [1]}
+      - {match: "self.update_running_statistics\\(input_tensor=statistics_input\\)", sentences: [1]}
+    narration:
+      - "In sequence mode, every normalization layer casts to float32 and computes per-sequence statistics."
+      - "It also updates whole-batch running statistics it never reads, kept so the backbone can move to batch normalization."
+
+  - kind: html
+    page: diagram
+    title: "Many times slower than BatchNorm2d"
+    code_reference: "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization"
+    elements:
+      - {type: text, position: [40, 15], text: "one layer on the GB10 · N={{sequence_classification.p3.frames}} frames, C={{sequence_classification.p3.channels}}, {{sequence_classification.p3.map_size}}×{{sequence_classification.p3.map_size}} · milliseconds", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 60, 1060, 540]
+        orientation: horizontal
+        groups: ["float32", "bfloat16"]
+        label_width: 200
+        series:
+          - {name: "nn.BatchNorm2d", colour: dim, values: "{{sequence_classification.p3.batch_normalization_bars}}", value_labels: ["{{sequence_classification.p3.fp32_batch_milliseconds}} ms", "{{sequence_classification.p3.bf16_batch_milliseconds}} ms"]}
+          - {name: "SequenceBatchNormalization", colour: violet, values: "{{sequence_classification.p3.sequence_normalization_bars}}", value_labels: ["{{sequence_classification.p3.fp32_sequence_milliseconds}} ms", "{{sequence_classification.p3.bf16_sequence_milliseconds}} ms"]}
+        highlight: [0, 1]
+      - {type: box, box: [1340, 60, 1720, 540], text: "{{sequence_classification.p3.fp32_ratio}}× slower\nin float32\n\n{{sequence_classification.p3.bf16_ratio}}× slower\nin bfloat16\n\nrunning statistics:\n{{sequence_classification.p3.bf16_running_milliseconds}} ms per layer", font: diagram_text, outline: violet, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: derive the running statistics from the sequence means and variances already computed (no extra pass),\nand fuse the layer with torch.compile", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "On the GB10 GPU, one layer on {{sequence_classification.p3.frames:words}} frames took {{sequence_classification.p3.fp32_sequence_milliseconds}} milliseconds against {{sequence_classification.p3.fp32_batch_milliseconds}} for BatchNorm2d in float32, {{sequence_classification.p3.fp32_ratio}} times slower."
+      - "In bfloat16 it got even slower, {{sequence_classification.p3.bf16_sequence_milliseconds}} against {{sequence_classification.p3.bf16_batch_milliseconds}}, {{sequence_classification.p3.bf16_ratio}} times, because of its float32 copies."
+      - "The unused running statistics alone cost {{sequence_classification.p3.bf16_running_milliseconds}} milliseconds per layer, more than a whole BatchNorm2d."
+      - "The fix derives them from the sequence statistics and fuses the layer with torch compile."
+
+  - kind: text_panel
+    title: "Smaller speed items"
+    font_size: 30
+    columns:
+      - heading: "evaluation"
+        lines:
+          - "encode_frames runs every real"
+          - "  frame of a batch at once:"
+          - "  no chunking, no checkpointing"
+          - "find_class_thresholds and the"
+          - "  precision-recall curves sort"
+          - "  every class column twice"
+      - heading: "the shared pipeline video"
+        lines:
+          - "no fused=True optimizer"
+          - "a channels_last backbone"
+          - "  not used"
+    narration:
+      - "The smaller items: evaluation runs every real frame at once and sorts probabilities twice, while fused optimizers and channels last belong to the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "No logit temperature for sequence classifiers", sentences: [0]}
+      - {text: "Masks and a length copy make the GPU wait", sentences: [1]}
+      - {text: "Unbucketed padding, augmented and copied", sentences: [2]}
+      - {text: "SequenceBatchNormalization: {{sequence_classification.p3.bf16_ratio}}× slower in bfloat16", sentences: [3]}
+    narration:
+      - "To recap: sequence classifiers ship thresholds without a logit temperature."
+      - "Masks and a length copy stop the GPU, though the collate knows the lengths."
+      - "Padding is run, augmented and copied as if it were real."
+      - "And the sequence normalization is {{sequence_classification.p3.bf16_ratio}} times slower in bfloat16, partly for statistics it never reads."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
