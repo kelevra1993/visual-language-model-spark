@@ -10,6 +10,7 @@ runs: {}
 repository_files:
   general: documentation/task_audit/general.md
   classification: documentation/task_audit/classification.md
+  classification_part_2: documentation/task_audit/classification.md
   object_detection: documentation/task_audit/object_detection.md
   instance_segmentation: documentation/task_audit/instance_segmentation.md
   keypoint_detection: documentation/task_audit/keypoint_detection.md

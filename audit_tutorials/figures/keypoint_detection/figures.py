@@ -1,5 +1,5 @@
 """
-Facts of the keypoint detection audit video (audit_tutorials/storyboards/04_keypoint_detection), read from
+Facts of the keypoint detection audit video (audit_tutorials/storyboards/05_keypoint_detection), read from
 documentation/task_audit/keypoint_detection.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the higher resolution branch ablation, the
 diluted push loss, the grouping checks on a converged checkpoint and the refuted continuous tag distance, the memory and

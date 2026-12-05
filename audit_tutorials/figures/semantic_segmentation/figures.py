@@ -1,5 +1,5 @@
 """
-Facts of the semantic segmentation audit video (audit_tutorials/storyboards/05_semantic_segmentation), read from
+Facts of the semantic segmentation audit video (audit_tutorials/storyboards/06_semantic_segmentation), read from
 documentation/task_audit/semantic_segmentation.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the setup of the GB10 ablations, the ladder
 of changes lifting the 36-class synthetic recipe out of its background collapse, the label smoothing weights, the tile

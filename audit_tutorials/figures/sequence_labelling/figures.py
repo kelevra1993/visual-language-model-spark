@@ -1,5 +1,5 @@
 """
-Facts of the sequence labelling audit video (audit_tutorials/storyboards/07_sequence_labelling), read from
+Facts of the sequence labelling audit video (audit_tutorials/storyboards/08_sequence_labelling), read from
 documentation/task_audit/sequence_labelling.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the class weights of the loss, the FP16
 drift, the benchmark sweep, the unpickling of the predictions file, the synchronizations of the shared sequence code),

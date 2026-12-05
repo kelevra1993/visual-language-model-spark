@@ -1,11 +1,12 @@
-# Image classification audit, chapter 1: how documentation/task_audit/classification.md was made (a static read of the
-# code, then short GB10 probes and ablations), what its statuses say about the strength of the evidence, its scorecard,
-# and where every finding acts on the path of an image through the task. Coordinates of the html scenes are in pixels
-# of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/classification/figures.py. Colours of the categories in every audit video: red for the bugs,
-# aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
+# Image classification audit, part 1, chapter 1: how documentation/task_audit/classification.md was made (a static
+# read of the code, then short GB10 runs on synthetic shapes), the five steps every finding of the video follows (the
+# situation, what is meant to happen, what the code does, what you would see and how it was proven, what to do), the
+# scorecard, and where every finding acts in a classification run. Coordinates of the html scenes are in pixels of the
+# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/classification/figures.py.
+# Colours of the categories in every audit video: red for the bugs, aqua for accuracy and convergence, yellow for
+# metrics, violet for speed.
 series: classification
-series_title: "Audit · Image Classification (CLS)"
+series_title: "Audit · Image Classification (CLS) · Bugs and accuracy"
 chapter: 1
 title: "How the audit was made"
 output_name: audit_classification_01_how_the_audit_was_made
@@ -18,29 +19,82 @@ references:
 scenes:
   - kind: title_card
     heading: "The image classification audit"
-    subheading: "What was found, how it was proven, and what to change first"
-    footnote: "Audit · Image Classification (CLS) · the first chapter"
+    subheading: "The first part: the bugs, and what holds accuracy back"
+    footnote: "Audit · Image Classification (CLS) · Bugs and accuracy · the first chapter"
     narration:
       - "This video walks through the audit of the image classification task, which gives every image one class or several: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+      - "It is split in a first and a second video: this first one covers the bugs and what holds accuracy back, and the second covers the metrics, the speed, and what to fix first."
+
+  - kind: html
+    page: diagram
+    title: "How each finding is told"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [20, 60, 330, 330], text: "the situation\nwhen you would\nmeet it in\nyour own run", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[334, 195], [372, 195]]}
+      - {type: box, box: [376, 60, 686, 330], text: "what is meant\nto happen\na simple picture\nof the idea", font: diagram_text, outline: aqua, highlight: [1]}
+      - {type: arrow, points: [[690, 195], [728, 195]]}
+      - {type: box, box: [732, 60, 1042, 330], text: "what the code\ndoes instead\nand the line\nthat causes it", font: diagram_text, outline: red, highlight: [2]}
+      - {type: arrow, points: [[1046, 195], [1084, 195]]}
+      - {type: box, box: [1088, 60, 1398, 330], text: "what you\nwould see,\nthe test behind it,\nthe proof", font: diagram_text, outline: yellow, highlight: [3]}
+      - {type: arrow, points: [[1402, 195], [1440, 195]]}
+      - {type: box, box: [1444, 60, 1740, 330], text: "the fix\nand what to do\nif your run\nis affected", font: diagram_text, outline: violet, highlight: [4]}
+      - {type: box, box: [20, 420, 1740, 640], text: "every term is explained the first time it appears,\nand on busy screens, the part being talked about is the one lit up", font: diagram_text, outline: border, appear: 5, highlight: [5]}
+    narration:
+      - "Every finding is told in the same order, starting with the situation in which you would meet it in your own run."
+      - "Then what the setting or the code is meant to do, drawn as a simple picture."
+      - "Then what the code does instead, with the line that causes it."
+      - "Then what you would see in your results, and how the audit proved it; when a run measured it, a test card first names the model, the data, the length of the training, the score, and what was compared."
+      - "And last, the fix, and what to do if one of your runs is affected."
+      - "Every term is explained the first time it appears, and on a busy screen, the part being talked about is the one lit up."
 
   - kind: html
     page: diagram
     title: "How the evidence was gathered"
     code_reference: "documentation/task_audit/classification.md"
     elements:
-      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{classification.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
-      - {type: arrow, points: [[550, 140], [610, 140]]}
-      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes and ablations\n{{classification.audit.first_measurement_date}} to {{classification.audit.last_measurement_date}}\nmostly the real ImageClassifier\non synthetic shapes", font: diagram_text, outline: violet, highlight: [0]}
-      - {type: arrow, points: [[1150, 140], [1210, 140]]}
-      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, highlight: [0]}
-      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 1, highlight: [1]}
-      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 1, highlight: [1]}
-      - {type: box, box: [20, 520, 1740, 710], text: "ablations: {{classification.b1.steps:,}} and {{classification.l2.steps:,}} steps at batch {{classification.b1.batch_size}}, images of {{classification.b1.image_size}} and {{classification.l2.image_size}} pixels · head probe: {{classification.l1.probe_steps}} steps\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 30, 560, 280], text: "a read of the code\n{{classification.audit.static_date}}\nevery claim cites its file and lines:\nit proves what the code does", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[570, 155], [620, 155]]}
+      - {type: box, box: [630, 30, 1170, 280], text: "short runs on the GB10 GPU\n{{classification.audit.first_measurement_date}} to {{classification.audit.last_measurement_date}}\nthe real ImageClassifier, synthetic shapes,\nthe code as it is, then the fix", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1180, 155], [1230, 155]]}
+      - {type: box, box: [1240, 30, 1740, 280], text: "the report\none section per finding:\nhow severe, how proven,\nwhich lines, which fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 320, 560, 470], text: "Confirmed\nproven by reading the code", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 320, 1150, 470], text: "a status naming the GB10\nmeasured in a run", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 320, 1740, 470], text: "Hypothesis\nlikely, but not measured", font: diagram_text, outline: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 520, 1740, 710], text: "runs of {{classification.l1.probe_steps}} to {{classification.l2.steps:,}} steps on synthetic shapes:\na gain tells you the direction and the rough size, not the number your own data will give", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "The audit read the code first, every claim citing its lines, then measured on the GB10 GPU what reading could not settle, mostly with the real ImageClassifier on synthetic shapes."
-      - "Suppose you quote a finding: Confirmed means proven in the code, a status naming the GB10 means measured, and Hypothesis means not measured."
-      - "The ablations ran {{classification.b1.steps:,}} and {{classification.l2.steps:,}} steps in batches of {{classification.b1.batch_size:words}}, the head probe {{classification.l1.probe_steps}}: short synthetic runs give a direction, not the number of your data."
+      - "The audit started with a careful read of the code, writing down every claim with its file and lines: that proves what the code does, but not how much it costs you."
+      - "Where only a run could tell, the audit trained the real ImageClassifier for a short time on the GB10 GPU, on synthetic images of shapes, once with the code as it is and once with the fix."
+      - "Each finding of the report carries a status: Confirmed means proven by reading the code, a status naming the GB10 means measured in a run, and Hypothesis means likely but not measured."
+      - "Those runs last {{classification.l1.probe_steps}} to {{classification.l2.steps:,}} steps, so read a measured gain as a direction and a rough size, not as the number your own data will give."
+
+  # The scores the results of both videos name, explained once before the findings
+  - kind: html
+    page: diagram
+    title: "The scores used in this video"
+    code_reference: "vision_training/evaluation/classification/classification_metrics.py · compute_metrics_from_confusion_matrix"
+    # 1: the name of the top-1 accuracy, the share of images whose best-scored class is right
+    literal_numbers: ["1"]
+    elements:
+      - {type: box, box: [40, 15, 400, 120], text: "top-1 accuracy", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [430, 15, 1720, 120], text: "the share of images whose highest-scored class is the right one", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 135, 400, 240], text: "precision", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [430, 135, 1720, 240], text: "of the images given a class, the share that truly hold it", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 255, 400, 360], text: "recall", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [430, 255, 1720, 360], text: "of the images that truly hold a class, the share given it", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 375, 400, 480], text: "F1", font: diagram_bold, fill: yellow, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [430, 375, 1720, 480], text: "precision and recall in one score, high only when both are high", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 495, 400, 600], text: "which images", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [430, 495, 1720, 600], text: "training images, validation images watched during training, test images kept for the end", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 615, 400, 720], text: "step", font: diagram_bold, fill: violet, text_colour: card, appear: 5, highlight: [5]}
+      - {type: box, box: [430, 615, 1720, 720], text: "one update of the weights, on one batch of images", font: diagram_text, outline: violet, appear: 5, highlight: [5]}
+    narration:
+      - "Before the findings, the scores this video uses, since every result names one: top-1 accuracy is the share of images whose highest-scored class is the right one."
+      - "Precision looks at the images given a class, and counts the share that truly hold it."
+      - "Recall looks the other way, at the images that truly hold a class, and counts the share that were given it."
+      - "F1 combines both into one score, high only when precision and recall are both high, which makes it the usual score of a multi-label run."
+      - "Each score is read on some images: the training images, the validation images watched during training, or the test images kept for the end."
+      - "And a step is one update of the weights on one batch of images, so the length of a run is given in steps, with the size of its batches."
 
   - kind: html
     page: diagram
@@ -55,65 +109,71 @@ scenes:
         series:
           - {name: "priority findings, the overview table", colour: aqua, values: "{{classification.scorecard.category_counts}}", value_labels: "{{classification.scorecard.category_count_labels}}"}
           - {name: "smaller items", colour: dim, values: "{{classification.scorecard.grouped_counts}}", value_labels: "{{classification.scorecard.grouped_count_labels}}"}
-        highlight: [0]
-      - {type: box, box: [1160, 60, 1740, 300], text: "{{classification.scorecard.measured}} priority findings\nmeasured on the GB10\n{{classification.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [1160, 360, 1740, 680], text: "no section of verified\nnon-issues: the last\nchapter gathers\nwhat holds up", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+        highlight: [0, 1]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{classification.scorecard.measured}} priority findings\nmeasured on the GB10\n{{classification.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "this video: bugs, accuracy\nthe next one: metrics,\nspeed, what works,\nwhat to fix first", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "The report holds {{classification.scorecard.total:words}} priority findings and {{classification.scorecard.grouped_total:words}} smaller items: {{classification.scorecard.bugs:words}} bugs, {{classification.scorecard.accuracy:words}} on accuracy, {{classification.scorecard.metrics:words}} on metrics and {{classification.scorecard.speed:words}} on speed."
-      - "Of the priority findings, {{classification.scorecard.measured:words}} were measured on the GB10 GPU, and {{classification.scorecard.static:words}} are proven in the code."
-      - "With no verified non-issues listed, the last chapter gathers what works."
+      - "The report opens with an overview table of its {{classification.scorecard.total:words}} priority findings, the ones worth your time first: {{classification.scorecard.bugs:words}} bugs, {{classification.scorecard.accuracy:words}} on accuracy, {{classification.scorecard.metrics:words}} on metrics and {{classification.scorecard.speed:words}} on speed."
+      - "Each of its sections then ends with smaller items, {{classification.scorecard.grouped_total:words}} in all, which this video gives a sentence each."
+      - "Of the priority findings, {{classification.scorecard.measured:words}} were measured on the GB10 GPU, and {{classification.scorecard.static:words}} are proven by the code itself."
+      - "This part covers the bugs and the accuracy findings; the second part takes the metrics, the speed, what already works, and an order for the fixes."
 
   - kind: html
     page: diagram
     title: "Where the findings act"
     code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer"
     elements:
-      - {type: box, box: [20, 30, 280, 170], text: "configuration\nfiles", font: diagram_small, outline: border}
+      - {type: box, box: [20, 30, 280, 170], text: "configuration\nfiles", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[284, 100], [308, 100]]}
-      - {type: box, box: [312, 30, 572, 170], text: "data,\naugmentation", font: diagram_small, outline: border}
+      - {type: box, box: [312, 30, 572, 170], text: "data,\naugmentation", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[576, 100], [600, 100]]}
-      - {type: box, box: [604, 30, 864, 170], text: "backbone,\nhead", font: diagram_small, outline: border}
+      - {type: box, box: [604, 30, 864, 170], text: "backbone,\nhead", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[868, 100], [892, 100]]}
-      - {type: box, box: [896, 30, 1156, 170], text: "loss", font: diagram_small, outline: border}
+      - {type: box, box: [896, 30, 1156, 170], text: "loss", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1160, 100], [1184, 100]]}
-      - {type: box, box: [1188, 30, 1448, 170], text: "test metrics,\nerror images", font: diagram_small, outline: border}
+      - {type: box, box: [1188, 30, 1448, 170], text: "test metrics,\nerror images", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1452, 100], [1476, 100]]}
-      - {type: box, box: [1480, 30, 1740, 170], text: "thresholds,\ntemperature", font: diagram_small, outline: border}
+      - {type: box, box: [1480, 30, 1740, 170], text: "thresholds,\ntemperature", font: diagram_small, outline: border, highlight: [0]}
       - {type: box, box: [30, 200, 270, 260], text: "example template", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [30, 275, 270, 335], text: "squeeze, excite", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [30, 350, 270, 410], text: "constant Adam", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [322, 200, 562, 260], text: "augmentation stack", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [322, 275, 562, 335], text: "one-image test split", font: diagram_small, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [614, 200, 854, 260], text: "narrow head", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [614, 275, 854, 335], text: "training softmax", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [906, 200, 1146, 260], text: "multi-label weights", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
-      - {type: box, box: [906, 275, 1146, 335], text: "trailing batch", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
-      - {type: box, box: [1198, 200, 1438, 260], text: "saturated softmax", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
-      - {type: box, box: [1198, 275, 1438, 335], text: "multi-label accuracy", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
-      - {type: box, box: [1198, 350, 1438, 410], text: "large-K tables", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
-      - {type: box, box: [1198, 425, 1438, 485], text: "error image syncs", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
-      - {type: box, box: [1490, 200, 1730, 260], text: "fitted on test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
-      - {type: box, box: [1490, 275, 1730, 335], text: "threshold labels", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
-      - {type: box, box: [1490, 350, 1730, 410], text: "explorer softmaxes", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
-      - {type: box, box: [20, 580, 425, 660], text: "bugs", font: diagram_small, fill: red, text_colour: card}
-      - {type: box, box: [455, 580, 860, 660], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [890, 580, 1295, 660], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
-      - {type: box, box: [1325, 580, 1730, 660], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+      - {type: box, box: [322, 200, 562, 260], text: "augmentation stack", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [614, 200, 854, 260], text: "narrow head", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [906, 200, 1146, 260], text: "multi-label weights", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [906, 275, 1146, 335], text: "trailing batch", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1198, 200, 1438, 260], text: "saturated softmax", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1490, 200, 1730, 260], text: "threshold labels", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [322, 275, 562, 335], text: "one-image test split", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [614, 275, 854, 335], text: "training softmax", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1198, 275, 1438, 335], text: "multi-label accuracy", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1198, 350, 1438, 410], text: "large-K tables", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1198, 425, 1438, 485], text: "error image syncs", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1490, 275, 1730, 335], text: "fitted on test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1490, 350, 1730, 410], text: "explorer softmaxes", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 560, 425, 640], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 560, 860, 640], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 560, 1295, 640], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 560, 1730, 640], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
     narration:
-      - "Picture one image on its way through the task: each finding sits where it acts, coloured by its category."
-      - "The configuration files carry template defaults, squeeze and excitation, and a constant learning rate."
-      - "Then come a heavy augmentation, a one-image test split, a narrow head and an unused softmax."
-      - "The loss misweights multi-label classes and spikes on trailing batches."
-      - "The evaluation saturates, misreads multi-label runs, copies huge tables, stalls on synchronizations, and fits thresholds on test."
+      - "Follow one classification run from left to right: the configuration file, the data and its augmentation, the backbone and its head, the loss, then the test metrics and the thresholds you deploy with."
+      - "In aqua, what holds accuracy back sits early: the template, the optimizer settings, the augmentation and a narrow head."
+      - "In red, the bugs sit in the loss and in the numbers the evaluation writes."
+      - "In yellow and violet, the metric and speed findings of the evaluation, for the second part."
 
   - kind: summary
     title: "Recap"
+    # 1: the name of the top-1 accuracy, the share of images whose best-scored class is right
+    literal_numbers: ["1"]
     items:
-      - {text: "A static read first, then GB10 measurements", sentences: [0]}
-      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
-      - {text: "Every finding placed on the path of an image", sentences: [2]}
+      - {text: "Each finding: situation, intent, code, proof, fix", sentences: [0]}
+      - {text: "A read of the code proves; a short GB10 run measures", sentences: [1]}
+      - {text: "Short synthetic runs: a direction, not your number", sentences: [2]}
+      - {text: "Scores: top-1 accuracy, precision, recall, F1", sentences: [3]}
+      - {text: "This part: bugs, accuracy; the next: metrics, speed", sentences: [4]}
     narration:
-      - "To recap: the code was read first, then measured where reading could not settle."
-      - "The status tells the strength of a finding, and short runs give directions."
-      - "And the map places every finding on the path of an image."
+      - "To recap: every finding goes from the situation you would meet, to what is meant to happen, to what the code does, to the proof, to the fix."
+      - "Reading the code proves what it does, and a short run on the GB10 measures what it costs."
+      - "Those runs are short and synthetic, so their gains show a direction, not the number of your data."
+      - "Every result names its score: top-1 accuracy, precision, recall or F1, on training, validation or test images."
+      - "This part covers the bugs and the accuracy findings, the second part the metrics and the speed."
       - "The next chapter opens the bugs."

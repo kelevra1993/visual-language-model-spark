@@ -1,5 +1,5 @@
 """
-Facts of the frame selection audit video (audit_tutorials/storyboards/09_frame_selection), read from
+Facts of the frame selection audit video (audit_tutorials/storyboards/10_frame_selection), read from
 documentation/task_audit/frame_selection.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the near-zero selection loss of the worked
 example, the FrameSelector ablation of the selection loss and of the class weighting, the clipping regime of the
