@@ -3,6 +3,7 @@
 ## Table of Contents
 - [Purpose](#purpose)
 - [How To Add A Question](#how-to-add-a-question)
+- [Shared Pipeline](#shared-pipeline)
 - [Image Classification](#image-classification)
 - [Lessons For The Next Rewrites](#lessons-for-the-next-rewrites)
 
@@ -15,6 +16,14 @@ Should a new question come up, add one entry under the series it belongs to, wit
 - **Question**: what the viewer asked, in their own words.
 - **Answer**: the short answer.
 - **What the video should do**: the change that would have avoided the question.
+
+## Shared Pipeline
+
+### Rotation fill (finding B1 of general.md)
+- **Scene**: `00_general/02_the_bugs_data_and_augmentation.yaml`, the rotation fill scenes.
+- **Question**: the rotation makes the borders slightly black, and the fix removes that?
+  - **Answer**: no. The black corners left by a rotation are normal and stay. The bug is only the one-pixel edge where the rotated image meets the black. An edge pixel half inside the image should get half its brightness (255 becomes 127.5). The code applies that half twice (255 becomes 63.75), so the edge is darker than it should be. With the black fill used today, the effect is a thin, slightly darker outline. With a grey fill, it would draw a dark line between the image and a fill of the same grey. The fix applies the share once, and skips the computation when the fill is black.
+  - **What the video should do**: show a zoom on a rotated edge: the expected pixel values, then the produced ones. Say that the black corners are intended and are not the bug.
 
 ## Image Classification
 
