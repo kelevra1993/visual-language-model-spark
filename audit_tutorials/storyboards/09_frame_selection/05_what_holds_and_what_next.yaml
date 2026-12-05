@@ -1,0 +1,104 @@
+# Frame selection audit, chapter 5: what holds up in documentation/task_audit/frame_selection.md, which lists no
+# verified non-issues (the log softmax its ablation refuted, the decoder bugs dormant on the converged checkpoint, the
+# causal Transformer verified free of NaN, the loss and metrics that already handle a class without true frames), a
+# suggested order of the fixes from their cost and effect, the questions a viewer may have with their answers, and the
+# recap of the whole video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts
+# are read from the report by audit_tutorials/figures/frame_selection/figures.py. Colours of the categories: red for
+# the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: frame_selection
+series_title: "Audit · Frame Selection (SEL)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_frame_selection_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [frame_selection]
+references:
+  - "documentation/task_audit/frame_selection.md"
+  - "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule"
+  - "vision_training/losses/sequence_losses.py · compute_frame_selection_loss"
+  - "vision_training/evaluation/sequence/frame_selection_metrics.py · compute_selection_metrics"
+  - "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "What the measurements refuted and confirmed, an order for the fixes, and your questions"
+    footnote: "Audit · Frame Selection (SEL) · the fifth chapter"
+    narration:
+      - "This last chapter lists what holds up, suggests an order for the fixes, and answers your questions."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 170], text: "log_softmax in the selection loss, refuted: {{frame_selection.f4.exact:percent}} fully right sequences against {{frame_selection.f1.exact:percent}}\nfor the current loss; the earlier probe: {{frame_selection.l1.probe_log_softmax:percent}} against {{frame_selection.l1.probe_repo:percent}}", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 200, 1720, 340], text: "decoder bugs dormant on the converged Iteration_{{frame_selection.b3.converged_iteration}}: Hungarian variants tied at {{frame_selection.b3.hungarian_tie:percent}},\ngreedy variants at {{frame_selection.b4.greedy_tie:percent}}; largest |logit| {{frame_selection.b3.maximum_logit}}, saturation margin {{frame_selection.b3.fp32_margin}}", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 1720, 510], text: "causal TransformerTemporalModule with a padding mask: free of NaN in train() and eval(),\nFP32 and BF16, PyTorch {{frame_selection.b5.pytorch_version}} on the GB10", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 540, 1720, 680], text: "compute_frame_selection_loss and compute_selection_metrics already handle\na wanted class without true frames: allowing such sequences needs no new loss", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "The measurements refuted one tempting fix: a log softmax in the selection loss ended with fewer fully right sequences."
+      - "Both decoder bugs stayed dormant on the converged synthetic checkpoint, where every variant tied."
+      - "A causal Transformer with a padding mask was verified to stay finite in training and evaluation, in FP32 and BF16."
+      - "And the loss and metrics already cope with a class without true frames."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "random_left_right_flip and random_crop off, use_averaged_weights forwarded,\nunselected_category in the run name", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "thresholds fitted on validation, sequences missing a class allowed,\nthe thresholds file checked, unevaluated checkpoints flagged", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "selection loss on the log-odds with a balanced per-frame loss,\nSelection Accuracy tracked in training", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "decoding", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 440, 1720, 560], text: "Hungarian decoding from the logits, greedy completion sorted by probability", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 360, 700], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "lengths and real frame indices from the collate, one transfer per batch, ranks by sorting", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the minutes of work, in the template, the export and the run name."
+      - "Then the numbers you trust: thresholds fitted on a validation split that holds sequences missing a class."
+      - "Next the measured gain: the log-odds loss with a balanced per-frame loss."
+      - "Then the decoders, and last the speed work, which changes no pick."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "My selector was exported\nwith EMA weights: are its\nthresholds wrong?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "They belong to the trained weights, or are missing.\nExport the trained weights, or re-export after the fix.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Should I put a log_softmax\nin the selection loss?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "No: the ablation refuted it.\nUse the log-odds, z_class − z_unselected.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Will my data gain\n{{frame_selection.f3.exact_gain:points}}?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Unknown: short synthetic runs.\nExpect the direction, measure the size.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Do the decoder fixes\nneed a new training?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "No: they decode the outputs of the same model.\nA new export is enough.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Suppose your frame selector was exported with EMA weights: are its thresholds wrong?"
+      - "They are those of the trained weights, or missing; export the trained weights, or re-export after the fix."
+      - "Should you put a log softmax in the selection loss?"
+      - "No: the ablation refuted it; use the log-odds, the wanted logit minus the unselected one."
+      - "Will your data gain {{frame_selection.f3.exact_gain:points}} of fully right sequences?"
+      - "Nobody knows: short synthetic runs give the direction; measure the size."
+      - "Do the decoder fixes need a new training?"
+      - "No: they decode the outputs of the same model, so a new export is enough."
+
+  - kind: summary
+    title: "Recap of the frame selection audit"
+    items:
+      - {text: "Forward use_averaged_weights to the decoding settings", sentences: [0]}
+      - {text: "Selection loss on the log-odds, never log_softmax", sentences: [1]}
+      - {text: "Balance the per-frame loss, track Selection Accuracy", sentences: [2]}
+      - {text: "Thresholds on validation, with sequences missing a class", sentences: [3]}
+      - {text: "Decode from logits, complete greedy by probability", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+    narration:
+      - "To recap the whole audit: forward the averaged weights choice, so the exported thresholds match the exported network."
+      - "Train the selection loss on the log-odds, never on a log softmax."
+      - "Balance the per-frame loss, and watch the selection accuracy during training."
+      - "Fit the thresholds on a validation split that holds sequences missing a class."
+      - "Decode from the logits, and complete the greedy picks by probability."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
