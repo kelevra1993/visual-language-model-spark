@@ -1,0 +1,121 @@
+# Object detection audit, chapter 1: how documentation/task_audit/object_detection.md was made (a static read of the
+# code, then idle-GPU probes and ablations of the real TwoStageDetector on the GB10), what its statuses say about the
+# strength of the evidence, the setup of its ablations, its scorecard, and where every priority finding acts on the path
+# of an image through the detector. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the
+# facts are read from the report by audit_tutorials/figures/object_detection/figures.py. Colours of the categories in
+# every audit video: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for
+# speed and memory.
+series: object_detection
+series_title: "Audit · Object Detection (DET)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_object_detection_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [object_detection]
+references:
+  - "documentation/task_audit/object_detection.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+  - "vision_training/models/detection/two_stage_detector.py · TwoStageDetector"
+scenes:
+  - kind: title_card
+    heading: "The object detection audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Object Detection (DET) · the first chapter"
+    narration:
+      - "This video walks through the audit of the object detection task, the detector that proposes regions and then classifies them: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{object_detection.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes and ablations\n{{object_detection.audit.first_measurement_date}} to {{object_detection.audit.last_measurement_date}}\nPyTorch {{object_detection.audit.pytorch_version}}\nthe real TwoStageDetector", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 290, 430, 460], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [460, 290, 870, 460], text: "naming GB10\nor PyTorch: measured", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 290, 1310, 460], text: "Hypothesis\nnot measured", font: diagram_text, outline: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [1340, 290, 1740, 460], text: "Refuted, Revised,\nFix Calibrated", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 500, 1740, 710], text: "ablations: the real TwoStageDetector, {{object_detection.l1.class_count}}-class synthetic_shapes, {{object_detection.audit.image_size}}×{{object_detection.audit.image_size}} pixels\n{{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, seed {{object_detection.l1.seed}}, the same batch order for every variant\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "What a measurement could settle then ran on the GB10 GPU: idle-GPU probes, and ablations of the real TwoStageDetector."
+      - "The status is the strength of the evidence: Confirmed is proven in the code, naming the GB10 is measured, Hypothesis is not, and Refuted or Revised marks a changed claim."
+      - "Should you compare with your runs, the ablations ran {{object_detection.l1.steps:,}} steps on the {{object_detection.l1.class_count:words}}-class synthetic shapes at {{object_detection.audit.image_size}} pixels: short synthetic runs, a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{object_detection.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{object_detection.scorecard.category_counts}}", value_labels: "{{object_detection.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{object_detection.scorecard.grouped_counts}}", value_labels: "{{object_detection.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{object_detection.scorecard.measured}} priority findings\nmeasured on the GB10\n{{object_detection.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "{{object_detection.scorecard.non_issues}} verified non-issues\n{{object_detection.scorecard.refuted_or_revised}} claims refuted, revised\nor recalibrated\nby a measurement", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{object_detection.scorecard.total:words}} priority findings and {{object_detection.scorecard.grouped_total:words}} smaller items: {{object_detection.scorecard.bugs:words}} bugs, {{object_detection.scorecard.accuracy:words}} on accuracy, {{object_detection.scorecard.metrics:words}} on metrics and {{object_detection.scorecard.speed:words}} on speed."
+      - "Of the priority findings, {{object_detection.scorecard.measured:words}} were measured on the GB10 GPU, and {{object_detection.scorecard.static:words}} are proven in the code."
+      - "It also lists {{object_detection.scorecard.non_issues:words}} verified non-issues, and {{object_detection.scorecard.refuted_or_revised:words}} claims a measurement changed."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.forward_detection_stages"
+    elements:
+      - {type: box, box: [20, 30, 340, 160], text: "training settings,\ninitialization", font: diagram_small, outline: border}
+      - {type: arrow, points: [[344, 95], [366, 95]]}
+      - {type: box, box: [370, 30, 690, 160], text: "region proposals:\nanchors, targets, filter", font: diagram_small, outline: border}
+      - {type: arrow, points: [[694, 95], [716, 95]]}
+      - {type: box, box: [720, 30, 1040, 160], text: "detection heads:\nRoIs, losses", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1044, 95], [1066, 95]]}
+      - {type: box, box: [1070, 30, 1390, 160], text: "postprocessing,\nNMS, export", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1394, 95], [1416, 95]]}
+      - {type: box, box: [1420, 30, 1740, 160], text: "evaluation,\nthresholds", font: diagram_small, outline: border}
+      - {type: box, box: [35, 185, 325, 241], text: "hot start, no warm-up", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [385, 185, 675, 241], text: "empty image crash", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [385, 251, 675, 307], text: "missing negatives", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [385, 317, 675, 373], text: "sort of every anchor", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [385, 383, 675, 439], text: "level scan, revised", font: diagram_small, outline: violet, text_colour: dim, appear: 1, highlight: [1]}
+      - {type: box, box: [735, 185, 1025, 241], text: "narrow, split heads", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [735, 251, 1025, 307], text: "pooling level", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [735, 317, 1025, 373], text: "box loss basin", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [735, 383, 1025, 439], text: "synchronizations", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [735, 449, 1025, 505], text: "wasted decoding", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [735, 515, 1025, 571], text: "empty level, refuted", font: diagram_small, outline: red, text_colour: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [1085, 185, 1375, 241], text: "empty boxes kept", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1085, 251, 1375, 307], text: "DIoU epsilon", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1085, 317, 1375, 373], text: "export NMS at scale", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1435, 185, 1725, 241], text: "truncated curves", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1435, 251, 1725, 307], text: "thresholds on test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [1435, 317, 1725, 373], text: "evaluation loops", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 630, 425, 710], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 630, 860, 710], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 630, 1295, 710], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 630, 1730, 710], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Picture an image crossing the detector: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
+      - "The settings start the heads hot; the proposals can crash on an empty image, lack negatives and sort every anchor."
+      - "The heads are narrow and split by level, pool from the anchor level, under-train tight boxes and synchronize every step."
+      - "Postprocessing keeps empty boxes and breaks in the export at scale; the evaluation truncates its curves and fits thresholds on the test split."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 measurements", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every finding placed on the path of an image", sentences: [2]}
+    narration:
+      - "To recap: the audit read the code first, then measured what reading could not settle."
+      - "The status tells how strong a finding is, and short runs give directions, not final numbers."
+      - "And the map places every finding on the path of an image."
+      - "The next chapter opens the bugs."
