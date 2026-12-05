@@ -464,7 +464,7 @@ class InstanceSegmenter(TwoStageDetector):
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the components whose size is reported by the model size summary: those of the detector, with the mask
+        Lists the components whose parameters are counted apart: those of the detector, with the mask
         heads, then the image branch of the mask heads when they have one, before the whole model.
 
         Returns:

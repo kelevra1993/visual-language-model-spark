@@ -440,11 +440,10 @@ class BaseTrainer(ABC):
         self.print_experiment_information()
         self.model.print_summary()
 
-        # Architecture diagnostics printed before training continues: the optional receptive field, the model size, then
-        # the size of every file the model is exported to for the tasks Triton serves
+        # Architecture diagnostics printed before training continues: the optional receptive field, then the
+        # parameters of the model and the size of every file it is exported to for the tasks Triton serves
         if self.diagnosis_modes["compute_receptive_field"]:
             self.model.print_receptive_field_summary()
-        self.model.print_model_size_summary()
         if self.TASK_NAME in INFERENCE_MODEL_CLASSES:
             print_export_size_summary(export_sizes=estimate_export_sizes(
                 task=self.TASK_NAME, model=self.model, optimizer=self.optimizer,

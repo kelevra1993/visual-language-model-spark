@@ -301,25 +301,17 @@ scenes:
       - "The receptive field of a value of a feature map is the square of input pixels it depends on: every {{foundations.listings.kernel_size:words}} by {{foundations.listings.kernel_size:words}} convolution widens it, and every pooling doubles the step between two neighbouring values."
       - "The squares are drawn around the strongest value of the final map for the test star, one per block, and the bars give their sides."
       - "After the last block, one value sees {{foundations.listings.final_receptive_field}} pixels a side, enough to hold the whole star, and squeeze and excitation adds the context of the whole image through its averages."
-      - "Suppose your objects fill much of the image: with compute receptive field in the diagnosis modes, the launch prints it for every layer, to check that the last blocks see them as a whole."
+      - "Suppose your objects fill much of the image: with compute receptive field in the diagnosis modes, the launch prints it for every block, to check that the last blocks see them as a whole."
 
   - kind: html
     page: diagram
     title: "Where the parameters are"
-    code_reference: "vision_training/models/task_model.py · TaskModel.print_model_size_summary"
+    code_reference: "vision_training/models/task_model.py · TaskModel.get_size_components"
     elements:
-      - type: listing
-        box: [20, 40, 800, 560]
-        font: diagram_monospace_small
-        source: {file: "figures:foundations/listings/model_size_summary.txt"}
-        highlights:
-          - {match: "Backbone|Total Model", sentences: [0]}
-          - {match: "Head", sentences: [2]}
-      - {type: text, position: [1290, 70], text: "parameters of every block of the backbone", font: diagram_small, colour: dim, anchor: mm, appear: 1}
-      - {type: bars, box: [880, 120, 1700, 600], values: "{{foundations.listings.block_parameter_counts}}", gap: 24, colour: blue, labels: "{{foundations.listings.block_labels}}", value_labels: "{{foundations.listings.block_parameter_labels}}", appear: 1, highlight: [1]}
-      - {type: text, position: [410, 650], text: "printed at every launch", font: diagram_small, colour: dim, anchor: mm}
+      - {type: text, position: [910, 70], text: "parameters of every block of the backbone", font: diagram_small, colour: dim, anchor: mm}
+      - {type: bars, box: [220, 120, 1600, 600], values: "{{foundations.listings.block_parameter_counts}}", gap: 24, colour: blue, labels: "{{foundations.listings.block_labels}}", value_labels: "{{foundations.listings.block_parameter_labels}}", highlight: [1]}
     narration:
-      - "Every launch prints the parameters of every part of the model, here {{foundations.listings.backbone_parameter_count:,}} in the backbone."
+      - "The backbone of this run holds {{foundations.listings.backbone_parameter_count:,}} parameters, and the Export Sizes panel of every launch gives those of the whole model."
       - "The weights of a layer grow with the product of its input and output channels, so {{foundations.listings.last_block_parameter_share:percent}} of the backbone sits in its last block."
       - "The head of every task adds its own, {{foundations.listings.head_parameter_count:,}} parameters for the classification head of this run, which reads the flattened map: the classification series comes back to it."
 
@@ -426,13 +418,13 @@ scenes:
       - {text: "A layer: convolution, normalization, ReLU, then squeeze and excitation", sentences: [1]}
       - {text: "Shortcuts add the input of a pair of layers, shifted when the channels change", sentences: [2]}
       - {text: "Inception splits every layer into four branches from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", sentences: [3]}
-      - {text: "Model size printed at every launch, receptive field by the diagnosis modes", sentences: [4]}
+      - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [4]}
       - {text: "A trained or shared backbone starts another run, a deeper one keeping its extra blocks random", sentences: [5]}
     narration:
       - "To recap: the convolutions of the backbone section list the blocks with their layers and filters, and a max pooling ends every block but the last while last max pooling is false."
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
       - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels; the backbone summary of every launch names the blocks with a shortcut."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
-      - "Every launch prints the parameters of every part, {{foundations.listings.last_block_parameter_share:percent}} of this backbone in its last block, and compute receptive field in the diagnosis modes prints what every layer sees."
+      - "{{foundations.listings.last_block_parameter_share:percent}} of the parameters of this backbone sit in its last block, and compute receptive field in the diagnosis modes prints what every block sees."
       - "A trained or shared backbone can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."

@@ -459,8 +459,8 @@ Adam, 1 parameter group, base_learning_rates [0.0002], weight decay 0.0
 ### Step 2.18 — `print_experiment_information()` (→ `describe_split()` → `count_split_images_and_annotations()`)
 Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`.
 
-### Step 2.19 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
-The detector adds a neck panel, a region proposal panel (anchors per level) and a detection panel (heads per level). The receptive field panel marks the anchor scales of every detection block. The Export Sizes panel follows the model size panel.
+### Step 2.19 — `print_summary()` / `print_receptive_field_summary()`
+The detector adds a neck panel, a region proposal panel (anchors per level) and a detection panel (heads per level). The receptive field panel marks the anchor scales of every detection block. The Export Sizes panel follows.
 
 **Example output** (key lines, rebuilt with the current code)
 ```text
@@ -468,7 +468,6 @@ Region Proposal Architecture:  Convolution Block 5, Feature Map Size [32, 32], T
 Detection Architecture:        Detection Block 5, Modules Residual Shortcuts, Squeeze-and-Excitation, Spatial Scale 0.0312
                                Detection Block 6, Modules Squeeze-and-Excitation
 Backbone Receptive Field:      Block 5 - Max Pooling : Output 32x32x64 | Stride 32 | Receptive Field 250, Anchor Scales [32, 64, 128]
-Model Size:                    Total Model 5,588,349 parameters, 22.38 MB
 ```
 
 ### Step 2.20 — `view_input_batches()` / `view_training_targets()` / `restore_last_model()`

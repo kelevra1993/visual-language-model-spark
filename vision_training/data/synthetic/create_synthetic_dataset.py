@@ -3430,7 +3430,7 @@ def format_generation_rate(number_samples: int, duration_seconds: float, sample_
 def build_summary_lines(entries: List[Tuple[str, Text]]) -> Text:
     """
     Lays out the key and value lines of a console panel of the synthetic dataset, the keys padded to the longest one so
-    that the colons line up, as in the Model Size panel printed at the launch of a training.
+    that the colons line up, as in the panels printed at the launch of a training.
 
     Args:
         entries (List[Tuple[str, Text]]): The key and the value of every line, in order.

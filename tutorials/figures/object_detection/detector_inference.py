@@ -545,7 +545,7 @@ def format_level_counts(counts: Dict[str, int]) -> str:
 
 def count_parameters(module: torch.nn.Module) -> int:
     """
-    Counts the parameters of a component of the detector, the numbers of the model size panel of the launch.
+    Counts the parameters of a component of the detector (get_size_components of the model).
 
     Args:
         module (torch.nn.Module): The component.

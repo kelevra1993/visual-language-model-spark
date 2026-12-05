@@ -225,7 +225,7 @@ class SemanticSegmenter(TaskModel):
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
         Lists the backbone, the decoder, the segmentation head, the deep supervision heads when there are some and
-        the whole segmenter for the model size summary.
+        the whole segmenter.
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.

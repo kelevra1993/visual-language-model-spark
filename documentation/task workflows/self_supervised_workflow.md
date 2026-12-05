@@ -454,10 +454,8 @@ get_percent_tracked_metrics(): simclr ['positive_pair_accuracy'], barlow_twins [
 ...
 ```
 
-### Step 2.20 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
-The backbone panel (Step 2.14), the Projection Head panel (Step 2.15), the receptive field (with `diagnosis_modes.compute_receptive_field`) and the size of every component. Then the Export Sizes panel (`estimate_export_sizes()`, `print_export_size_summary()`, as in `classification_workflow.md`, Step 2.24). The exported encoder never runs the projection head, so the exported parameters, ONNX files and TensorRT engines leave out its 132,736 parameters. The PyTorch weights and TorchScript file still hold them, and the checkpoint keeps them to resume.
-
-The Model Size panel gives the parameters of Step 2.13 (backbone 1.76 MB, projection head 0.54 MB, total 2.29 MB).
+### Step 2.20 — `print_summary()` / `print_receptive_field_summary()`
+The backbone panel (Step 2.14), the Projection Head panel (Step 2.15) and the receptive field (with `diagnosis_modes.compute_receptive_field`). Then the Export Sizes panel (`estimate_export_sizes()`, `print_export_size_summary()`, as in `classification_workflow.md`, Step 2.24). The exported encoder never runs the projection head, so the exported parameters, ONNX files and TensorRT engines leave out its 132,736 parameters. The PyTorch weights and TorchScript file still hold them, and the checkpoint keeps them to resume.
 
 **Example output: the Export Sizes panel** (estimated on CPU on 2026-11-25, shortened)
 ```text

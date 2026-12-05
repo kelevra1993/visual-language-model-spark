@@ -104,7 +104,7 @@ Should a file still hold one of these removed settings, it is refused before any
 |---|---|
 | `ExperimentConfiguration.resume_training` | A run always resumes from its last checkpoint. To start over, change `run_name_suffix` or `experiment_folder`, or move the run folder. |
 | `ExperimentConfiguration.evaluation.top_k` | Top-k accuracy counts 5 classes (`TOP_K_ACCURACY_CLASSES`). SEL keeps the key. |
-| `tracking.log_artifacts`, `diagnosis_modes.compute_model_size`, `diagnosis_modes.verbose` | Files always sent to MLflow, model size always printed. |
+| `tracking.log_artifacts`, `diagnosis_modes.compute_model_size`, `diagnosis_modes.verbose` | Files always sent to MLflow, parameters always printed (Export Sizes panel). |
 | `Optimization.mixed_precision` | Always on: forward passes in bfloat16, weights and test evaluation in float32. |
 | `Optimization.gradient_clipping_norm` | Gradients are never clipped. |
 | `Data.loading` | Every loader uses 1 worker (`NUMBER_LOADER_WORKERS` of `vision_training/data/loaders.py`) and 2 prefetched batches (`PREFETCH_BATCHES`). The validation loader exists only when `validation_iteration_ratio` is above 0. |

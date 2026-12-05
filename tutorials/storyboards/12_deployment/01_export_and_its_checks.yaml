@@ -278,7 +278,7 @@ scenes:
           - {match: "Exported Parameters|ONNX", sentences: [1]}
           - {match: "PyTorch FP32|PyTorch FP16|TorchScript|Training Checkpoint", sentences: [2]}
           - {match: "TensorRT", sentences: [3]}
-      - {type: box, box: [20, 420, 800, 590], text: "printed by BaseTrainer at every launch,\nafter the Model Size panel; a failed\nprobe or trace prints its rows as failed\nand the training goes on", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [20, 420, 800, 590], text: "printed by BaseTrainer at every launch;\na failed probe or trace prints its rows\nas failed and the training goes on", font: diagram_small, outline: border, highlight: [0]}
       - {type: box, box: [860, 50, 1740, 210], text: "one forward pass of one sample under ExportGraphProbe:\noperators counted, every constant read counted once,\nbatch normalization folded as the exports fold it", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: box, box: [860, 240, 1740, 400], text: "formulas: state dictionaries, optimizer state,\naveraged weights and metadata of the checkpoint\nTorchScript FP32: traced to a temporary model.pt\nFP16: that size less half of its converted weights", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
       - {type: box, box: [860, 430, 1740, 590], text: "TensorRT: the weights in the engine precision\nplus an overhead per operator,\ntimes {{constant:vision_training/deployment/export_size_estimates.py#TENSORRT_OVERHEAD_RANGE[0]}} to {{constant:vision_training/deployment/export_size_estimates.py#TENSORRT_OVERHEAD_RANGE[1]}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}

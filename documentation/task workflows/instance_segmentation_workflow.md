@@ -470,10 +470,10 @@ tracked metrics: {'total_loss': 'Total Loss', 'region_proposal_classification_lo
 - MLflow Tracking         : Off
 ```
 
-### Step 2.16 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
-The panels of DET (`object_detection_workflow.md`, Step 2.19) are followed by a **Mask Architecture** panel, one block per level. The model size panel counts the mask heads apart. Finer inputs add their own lines to both panels. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
+### Step 2.16 — `print_summary()` / `print_receptive_field_summary()`
+The panels of DET (`object_detection_workflow.md`, Step 2.19) are followed by a **Mask Architecture** panel, one block per level. Finer inputs add their own lines to the mask panel. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
 
-**Example output: the mask panel and the model size** (rebuilt on CPU with the current code, same as then)
+**Example output: the mask panel** (rebuilt on CPU with the current code, same as then)
 ```text
 ╭───────────────────────────── Mask Architecture ──────────────────────────────╮
 │ Normalization Strategy: Batch                                                │
@@ -486,15 +486,7 @@ The panels of DET (`object_detection_workflow.md`, Step 2.19) are followed by a 
 │   - Spatial Scale      : 0.0312                                              │
 │ ... Mask Blocks 6 and 7: Feature Map Size [8, 8], Spatial Scale 0.0156       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─────────────────────── Model Size ───────────────────────╮
-│ Backbone              2,245,216 parameters    9.00 MB    │
-│ Region Proposal Heads   495,239 parameters    1.98 MB    │
-│ Detection Heads       2,869,179 parameters   11.48 MB    │
-│ Mask Heads              571,839 parameters    2.29 MB    │
-│ Total Model           6,181,473 parameters   24.76 MB    │
-╰──────────────────────────────────────────────────────────╯
 ```
-The model size panel is condensed here: it prints parameters, trainable parameters and size on three lines per component.
 
 ### Step 2.17 — `view_input_batches()` → `get_input_sample_image()` → `overlay_instance_masks()`
 In case you turn on `diagnosis_modes.view_input_images`, the input viewer of DET (`object_detection_workflow.md`, Step 2.20) draws the boxes over the masks, filled with their class colour by `overlay_instance_masks()`. `Input_Samples/` is drawn the same way. Off in the configuration.

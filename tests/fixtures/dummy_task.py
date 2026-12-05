@@ -144,7 +144,7 @@ class DummyModel(TaskModel):
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the linear layer and the whole model for the size summary.
+        Lists the linear layer and the whole model.
 
         Returns:
             Dict[str, nn.Module]: The components of the model.

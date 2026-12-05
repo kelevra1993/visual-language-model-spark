@@ -1,7 +1,7 @@
 """
 Abstract base class of the model of every task (detector, image classifier, semantic segmenter, sequence models): the
 backbone stored in 'self.backbone' and the architecture diagnostics printed by the trainer at the start of a run
-(summary, receptive field and size of every component). Used by the model registry, the trainers, model loading and
+(summary and receptive field). Used by the model registry, the trainers, model loading and
 the exports.
 """
 
@@ -20,8 +20,8 @@ class TaskModel(nn.Module, ABC):
     Every task model is built around the shared Backbone, always stored in 'self.backbone' so that a backbone trained
     for one task can initialise another one, and its forward pass returns a dictionary whose keys ending in '_loss'
     are summed by the trainer into the total loss. This class provides the architecture diagnostics the trainer
-    prints at the start of a run, the backbone receptive field and the size of every component, so that every task
-    model gets them without copying them.
+    prints at the start of a run, the backbone receptive field, so that every task model gets it without copying
+    it.
     """
 
     @abstractmethod
@@ -34,8 +34,8 @@ class TaskModel(nn.Module, ABC):
     @abstractmethod
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the components whose parameter count and memory size are reported by print_model_size_summary, the
-        whole model being given last.
+        Lists the main components of the model, the whole model being given last, so that their parameters can be
+        counted apart (the tutorial figures give the parameters of every component).
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.
@@ -54,8 +54,9 @@ class TaskModel(nn.Module, ABC):
 
     def print_receptive_field_summary(self) -> None:
         """
-        Prints the receptive field of every spatial layer of the Backbone, highlighting the blocks feeding the task
-        heads with their annotation, if any.
+        Prints one line per Backbone block, describing its output (its max pooling, or its last convolution when the
+        block has no pooling): size, stride and receptive field, highlighting the blocks feeding the task heads with
+        their annotation, if any. The layers inside a block are left out to keep the panel short.
 
         This diagnostic (enabled by 'diagnosis_modes.compute_receptive_field') shows, for each such block, the
         receptive field next to the information given by get_detection_block_annotations: for the object detector,
@@ -70,14 +71,17 @@ class TaskModel(nn.Module, ABC):
 
         summary_text = f"[bold]Input Image Size : {input_image_size}x{input_image_size}[/bold]\n\n"
 
-        # Describe every spatial layer, adding the annotation below each annotated block output
-        previous_block_number = None
+        # Keep the last spatial layer of every block (its max pooling, or its last convolution without one), the
+        # layers being listed in order so that the last one of a block overwrites the earlier ones
+        block_outputs = {}
         for layer_information in receptive_field_information:
-            # Separate consecutive blocks with an empty line so that each block stands out
-            if previous_block_number is not None and layer_information["block_number"] != previous_block_number:
-                summary_text += "\n"
-            previous_block_number = layer_information["block_number"]
+            block_outputs[layer_information["block_number"]] = layer_information
 
+        # Describe the output of every block, adding the annotation below each annotated block output and an empty
+        # line between consecutive blocks so that each block stands out
+        for block_index, layer_information in enumerate(block_outputs.values()):
+            if block_index > 0:
+                summary_text += "\n"
             output_size = layer_information["output_size"]
             layer_text = (f"Block {layer_information['block_number']} - {layer_information['name']:<14} : "
                           f"Output {output_size}x{output_size}x{layer_information['output_channels']}"
@@ -94,36 +98,9 @@ class TaskModel(nn.Module, ABC):
 
         # Squeeze-and-Excitation pools over the whole feature map, which the convolutional receptive field ignores
         if self.backbone.squeeze_and_excite:
-            summary_text += ("\n[bold yellow]Squeeze-and-Excitation adds global image context.\n"
-                             "This is not captured by the convolutional receptive field above.[/bold yellow]")
+            summary_text += ("\n[bold yellow]Squeeze-and-Excitation adds global image context, not counted in the "
+                             "receptive fields above.[/bold yellow]")
 
         panel = Panel(summary_text.rstrip("\n"), title="[bold]Backbone Receptive Field[/bold]", border_style="magenta")
         console.print(panel)
 
-    def print_model_size_summary(self) -> None:
-        """
-        Prints the parameter count and memory size of every component of the model.
-
-        This diagnostic, printed at the launch of every training, reports the size of every component given by
-        get_size_components. Sizes include parameters and buffers (e.g. batch normalization running statistics) and
-        are expressed in megabytes (1 MB = 1e6 bytes).
-        """
-        console = Console(width=60)
-
-        summary_text = ""
-
-        # Measure every component by summing the element counts and byte sizes of its tensors
-        for component_name, component in self.get_size_components().items():
-            number_parameters = sum(parameter.numel() for parameter in component.parameters())
-            number_trainable_parameters = sum(parameter.numel() for parameter in component.parameters()
-                                              if parameter.requires_grad)
-            total_bytes = (sum(parameter.numel() * parameter.element_size() for parameter in component.parameters())
-                           + sum(buffer.numel() * buffer.element_size() for buffer in component.buffers()))
-
-            summary_text += f"[bold]{component_name}[/bold]\n"
-            summary_text += f"  - Parameters           : {number_parameters:,}\n"
-            summary_text += f"  - Trainable Parameters : {number_trainable_parameters:,}\n"
-            summary_text += f"  - Estimated Size       : {total_bytes / 1e6:.2f} MB\n\n"
-
-        panel = Panel(summary_text.rstrip("\n"), title="[bold]Model Size[/bold]", border_style="cyan")
-        console.print(panel)

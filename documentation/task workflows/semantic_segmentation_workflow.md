@@ -380,18 +380,8 @@ Here they are `total_loss`, `segmentation_loss` (Cross Entropy Loss), `dice_loss
 ### Step 2.22 — `print_experiment_information()` (→ `describe_split()` → `count_split_samples()`)
 Every path is a terminal link (`format_path_link()`). The splits print as `train (2000 images, 9 categories)`.
 
-### Step 2.23 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
-The backbone and decoder panels are in Steps 2.14 and 2.17. The size panel lists the decoder and head on their own lines. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
-
-**Example output: the size panel** (condensed: each component prints parameters, trainable parameters and size on three lines, all trainable here)
-```text
-╭─────────────────────── Model Size ───────────────────────╮
-│ Backbone               438,368 parameters    1.76 MB     │
-│ Segmentation Decoder   345,984 parameters    1.39 MB     │
-│ Segmentation Head          170 parameters    0.00 MB     │
-│ Total Model            784,522 parameters    3.15 MB     │
-╰──────────────────────────────────────────────────────────╯
-```
+### Step 2.23 — `print_summary()` / `print_receptive_field_summary()`
+The backbone and decoder panels are in Steps 2.14 and 2.17. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
 
 ### Step 2.24 — `view_input_batches()`
 In case you turn on `diagnosis_modes.view_input_images`, a training image (augmented) and a validation image are shown with their masks painted in class colours, a panel naming their classes (`Classes : square, star`) and the augmentations drawn. It needs a display.

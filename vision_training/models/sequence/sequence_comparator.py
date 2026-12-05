@@ -252,8 +252,7 @@ class SequenceComparator(TaskModel):
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the backbone, the temporal module, the member fusion, the classification head and the whole model for
-        the model size summary.
+        Lists the backbone, the temporal module, the member fusion, the classification head and the whole model.
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.

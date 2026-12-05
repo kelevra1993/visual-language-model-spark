@@ -415,15 +415,13 @@ MetricTracker: batch_size 16, validation_iteration_ratio 25, sample_name 'Sequen
 ...
 ```
 
-### Step 2.21 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
-The sequence classifier adds the Temporal Module panel (every setting of the section), then the head panel. The size panel lists the temporal module on its own line. Then the Export Sizes panel: its forward pass runs `InferenceSequenceModel` on one traced sequence (`probe_inference_graph()`). A GRU or LSTM counts as one weighted operator per layer, as in the ONNX graph, whatever its frames.
+### Step 2.21 — `print_summary()` / `print_receptive_field_summary()`
+The sequence classifier adds the Temporal Module panel (every setting of the section), then the head panel. Then the Export Sizes panel: its forward pass runs `InferenceSequenceModel` on one traced sequence (`probe_inference_graph()`). A GRU or LSTM counts as one weighted operator per layer, as in the ONNX graph, whatever its frames.
 
 **Example output: the panels** (summarised)
 ```text
 Temporal Module: Type gru, Hidden Size 128, Number Layers 1, Bidirectional True, Causal False, Output Features 256
 Head panel: Global Pooling flatten, Input Features 256, Hidden Layers [64], Number Of Classes 4
-Model Size: Backbone 183,648 (0.74 MB), Temporal Module 3,245,568 (12.98 MB), Classification Head 16,708 (0.07 MB),
-            Total Model 3,445,924 (13.79 MB)
 ```
 
 ### Step 2.22 — `view_input_batches()` → `show_input_samples()`
