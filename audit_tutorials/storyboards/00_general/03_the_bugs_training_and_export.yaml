@@ -1,0 +1,183 @@
+# Shared pipeline audit, chapter 3: the bugs of documentation/task_audit/general.md in the training loop and the
+# export: the BatchNorm running statistics updated before the check of the loss rejects a batch and the gradients never
+# checked, the scheduled saves and evaluations skipped by an error on their iteration, the thresholds of the trained
+# weights exported with the moving average of a frame selector, the TensorRT tolerance widened without a ceiling, and
+# the smaller bugs. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read
+# from the report by audit_tutorials/figures/general/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: general
+series_title: "Audit · The Shared Pipeline"
+chapter: 3
+title: "The bugs: training and export"
+output_name: audit_general_03_the_bugs_training_and_export
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
+  - "vision_training/deployment/export_model.py · export_experiment"
+  - "vision_training/deployment/tensorrt_check.py · find_half_precision_overflows"
+  - "vision_training/deployment/export_specifications.py · create_random_inputs"
+scenes:
+  - kind: title_card
+    heading: "The bugs: training and export"
+    subheading: "A poisoned BatchNorm, skipped saves, wrong thresholds, a lenient check"
+    footnote: "Audit · The Shared Pipeline (GEN) · the third chapter"
+    narration:
+      - "This chapter covers the bugs of the training loop and the export, then the smaller ones, all proven in the code."
+
+  - kind: code
+    title: "The loss is checked after the forward pass"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+    source:
+      file: vision_training/trainers/base_trainer.py
+      start: "with torch.autocast\\(device_type=self.device.type, dtype=torch.bfloat16\\):"
+      end: "f\"staying those of the previous step.\"\\)"
+    highlights:
+      - {match: "model_outputs = self.forward_pass\\(batch=batch\\)", sentences: [0]}
+      - {match: "if not torch.isfinite\\(total_loss\\).item\\(\\):", sentences: [1]}
+      - {match: "staying those of the previous step", sentences: [1]}
+    narration:
+      - "In training mode, the forward pass already updates the running statistics of every BatchNorm layer."
+      - "Only then does the loss check skip the batch: its message says the weights are kept, true for the parameters, but the statistics already took the NaN."
+
+  - kind: html
+    page: diagram
+    title: "One bad batch or one bad gradient"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
+    elements:
+      - {type: box, box: [40, 30, 420, 170], text: "corrupted batch", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[430, 100], [500, 100]]}
+      - {type: box, box: [510, 30, 1040, 170], text: "forward: running_mean,\nrunning_var turn NaN", font: diagram_text, outline: red, highlight: [0]}
+      - {type: arrow, points: [[1050, 100], [1120, 100]]}
+      - {type: box, box: [1130, 30, 1720, 170], text: "validation NaN, the next\ncheckpoint save aborts", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 230, 420, 370], text: "finite loss,\nNaN gradient", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[430, 300], [500, 300]], appear: 1}
+      - {type: box, box: [510, 230, 1040, 370], text: "step_optimizer:\nno finiteness check", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1050, 300], [1120, 300]], appear: 1}
+      - {type: box, box: [1130, 230, 1720, 370], text: "weights, Adam moments\nand EMA corrupted", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 560, 1720, 720], text: "fix: snapshot the BatchNorm buffers before the forward and restore them on a skipped batch,\ncheck the gradient norms with torch._foreach_norm before optimizer.step()", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Suppose one corrupted batch: the statistics stay NaN, every validation returns NaN, and the next checkpoint save aborts the run."
+      - "A finite loss can still give NaN gradients, and step optimizer applies them to the weights, the Adam moments and the moving average."
+      - "The fix restores the BatchNorm buffers on a skipped batch, and checks the gradient norms before the step."
+
+  - kind: html
+    page: diagram
+    title: "An error on a save iteration skips the save"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
+    elements:
+      - {type: text, position: [40, 20], text: "one try block per iteration of run_training_iterations", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 70, 330, 190], text: "training step", font: diagram_text, outline: red, highlight: [0]}
+      - {type: arrow, points: [[340, 130], [400, 130]]}
+      - {type: box, box: [410, 70, 700, 190], text: "save", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[710, 130], [770, 130]]}
+      - {type: box, box: [780, 70, 1070, 190], text: "validation", font: diagram_text, outline: border, highlight: [1]}
+      - {type: arrow, points: [[1080, 130], [1140, 130]]}
+      - {type: box, box: [1150, 70, 1440, 190], text: "summary", font: diagram_text, outline: border, highlight: [0, 1]}
+      - {type: arrow, points: [[1450, 130], [1510, 130]]}
+      - {type: box, box: [1520, 70, 1720, 190], text: "test\nevaluation", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: arrow, points: [[185, 200], [185, 260]], colour: red}
+      - {type: box, box: [40, 270, 860, 440], text: "a NaN loss or a transient error\non a save iteration: continue\nsave, summary, evaluation skipped", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [900, 270, 1720, 440], text: "a NaN validation batch:\nsummary and evaluation skipped,\nthe checkpoint already saved", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 470, 1720, 550], text: "the next try comes at the next multiple of weight_saving_iterations; only the end of the run saves the last steps", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 720], text: "fix: separate try blocks for the steps and for the scheduled work,\nor run the scheduled work at the next healthy step from last_saved_iteration and last_evaluated_iteration", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The step, the save, the validation, the summary and the test evaluation share one try block, so an error on a save iteration skips them all."
+      - "A NaN validation batch skips the summary and the evaluation, though the checkpoint was saved."
+      - "Nothing retries before the next save interval; only the end of the run saves the last steps."
+      - "The fix splits the try blocks, or runs the missed work at the next healthy step."
+
+  - kind: code
+    title: "The thresholds of a frame selector"
+    code_reference: "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
+    source:
+      file: vision_training/deployment/frame_selection_deployment.py
+      function: build_decoding_settings
+      start: "# Thresholds of the evaluation of the trained weights of the checkpoint"
+      end: "class_names = list\\(thresholds\\[\"classes\"\\]\\)"
+    highlights:
+      - {match: "use_averaged_weights=False, file_name=THRESHOLDS_FILE_NAME", sentences: [0]}
+    narration:
+      - "The export gives use averaged weights to the threshold lookup of the classifiers and detectors, but build decoding settings hardcodes false."
+      - "Say you export the moving average of a frame selector: it ships the thresholds of the trained weights, or none."
+      - "The fix forwards the flag; the frame selection video covers it too."
+
+  - kind: code
+    title: "The TensorRT fallback has no ceiling"
+    code_reference: "vision_training/deployment/tensorrt_check.py · derive_precision_tolerances"
+    source:
+      file: vision_training/deployment/tensorrt_check.py
+      function: derive_precision_tolerances
+      start: "precision_scale = find_precision_scale"
+      end: "if name.endswith\\(\"tolerance\"\\)\\}"
+    highlights:
+      - {match: "difference_scale = 1.0 if precision_scale is None else max\\(1.0,", sentences: [0]}
+      - {match: "REDUCED_PRECISION_DIFFERENCE_FACTOR \\* precision_scale\\)", sentences: [0]}
+    narration:
+      - "When an engine misses its tolerances, derive precision tolerances widens them by {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR:words}} times the factor the eager model needs in the reduced precision, with no upper limit."
+      - "The minimum share of equal outputs shrinks the same way, down to nothing."
+
+  - kind: html
+    page: diagram
+    title: "Any probability passes"
+    code_reference: "vision_training/deployment/tensorrt_check.py · find_precision_scale"
+    elements:
+      - {type: box, box: [40, 30, 540, 200], text: "eager FP16 drift\n{{general.b7.drift}}", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[550, 115], [640, 115]]}
+      - {type: box, box: [650, 30, 1150, 200], text: "probability tolerance\n{{general.b7.base_tolerance}} × {{general.b7.difference_factor}} × {{general.b7.precision_scale:,}}", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[1160, 115], [1250, 115]]}
+      - {type: box, box: [1260, 30, 1720, 200], text: "{{general.b7.derived_tolerance}}: any output\nin [0, 1] passes", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 250, 860, 520], text: "the overflow scan and the engine check\nfeed uniform random noise in [0, 255]:\nnot the activations, not the detection\ncounts of real images", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 250, 1720, 520], text: "list_floating_node_outputs reads the\ntop-level graph only: nested If and\nLoop subgraphs are never inspected", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 570, 1720, 720], text: "fix: hard ceilings, for instance a probability difference of {{general.b7.cap_probability}}, {{general.b7.cap_box}} pixels for boxes,\nan equal share of {{general.b7.cap_share}}; recurse into subgraphs; probe real validation images", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    literal_numbers: ["[0, 1]", "[0, 255]", "0", "1", "255"]  # the ranges of a probability and of a pixel, values of the method
+    narration:
+      - "In the report's example, an eager FP16 drift of {{general.b7.drift}} widens a tight probability tolerance to {{general.b7.derived_tolerance:.0f}}: any probability passes."
+      - "The checks also feed only random noise, unlike real images, and skip nested ONNX subgraphs."
+      - "The fix caps the tolerances, for instance a probability difference of {{general.b7.cap_probability}}, and probes real validation images."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 32
+    columns:
+      - heading: "training and checkpoints"
+        lines:
+          - "find_non_finite_tensors skips the"
+          - "  EMA weights and the Adam moments"
+          - "frozen heads keep Dropout active"
+          - "no worker_init_fn (Hypothesis)"
+          - "read_manifests_once not reentrant,"
+          - "  fork_random_state skips NumPy"
+          - "duplicate sample identifiers kept"
+      - heading: "data and export"
+        lines:
+          - "clean_bounding_boxes keeps objects"
+          - "  without keypoints, empty boxes"
+          - "count_manifest_classes fails on"
+          - "  unlabelled splits"
+          - "plasma borders, CLAHE padding guard"
+          - "export_parity leaks loader workers"
+          - "export_model iteration race"
+          - "shared TensorRT cache (Hypothesis)"
+    narration:
+      - "The {{general.scorecard.bugs_grouped:words}} smaller bugs cover checkpoints that can save NaN averages, frozen heads with active dropout, box cleaning, class counts, augmentation edge cases and export leftovers."
+      - "And one bug of the list, the double BatchNorm and ReLU of the pre-activation blocks, was refuted by measurement: the last chapter shows it."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A NaN batch poisons BatchNorm; NaN gradients reach the step", sentences: [0]}
+      - {text: "An error on a save iteration skips the save and the evaluation", sentences: [1]}
+      - {text: "EMA frame selectors export the wrong thresholds", sentences: [2]}
+      - {text: "The TensorRT fallback has no ceiling", sentences: [3]}
+      - {text: "Smaller bugs: checkpoints, dropout, counts, export", sentences: [4]}
+    narration:
+      - "To recap: a single NaN batch poisons BatchNorm for good, and NaN gradients reach the weights unchecked."
+      - "An error on a save iteration skips the checkpoint and the test evaluation."
+      - "An averaged frame selector ships the thresholds of the trained weights."
+      - "The TensorRT fallback can widen its tolerance until anything passes."
+      - "And the smaller bugs touch checkpoints, dropout, counts and the export."
+      - "The next chapter turns to accuracy and convergence."
