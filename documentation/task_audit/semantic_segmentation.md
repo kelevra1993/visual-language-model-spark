@@ -56,7 +56,7 @@ To prioritize fixes quickly, this table lists the highest-impact semantic segmen
 
 ## Bugs
 
-In order to keep training losses, tiled inference, evaluation samples, and exports mathematically consistent, fix these verified bugs first. (Also see [general.md B1](general.md#b1-rotate_on_device-bilinear-fill-double-attenuates-border-pixels-and-corrupts-non-zero-fills) for the rotated-image dark border halo along valid/ignored mask edges.)
+In order to keep training losses, tiled inference, evaluation samples, and exports mathematically consistent, fix these verified bugs first.
 
 ### B1. Broken normalization in `compute_segmentation_cross_entropy` when `label_smoothing > 0` and `class_weights` are non-uniform
 - **Severity:** High · **Status:** Confirmed by static code proof

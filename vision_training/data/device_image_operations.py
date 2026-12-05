@@ -60,11 +60,15 @@ def get_rotation_grid_terms(height: int, width: int, dtype: torch.dtype,
 def rotate_on_device(image: torch.Tensor, angle: float, interpolation: str, fill: float) -> torch.Tensor:
     """
     Rotates images or masks [..., C, H, W] by an angle in degrees, counter-clockwise on the displayed image, around
-    their centre without expanding them, a port of torchvision's rotate_image giving the same values, for the
-    random_rotation type of DataAugmenter: a multiple of 180 degrees (or of 90 degrees for a square image) is a pixel
-    permutation, and any other angle samples the input at the rotated pixel centres, the uncovered pixels taking the
-    fill value. torchvision copies its rotation matrix, its scales and its fill value from the host at every image,
-    which makes the host wait for the device; here they reach the device as numbers.
+    their centre without expanding them, a port of torchvision's rotate_image, for the random_rotation type of
+    DataAugmenter: a multiple of 180 degrees (or of 90 degrees for a square image) is a pixel permutation, and any other
+    angle samples the input at the rotated pixel centres, the uncovered pixels taking the fill value. The pixels the
+    input covers wholly have the values of torchvision. On the edge of the rotated image, the bilinear sampling already
+    weights the input pixels by their covered share, so only the fill is added for the uncovered share, where
+    torchvision weights them by that share a second time and darkens the edge (a white pixel half covered gives 63.75
+    instead of 127.5, and a constant image equal to the fill gets a dark seam). torchvision copies its rotation matrix,
+    its scales and its fill value from the host at every image, which makes the host wait for the device; here they
+    reach the device as numbers.
 
     Args:
         image (torch.Tensor): The float images or the integer masks [..., C, H, W], the masks being sampled in float32
@@ -100,26 +104,33 @@ def rotate_on_device(image: torch.Tensor, angle: float, interpolation: str, fill
                                                     device=image.device)
     grid = base_grid.bmm(theta.transpose(1, 2).div_(half_sizes)).view(1, input_height, input_width, 2)
 
-    # Sampling of every image of the batch with a channel of ones, which tells how much of every output pixel the
-    # input covers, as torchvision's _apply_grid_transform
     number_channels = image.shape[-3]
     flat_images = image.reshape(-1, number_channels, input_height, input_width)
     float_images = flat_images if flat_images.dtype == dtype else flat_images.to(dtype=dtype)
     if flat_images.shape[0] > 1:
         grid = grid.expand(flat_images.shape[0], -1, -1, -1)
-    coverage = torch.ones(size=(flat_images.shape[0], 1, input_height, input_width), dtype=dtype,
-                          device=image.device)
-    sampled_images = torch_functional.grid_sample(input=torch.cat(tensors=(float_images, coverage), dim=1), grid=grid,
-                                                  mode=interpolation, padding_mode="zeros", align_corners=False)
-    sampled_images, coverage = torch.tensor_split(input=sampled_images, indices=(-1,), dim=-3)
-    coverage = coverage.expand_as(sampled_images)
 
-    # Uncovered pixels take the fill value: wholly with the nearest sampling, in proportion of their uncovered part
-    # with the bilinear one
-    if interpolation == "nearest":
-        sampled_images = sampled_images.masked_fill(mask=coverage < 0.5, value=fill)
+    # A zero fill is what the sampling already gives outside the input, with both samplings, so no coverage is needed
+    if fill == 0:
+        sampled_images = torch_functional.grid_sample(input=float_images, grid=grid, mode=interpolation,
+                                                      padding_mode="zeros", align_corners=False)
     else:
-        sampled_images = sampled_images.sub_(fill).mul_(coverage).add_(fill)
+        # Sampling of every image of the batch with a channel of ones, which tells how much of every output pixel the
+        # input covers, as torchvision's _apply_grid_transform
+        coverage = torch.ones(size=(flat_images.shape[0], 1, input_height, input_width), dtype=dtype,
+                              device=image.device)
+        sampled_images = torch_functional.grid_sample(input=torch.cat(tensors=(float_images, coverage), dim=1),
+                                                      grid=grid, mode=interpolation, padding_mode="zeros",
+                                                      align_corners=False)
+        sampled_images, coverage = torch.tensor_split(input=sampled_images, indices=(-1,), dim=-3)
+        coverage = coverage.expand_as(sampled_images)
+
+        # Uncovered pixels take the fill value: wholly with the nearest sampling, for their uncovered share with the
+        # bilinear one, whose sampled values are already weighted by their covered share
+        if interpolation == "nearest":
+            sampled_images = sampled_images.masked_fill(mask=coverage < 0.5, value=fill)
+        else:
+            sampled_images = sampled_images.add_(other=1.0 - coverage, alpha=fill)
 
     # Masks rounded back to their integer dtype
     if dtype != image.dtype:

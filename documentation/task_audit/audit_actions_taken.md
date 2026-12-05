@@ -2,6 +2,15 @@
 
 Whenever a finding of a task audit report is implemented or left out on purpose, it is removed from its report and listed here.
 
+## Shared Pipeline
+
+If you are looking for a finding that left [general.md](general.md), or its copy in a task report, it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1 | Implemented | The rotation weights its edge pixels by their covered share once, not twice, and skips that share for a black fill. |
+| B2 | Implemented | Boxes, polygons and keypoints use the per-axis scale of the rounded resized image, like the image and its masks. |
+
 ## Classification
 
 If you are looking for a finding that left [classification.md](classification.md), it is here.

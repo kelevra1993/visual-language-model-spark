@@ -1,7 +1,9 @@
 """
 Tests of the operations of torchvision and kornia ported to the device in
 vision_training/data/device_image_operations.py for the augmentation types of DataAugmenter: the rotation gives the
-values of torchvision's rotate for images and masks at every kind of angle, the CLAHE those of kornia's equalize_clahe
+values of torchvision's rotate for masks and for the wholly covered pixels of images at every kind of angle, its edge
+pixels weighted by their covered share once instead of twice, and keeps a constant image equal to a non-zero fill
+constant, the CLAHE those of kornia's equalize_clahe
 for several grids and clip limits, its tile indices those of kornia's _map_luts, and a grid that is not square, which
 kornia refuses, is equalized consistently with its transposition, the YUV conversions give the values of kornia's
 rgb_to_yuv and yuv_to_rgb, every comparison being exact (the rotation and the CLAHE on the GPU when there is one, the
@@ -59,8 +61,11 @@ def create_random_images(shape: Tuple[int, ...], seed: int) -> torch.Tensor:
 @pytest.mark.parametrize(argnames="shape", argvalues=[(3, 64, 64)])
 def test_rotation_gives_the_values_of_torchvision(device: str, shape: Tuple[int, ...]) -> None:
     """
-    Verifies that rotate_on_device gives exactly the bilinear rotation of torchvision filled with black, for square
-    images, at every kind of angle, the right angles being pixel permutations.
+    Verifies that rotate_on_device gives exactly the bilinear rotation of torchvision filled with black on the pixels
+    the input covers wholly, for square images, at every kind of angle, the right angles being pixel permutations, and
+    that its edge pixels are weighted by their covered share once: torchvision weights them twice, so its values are
+    those of rotate_on_device times the covered share, the share being the square root of torchvision's rotation of an
+    image of ones.
 
     Args:
         device (str): The device of the images.
@@ -71,7 +76,29 @@ def test_rotation_gives_the_values_of_torchvision(device: str, shape: Tuple[int,
         expected_images = vision_functional.rotate(images, angle=angle, interpolation=InterpolationMode.BILINEAR,
                                                    fill=0.0)
         rotated_images = rotate_on_device(image=images, angle=angle, interpolation="bilinear", fill=0.0)
-        assert torch.equal(input=rotated_images, other=expected_images), angle
+        covered_share = vision_functional.rotate(torch.ones_like(input=images), angle=angle,
+                                                 interpolation=InterpolationMode.BILINEAR, fill=0.0).sqrt()
+
+        # The wholly covered pixels are those of torchvision, the edge pixels torchvision's divided by their share
+        wholly_covered = covered_share == 1.0
+        assert torch.equal(input=rotated_images[wholly_covered], other=expected_images[wholly_covered]), angle
+        assert torch.allclose(input=rotated_images * covered_share, other=expected_images, atol=1e-3), angle
+
+
+@pytest.mark.parametrize(argnames="device", argvalues=DEVICES[-1:])
+def test_rotation_keeps_an_image_equal_to_the_fill_constant(device: str) -> None:
+    """
+    Verifies that the bilinear rotation of a constant image filled with the same non-zero value stays constant: the
+    edge pixels take the image for their covered share and the fill for the rest, where a second weighting by the
+    covered share drew a dark seam along the edge.
+
+    Args:
+        device (str): The device of the image.
+    """
+    images = torch.full(size=(3, 40, 56), fill_value=127.5, device=device)
+    for angle in [3.7, -17.25, 45.0]:
+        rotated_images = rotate_on_device(image=images, angle=angle, interpolation="bilinear", fill=127.5)
+        assert torch.allclose(input=rotated_images, other=images, atol=1e-3), angle
 
 
 @pytest.mark.parametrize(argnames="device", argvalues=DEVICES[-1:])

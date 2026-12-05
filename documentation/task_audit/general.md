@@ -42,8 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B1 | Bug | High | Confirmed | `device_image_operations.py:110-123` | `rotate_on_device` bilinear fill double-attenuates boundary pixels (`C^2 * I`) and corrupts non-zero fills |
-| B2 | Bug | High | Confirmed | `preprocessing.py:82-86,184-196,222-237`, `coco_masks.py:112,370` | `preprocess_boxes` and `restore_boxes_to_original_image` use unrounded scale instead of actual `resized / original` axis scales |
 | B3 | Bug | High | Confirmed | `base_trainer.py:2926-2991,961-965` | BatchNorm running stats are poisoned with NaN before `NonFiniteLossError` rejects the batch; NaN/Inf gradients are never checked before `optimizer.step()` |
 | B4 | Bug | High | Confirmed | `base_trainer.py:2598-2707` | Transient `NonFiniteLossError` on a checkpoint or dump iteration silently skips checkpoint saving, summary, and test evaluation |
 | B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
@@ -71,23 +69,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B1. `rotate_on_device` bilinear fill double-attenuates border pixels and corrupts non-zero fills
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/data/device_image_operations.py:110-123` (called by `vision_training/data/augmentations.py:1535`)
-- **Mechanism:** `F.grid_sample(..., mode="bilinear", padding_mode="zeros", align_corners=False)` already returns $S = \sum_{k \in \text{in}} w_k I_k$ (outside pixels contribute $0$) alongside $C = \sum_{k \in \text{in}} w_k$. Line 122 computes `sampled_images.sub_(fill).mul_(coverage).add_(fill)`, which evaluates $C \cdot S + (1 - C) \cdot \text{fill} = C^2 \cdot \bar{I}_{\text{in}} + (1 - C) \cdot \text{fill}$ instead of $S + (1 - C) \cdot \text{fill}$.
-  - For `fill = 0.0` (used by `random_rotation` on all images), boundary pixels are multiplied by `coverage` twice (at $C = 0.5$, a `255` pixel becomes `63.75` instead of `127.5`).
-  - For `fill != 0.0`, rotating a constant image equal to `fill` creates a dark seam along every border (`191.25` instead of `255.0` at $C = 0.5$).
-- **Fix:** Replace line 122 with `sampled_images.add_(other=1.0 - coverage, alpha=fill)`, and skip allocating or concatenating `coverage` completely when `fill == 0` (which is exact for both `bilinear` and `nearest` under `padding_mode="zeros"`).
-
-### B2. Unrounded scale mismatch between `preprocess_image` and `preprocess_boxes` / `restore_boxes_to_original_image`
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/data/preprocessing.py:82-86,144-156,184-196,222-237`; `vision_training/data/detection/coco_masks.py:112-114,370-371`
-- **Mechanism:** `compute_letterbox_region` rounds the resized image dimensions to integers (`resized_w = max(1, int(round(W * scale)))`, `resized_h = max(1, int(round(H * scale)))`), and `cv2.resize` scales pixels by `resized_w / W` and `resized_h / H`. However, `preprocess_boxes` and `restore_boxes_to_original_image` use the unrounded single `scale = image_size / max(H, W)`.
-  - On COCO `640×427` images at `512` pixels, `427 * 0.8 = 341.6` rounds to `342`, creating a `0.4` network-pixel mismatch between boxes/polygons/keypoints and the image/RLE masks (up to `0.5` pixels on odd-ratio photos).
-  - In `coco_masks.py`, polygons use `preprocess_boxes` (unrounded) while RLE masks use `preprocess_image` (rounded), shifting the two mask formats relative to each other.
-  - On extreme aspect ratios (such as `1×2000` at `512` pixels), `resized_h = 1` (true scale `1.0`) while `preprocess_boxes` uses `0.256`, shrinking full-height boxes by `74.40 %`.
-- **Fix:** Compute per-axis `scale_x = resized_width / image_width` and `scale_y = resized_height / image_height` from `compute_letterbox_region` in both `preprocess_boxes` and `restore_boxes_to_original_image`.
 
 ### B3. BatchNorm running stats are poisoned before `NonFiniteLossError` rejects a batch, and NaN/Inf gradients are never checked
 - **Severity:** High · **Status:** Confirmed by static code proof

@@ -60,7 +60,6 @@ In order to unlock pretrained transfer for the winning Design A mask head and el
 
 ### B4. Medium-severity INS bugs
 - **Zero-area letterbox boxes survive NMS and enter `MaskHead` (`box_operations.py:262-283`, `postprocessing.py:412-488`, `instance_segmenter.py:365-403`, Medium, Confirmed):** Same root cause as [object_detection.md B4](object_detection.md#b4-postprocess_detections-keeps-zero-area-boxes-collapsed-on-letterbox-edges-and-nms-never-suppresses-them); zero-area detections waste `MaskHead` compute and paste to empty masks that pollute Extra-Small Mask AP.
-- **Unrounded vs rounded letterbox scale mismatch (`preprocessing.py:82-86,144-155,184-196,222-237`, `coco_masks.py:112-118`, Medium, Confirmed):** Polygon masks and restored boxes drift up to `0.5` network pixels relative to images and RLE masks on non-square photos (see [general.md B2](general.md#b2-unrounded-scale-mismatch-between-preprocess_image-and-preprocess_boxes-restore_boxes_to_original_image)).
 - **Error captions contradict error highlights under `original_resolution: True` (`instance_segmentation_trainer.py:258-284,313-325`, Medium, Confirmed):** Error highlighting uses original-resolution match indices while caption text prints network-resolution mask IoUs.
 - **Unclipped polygon vertices in `compute_segmentation_bounding_box` (`coco_masks.py:266-273`, `coco_dataset.py:143-149,621-624`, Medium, Confirmed):** Out-of-image polygon vertices leak into `anchor_recall.csv` and vanished-mask fallback boxes.
 

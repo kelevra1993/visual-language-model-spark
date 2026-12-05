@@ -103,7 +103,7 @@ In order to prevent fractured objects in grouping, 7× AE push dilution, and tag
 
 ### B9. Medium and low-severity KPT bugs
 - **Single-keypoint objects dilute pull loss (`keypoint_losses.py:97-105`, Medium, Confirmed):** Objects with `keypoint_counts == 1` have `object_pull == 0.0` yet enter `present_objects.sum(dim=1)`; use `keypoint_counts >= 2` for pull while keeping `>= 1` for push.
-- **Letterbox scale rounding drift, COCO integer keypoints, and `x = 0.0` flip drop (`preprocessing.py:184-196`, `coco_dataset.py:475-479`, `augmentations.py:1143-1144`, Medium, Confirmed):** See [general.md B2 & B9](general.md#b2-unrounded-scale-mismatch-between-preprocess_image-and-preprocess_boxes-restore_boxes_to_original_image).
+- **COCO integer keypoints and `x = 0.0` flip drop (`coco_dataset.py:475-479`, `augmentations.py:1143-1144`, Medium, Confirmed):** See [general.md B9](general.md#b9-coco-2017-integer-keypoints-lack-05-pixel-center-offset-and-00-boundary-keypoints-drop-on-flip-or-90-degree-rotation).
 - **Missing config check for flips/90° rotation without keypoint-pair swap (`keypoint_checks.py:265-288`, Medium, Confirmed):** Allows enabling `random_left_right_flip` on COCO with no warning, silently corrupting `50.00 %` of left/right labels.
 - **`keypoint_channels.json` omits grouping thresholds (`keypoint_deployment.py:22-55`, `export_model.py:648-650`, Medium, Confirmed):** Exported artifact lacks `keypoint_threshold`, `tag_threshold`, and `object_score_threshold` needed by Triton clients.
 - **`print_receptive_field_summary()` ignores HRNet (`task_model.py:55-101`, Low, Confirmed):** Traces only the 3-block stem (~18 px RF) and omits all 4 HRNet branches.

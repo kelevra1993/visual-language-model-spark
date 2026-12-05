@@ -165,7 +165,11 @@ def preprocess_boxes(bounding_boxes: list[list[float]], image_width: int, image_
     Adjusts bounding box coordinates to match the preprocessing transformations applied to the image.
 
     This function scales and optionally shifts bounding boxes in the [x_1, y_1, x_2, y_2] format
-    to ensure spatial alignment is preserved when the original image is resized and padded. Any flat list of
+    to ensure spatial alignment is preserved when the original image is resized and padded. With keep_ratio, each axis
+    is scaled by the resized side of the image over its original side, the sides rounded to whole pixels by
+    compute_letterbox_region exactly as preprocess_image resizes the image and its masks, so that the boxes, polygons
+    and keypoints stay on the pixels of the image (a 640 x 427 image at 512 pixels is 342 rows high, not 341.6, and a
+    1 x 2000 image keeps its one row instead of 0.256). Any flat list of
     alternating x and y coordinates goes through the same transformation, so that the polygon vertices of the instance
     masks [x_1, y_1, x_2, y_2, x_3, y_3, ...] are placed exactly like the boxes before their rasterisation.
 
@@ -182,11 +186,11 @@ def preprocess_boxes(bounding_boxes: list[list[float]], image_width: int, image_
         list[list[float]]: The scaled and shifted coordinate lists, in the format of the input.
     """
     if keep_ratio:
-        # A single scaling factor for both axes, then the offset of the centred padding
-        start_y, start_x, _, _ = compute_letterbox_region(image_height=image_height, image_width=image_width,
-                                                          image_size=image_size)
-        scale = image_size / max(image_height, image_width)
-        scale_x, scale_y, offset_x, offset_y = scale, scale, start_x, start_y
+        # The scaling factor of each axis from the rounded resized sides, then the offset of the centred padding
+        start_y, start_x, resized_height, resized_width = compute_letterbox_region(
+            image_height=image_height, image_width=image_width, image_size=image_size)
+        scale_x, scale_y = resized_width / image_width, resized_height / image_height
+        offset_x, offset_y = start_x, start_y
     else:
         # Independent horizontal and vertical scaling factors, without padding
         scale_x, scale_y, offset_x, offset_y = image_size / image_width, image_size / image_height, 0, 0
@@ -204,10 +208,10 @@ def restore_boxes_to_original_image(bounding_boxes: np.ndarray, image_width: int
     resolution (InstanceSegmentationTrainer.restore_detection_boxes), which scores these boxes and pastes the masks of
     the detections into them, and by the predictions file of the object detection evaluation
     (DetectionTrainer.build_image_prediction), which writes them. The detectors already clip their boxes to the
-    window of the image (compute_image_window), so the clipping here only removes the rounding of the resized sides, at
-    most half a network pixel. No inference code of the repository calls it (deployment/run_inference.py measures the
-    throughput only); a client of an exported detector would, to report the detections in the coordinates of the
-    images it was given.
+    window of the image (compute_image_window), which restores exactly to the whole image, so the clipping here only
+    removes the floating-point rounding of their boxes. No inference code of the repository calls it
+    (deployment/run_inference.py measures the throughput only); a client of an exported detector would, to report the
+    detections in the coordinates of the images it was given.
 
     Args:
         bounding_boxes (np.ndarray): The [N, 4] [x1, y1, x2, y2] boxes in network input pixels.
@@ -222,18 +226,18 @@ def restore_boxes_to_original_image(bounding_boxes: np.ndarray, image_width: int
     restored_boxes = np.array(bounding_boxes, dtype=np.float64).reshape(-1, 4)
 
     if keep_ratio:
-        # Remove the centred padding offset placed by compute_letterbox_region, then undo the single scaling factor
-        scale = image_size / max(image_height, image_width)
-        start_y, start_x, _, _ = compute_letterbox_region(image_height=image_height, image_width=image_width,
-                                                          image_size=image_size)
-        restored_boxes[:, 0::2] = (restored_boxes[:, 0::2] - start_x) / scale
-        restored_boxes[:, 1::2] = (restored_boxes[:, 1::2] - start_y) / scale
+        # Remove the centred padding offset placed by compute_letterbox_region, then undo the scaling factor of each
+        # axis, from the rounded resized sides as in preprocess_boxes
+        start_y, start_x, resized_height, resized_width = compute_letterbox_region(
+            image_height=image_height, image_width=image_width, image_size=image_size)
+        restored_boxes[:, 0::2] = (restored_boxes[:, 0::2] - start_x) / (resized_width / image_width)
+        restored_boxes[:, 1::2] = (restored_boxes[:, 1::2] - start_y) / (resized_height / image_height)
     else:
         # Undo the independent horizontal and vertical scaling factors
         restored_boxes[:, 0::2] = restored_boxes[:, 0::2] / (image_size / image_width)
         restored_boxes[:, 1::2] = restored_boxes[:, 1::2] / (image_size / image_height)
 
-    # Boxes clipped to the original image, the window of the detectors overshooting it by the rounding of the resize
+    # Boxes clipped to the original image: any part on the padding, and the floating-point rounding
     restored_boxes[:, 0::2] = restored_boxes[:, 0::2].clip(min=0.0, max=image_width)
     restored_boxes[:, 1::2] = restored_boxes[:, 1::2].clip(min=0.0, max=image_height)
     return restored_boxes
