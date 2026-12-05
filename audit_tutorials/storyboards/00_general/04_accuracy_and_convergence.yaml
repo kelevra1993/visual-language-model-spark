@@ -29,7 +29,7 @@ scenes:
     subheading: "What slows learning in every task, and what the ablations gained"
     footnote: "Audit · The Shared Pipeline · the fourth chapter"
     narration:
-      - "This chapter covers what slows learning in every task, most of it measured with the shared setup."
+      - "This chapter covers what slows learning in every task, mostly measured on the shared setup."
 
   - kind: yaml
     title: "Weight decay, off in every template"
@@ -41,8 +41,8 @@ scenes:
       - {key: Optimization.optimizer, sentences: [0]}
       - {key: Optimization.weight_decay, sentences: [0, 1]}
     narration:
-      - "Every template ships Adam with a weight decay of {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.weight_decay}}, so this finding only matters once you turn decay on."
-      - "Then create optimizer gives that decay to every parameter, BatchNorm and LayerNorm scales and shifts, biases and embeddings included."
+      - "Every template ships Adam with a weight decay of {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.weight_decay}}, so this matters only once decay is on."
+      - "Then create optimizer decays every parameter, norm scales and shifts, biases and embeddings included."
 
   - kind: html
     page: diagram
@@ -93,7 +93,7 @@ scenes:
       - {type: box, box: [40, 580, 1720, 720], text: "fix: split every group into decayed weights and undecayed norms, biases and embeddings", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
       - "At a moderate decay, the exclusion scored {{general.l1.first_seed_gain:points}} on one seed and {{general.l1.second_seed_gain:points}} on the other, a mean of {{general.l1.mean_gain:points}}."
-      - "The fix splits every group into decayed weights and undecayed norms, biases and embeddings, a low-risk standard."
+      - "The fix, a low-risk standard, leaves norms, biases and embeddings undecayed."
 
   - kind: code
     title: "A bias right before BatchNorm"
@@ -106,8 +106,8 @@ scenes:
     highlights:
       - {match: "bias=True, number_layers=number_layers", sentences: [0]}
     narration:
-      - "The backbone gives every convolution a bias right before BatchNorm, and so do the neck, the heads and the decoder; only the high resolution network turns it off."
-      - "BatchNorm subtracts the channel mean, so these biases learn only noise, waste updates and can block the fusion of convolution and BatchNorm."
+      - "Every convolution of the backbone, neck, heads and decoder has a bias right before BatchNorm; only the high resolution network turns it off."
+      - "BatchNorm subtracts the channel mean, so these biases learn noise, waste updates and can block fusing them with BatchNorm."
       - "The fix ties the bias to the normalization; proven in the code."
 
   - kind: yaml
@@ -123,7 +123,7 @@ scenes:
       - {match: "changing the channel count pairs its layers from the second one", sentences: [0]}
     literal_numbers: [two]  # the residual pairs of ConvolutionBlock span two layers, a number of the method
     narration:
-      - "When a block changes the channel count, its pairs start at the second layer, so a block of two layers gets no shortcut, as the comment says."
+      - "When a block changes the channel count, its pairs start at the second layer, so a two-layer block gets no shortcut, as the comment says."
 
   - kind: html
     page: diagram
@@ -157,8 +157,8 @@ scenes:
     narration:
       - "Gradients then cross every stage change through two convolutions and a max pool without a shortcut."
       - "A pointwise convolution with BatchNorm as a projection shortcut adds {{general.l3.parameter_increase:percent}} parameters."
-      - "On the shared setup, top-1 rose from {{general.l3.baseline_accuracy:percent}} to {{general.l3.projection_accuracy:percent}}, {{general.l3.gain:points}}, and it contributed to a {{general.l3.segmentation_gain:points}} gain in a segmentation ablation."
-      - "The fix makes the projection an option; residual nets v2 reaches the same accuracy, as the last chapter shows."
+      - "On the shared setup, top-1 rose from {{general.l3.baseline_accuracy:percent}} to {{general.l3.projection_accuracy:percent}}, {{general.l3.gain:points}}, and it helped a {{general.l3.segmentation_gain:points}} gain in a segmentation ablation."
+      - "The fix makes the projection an option; residual nets v2 matches its accuracy, as the last chapter shows."
 
   - kind: html
     page: diagram
@@ -186,7 +186,7 @@ scenes:
     narration:
       - "Picture a letterboxed image: random crop draws its region over the whole padded square, bars included."
       - "Measured with random crop alone, the views held {{general.l4.wide_black:percent}} black pixels for wide-screen images and {{general.l4.triple_black:percent}} for the widest ratio."
-      - "Both views share the bars, which leaks the aspect ratio, and the crop zooms into a photo shrunk on the CPU, through up to {{general.l4.maximum_resamplings:words}} resamplings."
+      - "Both views share the bars, leaking the aspect ratio, and the crop zooms into a photo already shrunk on the CPU: up to {{general.l4.maximum_resamplings:words}} resamplings."
       - "The fix crops inside the image window in one resampling; the self-supervised video measures what that gained."
 
   - kind: html
@@ -217,7 +217,7 @@ scenes:
     narration:
       - "preprocess image shrinks with bilinear interpolation, which reads a tiny neighbourhood: aliasing, thin edges and small objects lost."
       - "Faced with a shrink of only {{general.l5.downsampling_factor}} times, area interpolation still won {{general.l5.gain:points}}: {{general.l5.area_accuracy:percent}} against {{general.l5.linear_accuracy:percent}}."
-      - "The fix uses area interpolation behind an option recorded in the input contract, so deployed models stay compatible."
+      - "The fix makes area interpolation an option of the input contract, so deployed models stay compatible."
 
   - kind: html
     page: diagram
@@ -244,7 +244,7 @@ scenes:
       - "With the moving average on, it also averages the BatchNorm running statistics, already averages: a lag of about {{general.l6.lag_steps:,}} steps."
       - "Copying the live statistics into it, the obvious fix, scored {{general.l6.first_copied_loss:points}} against the lagged average at step {{general.l6.first_step:,}}."
       - "Recomputing them with update bn over {{general.l6.update_batches}} batches gained {{general.l6.first_update_gain:points}} while training moved, and was neutral once converged."
-      - "So the fix is update bn, never a copy: the measurement turned the fix around."
+      - "So the fix is update bn, never a copy."
 
   - kind: text_panel
     title: "Medium-severity hindrances"

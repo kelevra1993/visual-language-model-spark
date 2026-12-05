@@ -43,7 +43,7 @@ scenes:
       - {type: box, box: [20, 530, 1740, 710], text: "ablations at {{general.audit.smallest_ablation_size}} to {{general.audit.largest_ablation_size}} pixels, {{general.setup.steps:,}} steps at most, synthetic data, mostly one run per variant\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
     narration:
       - "The audit began as a read-only pass over the code, every claim checked line by line."
-      - "Claims a measurement could settle were then run on the idle GB10 GPU, without changing any source file."
+      - "Claims a measurement could settle were then run on the idle GB10 GPU."
       - "Each finding gets a severity, a status, its lines and a fix."
       - "The status is the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, Hypothesis is not, and refuted or revised means a measurement changed the claim."
       - "The measured runs are short synthetic runs: a direction, not the number of your data."
@@ -134,7 +134,7 @@ scenes:
       - {type: box, box: [890, 600, 1295, 670], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
       - {type: box, box: [1325, 600, 1730, 670], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
     narration:
-      - "Picture a batch on its way through the shared code: each priority finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
+      - "Picture a batch going through the shared code: each priority finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
       - "At launch, the manifests stay in memory too long, and the sampler starves small groups and rescans its records."
       - "The decoding misplaces boxes and keypoints, shrinks without antialiasing and copies every image."
       - "The augmentation darkens rotated borders, crops over bars and loops image by image; the model carries needless biases and blocks without shortcuts."

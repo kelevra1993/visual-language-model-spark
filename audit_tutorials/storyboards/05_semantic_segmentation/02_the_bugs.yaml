@@ -24,7 +24,7 @@ scenes:
     subheading: "A denominator under question, a duplicated tile, smaller slips"
     footnote: "Audit · Semantic Segmentation (SEG) · the second chapter"
     narration:
-      - "The report holds {{semantic_segmentation.scorecard.bugs:words}} high-severity bugs, both proven in the code, and {{semantic_segmentation.scorecard.bugs_grouped:words}} smaller ones; for the first, the code tells a more nuanced story."
+      - "The report holds {{semantic_segmentation.scorecard.bugs:words}} high-severity bugs, both proven in the code, and {{semantic_segmentation.scorecard.bugs_grouped:words}} smaller ones; the first needs a nuance."
 
   - kind: code
     title: "The denominator of the cross entropy"
@@ -61,7 +61,7 @@ scenes:
       - {type: box, box: [40, 580, 1720, 720], text: "fix (report): divide by the smoothed weight of every labelled pixel\nlabel_smoothing and class_weighting are both off in the shipped configurations", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
     narration:
       - "The report reads that denominator as the bug: the smoothing term weights every class, so at {{semantic_segmentation.b1.label_smoothing}} a background pixel carries {{semantic_segmentation.b1.background_inflation}} times its own weight."
-      - "The code tells a more nuanced story: PyTorch's own weighted mean divides by this same sum, and a denominator scales the whole batch, so it cannot move loss between classes."
+      - "Yet PyTorch's own weighted mean divides by this same sum, and a denominator scales the whole batch, so it cannot move loss between classes."
       - "The focal factor, though, also scales the smoothing terms, as the report notes."
       - "Both settings are off in the shipped configurations; the fix of the report divides by the smoothed weight of every pixel."
 
@@ -99,7 +99,7 @@ scenes:
     narration:
       - "For a side of {{semantic_segmentation.b2.tile_length}} pixels, tiles of {{semantic_segmentation.b2.tile_size}} and an overlap of {{semantic_segmentation.b2.overlap}}, it returns starts at {{semantic_segmentation.b2.current_starts[0]:words}}, {{semantic_segmentation.b2.current_starts[1]}} and {{semantic_segmentation.b2.current_starts[2]}}: the last pair of tiles sits one pixel apart."
       - "The right part of the overlap then counts twice, and a square image costs {{semantic_segmentation.b2.tiles_evaluated:words}} tile passes where the report counts {{semantic_segmentation.b2.tiles_needed:words}}."
-      - "The code adds a nuance: a pair of tiles per side overlaps by only {{semantic_segmentation.b2.two_tile_overlap}} pixels, under the setting, so the even starts of the fix still make {{semantic_segmentation.b2.fixed_tiles_evaluated:words}} tiles, with even weights."
+      - "Yet a pair of tiles per side overlaps by only {{semantic_segmentation.b2.two_tile_overlap}} pixels, under the setting, so the even starts of the fix still make {{semantic_segmentation.b2.fixed_tiles_evaluated:words}} tiles, with even weights."
 
   - kind: text_panel
     title: "The smaller bugs"

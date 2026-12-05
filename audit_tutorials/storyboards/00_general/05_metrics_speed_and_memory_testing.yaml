@@ -49,7 +49,7 @@ scenes:
       - {type: box, box: [1180, 260, 1720, 540], text: "sequences:\nshort and long ones\nshare batches, padding\nmultiplied", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
       - {type: box, box: [40, 580, 1720, 720], text: "fix: shuffle=False for every test data set and loader, test sequences sorted by length;\nvalidation keeps its shuffle, scoring one batch per step", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "build native loader shuffles by default, no task turns it off for its test split, and the data sets also shuffle once at load."
+      - "build native loader shuffles by default, no task turns it off for testing, and the data sets also shuffle once at load."
       - "Picture the same checkpoint evaluated twice: the Errors folder keeps another subset, the predictions file another order, and long and short sequences share batches."
       - "The fix turns the shuffle off for every test set; validation keeps it."
 
@@ -102,7 +102,7 @@ scenes:
     narration:
       - "Every step reads the loss check and each tracked metric with item, and writes TensorBoard events; each read stalls the CPU until the GPU is done."
       - "On an ImageClassifier at {{general.p1.image_size}} pixels in BF16, {{general.p1.sync_count}} such reads added {{general.p1.small_added}} milliseconds per step at batch {{general.p1.small_batch}}, {{general.p1.small_share:percent}}, and {{general.p1.large_added}} at batch {{general.p1.large_batch}}."
-      - "The comment above the loss check says it adds no stall, since the tracker syncs right after: true, which is why every per-step read must go."
+      - "The comment above the loss check says it adds no stall, since the tracker syncs right after: true, so every per-step read must go."
       - "The fix keeps the metrics on the GPU and logs them every few dozen steps."
 
   - kind: html
@@ -128,7 +128,7 @@ scenes:
       - "On the same classifier, BF16 steps took {{general.p4.baseline_milliseconds}} milliseconds, and channels last alone cut {{general.p4.channels_last_gain:percent}}."
       - "torch compile on the default memory format did best: {{general.p4.compile_gain:percent}} faster with {{general.p4.compile_memory_gain:percent}} less peak memory."
       - "In FP32, cudnn benchmark with TF32 cut {{general.p4.tf32_gain:percent}}; in BF16 they and the fused optimizer moved little."
-      - "The fix turns them on, compile for fixed-shape models only; should you adopt it, time your own model, since one classifier was measured."
+      - "The fix turns them on, compile for fixed-shape models only; time your own model first, since only one classifier was measured."
 
   - kind: html
     page: diagram
@@ -144,7 +144,7 @@ scenes:
       - {type: box, box: [40, 400, 1720, 540], text: "both models on each batch in one pass, guarded when the class accumulators are large,\nas for the {{general.p9.imagenet_classes:,}}-class ImageNet run; torch.inference_mode()", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
       - "With a moving average, run test evaluation decodes the whole test split twice, once per set of weights."
-      - "The fix runs both models on each batch in one pass, guarded for large class counts, in inference mode; proven in the code."
+      - "The fix runs both models on each batch in one pass, guarded for large class counts; proven in the code."
 
   - kind: text_panel
     title: "Smaller metric items"

@@ -42,7 +42,7 @@ scenes:
       - {type: box, box: [40, 610, 1720, 720], text: "fix: channels by descending best score, score-weighted mean tags, with the invalid-edge mask and np.round kept", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
       - "The grouping takes keypoints in manifest order, letting noisy head keypoints seed objects, and its mean tag weighs a peak of {{keypoint_detection.m1.weak_score:.2f}} like one of {{keypoint_detection.m1.strong_score}}."
-      - "Ordering the channels by best score and weighting the mean, with the invalid-edge mask, beat the repository without retraining: {{keypoint_detection.m1.gain_half:points}} at the loosest threshold."
+      - "Ordering the channels by best score with a weighted mean and the invalid-edge mask beat the repository without retraining: {{keypoint_detection.m1.gain_half:points}} at the loosest threshold."
       - "Imagine a COCO person with {{keypoint_detection.m1.visible_keypoints:words}} visible keypoints at deployment: it scores at most {{keypoint_detection.m1.best_score:.2f}}, under the threshold of {{keypoint_detection.m1.object_score_threshold}}, so it is never kept."
       - "And Matched Objects, PCK and Mean OKS ignore the scores, so noise fragments inflate them."
 
@@ -138,7 +138,7 @@ scenes:
       - {text: "Unused sigmoids, CPU stalls, HRNet overhead", sentences: [3]}
       - {text: "Empty channels skipped: {{keypoint_detection.p4.speedup}}× faster grouping", sentences: [4]}
     narration:
-      - "To recap: ordering the channels by score and weighting the mean tag gains without retraining."
+      - "To recap: ordering the channels by score with a weighted mean tag gains without retraining."
       - "The deployment cutoff drops any COCO person with few visible keypoints."
       - "Compiling the heatmap loss cut its memory {{keypoint_detection.p1.memory_ratio}} times."
       - "Unused sigmoids, CPU stalls and HRNet overhead cost time and memory, not accuracy."

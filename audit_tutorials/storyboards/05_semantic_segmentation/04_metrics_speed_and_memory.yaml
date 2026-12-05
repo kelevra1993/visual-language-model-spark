@@ -26,7 +26,7 @@ scenes:
     subheading: "A mean that counts background, a loss that copies, a step that stalls"
     footnote: "Audit · Semantic Segmentation (SEG) · the fourth chapter"
     narration:
-      - "This chapter covers a headline mean that counts background, then where training and evaluation lose time and memory."
+      - "This chapter covers a headline mean that counts background, then where time and memory are lost."
 
   - kind: html
     page: diagram
@@ -126,7 +126,7 @@ scenes:
       - {type: box, box: [40, 390, 1720, 530], text: "then compute_segmentation_metrics: float(), .any() and a .tolist() of every per-class list\nall dropped but pixel accuracy and mean IoU · the step already stalls once on its finite-loss check", font: diagram_text, outline: violet, highlight: [0, 1]}
       - {type: box, box: [40, 570, 1720, 720], text: "fix: ignored pixels into a dummy bin of torch.bincount, a tensor-only helper returning GPU scalars\nthe exact speed-up: a hypothesis", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
-      - "Say you train a long run: every step calls compute batch metrics, a boolean mask over the labelled pixels, then floats and lists copied to the CPU, to keep a pair of numbers."
+      - "Say you train a long run: every step's compute batch metrics masks the labelled pixels, then copies floats and lists to the CPU, to keep a pair of numbers."
       - "The step already stalls once on its finite-loss check, so the gain is a hypothesis; the fix is a bincount with a dummy bin, and GPU scalars."
 
   - kind: html
@@ -177,8 +177,8 @@ scenes:
           - "tiled probability_sums on the GPU"
           - "shared: the shared pipeline video"
     narration:
-      - "Among the smaller metric items, tiles blend uniformly in probability space, the boundary tolerance is a fixed pixel count, and the logged batch mean drifts."
-      - "On speed, deep supervision upsamples its logits to full size, {{semantic_segmentation.p6.deep_supervision_overhead:percent_label}} more wall time, and the shared optimizations are covered in the shared pipeline video."
+      - "Among smaller metric items, tiles blend uniformly in probability space, the boundary tolerance is a fixed pixel count, and the logged batch mean drifts."
+      - "On speed, deep supervision upsamples its logits to full size, {{semantic_segmentation.p6.deep_supervision_overhead:percent_label}} more wall time; the shared optimizations are in the shared pipeline video."
 
   - kind: summary
     title: "Recap"

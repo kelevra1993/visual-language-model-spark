@@ -26,7 +26,7 @@ scenes:
     subheading: "A poisoned BatchNorm, skipped saves, wrong thresholds, a lenient check"
     footnote: "Audit · The Shared Pipeline · the third chapter"
     narration:
-      - "This chapter covers the bugs of the training loop and the export, then the smaller ones, all proven in the code."
+      - "This chapter covers the bugs of the training loop and the export, all proven in the code."
 
   - kind: code
     title: "The loss is checked after the forward pass"
@@ -164,7 +164,7 @@ scenes:
           - "shared TensorRT cache (Hypothesis)"
     narration:
       - "The {{general.scorecard.bugs_grouped:words}} smaller bugs cover checkpoints that can save NaN averages, frozen heads with active dropout, box cleaning, class counts, augmentation edge cases and export leftovers."
-      - "And one bug of the list, the double BatchNorm and ReLU of the pre-activation blocks, was refuted by measurement: the last chapter shows it."
+      - "And one listed bug, the double BatchNorm and ReLU of the pre-activation blocks, was refuted by measurement, as the last chapter shows."
 
   - kind: summary
     title: "Recap"
