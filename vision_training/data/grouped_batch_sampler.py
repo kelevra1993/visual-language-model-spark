@@ -20,23 +20,28 @@ from vision_training.utilities.os_utilities import print_color
 class GroupedBatchSampler(Sampler[List[int]]):
     """
     Yields the dataset indices of the batches of one pass over a split, rebuilt at every pass:
-    1. the images are grouped by their (batch value, block value), every group is shuffled and cut into blocks of
+    1. the N mod batch_size images left out of the pass are drawn at random over the whole split, so that every image
+       has the same chance to be used, whatever the size of its group;
+    2. the other images are grouped by their (batch value, block value), every group is shuffled and cut into blocks of
        images_per_block images, its remaining images going to a leftover pool;
-    2. the blocks of every batch value are shuffled and joined into full batches of batch_size / images_per_block
+    3. the blocks of every batch value are shuffled and joined into full batches of batch_size / images_per_block
        blocks, the blocks that cannot fill a batch going to the leftover pool;
-    3. the leftover pool is shuffled and cut into full batches of random images;
-    4. the order of all the batches is shuffled, the last incomplete batch of the leftover pool being dropped.
+    4. the leftover pool, a whole number of batches, is shuffled and cut into full batches of random images;
+    5. the order of all the batches is shuffled.
     Every image is used at most once per pass, and every pass gives floor(N / batch_size) batches, like the random
-    batches without their last incomplete one, since every grouped batch is full and the leftover pool holds every other
-    image. The draws of every pass use a PyTorch generator seeded from the global PyTorch generator, like the shuffling
-    of the DataLoader, so that a seed reproduces the batches. Whether every batch of the current pass is grouped is
-    kept, in the order of the pass, for the batch mosaic of the input viewer ('view_input_images').
+    batches without their last incomplete one. Leaving out the remainder of the leftover pool instead would leave out
+    the images of the groups smaller than a block at every pass, and all of them when the pool cannot fill one batch.
+    The images left out can break a block, so a pass may give a few grouped batches less than
+    number_grouped_batches_at_most, the others being random. The draws of every pass use a PyTorch generator seeded
+    from the global PyTorch generator, like the shuffling of the DataLoader, so that a seed reproduces the batches.
+    Whether every batch of the current pass is grouped is kept, in the order of the pass, for the batch mosaic of the
+    input viewer ('view_input_images'), with the grouped and leftover batches of the pass.
     """
 
     def __init__(self, group_values: List[Tuple[Optional[str], str]], batch_size: int, images_per_block: int) -> None:
         """
-        Groups the dataset indices by their batch and block values, and counts the grouped and leftover batches of
-        every pass, the same at every pass since the shuffles keep the sizes of the groups.
+        Groups the dataset indices by their batch and block values, and counts the grouped batches of a pass when
+        none of its images left out breaks a block, the most a pass can give.
 
         Args:
             group_values (List[Tuple[Optional[str], str]]): The (batch value, block value) of every sample of the
@@ -67,12 +72,13 @@ class GroupedBatchSampler(Sampler[List[int]]):
         for (batch_value, _), sample_indices in self.group_indices.items():
             blocks_per_batch_value[batch_value] = (blocks_per_batch_value.get(batch_value, 0) +
                                                    len(sample_indices) // images_per_block)
-        self.number_grouped_batches = sum(number_blocks // self.blocks_per_batch
-                                          for number_blocks in blocks_per_batch_value.values())
-        self.number_leftover_batches = self.number_samples // batch_size - self.number_grouped_batches
+        self.number_grouped_batches_at_most = sum(number_blocks // self.blocks_per_batch
+                                                  for number_blocks in blocks_per_batch_value.values())
 
-        # Whether every batch of the current pass, in the order it is yielded, is a grouped batch (False for a random
-        # batch of the leftover pool), set when a pass starts
+        # Grouped and leftover batches of the current pass, and whether every batch of it, in the order it is yielded,
+        # is a grouped batch (False for a random batch of the leftover pool), set when a pass starts
+        self.number_grouped_batches = self.number_grouped_batches_at_most
+        self.number_leftover_batches = self.number_samples // batch_size - self.number_grouped_batches
         self.grouped_batch_flags: List[bool] = []
 
     def __len__(self) -> int:
@@ -80,7 +86,7 @@ class GroupedBatchSampler(Sampler[List[int]]):
         Gives the number of batches of every pass, read by the DataLoader for its length.
 
         Returns:
-            int: The grouped and leftover batches of a pass, floor(N / batch_size).
+            int: The batches of a pass, floor(N / batch_size), grouped or leftover.
         """
         return self.number_grouped_batches + self.number_leftover_batches
 
@@ -95,10 +101,18 @@ class GroupedBatchSampler(Sampler[List[int]]):
         generator = torch.Generator()
         generator.manual_seed(int(torch.empty(size=(), dtype=torch.int64).random_().item()))
 
+        # Images left out of the pass, the remainder of floor(N / batch_size) full batches, drawn over the whole split
+        kept_samples = [True] * self.number_samples
+        left_out_indices = torch.randperm(n=self.number_samples, generator=generator)[
+            :self.number_samples % self.batch_size]
+        for sample_index in left_out_indices.tolist():
+            kept_samples[sample_index] = False
+
         # Every group shuffled and cut into blocks, its remaining images going to the leftover pool
         blocks_per_batch_value: Dict[Optional[str], List[List[int]]] = {}
         leftover_indices = []
-        for (batch_value, _), sample_indices in self.group_indices.items():
+        for (batch_value, _), group_sample_indices in self.group_indices.items():
+            sample_indices = [sample_index for sample_index in group_sample_indices if kept_samples[sample_index]]
             shuffled_indices = [sample_indices[position]
                                 for position in torch.randperm(n=len(sample_indices), generator=generator).tolist()]
             number_blocks = len(shuffled_indices) // self.images_per_block
@@ -121,11 +135,14 @@ class GroupedBatchSampler(Sampler[List[int]]):
             leftover_indices += [sample_index for block in shuffled_blocks[number_batches * self.blocks_per_batch:]
                                  for sample_index in block]
 
-        # The leftover pool shuffled and cut into full batches of random images, its last incomplete batch dropped
+        # The leftover pool, a whole number of batches like the kept images, shuffled and cut into full batches of
+        # random images
+        self.number_grouped_batches = len(batches)
         shuffled_leftover_indices = [leftover_indices[position] for position in
                                      torch.randperm(n=len(leftover_indices), generator=generator).tolist()]
         batches += [shuffled_leftover_indices[batch_index * self.batch_size:(batch_index + 1) * self.batch_size]
                     for batch_index in range(len(shuffled_leftover_indices) // self.batch_size)]
+        self.number_leftover_batches = len(batches) - self.number_grouped_batches
 
         # Grouped and random batches in a random order, the grouped ones being the first of the list
         batch_order = torch.randperm(n=len(batches), generator=generator).tolist()
@@ -140,8 +157,9 @@ def build_grouped_batch_sampler(samples: Sequence[Dict[str, Any]], grouped_batch
     Builds the grouped batch sampler of a training or validation split of the self-supervised task from the "groups"
     of its samples, or gives None for random batches: when the section is off, or when no sample of the split holds
     the keys of the section, with a warning naming the split, so that a dataset without groups keeps its random
-    batches. Also gives the lines describing the sampler (the keys, their number of values and the grouped and
-    leftover batches of every pass), which get_classification_dataloaders prints with those of the other splits.
+    batches. Also gives the lines describing the sampler (the keys, their number of values, the batches of every pass
+    and the most of them that are grouped), which get_classification_dataloaders prints with those of the other
+    splits.
 
     Args:
         samples (Sequence[Dict[str, Any]]): The sample records of the dataset of the split (its packed 'samples'), in
@@ -195,6 +213,6 @@ def build_grouped_batch_sampler(samples: Sequence[Dict[str, Any]], grouped_batch
     # One line per key with its number of values, and one line for the batches of every pass
     report_lines = [f"{key_role} key : {group_key} ({len({sample['groups'][group_key] for sample in samples})} values)"
                     for key_role, group_key in zip(["block", "batch"], group_keys)]
-    report_lines.append(f"batches per pass : {sampler.number_grouped_batches} grouped, "
-                        f"{sampler.number_leftover_batches} leftover")
+    report_lines.append(f"batches per pass : {len(sampler)}, at most {sampler.number_grouped_batches_at_most} "
+                        f"grouped")
     return sampler, report_lines

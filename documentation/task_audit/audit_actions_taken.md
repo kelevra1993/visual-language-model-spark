@@ -10,6 +10,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 |---|---|---|
 | B1 | Implemented | The rotation weights its edge pixels by their covered share once, not twice, and skips that share for a black fill. |
 | B2 | Implemented | Boxes, polygons and keypoints use the per-axis scale of the rounded resized image, like the image and its masks. |
+| B8 | Implemented | The images left out of a grouped pass are drawn over the whole split, so small groups are no longer starved. |
 
 ## Classification
 

@@ -113,7 +113,7 @@ Whenever SSL representations fail to transfer cleanly, collapse dimensionally, o
 - **Mechanism:**
   1. Unchecked against `method: "barlow_twins"`, which requires i.i.d. mini-batches for unbiased cross-correlation estimation (grouping collapses variance with zero hard-negative benefit).
   2. Alternating homogeneous grouped batches with random leftover batches oscillates BN running stats (`momentum = 0.1`) and causes single-site batch-mean subtraction that vanishes at eval time.
-  3. With `batch_key = None`, blocks from the same large group can collide in one batch; groups smaller than `images_per_block` never enter grouped batches (and starve completely if leftovers `< batch_size`, [general.md B8](general.md#b8-groupedbatchsampler-permanently-starves-small-groups-when-leftovers-fit-in-less-than-one-batch)).
+  3. With `batch_key = None`, blocks from the same large group can collide in one batch; groups smaller than `images_per_block` never enter grouped batches (only random ones).
   4. Applying `GroupedBatchSampler` to a much smaller validation split produces a different grouped-to-leftover ratio, making validation InfoNCE loss incomparable to training loss.
 
 ### L8. Downstream transfer drops SSL EMA weights when target EMA is off, and freezes view-skewed BN stats
