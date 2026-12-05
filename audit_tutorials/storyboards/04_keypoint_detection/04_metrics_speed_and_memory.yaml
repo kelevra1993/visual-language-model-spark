@@ -97,12 +97,12 @@ scenes:
     code_reference: "vision_training/models/keypoints/keypoint_detector.py · KeypointDetector.forward"
     elements:
       - {type: box, box: [40, 30, 860, 280], text: "sigmoid heatmaps of every training step,\nread by no loss: {{keypoint_detection.p2.low_gibibytes}}–{{keypoint_detection.p2.high_gibibytes}} GiB\nat batch {{keypoint_detection.p1.tensor_batch_size}}, {{keypoint_detection.p1.tensor_channels}} channels\nfix: the sigmoid at inference only", font: diagram_small, outline: violet, highlight: [0]}
-      - {type: box, box: [900, 30, 1720, 280], text: "build_keypoint_targets: {{keypoint_detection.p3.synchronizations}} waits\nfor the CPU per step, a copy per image,\nimage_windows sent to the GPU unused\nfix: torch.where instead of boolean masks", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 30, 1720, 280], text: "build_keypoint_targets: {{keypoint_detection.p3.synchronizations}} stalls\non the CPU per step, a copy per image,\nimage_windows sent to the GPU unused\nfix: torch.where instead of boolean masks", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: box, box: [40, 320, 1720, 500], text: "HRNet: {{keypoint_detection.p5.squeeze_blocks}} squeeze and excitation blocks, a hidden convolution of ~{{keypoint_detection.p5.hidden_gigaflops}} GFLOPs\nat half resolution, eager NCHW kernels without torch.compile or channels_last\nthe speedups of these fixes: hypotheses", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [40, 560, 1720, 680], text: "sizes in GiB: the report writes {{keypoint_detection.p2.report_low_gigabytes}}–{{keypoint_detection.p2.report_high_gigabytes}}, decimal gigabytes", font: diagram_small, outline: border, text_colour: dim}
     narration:
       - "Training also computes sigmoid heatmaps no loss reads, {{keypoint_detection.p2.low_gibibytes}} to {{keypoint_detection.p2.high_gibibytes}} gibibytes at batch {{keypoint_detection.p1.tensor_batch_size}}."
-      - "Build keypoint targets makes the GPU wait for the CPU {{keypoint_detection.p3.synchronizations:words}} times per step, through boolean indexing that torch where can replace."
+      - "Build keypoint targets stalls the GPU on the CPU {{keypoint_detection.p3.synchronizations:words}} times per step, through boolean indexing that torch where can replace."
       - "And HRNet runs {{keypoint_detection.p5.squeeze_blocks}} squeeze and excitation blocks uncompiled; the speedups there are hypotheses."
 
   - kind: html
@@ -135,12 +135,12 @@ scenes:
       - {text: "Grouping by score order, weighted tags: no retraining", sentences: [0]}
       - {text: "Deployment cutoff drops persons with few keypoints", sentences: [1]}
       - {text: "Compiled heatmap loss: {{keypoint_detection.p1.memory_ratio}}× less memory", sentences: [2]}
-      - {text: "Unused sigmoids, CPU waits, HRNet overhead", sentences: [3]}
+      - {text: "Unused sigmoids, CPU stalls, HRNet overhead", sentences: [3]}
       - {text: "Empty channels skipped: {{keypoint_detection.p4.speedup}}× faster grouping", sentences: [4]}
     narration:
       - "To recap: ordering the channels by score and weighting the mean tag gains without retraining."
       - "The deployment cutoff drops any COCO person with few visible keypoints."
       - "Compiling the heatmap loss cut its memory {{keypoint_detection.p1.memory_ratio}} times."
-      - "Unused sigmoids, CPU waits and HRNet overhead cost time and memory, not accuracy."
+      - "Unused sigmoids, CPU stalls and HRNet overhead cost time and memory, not accuracy."
       - "And skipping empty channels made the grouping {{keypoint_detection.p4.speedup}} times faster."
-      - "The last chapter gathers what holds, an order for the fixes, and your questions."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

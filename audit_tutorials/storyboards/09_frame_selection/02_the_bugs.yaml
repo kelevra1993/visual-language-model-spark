@@ -183,4 +183,4 @@ scenes:
       - "The Hungarian decoder clips probabilities, which ties confident frames and swaps picks on hard classes."
       - "The greedy decoder completes classes in index order, so class order changes the picks."
       - "And the smaller items touch the thresholds file, the untested decoder and padded outputs."
-      - "The next chapter turns to accuracy."
+      - "The next chapter turns to accuracy and convergence."

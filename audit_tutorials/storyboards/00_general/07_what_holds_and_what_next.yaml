@@ -26,7 +26,7 @@ scenes:
   - kind: title_card
     heading: "What holds, what to fix first"
     subheading: "What works, what the measurements changed, an order for the fixes"
-    footnote: "Audit · The Shared Pipeline (GEN) · the seventh chapter"
+    footnote: "Audit · The Shared Pipeline · the seventh chapter"
     narration:
       - "This last chapter lists what already works, what the measurements changed, a suggested order for the fixes, and the questions this report raises."
 
@@ -153,4 +153,4 @@ scenes:
       - "Turn on the measured speed settings, compile first on fixed shapes."
       - "Try the accuracy changes: the decay groups, projections, area interpolation and update bn."
       - "Keep the double BatchNorm of residual nets v2: removing it hurt."
-      - "And remember that every measured gain comes from short runs on synthetic data, to confirm on your own data before changing a default."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

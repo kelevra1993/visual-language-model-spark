@@ -84,7 +84,7 @@ scenes:
       - {type: box, box: [1482, 30, 1747, 170], text: "export", font: diagram_small, outline: border}
       - {type: box, box: [22, 200, 267, 270], text: "unlabelled sequences", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
       - {type: box, box: [22, 285, 267, 355], text: "padded batch copies", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [316, 200, 561, 270], text: "GPU waits for CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [316, 200, 561, 270], text: "GPU stalls on CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
       - {type: box, box: [610, 200, 855, 270], text: "unclipped, collapses", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
       - {type: box, box: [610, 285, 855, 355], text: "filled padded slots", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
       - {type: box, box: [904, 200, 1149, 270], text: "batch-wise weights", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
@@ -99,7 +99,7 @@ scenes:
     narration:
       - "Suppose you follow one sequence through the task: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
       - "The data set keeps sequences without a single labelled frame, then pads and copies every batch."
-      - "The frame encoder makes the GPU wait for the CPU, the temporal modules lack guards, and the Transformer leaves its padded slots filled."
+      - "The frame encoder stalls the GPU on the CPU, the temporal modules lack guards, and the Transformer leaves its padded slots filled."
       - "The loss normalizes its class weights batch by batch."
       - "The evaluation unpickles each sequence twice per frame, keeps float64 and micro-averages its segment F1, and the export drifts in FP16."
 

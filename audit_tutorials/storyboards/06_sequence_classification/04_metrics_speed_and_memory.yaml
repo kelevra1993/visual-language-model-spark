@@ -22,7 +22,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "A missing temperature, a GPU that waits, padding that is copied, a slow normalization"
+    subheading: "A missing temperature, a GPU that stalls, padding that is copied, a slow normalization"
     footnote: "Audit · Sequence Classification (M2O) · the fourth chapter"
     narration:
       - "This chapter covers the one metric gap, then where time and memory go, with the speed measured on the GB10 GPU."
@@ -43,7 +43,7 @@ scenes:
 
   - kind: html
     page: diagram
-    title: "The GPU waits for the CPU"
+    title: "The GPU stalls on the CPU"
     code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
     elements:
       - type: listing
@@ -72,10 +72,10 @@ scenes:
       - {type: box, box: [1180, 330, 1720, 570], text: "encode_frames:\n{{sequence_classification.p1.encoder_mask_synchronizations}} mask synchronizations\n+{{sequence_classification.p1.mask_milliseconds}} ms, +{{sequence_classification.p1.mask_slowdown:percent_label}}\nat B={{sequence_classification.p1.encoder_batch}}, T={{sequence_classification.p1.encoder_frames}}", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: box, box: [40, 600, 1720, 720], text: "fix: lengths passed from collate_padded_sequences, frame_sequence_indices built for sequence normalization only,\nthe maskless path taken when every length is equal", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "Every forward pass stops the GPU several times to wait for the CPU."
+      - "Every forward pass stalls the GPU several times until the CPU catches up."
       - "Encode frames runs {{sequence_classification.p1.encoder_mask_synchronizations:words}} boolean mask indexings, one for a grouping batch normalization never reads: {{sequence_classification.p1.mask_milliseconds}} milliseconds, {{sequence_classification.p1.mask_slowdown:percent_label}}, at {{sequence_classification.p1.encoder_batch:words}} sequences of {{sequence_classification.p1.encoder_frames:words}} frames."
       - "The recurrent module copies the lengths to the CPU before packing, slowing the LSTM by {{sequence_classification.p1.recurrent_full_slowdown:percent_label}}, and {{sequence_classification.p1.recurrent_variable_slowdown:percent_label}} with variable lengths."
-      - "Yet the collate built the mask on the CPU: passing the lengths from there removes the waits."
+      - "Yet the collate built the mask on the CPU: passing the lengths from there removes the stalls."
 
   - kind: html
     page: diagram
@@ -157,7 +157,7 @@ scenes:
     title: "Recap"
     items:
       - {text: "No logit temperature for sequence classifiers", sentences: [0]}
-      - {text: "Masks and a length copy make the GPU wait", sentences: [1]}
+      - {text: "Masks and a length copy stall the GPU", sentences: [1]}
       - {text: "Unbucketed padding, augmented and copied", sentences: [2]}
       - {text: "SequenceBatchNormalization: {{sequence_classification.p3.bf16_ratio}}× slower in bfloat16", sentences: [3]}
     narration:

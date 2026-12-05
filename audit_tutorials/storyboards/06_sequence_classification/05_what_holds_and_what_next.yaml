@@ -95,12 +95,12 @@ scenes:
       - {text: "A fair benchmark, counted test sequences", sentences: [1]}
       - {text: "No padded batches into the served model", sentences: [2]}
       - {text: "Clip, bias the forget gate, pool the outputs", sentences: [3]}
-      - {text: "Waits, padding, sequence normalization: time, not accuracy", sentences: [4]}
+      - {text: "Stalls, padding, sequence normalization: time, not accuracy", sentences: [4]}
       - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
     narration:
       - "To recap the whole audit: fix the template first, since flattening puts nearly the whole model in one GRU layer."
       - "Read the benchmark export rows with care, and count the dropped test sequences."
       - "Never send padded batches to the served model until it takes a mask."
       - "Clip the gradients, bias the forget gate and pool the recurrent outputs for faster convergence."
-      - "The waits, the padding and the sequence normalization cost time and memory, not accuracy."
+      - "The stalls, the padding and the sequence normalization cost time and memory, not accuracy."
       - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

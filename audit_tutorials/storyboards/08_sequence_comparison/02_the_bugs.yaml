@@ -176,4 +176,4 @@ scenes:
       - "The benchmark divides padded exports by real frames, so the export rows look slower than they are."
       - "Flattened maps under a cross attention build over a billion parameters, and no check warns you."
       - "And the smaller bugs touch the transfer, the split counts, the FP16 export and long sequences."
-      - "The next chapter turns to accuracy."
+      - "The next chapter turns to accuracy and convergence."

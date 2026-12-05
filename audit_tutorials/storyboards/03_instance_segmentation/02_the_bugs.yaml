@@ -137,4 +137,4 @@ scenes:
       - "Pasting leaves probabilities outside every box, harmless only at the default threshold."
       - "Empty batches into batch normalization are safe on the PyTorch the audit ran."
       - "And the smaller bugs are shared with other videos, or touch captions and polygon boxes."
-      - "The next chapter turns to accuracy."
+      - "The next chapter turns to accuracy and convergence."

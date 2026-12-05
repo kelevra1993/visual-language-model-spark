@@ -81,7 +81,7 @@ scenes:
       - {type: box, box: [40, 200, 320, 270], text: "flatten into the GRU", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [390, 200, 670, 270], text: "long sequences dropped", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
       - {type: box, box: [390, 285, 670, 355], text: "unbucketed padding", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [740, 200, 1020, 270], text: "GPU waits for the CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [740, 200, 1020, 270], text: "GPU stalls on the CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
       - {type: box, box: [740, 285, 1020, 355], text: "slow sequence norm", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
       - {type: box, box: [1090, 200, 1370, 270], text: "final states only", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
       - {type: box, box: [1090, 285, 1370, 355], text: "no clipping, forget bias", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
@@ -96,7 +96,7 @@ scenes:
       - "Picture the path of one sequence, each finding placed where it acts: red for bugs, aqua for accuracy, violet for speed."
       - "The template flattens every frame map into one huge GRU layer."
       - "The data set drops long sequences uncounted, and pads every batch."
-      - "The frame encoder makes the GPU wait, and the sequence normalization runs slowly."
+      - "The frame encoder stalls the GPU, and the sequence normalization runs slowly."
       - "The recurrent module keeps only its final states and trains unclipped; the Transformer and the convolution miss pieces."
       - "And the benchmark and the served model mistake padding for real frames."
 

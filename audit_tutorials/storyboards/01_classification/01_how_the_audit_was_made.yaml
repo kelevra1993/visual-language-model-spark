@@ -104,7 +104,7 @@ scenes:
       - "The configuration files carry template defaults, squeeze and excitation, and a constant learning rate."
       - "Then come a heavy augmentation, a one-image test split, a narrow head and an unused softmax."
       - "The loss misweights multi-label classes and spikes on trailing batches."
-      - "The evaluation saturates, misreads multi-label runs, copies huge tables, waits on the GPU, and fits thresholds on test."
+      - "The evaluation saturates, misreads multi-label runs, copies huge tables, stalls on synchronizations, and fits thresholds on test."
 
   - kind: summary
     title: "Recap"

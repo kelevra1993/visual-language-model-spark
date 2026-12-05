@@ -24,7 +24,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "Thresholds tuned on test, metrics that mislead, evaluations that copy and wait"
+    subheading: "Thresholds tuned on test, metrics that mislead, evaluations that copy and stall"
     footnote: "Audit · Image Classification (CLS) · the fourth chapter"
     narration:
       - "This chapter covers what makes the evaluation less trustworthy than it looks, then where time and memory go."
@@ -221,4 +221,4 @@ scenes:
       - "The training softmax is real but small."
       - "The explorer and the error images waste work and synchronizations."
       - "And the smaller items touch thresholds, curves and files."
-      - "The last chapter gathers what works, an order for the fixes, and your questions."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

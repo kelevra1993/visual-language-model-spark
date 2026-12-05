@@ -117,4 +117,4 @@ scenes:
       - "Benchmark a shared, wider head, the largest gain of the audit at {{object_detection.l1.gain:points}}."
       - "Lower beta only with a lower regression weight."
       - "Evaluate at a lower score, and fit the class thresholds away from the test split."
-      - "And the measured gains come from short runs on synthetic data, so confirm them on your own data before changing a default."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

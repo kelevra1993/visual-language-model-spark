@@ -21,7 +21,7 @@ scenes:
   - kind: title_card
     heading: "The shared pipeline audit"
     subheading: "What was found, how it was proven, and what to change first"
-    footnote: "Audit · The Shared Pipeline (GEN) · the first chapter"
+    footnote: "Audit · The Shared Pipeline · the first chapter"
     narration:
       - "This video walks through the audit of the shared pipeline, the data, training, evaluation and export code every task runs on: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
       - "Each task has its own audit video; this one covers what they all share."

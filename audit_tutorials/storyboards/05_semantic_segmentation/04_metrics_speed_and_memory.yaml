@@ -23,7 +23,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "A mean that counts background, a loss that copies, a step that waits"
+    subheading: "A mean that counts background, a loss that copies, a step that stalls"
     footnote: "Audit · Semantic Segmentation (SEG) · the fourth chapter"
     narration:
       - "This chapter covers a headline mean that counts background, then where training and evaluation lose time and memory."
@@ -66,7 +66,7 @@ scenes:
       - {match: "if not bool\\(present_classes.any\\(\\)\\):", sentences: [0]}
       - {match: "intersections\\[present_classes\\]", sentences: [0]}
     narration:
-      - "Compute dice loss builds an int64 one-hot of every pixel and class, then makes the GPU wait twice: to test for present classes, and to index them."
+      - "Compute dice loss builds an int64 one-hot of every pixel and class, then stalls the GPU twice: to test for present classes, and to index them."
 
   - kind: html
     page: diagram
@@ -98,15 +98,15 @@ scenes:
         appear: 1
         highlight: [1]
       - {type: box, box: [1400, 60, 1740, 510], text: "GB10, BF16\nB={{semantic_segmentation.p1.batch_size}}, K={{semantic_segmentation.p1.class_count}}\n{{semantic_segmentation.p1.image_size}} pixels\n\n{{semantic_segmentation.p1.speedup}}× faster\n{{semantic_segmentation.p1.memory_reduction:percent}} less\nmax difference\n{{semantic_segmentation.p1.maximum_difference}}", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 580, 1720, 720], text: "fix: gather the true-class probability, scatter_add_ the sums,\naverage the present classes without a branch: no wait", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: gather the true-class probability, scatter_add_ the sums,\naverage the present classes without a branch: no stall", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
       - "At a batch of {{semantic_segmentation.p1.batch_size:words}}, {{semantic_segmentation.p1.class_count:words}} classes and {{semantic_segmentation.p1.image_size}} pixels, forward and backward took {{semantic_segmentation.p1.current_milliseconds}} milliseconds and {{semantic_segmentation.p1.current_gibibytes:.2f}} gibibytes."
       - "Gathering the true-class probability and scattering the sums took {{semantic_segmentation.p1.gather_milliseconds}} milliseconds and {{semantic_segmentation.p1.gather_gibibytes:.2f}} gibibytes: {{semantic_segmentation.p1.speedup}} times faster, {{semantic_segmentation.p1.memory_reduction:percent}} less memory, the same values."
-      - "A branchless mean over the present classes removes both waits."
+      - "A branchless mean over the present classes removes both stalls."
 
   - kind: html
     page: diagram
-    title: "Every step waits on its batch metrics"
+    title: "Every step stalls on its batch metrics"
     code_reference: "vision_training/trainers/segmentation_trainer.py · SegmentationTrainer.compute_batch_metrics"
     elements:
       - type: listing
@@ -123,11 +123,11 @@ scenes:
         source: {file: vision_training/evaluation/segmentation/segmentation_metrics.py, start: "    labelled_pixels = masks != IGNORED_LABEL_INDEX", end: "number_classes=number_classes\\)"}
         highlights:
           - {match: "class_maps\\[labelled_pixels\\]", sentences: [0]}
-      - {type: box, box: [40, 390, 1720, 530], text: "then compute_segmentation_metrics: float(), .any() and a .tolist() of every per-class list\nall dropped but pixel accuracy and mean IoU · the step already waits once for its finite-loss check", font: diagram_text, outline: violet, highlight: [0, 1]}
+      - {type: box, box: [40, 390, 1720, 530], text: "then compute_segmentation_metrics: float(), .any() and a .tolist() of every per-class list\nall dropped but pixel accuracy and mean IoU · the step already stalls once on its finite-loss check", font: diagram_text, outline: violet, highlight: [0, 1]}
       - {type: box, box: [40, 570, 1720, 720], text: "fix: ignored pixels into a dummy bin of torch.bincount, a tensor-only helper returning GPU scalars\nthe exact speed-up: a hypothesis", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
       - "Say you train a long run: every step calls compute batch metrics, a boolean mask over the labelled pixels, then floats and lists copied to the CPU, to keep a pair of numbers."
-      - "The step already waits once on its finite-loss check, so the gain is a hypothesis; the fix is a bincount with a dummy bin, and GPU scalars."
+      - "The step already stalls once on its finite-loss check, so the gain is a hypothesis; the fix is a bincount with a dummy bin, and GPU scalars."
 
   - kind: html
     page: diagram
@@ -185,11 +185,11 @@ scenes:
     items:
       - {text: "Mean IoU counts background: report foreground means", sentences: [0]}
       - {text: "Dice one-hot: {{semantic_segmentation.p1.speedup}}× slower than gather and scatter", sentences: [1]}
-      - {text: "Batch metrics make every step wait", sentences: [2]}
+      - {text: "Batch metrics stall every step", sentences: [2]}
       - {text: "Lovász sorts, repeated softmaxes, contended histograms", sentences: [3]}
     narration:
       - "To recap: report foreground means, since background alone can give a high Mean IoU."
       - "The one-hot Dice takes {{semantic_segmentation.p1.speedup}} times the time of a gathered one."
-      - "The batch metrics make every training step wait for the CPU."
+      - "The batch metrics stall every training step on the CPU."
       - "And the Lovász sorts, the repeated softmaxes and the contended histograms cost time, not accuracy."
       - "The last chapter gathers what already works, an order for the fixes, and your questions."

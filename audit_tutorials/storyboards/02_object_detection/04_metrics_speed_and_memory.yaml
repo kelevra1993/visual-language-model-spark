@@ -26,7 +26,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "Truncated curves, thresholds fitted on test, a GPU that waits"
+    subheading: "Truncated curves, thresholds fitted on test, a GPU that stalls"
     footnote: "Audit · Object Detection (DET) · the fourth chapter"
     narration:
       - "This chapter covers what makes the evaluation less trustworthy, then where time and memory go."
@@ -106,7 +106,7 @@ scenes:
       - {type: box, box: [40, 470, 1720, 580], text: "_rearrange_predictions_by_batch: a torch.where per image and stacked copies that training never reads\n_prepare_detector_inputs masks {{object_detection.p1.masked_tensors}} tensors; every level and loss adds boolean masks", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: box, box: [40, 610, 1720, 720], text: "fix: skip the rearrangement in training, compute the nonzero indices once,\nmasked weighted sums in the losses instead of boolean indexing", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "The torch profiler counted {{object_detection.p1.synchronizations:words}} synchronizations and {{object_detection.p1.nonzero_calls:words}} nonzero calls per step: {{object_detection.p1.wait_milliseconds}} of {{object_detection.p1.step_milliseconds:.2f}} milliseconds spent waiting, {{object_detection.p1.wait_share:percent_label}}."
+      - "The torch profiler counted {{object_detection.p1.synchronizations:words}} synchronizations and {{object_detection.p1.nonzero_calls:words}} nonzero calls per step: {{object_detection.p1.wait_milliseconds}} of {{object_detection.p1.step_milliseconds:.2f}} milliseconds lost to stalls, {{object_detection.p1.wait_share:percent_label}}."
       - "Faced with that, start with rearrange predictions by batch: a where per image, and copies training never reads."
       - "The fix skips it in training, computes nonzero indices once and uses masked sums."
 

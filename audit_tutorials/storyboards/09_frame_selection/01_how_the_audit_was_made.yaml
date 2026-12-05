@@ -99,7 +99,7 @@ scenes:
       - "Picture one sequence on its way to Triton: each priority finding sits where it acts, coloured by its category."
       - "The template flips and crops the frames, and its run name forgets the unselected category."
       - "The data set refuses any sequence missing a wanted class."
-      - "The frame selector trains a loss the decoders do not share, under heavy imbalance, and makes the GPU wait."
+      - "The frame selector trains a loss the decoders do not share, under heavy imbalance, and stalls the GPU."
       - "The decoders slip at the tails and in class order."
       - "The evaluation fits thresholds on the test split, slowly, and an EMA export ships thresholds of other weights."
 

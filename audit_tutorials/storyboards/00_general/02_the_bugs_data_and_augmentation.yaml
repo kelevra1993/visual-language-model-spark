@@ -23,7 +23,7 @@ scenes:
   - kind: title_card
     heading: "The bugs: data and augmentation"
     subheading: "Darkened borders, shifted boxes, starved groups, lost keypoints"
-    footnote: "Audit · The Shared Pipeline (GEN) · the second chapter"
+    footnote: "Audit · The Shared Pipeline · the second chapter"
     narration:
       - "This chapter takes the bugs that corrupt the data before the model sees it, all proven in the code."
 

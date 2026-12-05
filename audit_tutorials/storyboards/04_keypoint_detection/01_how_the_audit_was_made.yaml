@@ -83,7 +83,7 @@ scenes:
       - {type: box, box: [40, 170, 320, 230], text: "empty COCO images", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [40, 240, 320, 300], text: "no flips, narrow rotation", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [40, 310, 320, 370], text: "peak cell set to one", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 380, 320, 440], text: "waits in the targets", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 380, 320, 440], text: "stalls in the targets", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
       - {type: box, box: [390, 170, 670, 230], text: "branch fed raw tags", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
       - {type: box, box: [390, 240, 670, 300], text: "one shared projection", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
       - {type: box, box: [390, 310, 670, 370], text: "sigmoid kept in training", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}

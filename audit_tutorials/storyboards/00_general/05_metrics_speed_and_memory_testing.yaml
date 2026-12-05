@@ -23,7 +23,7 @@ scenes:
   - kind: title_card
     heading: "Metrics, speed and memory: testing"
     subheading: "Unstable test outputs, a narrow interval, stalled steps, unused speed"
-    footnote: "Audit · The Shared Pipeline (GEN) · the fifth chapter"
+    footnote: "Audit · The Shared Pipeline · the fifth chapter"
     narration:
       - "This chapter covers what makes the evaluation less trustworthy, then where the training step loses time."
 

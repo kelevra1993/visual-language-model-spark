@@ -26,7 +26,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "Segments that hide events, a predictions file that unpickles, a GPU that waits"
+    subheading: "Segments that hide events, a predictions file that unpickles, a GPU that stalls"
     footnote: "Audit · Sequence Labelling (M2M) · the fourth chapter"
     narration:
       - "This chapter covers how the segment metrics hide minority events, and where time and memory go."
@@ -166,6 +166,6 @@ scenes:
     narration:
       - "To recap: the segment F1 sums every class into one count, so read it next to per-class metrics."
       - "The predictions file unpickles every sequence twice per labelled frame, at every evaluation."
-      - "The shared sequence code makes the GPU wait, as measured on the GB10."
+      - "The shared sequence code stalls the GPU, as measured on the GB10."
       - "And the accumulator keeps float64 and round-trips to the GPU, while a gather runs at every step."
       - "The last chapter gathers what already works, an order for the fixes, and your questions."

@@ -101,7 +101,7 @@ scenes:
       - "Picture an image crossing the task: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
       - "The recipe has no warmup or deep supervision, and the U-Net no shortcuts and a narrow last level."
       - "The losses hold a background basin, a questioned denominator, a costly one-hot Dice and Lovász sorts."
-      - "Every training step waits on its batch metrics."
+      - "Every training step stalls on its batch metrics."
       - "The evaluation counts background in its headline mean, doubles some tiles and queues its histograms; the boundary loop stays."
 
   - kind: summary

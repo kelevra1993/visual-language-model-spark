@@ -27,7 +27,7 @@ scenes:
   - kind: title_card
     heading: "Accuracy and convergence"
     subheading: "What slows learning in every task, and what the ablations gained"
-    footnote: "Audit · The Shared Pipeline (GEN) · the fourth chapter"
+    footnote: "Audit · The Shared Pipeline · the fourth chapter"
     narration:
       - "This chapter covers what slows learning in every task, most of it measured with the shared setup."
 

@@ -143,4 +143,4 @@ scenes:
       - "The push lacks its half factor, its gradient {{keypoint_detection.l2.gradient_ratio}} times weaker."
       - "Fixing the push needs a lower weight, or objects widen."
       - "And heatmaps and tags share one narrow projection, while flips stay off."
-      - "The next chapter turns to the metrics, the speed and the memory."
+      - "The next chapter covers the metrics, the speed and the memory."

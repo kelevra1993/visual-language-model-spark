@@ -140,9 +140,9 @@ scenes:
       - {match: "torch.nonzero", sentences: [0]}
       - {match: "cropped_masks = roi_align\\(input=image_masks", sentences: [0]}
     narration:
-      - "Build mask targets loops over the images: each nonzero makes the GPU wait, and every uint8 mask is cast to float32 only to sample a small grid."
+      - "Build mask targets loops over the images: each nonzero stalls the GPU, and every uint8 mask is cast to float32 only to sample a small grid."
       - "On the GB10 it took {{instance_segmentation.p2.milliseconds}} milliseconds and {{instance_segmentation.p2.gibibytes:.2f}} gibibytes for {{instance_segmentation.p2.batch_size:words}} images of {{instance_segmentation.p2.image_size}} pixels."
-      - "Offsets computed on the CPU remove the waits; the detector's own waits are in the object detection video."
+      - "Offsets computed on the CPU remove the stalls; the detector's own stalls are in the object detection video."
 
   - kind: html
     page: diagram
@@ -182,7 +182,7 @@ scenes:
         label_width: 100
         appear: 1
         highlight: [1]
-      - {type: box, box: [40, 420, 1720, 540], text: "augment_sample also moves the boxes, waiting on the GPU, before compute_mask_bounding_boxes overwrites them", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 420, 1720, 540], text: "augment_sample also moves the boxes, stalling the GPU, before compute_mask_bounding_boxes overwrites them", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [40, 600, 1720, 720], text: "fix: keep the index maps through the geometric augmentations, and skip the box moves when the masks give the boxes", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
       - "Prepare batch expands each index map into per-object masks before the geometric augmentations, which would be lossless on the map."

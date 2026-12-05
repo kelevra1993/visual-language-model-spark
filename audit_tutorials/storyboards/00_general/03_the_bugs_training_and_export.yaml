@@ -24,7 +24,7 @@ scenes:
   - kind: title_card
     heading: "The bugs: training and export"
     subheading: "A poisoned BatchNorm, skipped saves, wrong thresholds, a lenient check"
-    footnote: "Audit · The Shared Pipeline (GEN) · the third chapter"
+    footnote: "Audit · The Shared Pipeline · the third chapter"
     narration:
       - "This chapter covers the bugs of the training loop and the export, then the smaller ones, all proven in the code."
 

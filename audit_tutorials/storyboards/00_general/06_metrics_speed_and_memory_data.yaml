@@ -27,7 +27,7 @@ scenes:
   - kind: title_card
     heading: "Metrics, speed and memory: data"
     subheading: "Loops, stalls, copies and memory held too long"
-    footnote: "Audit · The Shared Pipeline (GEN) · the sixth chapter"
+    footnote: "Audit · The Shared Pipeline · the sixth chapter"
     narration:
       - "This chapter follows the data from the disk to the GPU, where the augmentation, the loading and the memory lose time."
 

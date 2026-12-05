@@ -101,4 +101,4 @@ scenes:
       - "Guard the temporal modules with gradient clipping, a forget-gate bias of one, residuals and LayerNorms."
       - "Read the segment F1 next to per-class metrics, since the micro average hides minority events."
       - "The predictions file, the accumulator and the shared sequence code cost time and memory, not accuracy."
-      - "And the measured gains come from short runs on synthetic data, so confirm them on your own data before changing a default."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

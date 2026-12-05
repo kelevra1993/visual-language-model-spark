@@ -26,7 +26,7 @@ references:
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
-    subheading: "Thresholds that promise too much, a GPU that waits, an evaluation that repeats itself"
+    subheading: "Thresholds that promise too much, a GPU that stalls, an evaluation that repeats itself"
     footnote: "Audit · Frame Selection (SEL) · the fourth chapter"
     narration:
       - "This chapter covers what makes the evaluation less trustworthy, then where time is lost."
@@ -86,7 +86,7 @@ scenes:
 
   - kind: html
     page: diagram
-    title: "The GPU waits for the CPU"
+    title: "The GPU stalls on the CPU"
     code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
     elements:
       - type: listing
@@ -106,11 +106,11 @@ scenes:
       - {type: box, box: [1200, 360, 1720, 570], text: "ClassificationHead:\n{{frame_selection.p1.head_synchronizations}} more, with batch\nnormalization only;\nthe template: {{config:vision_training/configurations/frame_selection/configuration_example.yaml#ClassificationHead.fully_connected_normalization}}", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
       - {type: box, box: [40, 600, 1720, 720], text: "fix: collate_padded_sequences already knows every length on the CPU:\npass the lengths and the indices of the real frames from there", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "Every training step stops the GPU up to {{frame_selection.p1.maximum_synchronizations:words}} times to wait for the CPU."
+      - "Every training step stalls the GPU on the CPU up to {{frame_selection.p1.maximum_synchronizations:words}} times."
       - "Boolean masks in encode frames cost {{frame_selection.p1.encoder_synchronizations:words}} of them, measured at {{frame_selection.p1.mask_milliseconds}} milliseconds, {{frame_selection.p1.mask_slowdown:percent}} of a forward."
       - "Copying the lengths to the CPU before packing slowed the recurrent module by {{frame_selection.p1.recurrent_slowdown_low:percent}} to {{frame_selection.p1.recurrent_slowdown_high:percent}}."
       - "The head adds {{frame_selection.p1.head_synchronizations:words}} more with batch normalization only, which the template leaves off."
-      - "The collate function already knows every length, so passing them from there removes the waits."
+      - "The collate function already knows every length, so passing them from there removes the stalls."
 
   - kind: html
     page: diagram
@@ -165,11 +165,11 @@ scenes:
     items:
       - {text: "Thresholds fitted and scored on the test split, then deployed", sentences: [0]}
       - {text: "Sequences missing a class refused: the flag never calibrated", sentences: [1]}
-      - {text: "The GPU waits for the CPU in every training step", sentences: [2]}
+      - {text: "The GPU stalls on the CPU in every training step", sentences: [2]}
       - {text: "Evaluation: per-sequence copies, decoding repeated", sentences: [3]}
     narration:
       - "To recap: the thresholds are fitted and read on the test split, then deployed as they are."
       - "Sequences missing a class are refused, so the flag never meets the case it exists for."
-      - "Masks and length copies make the GPU wait, though the collate function knows the lengths."
+      - "Masks and length copies stall the GPU, though the collate function knows the lengths."
       - "And the evaluation copies sequence by sequence and decodes more than once."
-      - "The last chapter gathers what holds up, an order for the fixes, and your questions."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."

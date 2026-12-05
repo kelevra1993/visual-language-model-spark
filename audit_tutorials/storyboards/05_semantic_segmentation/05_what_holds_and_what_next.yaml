@@ -85,7 +85,7 @@ scenes:
       - {type: box, box: [40, 300, 360, 420], text: "accuracy code", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
       - {type: box, box: [390, 300, 1720, 420], text: "square-root class weights, projection shortcuts, foreground Log-Dice,\neach measured on your data before it becomes a default", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
       - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 440, 1720, 560], text: "the gathered Dice, one shared softmax, batch metrics without waits", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 440, 1720, 560], text: "the gathered Dice, one shared softmax, batch metrics without stalls", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [40, 580, 360, 700], text: "guards", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
       - {type: box, box: [390, 580, 1720, 700], text: "the pixel count cache keyed by the masks, eval mode in InferenceSegmenter, drop_last", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
@@ -123,11 +123,11 @@ scenes:
       - {text: "Many classes: change the recipe first", sentences: [0]}
       - {text: "The first rung: {{semantic_segmentation.ladder.stabilized_gain:points}}", sentences: [1]}
       - {text: "A foreground mean next to Mean IoU", sentences: [2]}
-      - {text: "One-hot Dice and waits: time and memory, not accuracy", sentences: [3]}
+      - {text: "One-hot Dice and stalls: time and memory, not accuracy", sentences: [3]}
       - {text: "Short synthetic runs: confirm on your data", sentences: [4]}
     narration:
       - "To recap the whole audit: on many classes, fix the recipe first, because it collapses to background."
       - "The first rung of changes brought most of the gain, {{semantic_segmentation.ladder.stabilized_gain:points}}."
       - "Report a foreground mean next to the Mean IoU."
-      - "The one-hot Dice and the waits cost time and memory, not accuracy."
+      - "The one-hot Dice and the stalls cost time and memory, not accuracy."
       - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

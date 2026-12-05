@@ -79,7 +79,7 @@ scenes:
       - {type: box, box: [40, 300, 360, 420], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
       - {type: box, box: [390, 300, 1720, 420], text: "the auxiliary pyramid mask loss with the scaled regression,\nmeasured on your data before it becomes a default", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
       - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 440, 1720, 560], text: "ground truth cut once, targets without waits, the class gathered before the predictor,\ncompact index maps, no masks in validation", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 440, 1720, 560], text: "ground truth cut once, targets without stalls, the class gathered before the predictor,\ncompact index maps, no masks in validation", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [40, 580, 360, 700], text: "guards", font: diagram_bold, fill: red, text_colour: card, appear: 2, highlight: [2]}
       - {type: box, box: [390, 580, 1720, 700], text: "mask_fine_inputs transferred with the mask heads, the skip channels compared", font: diagram_small, outline: red, appear: 2, highlight: [2]}
     narration:
@@ -99,7 +99,7 @@ scenes:
       - {type: box, box: [40, 380, 640, 545], text: "Which checkpoint\nshould I keep?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
       - {type: box, box: [670, 380, 1720, 545], text: "Compare on mask mAP@[0.5:0.95]/area:\nthe headline hides boundary gains.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
       - {type: box, box: [40, 565, 640, 730], text: "Can Design A start from\na trained mask head?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
-      - {type: box, box: [670, 565, 1720, 730], text: "Not yet: the check refuses it.\nTurn the image branch off, or wait for the fix.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Not yet: the check refuses it.\nTurn the image branch off, or hold off until the fix.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
     narration:
       - "Suppose your boxes dropped with the image branch: should you turn it off?"
       - "No: it gave {{instance_segmentation.l1.mask_jump:points}} of mask mAP; add the auxiliary pyramid loss, which costs nothing at inference."
@@ -108,7 +108,7 @@ scenes:
       - "Faced with several checkpoints, which should you keep?"
       - "Compare them on the strict mask mAP, since the headline hides boundary gains."
       - "Can the template design start from a trained mask head?"
-      - "Not yet: turn the image branch off for the transfer, or wait for the fix."
+      - "Not yet: turn the image branch off for the transfer, or hold off until the fix lands."
 
   - kind: summary
     title: "Recap of the instance segmentation audit"

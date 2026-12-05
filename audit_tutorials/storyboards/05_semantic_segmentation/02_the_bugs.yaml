@@ -138,4 +138,4 @@ scenes:
       - "To recap: the smoothing denominator matches the mean of PyTorch, so it rescales the loss without moving it."
       - "Compute tile starts repeats a tile a pixel apart, and even starts even the weights."
       - "And the smaller bugs touch the pixel count cache, the evaluation mode, the parity rows and the samples."
-      - "The next chapter turns to accuracy, where this audit found its largest effects."
+      - "The next chapter turns to accuracy and convergence, where this audit found its largest effects."

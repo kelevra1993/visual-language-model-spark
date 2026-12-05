@@ -1,10 +1,11 @@
 # Sequence comparison audit, chapter 4: the metric, speed and memory findings of
 # documentation/task_audit/sequence_comparison.md: the class thresholds fitted and scored on the test split with no
 # logit temperature for the comparator, the long pairs left out of the evaluation without a count in its files, the
-# GPU stalling on the CPU in every forward, the unbucketed padding and its memory on the GB10, and the unused
-# accumulator rows of the pair normalization. Coordinates of the html scenes are in pixels of the content area
-# (1760 x 740); the facts are read from the report by audit_tutorials/figures/sequence_comparison/figures.py. Colours of
-# the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+# GPU stalling on the CPU in every forward, the unbucketed padding and its memory on the GB10 (expandable segments being
+# already on at launch), and the unused accumulator rows of the pair normalization. Coordinates of the html scenes are
+# in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
 series: sequence_comparison
 series_title: "Audit · Sequence Comparison (CMP)"
 chapter: 4
@@ -19,6 +20,7 @@ references:
   - "vision_training/data/sequence/sequence_dataset.py · warn_long_sequence_total"
   - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
   - "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
+  - "vision_training/utilities/os_utilities.py · enable_expandable_cuda_segments"
 scenes:
   - kind: title_card
     heading: "Metrics, speed and memory"
@@ -123,12 +125,13 @@ scenes:
         appear: 1
         highlight: [1, 2]
       - {type: box, box: [1080, 470, 1720, 570], text: "{{sequence_comparison.p2.memory_ratio}}× less, with expandable segments", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: batches bucketed by length, expandable segments,\nthe real frames augmented only, faster JPEG decoding in the worker", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: batches bucketed by length, the real frames augmented only, faster JPEG decoding\nexpandable segments: already turned on at the start of every training launch", font: diagram_text, outline: aqua, appear: 3, highlight: [3, 4]}
     narration:
       - "Batches are not grouped by length: the earlier example holds {{sequence_comparison.p2.padded_batch_frames}} frame slots for {{sequence_comparison.p2.real_frames}} real frames, {{sequence_comparison.p2.padding_share:percent}} of padding, and the augmentation runs on all of it."
       - "Every batch shape differs, which fragments the CUDA caching allocator: {{sequence_comparison.p2.image_size}} pixel pairs in batches of {{sequence_comparison.p2.batch_size:words}} reached {{sequence_comparison.p2.unbucketed_gibibytes}} gibibytes."
       - "Micro-batches of {{sequence_comparison.p2.micro_batch_size:words}} with expandable segments held {{sequence_comparison.p2.bucketed_gibibytes}}, {{sequence_comparison.p2.memory_ratio}} times less, both changes made at once."
-      - "The fix adds length buckets, expandable segments and augmentation of the real frames only; besides, the pair normalization scope leaves half of its accumulator rows unused, a minor waste."
+      - "The launch already turns on expandable segments, the report's other memory fix."
+      - "What remains is length buckets and augmentation of the real frames only; besides, the pair normalization scope leaves half of its accumulator rows unused, a minor waste."
 
   - kind: summary
     title: "Recap"
@@ -142,4 +145,4 @@ scenes:
       - "Long pairs are dropped with only a console warning, so runs with other maxima score different pairs."
       - "Masks and length copies stall the GPU, while the collate function already knows the lengths."
       - "And unbucketed padding wastes frames and fragments memory, {{sequence_comparison.p2.unbucketed_gibibytes}} gibibytes against {{sequence_comparison.p2.bucketed_gibibytes}} once tamed."
-      - "The next chapter gathers what already works, an order for the fixes, and your questions."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
