@@ -20,3 +20,4 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, infinite temperature | Implemented | The inference classifier refuses an infinite or NaN logit temperature. |
 | B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
 | B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |
+| L3 | Not implemented | Squeeze and excitation stays on; it is turned off per training run when wanted. |
