@@ -1,0 +1,351 @@
+"""
+Smoke tests of the knowledge distillation of the classification and object detection trainers ('Distillation'
+section) on synthetic datasets: a tiny teacher run is trained, then a student at another image size learns from it
+with a folder of images without labels. The student run gets the 'KD' run name section, the teacher is loaded frozen in
+evaluation mode at its own input size, sees the augmented images of the student resized to it, and keeps its weights;
+the unlabelled images join every training batch, and the distillation loss is finite on every batch. The classifier
+learns the softened probabilities of its images and the detector those of its sampled proposals, the teacher boxes of
+the unlabelled images becoming their ground truth. A teacher of another task, other classes or another way of resizing
+the images, a folder without run and a run written before the 'Distillation' section are refused.
+"""
+
+import pytest
+import shutil
+import torch
+import yaml
+
+from functools import partial
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from unittest.mock import patch
+
+from vision_training.data.augmentations import MINIMUM_BOX_SIDE
+from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
+from vision_training.losses import distillation_losses
+from vision_training.models.model_loading import RUN_CONFIGURATION_FILE_NAME, load_distillation_teacher
+from vision_training.trainers import classification_trainer, detection_trainer
+from tests.trainers import test_classification_trainer, test_detection_trainer
+
+# Image size of the classification teacher, twice the one of the smoke student, and of the detection teacher, twice
+# the one of the detection smoke student, so that the student images are resized to the teacher input
+CLASSIFICATION_TEACHER_IMAGE_SIZE = 2 * test_classification_trainer.SMOKE_IMAGE_SIZE
+DETECTION_TEACHER_IMAGE_SIZE = 2 * test_detection_trainer.SMOKE_IMAGE_SIZE
+
+# Images without labels added to every training batch of the students
+UNLABELLED_BATCH_SIZE = 2
+
+
+def update_configuration(configuration_path: Path, image_size: int,
+                         distillation_settings: Dict[str, Any]) -> Path:
+    """
+    Changes the image size and the 'Distillation' settings of a smoke test configuration file, in place.
+
+    Args:
+        configuration_path (Path): The configuration file written by a smoke test helper.
+        image_size (int): The 'Data.image_settings.size' of the run.
+        distillation_settings (Dict[str, Any]): The 'Distillation' settings replaced.
+
+    Returns:
+        Path: The configuration file.
+    """
+    configuration = yaml.safe_load(stream=configuration_path.read_text())
+    configuration["Data"]["image_settings"]["size"] = image_size
+    configuration["Distillation"].update(distillation_settings)
+    configuration_path.write_text(data=yaml.safe_dump(data=configuration))
+    return configuration_path
+
+
+def read_state_dictionary(model: torch.nn.Module) -> Dict[str, torch.Tensor]:
+    """
+    Copies the parameters and buffers of a model to the CPU, to compare them after a training.
+
+    Args:
+        model (torch.nn.Module): The model.
+
+    Returns:
+        Dict[str, torch.Tensor]: The copied state dictionary.
+    """
+    return {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
+
+
+def record_teacher_input(input_tensor: torch.Tensor, teacher_forward: Callable[..., Dict[str, Any]],
+                         input_shapes: List[Tuple[int, ...]]) -> Dict[str, Any]:
+    """
+    Stands for the forward pass of the classification teacher: records the shape of the images it classifies, then
+    classifies them.
+
+    Args:
+        input_tensor (torch.Tensor): The images given to the teacher.
+        teacher_forward (Callable[..., Dict[str, Any]]): The forward pass of the teacher.
+        input_shapes (List[Tuple[int, ...]]): The recorded shapes, appended to.
+
+    Returns:
+        Dict[str, Any]: The outputs of the teacher.
+    """
+    input_shapes.append(tuple(input_tensor.shape))
+    return teacher_forward(input_tensor=input_tensor)
+
+
+def record_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch.Tensor, temperature: float,
+                             output_mode: str, records: List[Tuple[int, float]]) -> torch.Tensor:
+    """
+    Stands for the distillation loss of the trainers: computes it, checks that the teacher predicts the classes of the
+    student, and records the number of compared samples (images or sampled proposals) with the loss.
+
+    Args:
+        student_logits (torch.Tensor): The logits of the student.
+        teacher_logits (torch.Tensor): The logits of the teacher.
+        temperature (float): The temperature.
+        output_mode (str): The output mode.
+        records (List[Tuple[int, float]]): The recorded sample counts and losses, appended to.
+
+    Returns:
+        torch.Tensor: The loss.
+    """
+    assert student_logits.shape == teacher_logits.shape
+    loss = distillation_losses.compute_distillation_loss(student_logits=student_logits, teacher_logits=teacher_logits,
+                                                         temperature=temperature, output_mode=output_mode)
+    records.append((student_logits.shape[0], float(loss.detach())))
+    return loss
+
+
+def record_student_ground_truth(input_tensor: torch.Tensor, stages_function: Callable[..., Dict[str, Any]],
+                                records: List[Tuple[int, List[torch.Tensor]]],
+                                image_windows: Optional[torch.Tensor] = None,
+                                ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
+                                ground_truth_labels: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
+    """
+    Stands for the detection stages of the detection student: records the number of images and the boxes it is
+    trained on, then runs its stages.
+
+    Args:
+        input_tensor (torch.Tensor): The images of the batch.
+        stages_function (Callable[..., Dict[str, Any]]): The detection stages of the student.
+        records (List[Tuple[int, List[torch.Tensor]]]): The recorded image counts and boxes, appended to.
+        image_windows (Optional[torch.Tensor]): The windows of the images.
+        ground_truth_bounding_boxes (Optional[List[torch.Tensor]]): The boxes of every image, None without targets.
+        ground_truth_labels (Optional[List[torch.Tensor]]): The labels of every image, None without targets.
+
+    Returns:
+        Dict[str, Any]: The detection stages of the student.
+    """
+    if ground_truth_bounding_boxes is not None:
+        records.append((input_tensor.shape[0], [boxes.detach().cpu() for boxes in ground_truth_bounding_boxes]))
+    return stages_function(input_tensor=input_tensor, image_windows=image_windows,
+                           ground_truth_bounding_boxes=ground_truth_bounding_boxes,
+                           ground_truth_labels=ground_truth_labels)
+
+
+def check_teacher_refusals(teacher_folder: Path, task: str, class_names: List[str], keep_ratio: bool,
+                           temporary_directory: Path) -> None:
+    """
+    Verifies that load_distillation_teacher refuses the trained teacher for a student of another task, other classes
+    or another way of resizing the images, a folder without saved configuration, and a copy of the teacher written
+    before the 'Distillation' section, naming the conversion script.
+
+    Args:
+        teacher_folder (Path): The run folder of the trained teacher.
+        task (str): The task of the teacher.
+        class_names (List[str]): The class names of the teacher.
+        keep_ratio (bool): The 'Data.image_settings.keep_ratio' of the teacher.
+        temporary_directory (Path): The pytest temporary directory, receiving the folder copies.
+    """
+    distillation_configuration = {"teacher_experiment_folder": str(teacher_folder), "teacher_iteration": None,
+                                  "teacher_averaged_weights": False}
+    device = torch.device("cpu")
+    other_task = "object_detection" if task == "classification" else "classification"
+    for refused_arguments, expected_message in [
+            ({"task": other_task}, f"the teacher is a run of the task '{task}', the student of the task "
+                                   f"'{other_task}'"),
+            ({"class_names": list(reversed(class_names))}, "both must hold the same classes in the same order"),
+            ({"keep_ratio": not keep_ratio}, f"the teacher has 'Data.image_settings.keep_ratio' {keep_ratio}")]:
+        arguments = {"task": task, "class_names": class_names, "keep_ratio": keep_ratio, **refused_arguments}
+        with pytest.raises(expected_exception=ValueError, match=expected_message):
+            load_distillation_teacher(distillation_configuration=distillation_configuration, device=device,
+                                      **arguments)
+
+    # A folder without run, and a run written before the section
+    with pytest.raises(expected_exception=FileNotFoundError, match=f"has no {RUN_CONFIGURATION_FILE_NAME}"):
+        load_distillation_teacher(distillation_configuration={**distillation_configuration,
+                                                              "teacher_experiment_folder": str(temporary_directory)},
+                                  task=task, class_names=class_names, keep_ratio=keep_ratio, device=device)
+    old_folder = temporary_directory / "unconverted_teacher"
+    old_folder.mkdir()
+    old_configuration = yaml.safe_load(stream=(teacher_folder / RUN_CONFIGURATION_FILE_NAME).read_text())
+    del old_configuration["Distillation"]
+    (old_folder / RUN_CONFIGURATION_FILE_NAME).write_text(data=yaml.safe_dump(data=old_configuration))
+    with pytest.raises(expected_exception=ValueError, match="convert_fixed_settings.py"):
+        load_distillation_teacher(distillation_configuration={**distillation_configuration,
+                                                              "teacher_experiment_folder": str(old_folder)},
+                                  task=task, class_names=class_names, keep_ratio=keep_ratio, device=device)
+    shutil.rmtree(path=old_folder)
+
+
+def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the distillation of a classifier: a teacher trained at twice the image size of the student teaches it
+    with the validation images as images without labels. The student run name ends with the 'KD' section, the
+    experiment information names the teacher, its input size and the unlabelled folder, every training batch holds the
+    labelled images then the unlabelled ones, which the teacher classifies at its own input size, the distillation
+    loss and the agreement with the teacher are tracked and finite on the training and validation batches, the loss
+    weights follow 'Distillation.weight', and the teacher keeps its weights, frozen in evaluation mode. The speed
+    benchmark adds the unlabelled batch it keeps in memory instead of reading the loader.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainers.
+    """
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=test_classification_trainer.SMOKE_IMAGE_SIZE,
+                             split_sizes={"train": 8, "validation": 4, "test": 4}, maximum_objects=1,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+
+    # Teacher run, at twice the image size, trained for one iteration
+    (tmp_path / "teacher").mkdir()
+    teacher_configuration_path = update_configuration(
+        configuration_path=test_classification_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "teacher", dataset_folder=dataset_folder, number_iterations=1,
+            head_settings={}, evaluation_settings={}),
+        image_size=CLASSIFICATION_TEACHER_IMAGE_SIZE, distillation_settings={})
+    teacher_trainer = test_classification_trainer.build_trainer(configuration_path=teacher_configuration_path)
+    assert teacher_trainer.teacher_model is None and not teacher_trainer.run_name.endswith("_KD")
+    teacher_trainer.run_training_loop()
+    teacher_folder = teacher_trainer.experiment_folder
+
+    # Student at the smoke image size, taught with the validation images as images without labels
+    (tmp_path / "student").mkdir()
+    student_configuration_path = update_configuration(
+        configuration_path=test_classification_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "student", dataset_folder=dataset_folder, number_iterations=3,
+            head_settings={}, evaluation_settings={}),
+        image_size=test_classification_trainer.SMOKE_IMAGE_SIZE,
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "temperature": 2.0, "weight": 0.7,
+                               "unlabelled_data_folder": str(dataset_folder / "validation"),
+                               "unlabelled_batch_size": UNLABELLED_BATCH_SIZE})
+    trainer = test_classification_trainer.build_trainer(configuration_path=student_configuration_path)
+    assert trainer.run_name.endswith("_KD")
+    assert trainer.teacher_image_size == CLASSIFICATION_TEACHER_IMAGE_SIZE
+    assert not trainer.teacher_model.training
+    assert not any(parameter.requires_grad for parameter in trainer.teacher_model.parameters())
+    assert trainer.get_loss_weights() == pytest.approx(expected={"classification_loss": 0.3, "distillation_loss": 0.7,
+                                                                 "decorrelation_loss": 1.0})
+    assert {"distillation_loss", "teacher_agreement"} <= set(trainer.get_tracked_metrics())
+    teacher_state = read_state_dictionary(model=trainer.teacher_model)
+
+    # Training with every distillation loss and every teacher input recorded
+    teacher_inputs, distillation_records = [], []
+    with patch.object(target=trainer.teacher_model, attribute="forward",
+                      side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
+                                          input_shapes=teacher_inputs)), \
+            patch.object(target=classification_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=distillation_records)):
+        trainer.run_training_loop()
+
+    # Training batches of 4 labelled and 2 unlabelled images, validation batches of 4 labelled images, the teacher
+    # classifying them at its own size
+    batch_size = trainer.experiment_configuration["batch_size"]
+    student_batch_sizes = [sample_count for sample_count, _ in distillation_records]
+    distillation_losses_values = [loss for _, loss in distillation_records]
+    assert set(student_batch_sizes) == {batch_size + UNLABELLED_BATCH_SIZE, batch_size}
+    assert student_batch_sizes.count(batch_size + UNLABELLED_BATCH_SIZE) == 3
+    assert {shape[1:] for shape in teacher_inputs} == {(3, CLASSIFICATION_TEACHER_IMAGE_SIZE,
+                                                        CLASSIFICATION_TEACHER_IMAGE_SIZE)}
+    assert all(torch.isfinite(input=torch.tensor(data=value)) and value >= 0.0 for value in distillation_losses_values)
+    assert any(value > 0.0 for value in distillation_losses_values)
+
+    # The teacher keeps its weights, and the console names it with the unlabelled folder
+    assert all(torch.equal(teacher_state[key], value.cpu())
+               for key, value in trainer.teacher_model.state_dict().items())
+    printed_output = capsys.readouterr().out
+    assert "Distillation Teacher" in printed_output and "Unlabelled Data Folder" in printed_output
+    assert f"{CLASSIFICATION_TEACHER_IMAGE_SIZE} pixels" in printed_output
+
+    # The speed benchmark adds the unlabelled batch it keeps in memory to every timed step, without the loader
+    trainer.benchmark_unlabelled_batch = next(iter(trainer.unlabelled_dataloader))
+    trainer.unlabelled_dataloader_iterator = None
+    merged_batch = trainer.add_unlabelled_images(batch=next(iter(trainer.train_dataloader)))
+    trainer.shutdown_loader_workers()
+    assert merged_batch["labelled_mask"].tolist() == [True] * batch_size + [False] * UNLABELLED_BATCH_SIZE
+    assert torch.equal(merged_batch["images"][batch_size:], trainer.benchmark_unlabelled_batch["images"])
+
+    # Refusals of a teacher that cannot teach the student
+    check_teacher_refusals(teacher_folder=teacher_folder, task="classification", class_names=list(SHAPE_CATEGORIES),
+                           keep_ratio=trainer.data_configuration["image_settings"]["keep_ratio"],
+                           temporary_directory=tmp_path)
+
+
+def test_detection_student_learns_from_its_teacher(tmp_path: Path) -> None:
+    """
+    Verifies the distillation of a detector: a teacher trained at twice the image size of the student teaches it
+    with the validation images as images without labels. The student run name ends with the 'KD' section, the
+    teacher detections at or above the pseudo-label score, scaled back to the student input and at least
+    MINIMUM_BOX_SIDE pixels wide and high, become the boxes of the unlabelled images, the teacher classifies the
+    proposals sampled by the student on its own feature maps, the distillation loss is finite on every batch, the
+    detection classification loss is weighted by 1 - 'Distillation.weight', and the teacher keeps its weights.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=test_detection_trainer.SMOKE_IMAGE_SIZE,
+                             split_sizes={"train": 4, "validation": 4, "test": 2}, maximum_objects=3,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="object_detection")
+
+    # Teacher run, at twice the image size, trained for one iteration
+    (tmp_path / "teacher").mkdir()
+    teacher_configuration_path = update_configuration(
+        configuration_path=test_detection_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "teacher", dataset_folder=dataset_folder, number_iterations=1),
+        image_size=DETECTION_TEACHER_IMAGE_SIZE, distillation_settings={})
+    teacher_trainer = test_detection_trainer.build_trainer(configuration_path=teacher_configuration_path)
+    teacher_trainer.run_training_loop()
+    teacher_folder = teacher_trainer.experiment_folder
+
+    # Student at the smoke image size, with a low pseudo-label score so that the barely trained teacher gives boxes
+    (tmp_path / "student").mkdir()
+    student_configuration_path = update_configuration(
+        configuration_path=test_detection_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "student", dataset_folder=dataset_folder, number_iterations=3),
+        image_size=test_detection_trainer.SMOKE_IMAGE_SIZE,
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25,
+                               "unlabelled_data_folder": str(dataset_folder / "validation"),
+                               "unlabelled_batch_size": UNLABELLED_BATCH_SIZE, "pseudo_label_score_threshold": 0.01})
+    trainer = test_detection_trainer.build_trainer(configuration_path=student_configuration_path)
+    assert trainer.run_name.endswith("_KD")
+    assert trainer.teacher_image_size == DETECTION_TEACHER_IMAGE_SIZE
+    assert trainer.teacher_model.detection_score_threshold == 0.01 and not trainer.teacher_model.training
+    configured_weights = trainer.optimization_configuration["loss_weights"]
+    loss_weights = trainer.get_loss_weights()
+    assert loss_weights["detection_classification_loss"] == pytest.approx(
+        expected=0.75 * configured_weights["detection_classification_loss"])
+    assert loss_weights["distillation_loss"] == 0.25 and "distillation_loss" in trainer.get_tracked_metrics()
+    teacher_state = read_state_dictionary(model=trainer.teacher_model)
+
+    # Training with the ground truth given to the student and every distillation loss recorded
+    student_ground_truths, distillation_records = [], []
+    with patch.object(target=trainer.model, attribute="forward_detection_stages",
+                      side_effect=partial(record_student_ground_truth,
+                                          stages_function=trainer.model.forward_detection_stages,
+                                          records=student_ground_truths)), \
+            patch.object(target=detection_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=distillation_records)):
+        trainer.run_training_loop()
+    distillation_losses_values = [loss for _, loss in distillation_records]
+
+    # Training batches of 2 labelled and 2 unlabelled images, whose teacher boxes fit the student input
+    batch_size = trainer.experiment_configuration["batch_size"]
+    training_ground_truths = [boxes for image_count, boxes in student_ground_truths
+                              if image_count == batch_size + UNLABELLED_BATCH_SIZE]
+    assert len(training_ground_truths) == 3
+    teacher_boxes = torch.cat(tensors=[boxes for batch_boxes in training_ground_truths
+                                       for boxes in batch_boxes[batch_size:]], dim=0).to(dtype=torch.float32)
+    assert teacher_boxes.shape[0] > 0
+    assert bool(((teacher_boxes[:, 2] - teacher_boxes[:, 0]) >= MINIMUM_BOX_SIDE).all())
+    assert bool(((teacher_boxes[:, 3] - teacher_boxes[:, 1]) >= MINIMUM_BOX_SIDE).all())
+    assert float(teacher_boxes.min()) >= 0.0 and float(teacher_boxes.max()) <= test_detection_trainer.SMOKE_IMAGE_SIZE
+    assert distillation_losses_values and all(torch.isfinite(input=torch.tensor(data=value)) and value >= 0.0
+                                              for value in distillation_losses_values)
+
+    # The teacher keeps its weights
+    assert all(torch.equal(teacher_state[key], value.cpu())
+               for key, value in trainer.teacher_model.state_dict().items())

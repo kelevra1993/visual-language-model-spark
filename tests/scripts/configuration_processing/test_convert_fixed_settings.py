@@ -1,7 +1,8 @@
 """
 Tests of scripts/configuration_processing/convert_fixed_settings.py, the conversion of the configuration files written
 before the fixed settings and the added sections and settings: the values changed by a conversion, the neck section
-added to the detection files, the box loss added to their detector section, the box loss of their region proposal
+added to the detection files, the 'Distillation' section without teacher added to the classification and object
+detection files, the box loss added to their detector section, the box loss of their region proposal
 section removed (a CIoU one leaving the file as it is), the turned off gradient clipping norm removed (a clipping file
 left as it is), the final NMS settings added to their detector section, the proposal selection added to their region
 proposal section, the anchors centred on the cell corners removed (a file centring them on the cell centres left as
@@ -28,6 +29,7 @@ from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
+                                                                      DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
                                                                       EVALUATION_SIZE_REPORT_LINES,
                                                                       NECK_PRETRAINED_LINES, NECK_SECTION_TEXT,
@@ -73,12 +75,18 @@ Backbone:
     squeeze_and_excite: True
 """
 
-# The configuration of an image task once converted, the block removed between two blank lines leaving a single one
+# 'Distillation' sections without teacher the conversion writes before the data section of the classification and
+# object detection files, followed by a blank line
+CLASSIFICATION_DISTILLATION_TEXT = f"{DISTILLATION_SECTION_TEXTS['classification']}\n"
+DETECTION_DISTILLATION_TEXT = f"{DISTILLATION_SECTION_TEXTS['object_detection']}\n"
+
+# The configuration of an image task once converted, the block removed between two blank lines leaving a single one,
+# its 'Distillation' section written before the data section
 CONVERTED_CLASSIFICATION_TEXT = """ExperimentConfiguration:
   task: classification
   evaluation:
     target_precision: 0.99
-Data:
+""" + CLASSIFICATION_DISTILLATION_TEXT + """Data:
   data_augmentation:
     activated: True
 Backbone:
@@ -87,6 +95,24 @@ Backbone:
 
     squeeze_and_excite: True
 """
+
+
+def add_distillation_section(configuration_text: str, task: str) -> str:
+    """
+    Appends to a partial draft of a classification or object detection file the 'Distillation' section without teacher
+    the files of these tasks hold since 2026-12-05, so that a test of another conversion step expects no section to be
+    added, as the neck section appended to the detection drafts; the drafts of the other tasks are left as they are.
+
+    Args:
+        configuration_text (str): The text of the draft.
+        task (str): The 'ExperimentConfiguration.task' of the draft.
+
+    Returns:
+        str: The text ending with the 'Distillation' section of its task, when its task holds one.
+    """
+    if task not in DISTILLATION_SECTION_TEXTS:
+        return configuration_text
+    return configuration_text + DISTILLATION_SECTION_TEXTS[task]
 
 
 def test_conversion_lists_the_changed_values_and_refuses_other_changes(tmp_path: Path) -> None:
@@ -118,7 +144,9 @@ def test_conversion_lists_the_changed_values_and_refuses_other_changes(tmp_path:
     unused_block_text = original_text.replace("inception_starting_block: 3", "inception_starting_block: 2")
     assert "Backbone.modules.inception_starting_block 2 -> 3" in check_conversion(
         original_text=unused_block_text, task="classification", configuration_path=tmp_path / "configuration.yaml",
-        converted_text=remove_fixed_settings(configuration_text=unused_block_text, task="classification"))
+        converted_text=add_required_sections(configuration_text=remove_fixed_settings(
+            configuration_text=unused_block_text, task="classification"), task="classification",
+            configuration_path=tmp_path / "configuration.yaml"))
 
 
 # Detection sections written before the head settings were fixed, with a strict fallback assignment turned on
@@ -187,8 +215,10 @@ def test_conversion_removes_the_fixed_head_settings(tmp_path: Path) -> None:
     assert changed_values == ["RegionProposal.strict_fallback_assignment True -> False"]
 
 
-# The converted detection sections with the neck section added before the region proposal, and its comment
+# The converted detection sections with the 'Distillation' section added before the data section, and the neck section
+# added before the region proposal, and its comment
 CONVERTED_DETECTION_TEXT_WITH_NECK = CONVERTED_DETECTION_TEXT.replace(
+    "Data:\n", f"{DETECTION_DISTILLATION_TEXT}Data:\n").replace(
     "RegionProposal:\n", f"{NECK_SECTION_TEXT}\n# Region proposal heads\nRegionProposal:\n")
 
 
@@ -357,7 +387,8 @@ MASK_HEAD_SHARED_TEXT = (
 def write_original_task_text(configuration_text: str, task: str) -> str:
     """
     Writes a detection text for a task as the files written before the instance index maps hold it: its task name,
-    and for the instance segmentation its mask heads section, without their finer inputs.
+    and for the instance segmentation its mask heads section, without their finer inputs, and without the
+    'Distillation' section of the object detection.
 
     Args:
         configuration_text (str): The detection text.
@@ -368,7 +399,7 @@ def write_original_task_text(configuration_text: str, task: str) -> str:
     """
     task_text = configuration_text.replace("task: object_detection", f"task: {task}")
     if task == "instance_segmentation":
-        task_text += MASK_HEAD_TEXT
+        task_text = task_text.replace(DETECTION_DISTILLATION_TEXT, "") + MASK_HEAD_TEXT
     return task_text
 
 
@@ -377,7 +408,7 @@ def write_task_text(configuration_text: str, task: str) -> str:
     Writes a detection text for a task: its task name, and for the instance segmentation the instance index maps after
     the image settings and its mask heads section with their finer inputs after the upsampling, then their sharing
     after the fusion convolutions, as the conversion writes them, for the instance segmentation texts converted after
-    2026-11-20.
+    2026-11-20, without the 'Distillation' section of the object detection.
 
     Args:
         configuration_text (str): The detection text, holding the data section of the texts above.
@@ -388,6 +419,7 @@ def write_task_text(configuration_text: str, task: str) -> str:
     """
     task_text = configuration_text.replace("task: object_detection", f"task: {task}")
     if task == "instance_segmentation":
+        task_text = task_text.replace(DETECTION_DISTILLATION_TEXT, "")
         task_text = task_text.replace(DATA_START_TEXT, f"{DATA_START_TEXT}{INSTANCE_INDEX_MAPS_TEXT}")
         task_text += MASK_HEAD_TEXT.replace(
             MASK_HEAD_UPSAMPLING_TEXT, f"{MASK_HEAD_UPSAMPLING_TEXT}{MASK_HEAD_FINE_INPUTS_TEXT}{MASK_HEAD_SHARED_TEXT}")
@@ -532,16 +564,19 @@ def test_conversion_removes_the_gradient_clipping_norm(tmp_path: Path, capsys: p
     """
     configuration_path = tmp_path / "configuration.yaml"
     for task in ["classification", "sequence_labelling", "self_supervised"]:
-        original_text = CLIPPING_CONFIGURATION_TEXT.format(task=task)
+        original_text = add_distillation_section(configuration_text=CLIPPING_CONFIGURATION_TEXT.format(task=task),
+                                                 task=task)
         converted_text = remove_fixed_settings(configuration_text=original_text, task=task)
-        assert converted_text == CONVERTED_CLIPPING_CONFIGURATION_TEXT.format(task=task)
+        assert converted_text == add_distillation_section(
+            configuration_text=CONVERTED_CLIPPING_CONFIGURATION_TEXT.format(task=task), task=task)
         assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
                                 configuration_path=configuration_path) == []
 
     # A launch folder holding a file clipping its gradients, listed first, and a file without clipping
     configuration_folder = tmp_path / "launch_files"
     configuration_folder.mkdir()
-    original_text = CLIPPING_CONFIGURATION_TEXT.format(task="classification")
+    original_text = add_distillation_section(configuration_text=CLIPPING_CONFIGURATION_TEXT.format(
+        task="classification"), task="classification")
     clipping_text = original_text.replace("gradient_clipping_norm: null", "gradient_clipping_norm: 1.0")
     (configuration_folder / "run-1.yaml").write_text(data=clipping_text, encoding="utf-8")
     (configuration_folder / "run-2.yaml").write_text(data=original_text, encoding="utf-8")
@@ -551,8 +586,8 @@ def test_conversion_removes_the_gradient_clipping_norm(tmp_path: Path, capsys: p
     # The file without clipping converted with its backup, the clipping file reported and left as it was
     backup_folder = configuration_folder / "previous_configurations"
     assert converted_paths == [configuration_folder / "run-2.yaml"]
-    assert (configuration_folder / "run-2.yaml").read_text(encoding="utf-8") == \
-        CONVERTED_CLIPPING_CONFIGURATION_TEXT.format(task="classification")
+    assert (configuration_folder / "run-2.yaml").read_text(encoding="utf-8") == add_distillation_section(
+        configuration_text=CONVERTED_CLIPPING_CONFIGURATION_TEXT.format(task="classification"), task="classification")
     assert (backup_folder / "run-2_before_gradient_clipping_norm.yaml").read_text(encoding="utf-8") == original_text
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == clipping_text
     assert not (backup_folder / "run-1_before_gradient_clipping_norm.yaml").exists()
@@ -1038,8 +1073,11 @@ def test_conversion_adds_the_speed_benchmark_to_the_diagnosis_modes(tmp_path: Pa
 
     # The setting written after the viewer, before the blank line closing the section, for an image and a sequence task
     for task in ["classification", "sequence_comparison"]:
-        original_text = DIAGNOSIS_MODES_TEXT.replace("task: classification", f"task: {task}")
-        expected_text = CONVERTED_DIAGNOSIS_MODES_TEXT.replace("task: classification", f"task: {task}")
+        original_text = add_distillation_section(
+            configuration_text=DIAGNOSIS_MODES_TEXT.replace("task: classification", f"task: {task}"), task=task)
+        expected_text = add_distillation_section(
+            configuration_text=CONVERTED_DIAGNOSIS_MODES_TEXT.replace("task: classification", f"task: {task}"),
+            task=task)
         converted_text = add_required_settings(configuration_text=original_text, task=task,
                                                configuration_path=configuration_path)
         assert converted_text == expected_text
@@ -1047,7 +1085,9 @@ def test_conversion_adds_the_speed_benchmark_to_the_diagnosis_modes(tmp_path: Pa
                                 configuration_path=configuration_path) == []
 
     # A partial draft without diagnosis modes is left as it is, and the check expects nothing to be added to it
-    draft_text = 'ExperimentConfiguration:\n  task: classification\nOptimization:\n  optimizer: "adam"\n'
+    draft_text = add_distillation_section(
+        configuration_text='ExperimentConfiguration:\n  task: classification\nOptimization:\n  optimizer: "adam"\n',
+        task="classification")
     assert add_required_settings(configuration_text=draft_text, task="classification",
                                  configuration_path=configuration_path) == draft_text
     assert check_conversion(original_text=draft_text, converted_text=draft_text, task="classification",
@@ -1058,27 +1098,30 @@ def test_conversion_adds_the_speed_benchmark_to_the_diagnosis_modes(tmp_path: Pa
                        match="has no 'ExperimentConfiguration.diagnosis_modes.view_input_images' setting"):
         add_required_settings(configuration_text=DIAGNOSIS_MODES_TEXT.replace("      view_input_images: False\n", ""),
                               task="classification", configuration_path=configuration_path)
+    classification_text = add_distillation_section(configuration_text=DIAGNOSIS_MODES_TEXT, task="classification")
+    converted_classification_text = add_distillation_section(configuration_text=CONVERTED_DIAGNOSIS_MODES_TEXT,
+                                                             task="classification")
     with pytest.raises(expected_exception=ValueError,
                        match=r"than the fixed ones: ExperimentConfiguration\.diagnosis_modes\.benchmark_speed\.$"):
-        check_conversion(original_text=DIAGNOSIS_MODES_TEXT, converted_text=DIAGNOSIS_MODES_TEXT,
+        check_conversion(original_text=classification_text, converted_text=classification_text,
                          task="classification", configuration_path=configuration_path)
     with pytest.raises(expected_exception=ValueError,
                        match=r"than the fixed ones: ExperimentConfiguration\.diagnosis_modes\.benchmark_speed\.$"):
-        check_conversion(original_text=DIAGNOSIS_MODES_TEXT, task="classification",
-                         converted_text=CONVERTED_DIAGNOSIS_MODES_TEXT.replace("benchmark_speed: False",
-                                                                               "benchmark_speed: True"),
+        check_conversion(original_text=classification_text, task="classification",
+                         converted_text=converted_classification_text.replace("benchmark_speed: False",
+                                                                              "benchmark_speed: True"),
                          configuration_path=configuration_path)
 
     # A launch file converted with its backup, the original kept in it
     configuration_folder = tmp_path / "launch_files"
     configuration_folder.mkdir()
-    (configuration_folder / "run-1.yaml").write_text(data=DIAGNOSIS_MODES_TEXT, encoding="utf-8")
+    (configuration_folder / "run-1.yaml").write_text(data=classification_text, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix="_before_benchmark_speed")
     assert converted_paths == [configuration_folder / "run-1.yaml"]
-    assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == CONVERTED_DIAGNOSIS_MODES_TEXT
+    assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == converted_classification_text
     assert (configuration_folder / "previous_configurations" / "run-1_before_benchmark_speed.yaml").read_text(
-        encoding="utf-8") == DIAGNOSIS_MODES_TEXT
+        encoding="utf-8") == classification_text
 
 
 # Lines of the training target viewer the conversion writes after the input viewer of the detection runs written
@@ -1102,9 +1145,10 @@ def test_conversion_adds_the_training_target_viewer_to_the_detection_diagnosis_m
     configuration_path = tmp_path / "configuration.yaml"
 
     # The viewer written after the input viewer, before the speed benchmark added in the same conversion, in files
-    # already holding the neck section of the detection tasks
+    # already holding the neck section of the detection tasks and the 'Distillation' section of the object detection
     for task in ["object_detection", "instance_segmentation"]:
-        original_text = DIAGNOSIS_MODES_TEXT.replace("task: classification", f"task: {task}") + NECK_SECTION_TEXT
+        original_text = add_distillation_section(configuration_text=DIAGNOSIS_MODES_TEXT.replace(
+            "task: classification", f"task: {task}") + NECK_SECTION_TEXT, task=task)
         expected_text = original_text.replace("view_input_images: False\n", "view_input_images: False\n" +
                                               VIEW_TRAINING_TARGETS_TEXT + BENCHMARK_SPEED_TEXT)
         converted_text = add_required_settings(configuration_text=original_text, task=task,
@@ -1175,7 +1219,8 @@ def test_conversion_adds_the_class_layer_flag_to_the_classification_heads(tmp_pa
     # The flag of every head, False without source run and True with one
     for task in ["classification", "sequence_labelling", "frame_selection"]:
         for experiment_folder, class_layer in [("null", "False"), ('"/runs/source"', "True")]:
-            original_text = CLASSIFICATION_HEAD_TEXT.format(task=task, experiment_folder=experiment_folder)
+            original_text = add_distillation_section(configuration_text=CLASSIFICATION_HEAD_TEXT.format(
+                task=task, experiment_folder=experiment_folder), task=task)
             converted_text = add_required_settings(configuration_text=original_text, task=task,
                                                    configuration_path=configuration_path)
             assert converted_text == write_class_layer_text(configuration_text=original_text, class_layer=class_layer)
@@ -1183,7 +1228,8 @@ def test_conversion_adds_the_class_layer_flag_to_the_classification_heads(tmp_pa
                                     configuration_path=configuration_path) == []
 
     # A transferred head written False would change its runs, and a task without classification head gets nothing
-    transferred_text = CLASSIFICATION_HEAD_TEXT.format(task="classification", experiment_folder='"/runs/source"')
+    transferred_text = add_distillation_section(configuration_text=CLASSIFICATION_HEAD_TEXT.format(
+        task="classification", experiment_folder='"/runs/source"'), task="classification")
     with pytest.raises(expected_exception=ValueError,
                        match=r"than the fixed ones: ClassificationHead\.pretrained\.class_layer\.$"):
         check_conversion(original_text=transferred_text, task="classification", configuration_path=configuration_path,
@@ -1284,7 +1330,8 @@ def test_conversion_adds_the_class_layers_flag_to_the_detection_mask_and_keypoin
                                                          ("MaskHead", MASK_HEAD_CLASS_LAYERS_TEXT)],
                                "keypoint_detection": [("KeypointHead", KEYPOINT_HEAD_CLASS_LAYERS_TEXT)]}
         for task, insertions in expected_insertions.items():
-            original_text = HEADS_TEXT.format(task=task, experiment_folder=experiment_folder)
+            original_text = add_distillation_section(configuration_text=HEADS_TEXT.format(
+                task=task, experiment_folder=experiment_folder), task=task)
             expected_text = original_text
             for section_name, flag_text in insertions:
                 freeze_line = "    freeze: True\n" if section_name == "MaskHead" else "    freeze: False\n"
@@ -1302,7 +1349,8 @@ def test_conversion_adds_the_class_layers_flag_to_the_detection_mask_and_keypoin
     classification_text = HEADS_TEXT.format(task="classification", experiment_folder="null")
     assert add_required_settings(configuration_text=classification_text, task="classification",
                                  configuration_path=configuration_path) == classification_text
-    transferred_text = HEADS_TEXT.format(task="object_detection", experiment_folder='"/runs/source"')
+    transferred_text = add_distillation_section(configuration_text=HEADS_TEXT.format(
+        task="object_detection", experiment_folder='"/runs/source"'), task="object_detection")
     written_false_text = transferred_text.replace(
         "    freeze: False\n", "    freeze: False\n" + DETECTOR_CLASS_LAYERS_TEXT.format(class_layers="False"), 1)
     with pytest.raises(expected_exception=ValueError,
@@ -1378,8 +1426,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'evaluation.size_report' of the detection tasks
-    assert DEFAULT_BACKUP_SUFFIX == "_before_size_report"
+    # The default names the latest conversion, the 'Distillation' section of the classification and object detection
+    assert DEFAULT_BACKUP_SUFFIX == "_before_distillation"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1546,7 +1594,8 @@ def test_conversion_script_converts_the_folders_of_its_arguments(tmp_path: Path,
 
 
 # Evaluation section of a run of a task given by its placeholder, written before the predictions file setting, with
-# the size report and the neck section of the detection tasks so that only the setting is added
+# the size report, the neck section of the detection tasks and the 'Distillation' section (add_distillation_section)
+# so that only the setting is added
 EVALUATION_SECTION_TEXT = """ExperimentConfiguration:
   task: {task}
   evaluation:
@@ -1571,7 +1620,9 @@ def test_conversion_adds_the_predictions_file_setting_to_the_object_detection_ev
         tmp_path (Path): The pytest temporary directory.
     """
     configuration_path = tmp_path / "configuration.yaml"
-    original_text = EVALUATION_SECTION_TEXT.format(task="object_detection") + NECK_SECTION_TEXT
+    original_text = add_distillation_section(
+        configuration_text=EVALUATION_SECTION_TEXT.format(task="object_detection") + NECK_SECTION_TEXT,
+        task="object_detection")
     added_text = "".join(f"    {line}\n" for line in EVALUATION_SAVE_PREDICTIONS_LINES)
     expected_text = original_text.replace("target_precision: 0.9\n", "target_precision: 0.9\n" + added_text)
     converted_text = add_required_settings(configuration_text=original_text, task="object_detection",
@@ -1610,6 +1661,7 @@ def test_conversion_adds_the_size_report_setting(tmp_path: Path, task: str) -> N
     original_text = EVALUATION_SECTION_TEXT.format(task=task).replace("    size_report: False\n", "") + \
         "".join(f"    {line}\n" for line in EVALUATION_SAVE_PREDICTIONS_LINES) * (task == "object_detection") + \
         NECK_SECTION_TEXT * (task in ["object_detection", "instance_segmentation"])
+    original_text = add_distillation_section(configuration_text=original_text, task=task)
     converted_text = add_required_settings(configuration_text=original_text, task=task,
                                            configuration_path=configuration_path)
     if task == "classification":

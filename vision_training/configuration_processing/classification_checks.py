@@ -1,9 +1,9 @@
 """
 Checks of the configuration sections specific to the image classification task: the data settings (label mode,
 class weighting), the classification head (global pooling, hidden layers and their normalization, output mode,
-dropout, label smoothing), the decorrelation of its hidden features and the evaluation settings. Run by
-configuration_checker.py for the classification task and reused by the sequence task checks, except the decorrelation,
-a setting of the image classifier only.
+dropout, label smoothing), the decorrelation of its hidden features, the evaluation settings and the knowledge
+distillation (distillation_checks.py). Run by configuration_checker.py for the classification task and reused by the
+sequence task checks, except the decorrelation and the distillation, settings of the image classifier only.
 """
 
 from typing import Any, Dict, List
@@ -15,6 +15,7 @@ from vision_training.configuration_processing.configuration_values import (VALID
                                                                            check_boolean_flags, check_positive_integers,
                                                                            check_probability_value,
                                                                            get_configuration_value, is_number)
+from vision_training.configuration_processing.distillation_checks import check_distillation_configuration
 
 # Global pooling of the final feature map before the classification head (or the temporal module of the sequence
 # models), or its flattening
@@ -252,7 +253,8 @@ def check_classification_configuration(experiment_configuration: Dict[str, Any],
                                        model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the classification task: its data settings, without the sequence settings,
-    its classification head with the decorrelation of its hidden features, and its evaluation settings.
+    its classification head with the decorrelation of its hidden features, its evaluation settings and its knowledge
+    distillation from a teacher run.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -269,4 +271,5 @@ def check_classification_configuration(experiment_configuration: Dict[str, Any],
     errors += check_classification_decorrelation_configuration(model_configuration=model_configuration)
     errors += check_classification_evaluation_configuration(experiment_configuration=experiment_configuration,
                                                             model_configuration=model_configuration)
+    errors += check_distillation_configuration(model_configuration=model_configuration, task="classification")
     return errors

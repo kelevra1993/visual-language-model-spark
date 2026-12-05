@@ -6,7 +6,8 @@ normalization momentums of the task heads, the strict fallback assignment, the l
 of the region proposal network of the detection tasks, then the gradient clipping norm, then the anchor centres of the
 detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
-(ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck; ADDED_SETTINGS: the 'box_loss' of
+(ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
+object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
 the greedy NMS, the 'proposal_selection' of their 'RegionProposal' section, over all the levels at once, the
 'instance_index_maps' of the 'Data' section of the instance segmentation, one mask per object, and the finer inputs and
@@ -129,10 +130,70 @@ Neck:
     feature_map_normalization: "batch"
 """ + "".join(f"  {line}\n" for line in NECK_PRETRAINED_LINES)
 
-# Sections a task now requires, added to the files of its runs written before them: the tasks holding the section, the
-# top-level section it is written before, and its text, whose values reproduce those runs
-ADDED_SECTIONS = {"Neck": {"tasks": ["object_detection", "instance_segmentation"], "before": "RegionProposal",
-                           "text": NECK_SECTION_TEXT}}
+# Lines of the 'Distillation' section shared by the classification and the object detection, added to the runs written
+# before the knowledge distillation, trained without teacher: the teacher settings, then the temperature
+DISTILLATION_TEACHER_LINES = [
+    '# Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image',
+    '# size), null for none (KD run name section); read at every training launch.',
+    'teacher_experiment_folder: null',
+    '# Teacher checkpoint iteration, null for the last one.',
+    'teacher_iteration: null',
+    '# Loads the moving average of the teacher weights (its checkpoint must hold one), False its trained weights.',
+    'teacher_averaged_weights: False',
+    '# Temperature T dividing the teacher and student logits, above 0 (higher spreads the probabilities); the loss is',
+    '# multiplied by T x T.',
+    'temperature: 2.0']
+
+# Lines of the unlabelled images of the 'Distillation' section, the folder then the number of images of every batch
+DISTILLATION_UNLABELLED_LINES = [
+    '# Folder of images without labels (subfolders searched, other files ignored), added to every training batch and',
+    '# labelled by the teacher, null for none.',
+    'unlabelled_data_folder: null',
+    '# Unlabelled images added to every training batch, with unlabelled_data_folder.']
+
+# Lines of the 'Distillation' section of the classification, its description, then its distillation loss weight and its
+# number of unlabelled images per batch around the shared lines
+DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES = [
+    '# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened',
+    '# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.']
+DISTILLATION_CLASSIFICATION_WEIGHT_LINES = [
+    '# Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the',
+    '# labelled images weighing 1 - a.',
+    'weight: 0.5']
+
+# Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
+# its number of unlabelled images per batch with the teacher score of their boxes
+DISTILLATION_DETECTION_DESCRIPTION_LINES = [
+    '# Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened',
+    '# probabilities it learns, and labels the boxes of the unlabelled images when a folder of them is given.']
+DISTILLATION_DETECTION_WEIGHT_LINES = [
+    '# Weight a of the distillation loss of the sampled proposals, within [0, 1], the detection classification',
+    '# loss weighing 1 - a (0: the unlabelled images only, with the teacher boxes).',
+    'weight: 0.5']
+DISTILLATION_DETECTION_UNLABELLED_LINES = [
+    'unlabelled_batch_size: 4',
+    '# Teacher score from which a detection of an unlabelled image becomes one of its boxes, within (0, 1].',
+    'pseudo_label_score_threshold: 0.7']
+
+# Text of the 'Distillation' section of every task holding it, added to the runs written before the knowledge
+# distillation: the classifier learns the softened teacher probabilities of its images, the detector those of its
+# sampled proposals and the teacher boxes of its unlabelled images
+DISTILLATION_SECTION_TEXTS = {
+    "classification": "\n".join(
+        DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_CLASSIFICATION_WEIGHT_LINES +
+            DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 32']]) + "\n",
+    "object_detection": "\n".join(
+        DISTILLATION_DETECTION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
+            DISTILLATION_UNLABELLED_LINES + DISTILLATION_DETECTION_UNLABELLED_LINES]) + "\n"}
+
+# Sections a task now requires, added to the files of its runs written before them: the top-level section it is written
+# before, and its text for every task holding it, whose values reproduce those runs
+ADDED_SECTIONS = {"Neck": {"before": "RegionProposal",
+                           "texts": {"object_detection": NECK_SECTION_TEXT,
+                                     "instance_segmentation": NECK_SECTION_TEXT}},
+                  "Distillation": {"before": "Data", "texts": DISTILLATION_SECTION_TEXTS}}
 
 # Lines of the 'box_loss' setting added to the 'Detector' section of the detection runs written before the CIoU loss,
 # which trained with the smooth L1 loss: the comment lines, then the setting
@@ -356,8 +417,10 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # added on 2026-11-27, then '_before_view_training_targets' for the 'diagnosis_modes.view_training_targets' of the
 # detection tasks added on 2026-11-27, then '_before_shared_detection_heads' for the 'RegionProposal.shared' and
 # 'Detector.shared' of the detection tasks added on 2026-11-28, then '_before_save_predictions' for the
-# 'evaluation.save_predictions' of the object detection added on 2026-11-29
-DEFAULT_BACKUP_SUFFIX = "_before_size_report"
+# 'evaluation.save_predictions' of the object detection added on 2026-11-29, then '_before_size_report' for the
+# 'evaluation.size_report' of the detection tasks and of the keypoint detection, then '_before_distillation' for the
+# 'Distillation' section of the classification and the object detection added on 2026-12-05
+DEFAULT_BACKUP_SUFFIX = "_before_distillation"
 
 
 def get_indentation(line: str) -> int:
@@ -569,7 +632,7 @@ def add_required_sections(configuration_text: str, task: str, configuration_path
         # Sections of other tasks, and sections the file already holds
         top_level_keys = [key_match.group(2) for key_match in map(KEY_LINE_PATTERN.match, lines)
                           if key_match is not None and not key_match.group(1)]
-        if task not in added_section["tasks"] or section_name in top_level_keys:
+        if task not in added_section["texts"] or section_name in top_level_keys:
             continue
         if added_section["before"] not in top_level_keys:
             raise ValueError(f"{format_path_link(path=configuration_path)} has no '{added_section['before']}' section "
@@ -580,7 +643,7 @@ def add_required_sections(configuration_text: str, task: str, configuration_path
                                if line.startswith(f"{added_section['before']}:"))
         while insertion_index > 0 and lines[insertion_index - 1].startswith("#"):
             insertion_index -= 1
-        lines[insertion_index:insertion_index] = added_section["text"].split("\n")
+        lines[insertion_index:insertion_index] = added_section["texts"][task].split("\n")
     return "\n".join(lines)
 
 
@@ -743,8 +806,8 @@ def check_conversion(original_text: str, converted_text: str, task: str, configu
     for section_name, added_section in ADDED_SECTIONS.items():
         original_section_paths = [key_path for key_path in original_settings
                                   if key_path == section_name or key_path.startswith(f"{section_name}.")]
-        if task in added_section["tasks"] and not original_section_paths:
-            expected_settings.update(flatten_settings(settings=yaml.safe_load(added_section["text"])))
+        if task in added_section["texts"] and not original_section_paths:
+            expected_settings.update(flatten_settings(settings=yaml.safe_load(added_section["texts"][task])))
 
     # Settings the task requires inside its sections and the original file lacked, with the values of ADDED_SETTINGS
     # chosen for the original file, a file without the section of a setting (a partial draft) staying without it. An

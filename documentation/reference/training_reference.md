@@ -17,6 +17,7 @@ To find your way in this reference, the sections are:
 - [Moving Average Of The Weights](#moving-average-of-the-weights)
 - [Transfer Between Runs](#transfer-between-runs)
   - [Adding Classes](#adding-classes)
+- [Knowledge Distillation](#knowledge-distillation)
 
 ## Launching A Run
 Before anything starts, the launch checks the configuration and applies fixed loader and memory settings.
@@ -344,3 +345,33 @@ The table lists the layers moved by class.
 | Last heatmap and tag convolutions (same keypoints required, never moved by name) | `KeypointHead` with `class_layers` |
 
 On the synthetic shapes (9 classes extended to 20, stage 14 of `documentation/architecture_benchmarking/experiment_plan.md`), the new classes reached 75.13 % accuracy at iteration 250, and the source classes kept 99.86 %.
+
+## Knowledge Distillation
+Should a small model need to work nearly as well as a large one, a trained teacher run teaches it through the `Distillation` section of the classification (CLS) and object detection (DET) configurations (Hinton et al., 2015, [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531)).
+
+The student learns the teacher probabilities as follows:
+- The teacher runs frozen, in evaluation mode, on the same augmented images as the student, resized to its own input size.
+- Both logits are divided by the temperature T. The distillation loss is the KL divergence from the teacher probabilities to the student ones, times T² (`compute_distillation_loss` of `vision_training/losses/distillation_losses.py`).
+- A higher T spreads the probabilities, so the student also learns which wrong classes the teacher finds close.
+- CLS: the loss compares the two on every image. The total loss is (1 − `weight`) × the classification loss of the labelled images + `weight` × the distillation loss.
+- DET: the teacher classifies the proposals sampled by the student, background included, each at the level of its best teacher anchor (`TwoStageDetector.classify_proposals`). `detection_classification_loss` is multiplied by 1 − `weight`, the distillation loss weighs `weight`, and the box losses are unchanged.
+
+In case you have images without labels, `unlabelled_data_folder` adds them to the training:
+- Every image of the folder and its subfolders is read; other files (a `labels.json`, notes) are left out.
+- Every training batch gets `unlabelled_batch_size` of them, resized like the splits and augmented with the labelled images. The folder must hold at least one batch.
+- CLS: they get the distillation loss only.
+- DET: the teacher detections at or above `pseudo_label_score_threshold` become their boxes, those narrower or lower than 1 pixel (`MINIMUM_BOX_SIDE`) left out. Every loss of the detector trains on them.
+- Validation and test batches never hold them.
+
+The teacher must match the student:
+- Same task, same class names in the same order (the `data.json` of both runs), same `Data.image_settings.keep_ratio`. The architecture and the image size may differ.
+- It is loaded at every training launch, a resumed run included, so its run folder must stay. A standalone evaluation and the diagnosis modes other than `benchmark_speed` never load it, and the exported student never needs it.
+- A teacher run written before the section is converted first ([Fixed Settings](configuration_reference.md#fixed-settings)).
+
+What the run shows:
+- The run name gets the `KD` section. The teacher, temperature, weight and unlabelled images give no token, so they can change between two resumptions.
+- The console names the teacher, its checkpoint, its input size, the loss weights and the unlabelled folder.
+- TensorBoard tracks `Distillation Loss`, and for CLS `Teacher Agreement`, the share of images whose most probable class is the one of the teacher.
+- MLflow tags the run with `distillation_teacher`.
+
+The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, DET batches of 4 with a teacher score of 0.7) are usual starting points, not values tuned on this repository.

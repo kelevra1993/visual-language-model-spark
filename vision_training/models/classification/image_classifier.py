@@ -75,15 +75,21 @@ class ImageClassifier(TaskModel):
         self.register_buffer(name="class_weights",
                              tensor=torch.ones(size=(self.number_classes,), device=device, dtype=dtype))
 
-    def forward(self, input_tensor: torch.Tensor, labels: Optional[torch.Tensor] = None) -> Dict[str, Any]:
+    def forward(self, input_tensor: torch.Tensor, labels: Optional[torch.Tensor] = None,
+                labelled_mask: Optional[torch.Tensor] = None) -> Dict[str, Any]:
         """
         Classifies a batch of images, and computes the classification loss when the labels are given, with the
         decorrelation loss of the features of one hidden layer of the head when 'ClassificationHead.decorrelation' is
-        on (training and validation batches; the predictions without labels never compute it).
+        on (training and validation batches; the predictions without labels never compute it). The training batches
+        of a distillation hold images without labels after the labelled ones (labelled_mask): the classification loss
+        is computed on the labelled images only, the decorrelation loss on every image.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
-            labels (Optional[torch.Tensor]): The [B] class indices or [B, K] multi-hot targets, or None.
+            labels (Optional[torch.Tensor]): The [B] class indices or [B, K] multi-hot targets, or None; with a
+                labelled_mask, those of its labelled images only.
+            labelled_mask (Optional[torch.Tensor]): The [B] boolean mask of the labelled images of a batch holding
+                images without labels, or None when every image is labelled.
 
         Returns:
             Dict[str, Any]: The 'class_logits' and 'class_probabilities' [B, K], plus 'classification_loss' with labels,
@@ -104,7 +110,9 @@ class ImageClassifier(TaskModel):
                    "class_probabilities": convert_logits_to_probabilities(class_logits=class_logits,
                                                                           output_mode=self.output_mode)}
         if labels is not None:
-            outputs["classification_loss"] = compute_classification_loss(class_logits=class_logits, labels=labels,
+            # Logits of the labelled images, the images without labels of a distillation being learnt from the teacher
+            labelled_logits = class_logits if labelled_mask is None else class_logits[labelled_mask]
+            outputs["classification_loss"] = compute_classification_loss(class_logits=labelled_logits, labels=labels,
                                                                          output_mode=self.output_mode,
                                                                          label_smoothing=self.label_smoothing,
                                                                          class_weights=self.class_weights)

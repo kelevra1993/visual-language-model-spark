@@ -186,7 +186,8 @@ def get_image_paths(folder: Path, search_subfolders: bool = False) -> List[Path]
     """
     Lists the images of a folder, e.g. the 'data' folder of a dataset split, to feed them to the deployed detector
     in the inference client, a class folder whose images are listed in a classification manifest, or a folder of plain
-    images embedded by scripts/embedding/cluster_image_embeddings.py, searched with its subfolders.
+    images searched with its subfolders, embedded by scripts/embedding/cluster_image_embeddings.py or added without
+    labels to the training batches of a distillation (data/unlabelled_dataset.py).
 
     Args:
         folder (Path): The folder holding the images.

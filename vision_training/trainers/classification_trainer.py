@@ -2,8 +2,10 @@
 Trainer of the image classification task: the data loaders of the 'labels.json' manifests, the classifier, the
 accuracy tracked on every batch, and the evaluation of the checkpoints on the test split (classification metrics,
 per-class metrics with the confidence interval of every recall, confusion matrix, class thresholds, ROC and
-precision-recall curves with the per-class report, error images and the predictions file). Registered for the
-classification task and extended by the sequence classification trainer.
+precision-recall curves with the per-class report, error images and the predictions file), and the knowledge
+distillation of a teacher run ('Distillation': the teacher probabilities of the augmented images, labelled or not,
+learnt through the distillation loss). Registered for the classification task and extended by the sequence
+classification trainer.
 """
 
 import csv
@@ -43,6 +45,7 @@ from vision_training.evaluation.recall_intervals import (CLOPPER_PEARSON_DESCRIP
                                                          compute_clopper_pearson_intervals)
 from vision_training.evaluation.report_formatting import format_percentage
 from vision_training.losses.classification_losses import compute_balanced_class_weights
+from vision_training.losses.distillation_losses import compute_distillation_loss
 from vision_training.models.model_registry import TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.base_trainer import AVERAGED_WEIGHTS_LABEL, BaseTrainer
@@ -182,28 +185,48 @@ class ClassificationTrainer(BaseTrainer):
         """
         Lists the losses and the accuracy tracked on every training and validation batch, with the decorrelation loss
         and the mean absolute correlation of the decorrelated hidden features when 'ClassificationHead.decorrelation'
-        is on.
+        is on, and with a teacher run the distillation loss and the agreement of the student with its teacher.
 
         Returns:
             Dict[str, str]: The display name of every tracked metric.
         """
         tracked_metrics = {"total_loss": "Total Loss", "classification_loss": "Classification Loss"}
+        if self.distills:
+            tracked_metrics["distillation_loss"] = "Distillation Loss"
         if self.decorrelation_activated:
             tracked_metrics.update({"decorrelation_loss": "Decorrelation Loss",
                                     "hidden_feature_correlation": "Hidden Feature Correlation"})
         tracked_metrics["accuracy"] = "Accuracy"
+        if self.distills:
+            tracked_metrics["teacher_agreement"] = "Teacher Agreement"
         return tracked_metrics
+
+    def get_loss_weights(self) -> Optional[Dict[str, float]]:
+        """
+        Gives the weight of every loss of the classifier in the total loss: every loss counts once without teacher;
+        with a teacher run, the distillation loss weighs 'Distillation.weight' (a) and the classification loss of the
+        labelled images 1 - a, the decorrelation loss keeping its own weight ('ClassificationHead.decorrelation').
+
+        Returns:
+            Optional[Dict[str, float]]: The weight of every loss output, or None when every loss counts once.
+        """
+        if not self.distills:
+            return None
+        weight = self.distillation_configuration["weight"]
+        return {"classification_loss": 1.0 - weight, "distillation_loss": weight, "decorrelation_loss": 1.0}
 
     def get_percent_tracked_metrics(self) -> List[str]:
         """
         Lists the tracked batch metrics written as percentages in the console summary ("94.03 %", changes "+0.52 %"):
-        the accuracy of the training and validation batches, the losses and the correlation of the decorrelated
-        hidden features staying with 4 decimals. The sequence trainers and the frame selection trainer inherit it.
+        the accuracy of the training and validation batches and the agreement with the teacher of a distillation, the
+        losses and the correlation of the decorrelated hidden features staying with 4 decimals. The sequence trainers
+        and the frame selection trainer inherit it.
 
         Returns:
-            List[str]: The tracked keys written as percentages.
+            List[str]: The tracked keys written as percentages, with the agreement of the student with its teacher in
+                a distillation.
         """
-        return ["accuracy"]
+        return ["accuracy", "teacher_agreement"] if self.distills else ["accuracy"]
 
     def describe_split(self, split_data_folder: Path) -> Tuple[int, str]:
         """
@@ -233,17 +256,58 @@ class ClassificationTrainer(BaseTrainer):
         return {**batch, "images": batch["images"].to(device=self.device, dtype=self.dtype),
                 "labels": batch["labels"].to(device=self.device, dtype=labels_dtype)}
 
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the images without labels of a distillation to a training batch (BaseTrainer.add_unlabelled_images),
+        the labels staying those of the labelled images placed first, which the 'labelled_mask' on the device of the
+        model tells apart for the classification loss and the accuracy.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the classification loader gives it.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader.
+
+        Returns:
+            Dict[str, Any]: The merged batch, its labels unchanged.
+        """
+        number_labelled = batch["images"].shape[0]
+        number_unlabelled = unlabelled_batch["images"].shape[0]
+        labelled_mask = torch.cat(tensors=[torch.ones(size=(number_labelled,), dtype=torch.bool),
+                                           torch.zeros(size=(number_unlabelled,), dtype=torch.bool)])
+        return {**batch, "images": torch.cat(tensors=[batch["images"], unlabelled_batch["images"]], dim=0),
+                "sample_identifiers": torch.cat(tensors=[batch["sample_identifiers"],
+                                                         unlabelled_batch["sample_identifiers"]], dim=0),
+                "labelled_mask": labelled_mask.to(device=self.device)}
+
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Runs the classifier with the labels of the batch, so that it returns its classification loss.
+        Runs the classifier with the labels of the batch, so that it returns its classification loss. With a teacher
+        run, the teacher classifies the same augmented images (resized to its input size), and the distillation loss
+        compares the softened probabilities of the two on every image, the classification loss being computed on the
+        labelled images only when the batch holds images without labels.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The classifier outputs, with its classification loss.
+            Dict[str, Any]: The classifier outputs, with its classification loss, and with a teacher its
+                'distillation_loss' and the 'teacher_class_logits'.
         """
-        return self.model(input_tensor=batch["images"], labels=batch["labels"])
+        if self.teacher_model is None:
+            return self.model(input_tensor=batch["images"], labels=batch["labels"])
+
+        # Student on every image, its classification loss on the labelled ones
+        labelled_mask = batch["labelled_mask"] if "labelled_mask" in batch else None
+        model_outputs = self.model(input_tensor=batch["images"], labels=batch["labels"], labelled_mask=labelled_mask)
+
+        # Teacher on the same augmented images, without gradient, then the distillation loss of every image
+        with torch.no_grad():
+            teacher_class_logits = self.teacher_model(
+                input_tensor=self.resize_teacher_images(images=batch["images"]))["class_logits"]
+        model_outputs["teacher_class_logits"] = teacher_class_logits
+        model_outputs["distillation_loss"] = compute_distillation_loss(
+            student_logits=model_outputs["class_logits"], teacher_logits=teacher_class_logits,
+            temperature=self.distillation_configuration["temperature"], output_mode=self.output_mode)
+        return model_outputs
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -261,24 +325,43 @@ class ClassificationTrainer(BaseTrainer):
         """
         Computes the accuracy of a training or validation batch from the logits of its forward pass, without any extra
         forward pass: the share of samples whose most probable class is right, or in multi-label mode the share of
-        class decisions (probability above 0.5) that are right. With the decorrelation on, it also gives the mean
-        absolute correlation of the decorrelated hidden features, returned by the classifier with its loss.
+        class decisions (probability above 0.5) that are right, over the labelled images of a batch holding images
+        without labels. With the decorrelation on, it also gives the mean absolute correlation of the decorrelated
+        hidden features, returned by the classifier with its loss, and with a teacher run the share of the images
+        (labelled or not) whose most probable class is the one of the teacher, or in multi-label mode the share of the
+        class decisions equal to those of the teacher.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
             model_outputs (Dict[str, Any]): The classifier outputs.
 
         Returns:
-            Dict[str, torch.Tensor]: The 'accuracy' of the batch, and its 'hidden_feature_correlation' with the
-                decorrelation on.
+            Dict[str, torch.Tensor]: The 'accuracy' of the batch, its 'hidden_feature_correlation' with the
+                decorrelation on, and its 'teacher_agreement' with a teacher.
         """
         with torch.no_grad():
+            # Predictions of the labelled images, the images without labels of a distillation coming after them
+            class_logits = model_outputs["class_logits"]
+            class_probabilities = model_outputs["class_probabilities"]
+            if "labelled_mask" in batch:
+                class_logits = class_logits[batch["labelled_mask"]]
+                class_probabilities = class_probabilities[batch["labelled_mask"]]
             if self.output_mode == "multi_class":
-                correct_predictions = model_outputs["class_logits"].argmax(dim=-1) == batch["labels"]
+                correct_predictions = class_logits.argmax(dim=-1) == batch["labels"]
             else:
-                correct_predictions = ((model_outputs["class_probabilities"] >= MULTI_LABEL_THRESHOLD) ==
-                                       (batch["labels"] >= 0.5))
+                correct_predictions = (class_probabilities >= MULTI_LABEL_THRESHOLD) == (batch["labels"] >= 0.5)
             batch_metrics = {"accuracy": correct_predictions.to(dtype=torch.float32).mean()}
+
+            # Decisions of the student equal to those of its teacher, on every image, a logit of 0 being a probability
+            # of 0.5 in multi-label mode
+            if "teacher_class_logits" in model_outputs:
+                student_logits = model_outputs["class_logits"]
+                teacher_logits = model_outputs["teacher_class_logits"]
+                if self.output_mode == "multi_class":
+                    agreements = student_logits.argmax(dim=-1) == teacher_logits.argmax(dim=-1)
+                else:
+                    agreements = (student_logits >= 0.0) == (teacher_logits >= 0.0)
+                batch_metrics["teacher_agreement"] = agreements.to(dtype=torch.float32).mean()
 
         # Correlation of the decorrelated hidden features, computed by the classifier with the decorrelation loss
         if self.decorrelation_activated:

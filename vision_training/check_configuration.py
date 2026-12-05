@@ -3,8 +3,9 @@ Command line check of configuration files, without training, for the pipelines t
 launch a training with it (a continuous integration job, the step before a training pod): every file given is loaded
 and checked as a training loads it (prepare_experiment_configuration), its problems printed in the red list a training
 prints before it stops, or the name of the run folder it would train in (run_name.py) printed in green. With
---check_paths, the data folders, the label mapping file and the pretrained runs a new training reads must exist too,
-the experiment folder being created by the training, and the published models of the repository it loads
+--check_paths, the data folders, the label mapping file, the pretrained runs, and the teacher run and the folder of
+the images without labels of a distillation a new training reads must exist too, the experiment folder being created
+by the training, and the published models of the repository it loads
 ('pretrained_models/<name>') are downloaded as the training would download them. Exits with 0 when every file is
 valid, 1 otherwise.
 example :
@@ -195,6 +196,50 @@ def find_missing_pretrained_runs(model_configuration: Dict[str, Any]) -> List[st
     return errors
 
 
+def find_missing_distillation_paths(model_configuration: Dict[str, Any]) -> List[str]:
+    """
+    Lists what a knowledge distillation lacks for a new training to start, with --check_paths, for the classification
+    and object detection configurations naming a teacher run ('Distillation.teacher_experiment_folder'): the teacher
+    run folder, its 'training_configuration.yaml' and the checkpoint of 'Distillation.teacher_iteration', found as the
+    trainer finds it (get_checkpoint_path), and the folder of the images without labels when one is given, its images
+    being only listed by the training.
+
+    Args:
+        model_configuration (Dict[str, Any]): The processed model configuration, already checked.
+
+    Returns:
+        List[str]: The description of every missing folder, file or checkpoint.
+    """
+    if "Distillation" not in model_configuration or \
+            model_configuration["Distillation"]["teacher_experiment_folder"] is None:
+        return []
+    distillation_configuration = model_configuration["Distillation"]
+    errors = []
+
+    # The teacher run folder, its configuration and the checkpoint of its iteration, the last one when it is null
+    teacher_folder = Path(distillation_configuration["teacher_experiment_folder"])
+    if not teacher_folder.is_dir():
+        errors.append(f"'Distillation.teacher_experiment_folder' is not a folder : "
+                      f"{format_path_link(path=teacher_folder)}")
+    else:
+        if not (teacher_folder / "training_configuration.yaml").is_file():
+            errors.append(f"'Distillation.teacher_experiment_folder' holds no 'training_configuration.yaml' : "
+                          f"{format_path_link(path=teacher_folder)}")
+        iteration = distillation_configuration["teacher_iteration"]
+        try:
+            get_checkpoint_path(experiment_folder=teacher_folder, iteration=iteration)
+        except FileNotFoundError as missing_checkpoint_error:
+            iteration_description = "null, the last checkpoint" if iteration is None else str(iteration)
+            errors.append(f"'Distillation.teacher_iteration' ({iteration_description}): {missing_checkpoint_error}")
+
+    # The folder of the images without labels
+    unlabelled_folder = distillation_configuration["unlabelled_data_folder"]
+    if unlabelled_folder is not None and not Path(unlabelled_folder).is_dir():
+        errors.append(f"'Distillation.unlabelled_data_folder' is not a folder : "
+                      f"{format_path_link(path=Path(unlabelled_folder))}")
+    return errors
+
+
 def check_configuration_file(configuration_path: Path, check_paths: bool) -> bool:
     """
     Checks one configuration file of the command line as a training loads it, then, with --check_paths, the paths a new
@@ -203,7 +248,8 @@ def check_configuration_file(configuration_path: Path, check_paths: bool) -> boo
 
     Args:
         configuration_path (Path): The absolute path of the configuration file.
-        check_paths (bool): Whether the data folders, the label mapping file and the pretrained runs must exist.
+        check_paths (bool): Whether the data folders, the label mapping file, the pretrained runs and the paths of
+            the distillation must exist.
 
     Returns:
         bool: Whether the file is valid.
@@ -228,6 +274,7 @@ def check_configuration_file(configuration_path: Path, check_paths: bool) -> boo
                                                task=experiment_configuration["task"])
         path_errors += find_missing_label_mapping_file(model_configuration=model_configuration)
         path_errors += find_missing_pretrained_runs(model_configuration=model_configuration)
+        path_errors += find_missing_distillation_paths(model_configuration=model_configuration)
         if path_errors:
             print_configuration_problems(configuration_path=configuration_path, errors=path_errors)
             return False
