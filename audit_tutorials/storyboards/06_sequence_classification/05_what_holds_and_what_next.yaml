@@ -1,0 +1,106 @@
+# Sequence classification audit, chapter 5: what already works (the verified non-issues of
+# documentation/task_audit/sequence_classification.md on the padding safety of the shared sequence code, and the doubts
+# its GB10 measurements settled), a suggested order of the fixes from their cost and effect, the questions a viewer may
+# have with their answers, and the recap of the whole video. Coordinates of the html scenes are in pixels of the content
+# area (1760 x 740); the facts are read from the report by audit_tutorials/figures/sequence_classification/figures.py.
+# Colours of the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_classification
+series_title: "Audit · Sequence Classification (M2O)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_sequence_classification_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_classification]
+references:
+  - "documentation/task_audit/sequence_classification.md"
+  - "vision_training/models/sequence/frame_encoder.py · encode_frames"
+  - "vision_training/models/sequence/temporal_modules.py · MaskedMaxPooling"
+  - "vision_training/models/sequence/temporal_modules.py · RecurrentTemporalModule"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "The parts that work, an order for the fixes, and your questions"
+    footnote: "Audit · Sequence Classification (M2O) · the fifth chapter"
+    narration:
+      - "This last chapter lists what already works, suggests an order for the fixes, and answers the questions this report raises."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
+    elements:
+      - {type: text, position: [40, 10], text: "verified non-issues", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 45, 1720, 145], text: "{{sequence_classification.non_issues.encode_frames}} runs the backbone on the real frames only: padding never reaches the BatchNorm2d statistics or the gradients", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 1720, 260], text: "masked mean and max pooling, attention pooling, {{sequence_classification.non_issues.recurrent_packing}}, the frame weights of the temporal convolution:\nevery temporal module isolates the padding", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 275, 1720, 375], text: "geometric augmentations: {{sequence_classification.non_issues.geometric_draw}} for all the frames of a sequence", font: diagram_small, outline: aqua, highlight: [1]}
+      - {type: text, position: [40, 410], text: "settled by the measurements", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - {type: box, box: [40, 445, 1720, 575], text: "SequenceBatchNormalization in float16 or bfloat16: overflow refuted, the float32 cast keeps it finite\neven at an input scale of {{sequence_classification.p3.overflow_scale:.0f}}; a risk only if a TensorRT FP16 engine strips the cast", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 720], text: "causal Transformer with a padding mask: no NaN in training or evaluation,\nfloat32 and bfloat16, PyTorch {{sequence_classification.l4.pytorch_version}} on the GB10", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "The padding safety of the shared sequence code holds: encode frames skips the padding, and every temporal module isolates it."
+      - "And the geometric augmentations draw once per sequence, so objects never jump."
+      - "The measurements refuted a half-precision overflow of the sequence normalization: its float32 cast keeps it finite, unless a TensorRT FP16 engine strips it."
+      - "And the causal Transformer with a padding mask gave no NaN in float32 or bfloat16."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "template: last_max_pooling: True · checks: maximum_sequence_length at least {{sequence_classification.b3.minimum_length}},\nthe length checked in the Transformer", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "benchmark on unpadded batches · dropped test sequences counted · split counts aligned", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "convergence", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "gradient clipping, forget gate bias +{{sequence_classification.l3.forget_bias:.0f}}, pooled recurrent outputs,\neach measured on your data", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 440, 1720, 560], text: "lengths from the collate · running statistics derived · length buckets, real frames augmented", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 360, 700], text: "serving", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "an optional sequence_mask in InferenceSequenceModel before padded Triton batches", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the template and the checks, minutes of work."
+      - "Then the numbers you trust: a fair benchmark and counted test sequences."
+      - "Then the recurrent fixes, each confirmed on your data."
+      - "Last, the speed work, and a mask input before padded batches reach Triton."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "My run used the template:\nis it wrong?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "Not wrong, but {{sequence_classification.l1.model_share:percent_label}} of its weights sit in one layer:\nretrain with max pooling after the last block.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Will the recurrent fixes\nraise my final accuracy?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "The probe measured speed: by step {{sequence_classification.l2.final_step}}\nthe baseline had caught up. Measure yours.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Can Triton batch sequences\nof different lengths?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "Not with black padding frames: send equal lengths\nuntil the inference model takes a mask.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Should I avoid\nsequence normalization?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Only where speed matters: the template uses\nbatch normalization, and the fix cuts its cost.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Suppose your run used the template: is it wrong?"
+      - "Not wrong, but {{sequence_classification.l1.model_share:percent_label}} of its weights sit in one layer: a retrain with max pooling after the last block is worth it."
+      - "Will the recurrent fixes raise your final accuracy?"
+      - "The probe measured speed: by step {{sequence_classification.l2.final_step}} the baseline had caught up, so measure yours."
+      - "Say a Triton client batches sequences of different lengths: does it work?"
+      - "Not with black padding frames: send equal lengths until the inference model takes a mask."
+      - "Should you avoid sequence normalization?"
+      - "Only where speed matters: the template uses batch normalization, and the fix cuts its cost."
+
+  - kind: summary
+    title: "Recap of the sequence classification audit"
+    items:
+      - {text: "Template: max pooling after the last block", sentences: [0]}
+      - {text: "A fair benchmark, counted test sequences", sentences: [1]}
+      - {text: "No padded batches into the served model", sentences: [2]}
+      - {text: "Clip, bias the forget gate, pool the outputs", sentences: [3]}
+      - {text: "Waits, padding, sequence normalization: time, not accuracy", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+    narration:
+      - "To recap the whole audit: fix the template first, since flattening puts nearly the whole model in one GRU layer."
+      - "Read the benchmark export rows with care, and count the dropped test sequences."
+      - "Never send padded batches to the served model until it takes a mask."
+      - "Clip the gradients, bias the forget gate and pool the recurrent outputs for faster convergence."
+      - "The waits, the padding and the sequence normalization cost time and memory, not accuracy."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
