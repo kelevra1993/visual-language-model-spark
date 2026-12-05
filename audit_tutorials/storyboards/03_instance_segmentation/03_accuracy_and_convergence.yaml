@@ -1,0 +1,176 @@
+# Instance segmentation audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/instance_segmentation.md: the box drop of the image branch and its GB10 ablation (the fixes
+# refuted, then the auxiliary pyramid mask loss and the scaled regression that recovered the loose box mAP), the
+# defaults of the template, the COCO crowds trained and scored as single objects, and the medium-severity hindrances.
+# Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/instance_segmentation/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: instance_segmentation
+series_title: "Audit · Instance Segmentation (INS)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_instance_segmentation_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [instance_segmentation]
+references:
+  - "documentation/task_audit/instance_segmentation.md"
+  - "vision_training/models/instance_segmentation/mask_head.py · MaskHead.predict_from_pooled_features"
+  - "vision_training/losses/instance_segmentation_losses.py · compute_mask_loss"
+  - "vision_training/models/instance_segmentation/mask_operations.py · build_mask_targets"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Masks against boxes, the template defaults, and the crowds"
+    footnote: "Audit · Instance Segmentation (INS) · the third chapter"
+    narration:
+      - "This chapter covers what limits learning, starting with a trade between masks and boxes."
+
+  - kind: html
+    page: diagram
+    title: "The image branch: masks up, boxes down"
+    code_reference: "vision_training/models/instance_segmentation/mask_head.py · MaskFineInputs.forward"
+    elements:
+      - {type: box, box: [40, 40, 420, 190], text: "backbone and\nfeature pyramid", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[430, 115], [530, 115]]}
+      - {type: box, box: [540, 40, 960, 190], text: "RoIAlign of the level,\nconvolutions, upsampling", font: diagram_small, outline: border}
+      - {type: box, box: [540, 230, 960, 380], text: "image branch: RoIAlign of\nthe input image, skip_0", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[970, 115], [1060, 190]]}
+      - {type: arrow, points: [[970, 305], [1060, 230]], appear: 1}
+      - {type: box, box: [1070, 130, 1380, 290], text: "concatenate,\nfusion, predictor", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1390, 210], [1460, 210]]}
+      - {type: box, box: [1470, 150, 1720, 270], text: "mask loss", font: diagram_text, outline: border}
+      - {type: arrow, points: [[1595, 280], [1595, 440], [230, 440], [230, 200]], colour: red, dash: [12, 8], label: "boundary gradients into the pyramid", label_position: [900, 410], highlight: [0]}
+      - {type: box, box: [40, 490, 600, 700], text: "mask head on the detector:\nbox mAP@[0.5:0.95]\n{{instance_segmentation.l1.detector_box_strict:percent}} → {{instance_segmentation.l1.ins1_box_strict:percent}}", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [630, 490, 1190, 700], text: "with the image branch:\nmask loss {{instance_segmentation.l1.mask_loss_without_branch}} → {{instance_segmentation.l1.mask_loss_with_branch}}\nthe pyramid loses that signal", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [1220, 490, 1720, 700], text: "mask mAP@[0.5:0.95]: {{instance_segmentation.l1.mask_jump:points}}\nbox mAP@[0.5:0.95]: {{instance_segmentation.l1.box_drop:points}}", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+    narration:
+      - "Without an image branch, the mask loss sends boundary gradients into the feature pyramid: adding the mask head lifted box mAP by {{instance_segmentation.l1.boundary_box_gain:points}} over the plain detector."
+      - "The template's image branch reads the input image and solves the boundaries itself: the mask loss falls {{instance_segmentation.l1.mask_loss_ratio}} times."
+      - "The pyramid loses that signal: in the GB10 ablation, masks moved by {{instance_segmentation.l1.mask_jump:points}} and boxes by {{instance_segmentation.l1.box_drop:points}}."
+
+  - kind: html
+    page: diagram
+    title: "The fixes the measurement refuted"
+    code_reference: "documentation/task_audit/instance_segmentation.md"
+    elements:
+      - {type: text, position: [40, 10], text: "trained weights, {{instance_segmentation.l1.steps:,}} steps, {{instance_segmentation.l1.image_size}} pixels, batch {{instance_segmentation.l1.batch_size}}, Design A {{instance_segmentation.l1.ins2_thousand_parameters:,}}k parameters, higher is better", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 60, 1100, 560]
+        orientation: horizontal
+        groups: ["Design A, the template", "+ normalized upsampling", "+ regression weight {{instance_segmentation.l1.h6_regression_weight}}", "+ beta {{instance_segmentation.l1.recommended_beta}} as well"]
+        label_width: 360
+        series:
+          - {name: "box mAP@[0.5:0.95]", colour: blue, values: "{{instance_segmentation.l1.refuted_box_bars}}", value_labels: ["{{instance_segmentation.l1.ins2_box_strict:percent}}", "{{instance_segmentation.l1.h5_box_strict:percent}}", "{{instance_segmentation.l1.h6_box_strict:percent}}", "{{instance_segmentation.l1.ins3_box_strict:percent}}"]}
+          - {name: "mask mAP@[0.5:0.95]", colour: aqua, values: "{{instance_segmentation.l1.refuted_mask_bars}}", value_labels: ["{{instance_segmentation.l1.ins2_mask:percent}}", "{{instance_segmentation.l1.h5_mask:percent}}", "{{instance_segmentation.l1.h6_mask:percent}}", "{{instance_segmentation.l1.ins3_mask:percent}}"]}
+        highlight: [0]
+      - {type: box, box: [1400, 60, 1740, 300], text: "batch norm on the\nupsampled features\nremoves their\nconfidence magnitude", font: diagram_small, outline: red, highlight: [1]}
+      - {type: box, box: [1400, 320, 1740, 560], text: "the detection losses\ndivide by the positives:\na larger regression\nweight starves the\nclassifier", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1740, 720], text: "refuted: batch normalization after MaskHead.upsampling_layers, and regression weights above one", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+    narration:
+      - "Both intuitive fixes made things worse."
+      - "Batch normalization after the upsampling moved boxes by {{instance_segmentation.l1.h5_box_change:points}} and masks by {{instance_segmentation.l1.h5_mask_change:points}}."
+      - "Adding a doubled regression weight dropped boxes to {{instance_segmentation.l1.h6_box_strict:percent}}, since the detection losses divide by the positives; the object detection video explains why."
+
+  - kind: html
+    page: diagram
+    title: "What recovered the boxes"
+    code_reference: "documentation/task_audit/instance_segmentation.md"
+    elements:
+      - type: grouped_bars
+        box: [40, 10, 1150, 560]
+        orientation: horizontal
+        groups: ["no image branch", "Design A, the template", "+ auxiliary pyramid loss", "+ scaled regression", "both"]
+        label_width: 330
+        series:
+          - {name: "box mAP@{{instance_segmentation.l1.loose_overlap}}", colour: blue, values: "{{instance_segmentation.l1.kept_box_bars}}", value_labels: ["{{instance_segmentation.l1.ins1_box:percent}}", "{{instance_segmentation.l1.ins2_box:percent}}", "{{instance_segmentation.l1.h8_box:percent}}", "{{instance_segmentation.l1.h7_box:percent}}", "{{instance_segmentation.l1.h9_box:percent}}"]}
+          - {name: "box mAP@[0.5:0.95]", colour: dim, values: "{{instance_segmentation.l1.kept_box_strict_bars}}", value_labels: ["{{instance_segmentation.l1.ins1_box_strict:percent}}", "{{instance_segmentation.l1.ins2_box_strict:percent}}", "{{instance_segmentation.l1.h8_box_strict:percent}}", "{{instance_segmentation.l1.h7_box_strict:percent}}", "{{instance_segmentation.l1.h9_box_strict:percent}}"]}
+          - {name: "mask mAP@[0.5:0.95]", colour: aqua, values: "{{instance_segmentation.l1.kept_mask_bars}}", value_labels: ["{{instance_segmentation.l1.ins1_mask:percent}}", "{{instance_segmentation.l1.ins2_mask:percent}}", "{{instance_segmentation.l1.h8_mask:percent}}", "{{instance_segmentation.l1.h7_mask:percent}}", "{{instance_segmentation.l1.h9_mask:percent}}"]}
+        highlight: [1]
+      - {type: box, box: [1420, 10, 1740, 290], text: "auxiliary loss:\n{{instance_segmentation.l1.auxiliary_loss_weight}} × a mask loss\non the pyramid,\n+{{instance_segmentation.l1.auxiliary_parameters:,}} parameters,\ntraining only", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [1420, 310, 1740, 560], text: "scaled regression:\nbeta {{instance_segmentation.l1.recommended_beta}},\nweight {{instance_segmentation.l1.recommended_regression_weight}},\nas in Detectron2", font: diagram_small, outline: aqua, highlight: [1]}
+      - {type: box, box: [40, 600, 1740, 720], text: "both: mask {{instance_segmentation.l1.h9_mask_gain:points}}, box mAP@{{instance_segmentation.l1.loose_overlap}} {{instance_segmentation.l1.h9_box_gain:points}}\nbox mAP@[0.5:0.95] only {{instance_segmentation.l1.h9_box_strict_gain:points}}, {{instance_segmentation.l1.h9_box_strict_left:points}} from no image branch", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+    narration:
+      - "What worked was restoring that signal: a training-only mask loss on the pyramid features, before the image branch."
+      - "With the Detectron2 regression scaling, it gave the best masks, {{instance_segmentation.l1.h9_mask_gain:points}} over the template, and the best box mAP at {{instance_segmentation.l1.loose_overlap}}, {{instance_segmentation.l1.h9_box_gain:points}}."
+      - "Read the strict box mAP too: it gained only {{instance_segmentation.l1.h9_box_strict_gain:points}}, still {{instance_segmentation.l1.h9_box_strict_left:points}} from the run without the image branch."
+
+  - kind: yaml
+    title: "The defaults of the template"
+    code_reference: "vision_training/configurations/instance_segmentation/configuration_example.yaml · Optimization"
+    source:
+      file: vision_training/configurations/instance_segmentation/configuration_example.yaml
+      keys: [ExperimentConfiguration.train_data_folder, ExperimentConfiguration.learning_rate, Optimization.learning_rate_schedule, Optimization.warmup_iterations, Optimization.exponential_moving_average.activated, Data.label_mapping.mode, DetectionLevels.5.mask_head]
+      comments: false
+    highlights:
+      - {key: ExperimentConfiguration.train_data_folder, sentences: [0]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [0]}
+      - {key: Data.label_mapping.mode, sentences: [1]}
+      - {key: Optimization.learning_rate_schedule, sentences: [2]}
+      - {key: Optimization.warmup_iterations, sentences: [2]}
+      - {key: DetectionLevels.5, sentences: [2]}
+    narration:
+      - "Say you train on COCO from the template: the weight average is off, though it added {{instance_segmentation.l2.ema_gain_low:points}} to {{instance_segmentation.l2.ema_gain_high:points}} of mask mAP at every benchmark stage."
+      - "Label mapping is binary, so the {{instance_segmentation.l2.coco_classes:words}} COCO classes collapse into one."
+      - "The learning rate is constant without warmup, and the levels start at stride {{instance_segmentation.l2.first_level_stride:words}}, leaving out stride {{instance_segmentation.l2.missing_level_stride:words}}."
+
+  - kind: html
+    page: diagram
+    title: "Crowds trained as single objects"
+    code_reference: "vision_training/data/detection/coco_dataset.py · select_image_objects"
+    elements:
+      - type: listing
+        box: [40, 20, 1720, 130]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/detection/coco_dataset.py, start: "    category is mapped to its class", end: "a COCO crowd is an object like the others"}
+        highlights:
+          - {match: "a COCO crowd is an object like the others", sentences: [0]}
+      - {type: box, box: [40, 180, 860, 400], text: "training: the proposals, the box head\nand the mask head learn a crowd mask\nover many people as one object", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 400], text: "evaluation: a correct detection\ninside a crowd counts\nas a false positive", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 440, 1720, 560], text: "the keypoint loader already returns the crowds as ignored objects", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: carry iscrowd as ignored crowds into the targets and the mask mAP", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Imagine a COCO crowd annotation, one mask over many people: select image objects keeps it as an object like the others."
+      - "The heads learn the blob as one instance, and the evaluation scores correct detections inside it as false positives."
+      - "The keypoint loader already marks crowds as ignored; the fix carries that flag into this task."
+
+  - kind: text_panel
+    title: "Medium-severity hindrances"
+    font_size: 30
+    columns:
+      - heading: "mask targets and head"
+        lines:
+          - "RoIAlign targets binarized at {{instance_segmentation.l4.binarization_threshold}}:"
+          - "  contours quantized to cells"
+          - "  (hypothesis: keep soft targets)"
+          - ""
+          - "default initialization,"
+          - "  a bias before batch normalization,"
+          - "  a background channel never trained"
+      - heading: "per-level heads"
+        lines:
+          - "MaskHead.shared False:"
+          - "  coarse levels see few proposals,"
+          - "  their batch statistics starve"
+          - ""
+          - "weight decay, once set,"
+          - "  on the norms and the biases"
+    narration:
+      - "Among the smaller hindrances, binarized targets quantize contours, a hypothesis, and the head keeps its default initialization and an untrained background channel."
+      - "Per-level heads starve the batch statistics of the coarse levels, one reason the shared head won its stage."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Image branch: masks {{instance_segmentation.l1.mask_jump:points}}, boxes {{instance_segmentation.l1.box_drop:points}}", sentences: [0]}
+      - {text: "Normalized upsampling, larger regression weight: refuted", sentences: [1]}
+      - {text: "Auxiliary pyramid loss: best masks, strict boxes barely move", sentences: [2]}
+      - {text: "Template: no weight average, binary COCO, constant rate", sentences: [3]}
+      - {text: "COCO crowds trained and scored as single objects", sentences: [4]}
+    narration:
+      - "To recap: the image branch trades box accuracy for much better masks."
+      - "Normalizing the upsampled features or raising the regression weight made both worse."
+      - "An auxiliary pyramid mask loss with scaled regression gave the best masks, though the strict box score barely moved."
+      - "The template leaves the weight average off, maps COCO to one class and keeps a constant learning rate."
+      - "And COCO crowds are trained and scored as single objects."
+      - "The next chapter covers the metrics, the speed and the memory."
