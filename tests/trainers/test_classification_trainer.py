@@ -2,7 +2,8 @@
 Smoke tests of ClassificationTrainer of vision_training/trainers/classification_trainer.py on a synthetic dataset:
 multi-class training saves, evaluates and resumes, with the report, the per-class metrics, the class thresholds, the
 predictions file, the error images and the sample images checked; multi-label training holds the balanced weights of
-the positive targets, set again from the training split on resume; above MAXIMUM_DENSE_CONFUSION_CLASSES classes, the
+the positive targets, set again from the training split on resume; the decorrelation loss drops the last incomplete
+training batch and the test split keeps its manifest order; above MAXIMUM_DENSE_CONFUSION_CLASSES classes, the
 evaluation scored from the non-zero cells of the confusion matrix gives the metrics and files of the dense matrix,
 its long table 'confusion_cells.csv' holding the non-zero cells of 'confusion_matrix.csv'.
 """
@@ -283,6 +284,43 @@ def test_multi_label_balanced_weights_follow_the_training_split_on_resume(tmp_pa
     console_output = capsys.readouterr().out
     assert "Error encountered during iteration" not in console_output
     assert "Critical Error" not in console_output
+
+
+def test_decorrelation_drops_the_last_batch_and_the_test_split_keeps_its_order(tmp_path: Path) -> None:
+    """
+    Verifies the loaders of the classification trainer: with the decorrelation loss on and a layer-normalized head, the
+    training loader leaves out its last incomplete batch (10 images in batches of 4 give 2 batches, the 2 leftover
+    images being dropped), and without it keeps that batch; the test split keeps the order of its manifest in its
+    dataset and its loader, so that the evaluation files of two checkpoints list the same images in the same order.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
+                             split_sizes={"train": 10, "validation": 4, "test": 6}, maximum_objects=1,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+    decorrelation = {"activated": True, "weight": 0.001, "hidden_layer": 1}
+    batch_counts = {}
+    for decorrelation_activated in [True, False]:
+        head_settings = {"decorrelation": {**decorrelation, "activated": decorrelation_activated}}
+        run_folder = tmp_path / f"decorrelation_{decorrelation_activated}"
+        run_folder.mkdir()
+        trainer = build_trainer(configuration_path=write_smoke_configuration(
+            temporary_directory=run_folder, dataset_folder=dataset_folder,
+            number_iterations=2, head_settings=head_settings, evaluation_settings={}))
+        assert trainer.drops_last_training_batch() is decorrelation_activated
+        batch_counts[decorrelation_activated] = len(trainer.train_dataloader)
+
+        # The test images in the order of their manifest, read one after the other
+        test_labels = json.loads(s=(dataset_folder / "test" / "labels.json").read_text())
+        test_dataset = trainer.test_dataloader.dataset
+        assert [sample["file_name"] for sample in test_dataset.samples] == [sample["file_name"]
+                                                                            for sample in test_labels["samples"]]
+        assert isinstance(trainer.test_dataloader.sampler, torch.utils.data.SequentialSampler)
+        assert isinstance(trainer.train_dataloader.sampler, torch.utils.data.RandomSampler)
+        trainer.shutdown_loader_workers()
+    assert batch_counts == {True: 2, False: 3}
 
 
 def test_evaluation_keeps_the_probabilities_in_float32() -> None:

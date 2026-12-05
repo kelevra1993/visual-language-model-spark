@@ -2,7 +2,8 @@
 Tests of vision_training/evaluation/classification/score_curves.py: the ROC AUC and average precision of every class
 match scikit-learn on scores with ties, the threshold reaching every target precision is marked at its recall and
 precision with a written value selecting the same samples, and the curves of the pixel histograms of
-segmentation_metrics.py equal the exact curves of the same pixels.
+segmentation_metrics.py equal the exact curves of the same pixels; scores on the GPU give the thresholds and curves of
+the CPU.
 """
 
 import pytest
@@ -120,3 +121,30 @@ def test_threshold_labels_select_the_same_samples() -> None:
     assert format_threshold_label(threshold=0.00052122, next_lower_score=0.0005211) == "0.0005212"
     assert format_threshold_label(threshold=3.215e-7, next_lower_score=3.21e-7) == "0.0000003215"
     assert format_threshold_label(threshold=0.29, next_lower_score=0.28) == "0.2900"
+
+
+@pytest.mark.skipif(condition=not torch.cuda.is_available(), reason="The device test needs a CUDA GPU.")
+def test_thresholds_and_curves_of_gpu_scores_equal_those_of_cpu_scores() -> None:
+    """
+    Verifies that the class thresholds and the score curves accept scores on the GPU, their helper tensors being built
+    on the device of the scores, and give the thresholds of the same scores on the CPU and their curves up to the
+    rounding of float64 sums.
+    """
+    probabilities, positive_masks = build_random_scores(number_samples=200, number_classes=3, number_levels=20, seed=3)
+    cpu_thresholds = find_class_thresholds(probabilities=probabilities, positive_masks=positive_masks,
+                                           target_precision=0.6)
+    gpu_thresholds = find_class_thresholds(probabilities=probabilities.cuda(), positive_masks=positive_masks.cuda(),
+                                           target_precision=0.6)
+    assert gpu_thresholds == cpu_thresholds and any(threshold is not None for threshold in cpu_thresholds)
+
+    cpu_curves = compute_class_score_curves(probabilities=probabilities, positive_masks=positive_masks,
+                                            class_thresholds=[cpu_thresholds])
+    gpu_curves = compute_class_score_curves(probabilities=probabilities.cuda(), positive_masks=positive_masks.cuda(),
+                                            class_thresholds=[gpu_thresholds])
+    for cpu_class_curves, gpu_class_curves in zip(cpu_curves, gpu_curves):
+        assert gpu_class_curves["roc_auc"] == pytest.approx(expected=cpu_class_curves["roc_auc"], abs=1e-12)
+        assert gpu_class_curves["average_precision"] == pytest.approx(expected=cpu_class_curves["average_precision"],
+                                                                      abs=1e-12)
+        assert gpu_class_curves["recalls"] == pytest.approx(expected=cpu_class_curves["recalls"], abs=1e-12)
+        for gpu_point, cpu_point in zip(gpu_class_curves["threshold_points"], cpu_class_curves["threshold_points"]):
+            assert gpu_point[:2] == pytest.approx(expected=cpu_point[:2], abs=1e-12) and gpu_point[2] == cpu_point[2]

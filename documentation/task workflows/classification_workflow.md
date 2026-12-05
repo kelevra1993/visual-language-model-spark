@@ -107,8 +107,8 @@ Before changing the synthetic configuration, this table shows the keys that chan
 | `ClassificationHead.fully_connected` | `[128]` | hidden layers; the first holds 4,194,432 of the 4,637,571 parameters of the 35-class model |
 | `ClassificationHead.fully_connected_normalization` | `"layer"` | LayerNorm in every hidden layer (`HLN`); `"batch"` (`HBN`) also makes the training loader drop its last incomplete batch |
 | `ClassificationHead.class_weighting` | `"balanced"` | class weights N / (K x N_k) in the cross entropy (`CWB`); in `multi_label`, (N - N_k) / N_k on the positive targets of each class |
-| `ClassificationHead.label_smoothing` | `0.0` | above 0 gives `LS<rate>`; with balanced weights it favours the rare classes (pitfall below) |
-| `ClassificationHead.decorrelation` | `activated: False` | adds the squared off-diagonal correlations of one hidden layer to the loss, no run name token |
+| `ClassificationHead.label_smoothing` | `0.0` | above 0 gives `LS<rate>`; the smoothed target stays the optimum of every image whatever the class weights (Step 3.18) |
+| `ClassificationHead.decorrelation` | `activated: False` | adds the squared off-diagonal correlations of one hidden layer to the loss, no run name token; on, the training loader drops its last incomplete batch and batches of one image are refused |
 | `ExperimentConfiguration.evaluation.target_precision` | `0.99` | threshold of every class in `class_thresholds.json` and the `@ P99 %` columns; a list such as `[0.99, 0.95, 0.90]` adds the other precisions (Step 4.13) |
 | `ExperimentConfiguration.evaluation.per_class_report` | `True` | per-class tables and scalars, confusion matrix image, ROC and precision-recall curves, temperature explorer with its logits |
 
@@ -133,7 +133,6 @@ Files, TensorBoard and MLflow keep every rate between 0 and 1.
 Should a result of the task look wrong, check these behaviours first.
 
 - Blocks 2, 4 and 6 of the synthetic configuration change the channel count (16 to 32, 32 to 64, 64 to 128, 2 layers each), so they add no residual shortcut. Only blocks 3 and 5 list `Residual Shortcuts` (`ConvolutionBlock.residual_parity`, `count_residual_additions()` of `convolution_block.py`).
-- `label_smoothing` above 0 with `class_weighting: "balanced"` trains towards the rare classes: PyTorch also weights the smoothing term. With weights [1, 20, 1000] and smoothing 0.1, the loss of a class-0 image is lowest at [0.027, 0.019, 0.954] (`compute_classification_loss()`; latent, every shipped configuration has smoothing 0).
 - The `flatten` pooling ties the head to `Data.image_settings.size` and `Backbone.last_max_pooling`. Another image size changes the first hidden layer input and the run name; a head transfers only to a run of the same image size (`compute_pooled_features()`; [training reference, Transfer Between Runs](../reference/training_reference.md#transfer-between-runs)).
 - The synthetic dataset holds the 35 classes of `SHAPE_CATEGORIES` (run ends with `MC35`) and is drawn without a seed, so a regenerated dataset holds other images. The CPU run and the 9-class README run used the older 9-class dataset ([tasks reference, Synthetic Datasets](../reference/tasks_reference.md#synthetic-datasets)).
 - `Iterations Per Epoch` and the sample counts sent to MLflow count the manifest samples before the label mapping, so they are too high when the mapping leaves categories out (`count_split_samples()` of `split_description.py`).
@@ -177,9 +176,9 @@ main()                                         entry point of every task: --conf
 │       ├── restore_run_label_dictionary()     a resumed run keeps its own classes
 │       ├── check_resumed_data()               a changed labels.json stops a resume (allow_data_change_on_resume)
 │       ├── setup_training_paths()             Tensorboard/, Weights/, YAML copy, label_dictionary.json
-│       ├── build_dataloaders()                hook: three loaders (validation None when not needed), class_names
+│       ├── build_dataloaders()                hook: three loaders (validation None when not needed), class_names (distinct)
 │       │   └── get_classification_dataloaders()
-│       │       ├── ClassificationDataset.__init__()  manifest read, categories mapped, list shuffled once
+│       │       ├── ClassificationDataset.__init__()  manifest read, categories mapped, list shuffled once (not the test split)
 │       │       └── build_native_loader()      DataLoader, 1 persistent worker, 2 batches ahead
 │       ├── check_loaders_give_batches()       refuses a split that gives no batch
 │       ├── save_data_record()                 data.json: classes, folders, SHA-256 of every labels.json
@@ -532,7 +531,7 @@ test          50000 samples ->  196 batches of 256
 It reads the `labels.json` of a split and maps every category to a class index with `label_dictionary`.
 - Unmapped samples are left out and counted in `number_unlabelled_samples`, printed for the three splits in one yellow block, `Samples Of Unmapped Categories, Left Out :`.
 - In `multi_label` mode a sample keeps each class of its mapped categories once, ignores unmapped ones, is left out when none is mapped, and is kept as a negative of every class when it lists no category.
-- The list is shuffled once and the class names are built. Each sample keeps its optional `groups` (read only by the grouped batches of the self-supervised task).
+- The list is shuffled once, except for the test split, which keeps the order of its manifest so that the evaluation files of every checkpoint list the same images in the same order. The class names are built; two classes of one name stop the launch (`check_unique_class_names()`), since `class_thresholds.json` and the exports key the classes by name. Each sample keeps its optional `groups` (read only by the grouped batches of the self-supervised task).
 - The samples are packed as pickled records in one read-only NumPy byte buffer (`SerializedRecords` of `vision_training/data/serialized_records.py`), so forked workers copy no memory pages. `samples[index]` unpickles one; `samples.find_record()` finds one by identifier.
 - No image is opened here (Step 3.9).
 
@@ -547,10 +546,10 @@ kept (shuffled order, its raw category is mapped to the class index 948, 'groups
 
 ### Step 2.10 — `build_native_loader()`
 It wraps the dataset in a PyTorch `DataLoader`.
-- Reshuffled every epoch; 1 persistent worker (`NUMBER_LOADER_WORKERS` of `vision_training/data/loaders.py`, one OpenCV thread) preparing 2 batches ahead (`PREFETCH_BATCHES`).
+- The training and validation samples are reshuffled every epoch, the test samples read in order; 1 persistent worker (`NUMBER_LOADER_WORKERS` of `vision_training/data/loaders.py`, one OpenCV thread) preparing 2 batches ahead (`PREFETCH_BATCHES`).
 - Pinned memory only with a discrete GPU (`uses_pinned_memory()`); an integrated GPU such as the GB10 of the DGX Spark shares its memory.
 - `number_workers` 0 (embedding clustering script, tests) loads in the main process.
-- The training loader drops its last incomplete batch (`drop_last`) when its training needs batch statistics (`ClassificationTrainer.drops_last_training_batch()`), i.e. with `fully_connected_normalization: "batch"`: a one-image batch has no batch statistics. An epoch is then `floor(training samples / batch size)` and a training split smaller than a batch is refused. Validation and test loaders always keep it.
+- The training loader drops its last incomplete batch (`drop_last`) when its training needs full batches (`ClassificationTrainer.drops_last_training_batch()`): with `fully_connected_normalization: "batch"`, since a one-image batch has no batch statistics, and with `ClassificationHead.decorrelation.activated`, since correlations measured on a few leftover images are mostly chance (their floor D (D - 1) / (N - 1), D the decorrelated units and N the images, is about 64 times higher for 5 images than for 256 at 256 units). An epoch is then `floor(training samples / batch size)` and a training split smaller than a batch is refused. Validation and test loaders always keep it.
 
 The training loader below was recorded with 8 workers, when this was a setting.
 ```text
@@ -1009,7 +1008,7 @@ class_logits.argmax(dim=-1)        = [2, 2, 2, 2, 2, 0, 2, 8]     <- predicted c
 ```
 
 ### Step 3.18 — `compute_classification_loss()`
-- `multi_class`: cross entropy against the class indices, weighted by `class_weights` (2.18), softened by `label_smoothing` (`torch.nn.functional.cross_entropy`, which also weights the smoothing term, see Pitfalls).
+- `multi_class`: cross entropy against the class indices, softened by `label_smoothing`; the whole smoothed loss of an image takes the class weight of its true class (2.18), averaged over the sum of those weights. Without smoothing this is the `weight` of `torch.nn.functional.cross_entropy`; with it, unlike that argument, which weights the smoothing term class by class, the smoothed target stays the optimum: weights [1, 20, 1000] and smoothing 0.1 give [0.933, 0.033, 0.033] for a class-0 image, where `weight=` gave [0.027, 0.019, 0.954].
 - `multi_label`: binary cross entropy with logits against multi-hot labels smoothed towards 0.5, the positive targets of each class weighted by its class weight and its negative targets by 1 (the `pos_weight` of the binary cross entropy without smoothing).
 - A model giving every class the same probability scores ln K, the start of a training.
 - With `ClassificationHead.decorrelation` on (off here), the head runs `ClassificationHead.compute_logits(kept_hidden_layer=...)`, which also returns the features of the chosen hidden layer as its ReLU receives them. `compute_decorrelation_loss()` adds `decorrelation_loss` (weight × squared off-diagonal correlations over the batch) and `hidden_feature_correlation` (mean absolute correlation, tracked by 3.19).

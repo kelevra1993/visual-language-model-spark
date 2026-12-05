@@ -195,29 +195,32 @@ def compute_curves_from_score_counts(thresholds: torch.Tensor, positive_counts: 
               "true_positive_rates": np.empty(shape=0), "recalls": np.empty(shape=0), "precisions": np.empty(shape=0),
               "threshold_points": []}
 
+    # Starting zero of the curves, on the device of the counts, the curves being read on the CPU
+    origin = torch.zeros(size=(1,), dtype=torch.float64, device=true_positives.device)
+
     # ROC curve from (0, 0), defined with positives and negatives, and the trapezoidal area under it
     if number_positives > 0 and number_negatives > 0:
-        origin = torch.zeros(size=(1,), dtype=torch.float64)
         false_positive_rates = torch.cat(tensors=[origin, false_positives / number_negatives])
         true_positive_rates = torch.cat(tensors=[origin, true_positives / number_positives])
         curves["roc_auc"] = float(torch.trapezoid(y=true_positive_rates, x=false_positive_rates))
         kept_points = select_curve_point_indices(number_points=len(false_positive_rates))
-        curves["false_positive_rates"] = false_positive_rates.numpy()[kept_points]
-        curves["true_positive_rates"] = true_positive_rates.numpy()[kept_points]
+        curves["false_positive_rates"] = false_positive_rates.cpu().numpy()[kept_points]
+        curves["true_positive_rates"] = true_positive_rates.cpu().numpy()[kept_points]
     if number_positives == 0:
         return curves
 
     # Precision-recall curve, defined with positives: the precision of every cut over the recall it adds
     recalls = true_positives / number_positives
     precisions = true_positives / (true_positives + false_positives)
-    added_recalls = recalls - torch.cat(tensors=[torch.zeros(size=(1,), dtype=torch.float64), recalls[:-1]])
+    added_recalls = recalls - torch.cat(tensors=[origin, recalls[:-1]])
     curves["average_precision"] = float((added_recalls * precisions).sum())
 
     # Points of the step-wise curve from recall 0, every step taking the precision of the cut ending it
-    step_recalls = torch.cat(tensors=[torch.zeros(size=(1,), dtype=torch.float64), recalls])
+    step_recalls = torch.cat(tensors=[origin, recalls])
     step_precisions = torch.cat(tensors=[precisions[:1], precisions])
     kept_points = select_curve_point_indices(number_points=len(step_recalls))
-    curves["recalls"], curves["precisions"] = step_recalls.numpy()[kept_points], step_precisions.numpy()[kept_points]
+    curves["recalls"] = step_recalls.cpu().numpy()[kept_points]
+    curves["precisions"] = step_precisions.cpu().numpy()[kept_points]
 
     # Recall, precision and written value of the threshold reaching every target precision, marked on the curve
     for marked_threshold in marked_thresholds or []:

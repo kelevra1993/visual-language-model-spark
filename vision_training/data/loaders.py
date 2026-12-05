@@ -290,8 +290,9 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
     blocks of images sharing an attribute of their "groups" (GroupedBatchSampler), the hard negatives of each other.
     Once every split is built, the samples without a single mapped category of the splits, then the keys and batches
     of their grouped batches, are printed in one block each, one line per split and key. The classifier leaves out the
-    last incomplete training batch when its training needs batch statistics (drop_last_training_batch), which a last
-    batch of a single image cannot give.
+    last incomplete training batch when its training needs batch statistics or a decorrelation loss over full batches
+    (drop_last_training_batch). The training and validation samples are shuffled; the test samples keep the order of
+    their manifest, so that the evaluation files of two checkpoints list the same images in the same order.
 
     Args:
         experiment_configuration (Dict[str, Any]): The experiment configuration, giving the split folders.
@@ -301,7 +302,8 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
         self_supervised (bool): Whether the loaders feed the self-supervised trainer, which has no classification
             head (multi-class labels). Defaults to False.
         drop_last_training_batch (bool): Whether the training loader leaves out the last incomplete batch of every
-            pass, for a batch-normalized classification head, which a last batch of a single image would break
+            pass, for a batch-normalized classification head, which a last batch of a single image would break, and for
+            the decorrelation loss of its hidden features, which a few leftover images would make spike
             (ClassificationTrainer.drops_last_training_batch). Defaults to False.
         build_validation_loader (bool): Whether the validation loader is built, False when the training reads no
             validation batch (BaseTrainer.builds_validation_loader), no validation dataset or worker process being
@@ -334,11 +336,16 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
             continue
         split_data_folder = str(experiment_configuration[split_key])
         labels_file = os.path.join(split_data_folder, "labels.json")
+
+        # The test split read in the order of its manifest, so that the predictions file, the class logits and the error
+        # images of every evaluated checkpoint list the same images in the same order
+        shuffled_split = split_key != "test_data_folder"
         dataset = ClassificationDataset(data_directory=os.path.join(split_data_folder, "data"), labels_file=labels_file,
                                         image_size=data_configuration["image_settings"]["size"],
                                         keep_ratio=data_configuration["image_settings"]["keep_ratio"],
                                         label_dictionary=data_configuration["label_dictionary"],
-                                        output_mode=output_mode, keep_unlabelled_samples=self_supervised)
+                                        output_mode=output_mode, shuffle=shuffled_split,
+                                        keep_unlabelled_samples=self_supervised)
         if dataset.number_unlabelled_samples:
             unlabelled_sample_lines.append(f"{split_label} : {dataset.number_unlabelled_samples} samples "
                                            f"({format_path_link(path=labels_file)})")
@@ -350,7 +357,7 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
         if drop_last and len(dataset) < batch_size:
             raise ValueError(f"The '{split_key}' split holds {len(dataset)} images, fewer than the batch size "
                              f"{batch_size}: its batches must be full, for the self-supervised losses or for the batch "
-                             f"statistics of the classifier.")
+                             f"statistics or the decorrelation loss of the classifier.")
 
         # Batches grouped by the attributes of the images for the self-supervised training and validation splits, when
         # 'Data.grouped_batches' is on and the split has groups, random batches otherwise
@@ -359,7 +366,7 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
             batch_size=batch_size, split_name=split_key) if self_supervised_split else (None, [])
         grouped_batch_lines.extend(f"{split_label} {report_line}" for report_line in sampler_report_lines)
         loaders.append(build_native_loader(dataset=dataset, batch_size=batch_size, drop_last=drop_last,
-                                           batch_sampler=batch_sampler))
+                                           shuffle=shuffled_split, batch_sampler=batch_sampler))
 
     # Report the samples without a single mapped category of every split, kept without class by the self-supervised
     # task and left out by the classifier, then the keys and batches of the grouped batches, one line each

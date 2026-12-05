@@ -14,18 +14,58 @@ from vision_training.losses.classification_losses import (compute_balanced_class
 
 def test_multi_class_loss_is_weighted_smoothed_cross_entropy() -> None:
     """
-    Verifies that the multi-class loss is the cross entropy of the softmax, with the class weights and the label
-    smoothing of the configuration.
+    Verifies that the multi-class loss is the smoothed cross entropy of every sample weighted by the class weight of its
+    true class and averaged over the sum of those weights, equal to the 'weight' argument of the cross entropy without
+    label smoothing, a sample without class (IGNORED_LABEL_INDEX) counting for nothing.
     """
-    class_logits = torch.tensor(data=[[2.0, 0.5, -1.0], [0.1, 0.2, 0.3]])
-    labels = torch.tensor(data=[0, 2])
+    class_logits = torch.tensor(data=[[2.0, 0.5, -1.0], [0.1, 0.2, 0.3], [1.0, -1.0, 0.5]])
+    labels = torch.tensor(data=[0, 2, -100])
     class_weights = torch.tensor(data=[1.0, 1.0, 3.0])
 
+    # With label smoothing, the whole smoothed loss of each sample takes the weight of its true class
     loss = compute_classification_loss(class_logits=class_logits, labels=labels, output_mode="multi_class",
                                        label_smoothing=0.1, class_weights=class_weights)
-    expected_loss = torch.nn.functional.cross_entropy(input=class_logits, target=labels, weight=class_weights,
-                                                      label_smoothing=0.1)
-    assert torch.allclose(input=loss, other=expected_loss)
+    sample_losses = torch.nn.functional.cross_entropy(input=class_logits[:2], target=labels[:2], label_smoothing=0.1,
+                                                      reduction="none")
+    assert torch.allclose(input=loss, other=(sample_losses * torch.tensor(data=[1.0, 3.0])).sum() / 4.0)
+
+    # Without label smoothing, the weighted cross entropy of PyTorch
+    unsmoothed_loss = compute_classification_loss(class_logits=class_logits, labels=labels, output_mode="multi_class",
+                                                  label_smoothing=0.0, class_weights=class_weights)
+    assert torch.allclose(input=unsmoothed_loss, other=torch.nn.functional.cross_entropy(
+        input=class_logits, target=labels, weight=class_weights))
+
+
+def test_smoothed_multi_class_loss_keeps_its_optimum_whatever_the_class_weights() -> None:
+    """
+    Verifies that label smoothing with class weights keeps the smoothed target as the optimum of a sample: the
+    probabilities of a class-0 sample trained alone with weights [1, 20, 1000] (a rare class, and a class absent from
+    training, weighted like a class of one sample) and a smoothing of 0.1 converge to [0.933, 0.033, 0.033], where the
+    'weight' argument of the cross entropy, which also weights the smoothing part class by class, sends them to the
+    weight-1000 class.
+    """
+    class_weights = torch.tensor(data=[1.0, 20.0, 1000.0])
+    labels = torch.tensor(data=[0])
+    trained_logits = {}
+    for loss_name in ["repository", "pytorch_weight"]:
+        logits = torch.zeros(size=(1, 3), requires_grad=True)
+        optimizer = torch.optim.SGD(params=[logits], lr=0.5)
+        for _ in range(2000):
+            optimizer.zero_grad()
+            if loss_name == "repository":
+                loss = compute_classification_loss(class_logits=logits, labels=labels, output_mode="multi_class",
+                                                   label_smoothing=0.1, class_weights=class_weights)
+            else:
+                loss = torch.nn.functional.cross_entropy(input=logits, target=labels, weight=class_weights,
+                                                         label_smoothing=0.1)
+            loss.backward()
+            optimizer.step()
+        trained_logits[loss_name] = logits.detach()
+
+    smoothed_target = torch.tensor(data=[[0.9 + 0.1 / 3, 0.1 / 3, 0.1 / 3]])
+    assert torch.allclose(input=torch.softmax(input=trained_logits["repository"], dim=1), other=smoothed_target,
+                          atol=1e-3)
+    assert int(torch.softmax(input=trained_logits["pytorch_weight"], dim=1).argmax()) == 2
 
 
 def test_multi_label_loss_smooths_targets_towards_one_half() -> None:

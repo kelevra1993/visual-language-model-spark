@@ -5,6 +5,7 @@ by vision_training/deployment/export_specifications.py for the TorchScript and O
 export setting the temperature of the evaluation whose class thresholds are deployed.
 """
 
+import math
 import torch
 
 from torch import nn
@@ -46,13 +47,14 @@ class InferenceClassifier(nn.Module):
         evaluation it deploys, so that the exported probabilities are those the saved thresholds were found on.
 
         Args:
-            logit_temperature (float): The temperature, above 0.
+            logit_temperature (float): The temperature, a finite number above 0.
 
         Raises:
-            ValueError: If the temperature is not above 0.
+            ValueError: If the temperature is not a finite number above 0: an infinite temperature would make every
+                probability equal (or undefined for infinite logits).
         """
-        if not logit_temperature > 0:
-            raise ValueError(f"The logit temperature must be above 0, got {logit_temperature}.")
+        if not (math.isfinite(logit_temperature) and logit_temperature > 0):
+            raise ValueError(f"The logit temperature must be a finite number above 0, got {logit_temperature}.")
         self.logit_temperature.fill_(value=logit_temperature)
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:

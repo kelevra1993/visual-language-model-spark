@@ -139,14 +139,17 @@ def check_classification_head_configuration(experiment_configuration: Dict[str, 
     return errors
 
 
-def check_classification_decorrelation_configuration(model_configuration: Dict[str, Any]) -> List[str]:
+def check_classification_decorrelation_configuration(experiment_configuration: Dict[str, Any],
+                                                     model_configuration: Dict[str, Any]) -> List[str]:
     """
     Verifies the 'ClassificationHead.decorrelation' settings of the image classifier, which adds to its loss the
     squared off-diagonal correlations of the features of one hidden layer of its head: the on/off flag, a weight above
     0, and the hidden layer, a positive integer counted from 1 in 'ClassificationHead.fully_connected', which must
-    exist when the decorrelation is on. The sequence tasks sharing the classification head have no such setting.
+    exist when the decorrelation is on, with batches of at least 2 images then, since one image gives no correlation.
+    The sequence tasks sharing the classification head have no such setting.
 
     Args:
+        experiment_configuration (Dict[str, Any]): The processed experiment configuration, giving the batch size.
         model_configuration (Dict[str, Any]): The processed model sections.
 
     Returns:
@@ -175,6 +178,14 @@ def check_classification_decorrelation_configuration(model_configuration: Dict[s
         errors.append(f"'ClassificationHead.decorrelation.hidden_layer' must be at most the number of hidden layers of "
                       f"'ClassificationHead.fully_connected' ({len(fully_connected)}) when "
                       f"'ClassificationHead.decorrelation.activated' is True, got {hidden_layer}.")
+
+    # The correlations of the decorrelated features are measured over the images of a batch, which one image cannot give
+    batch_size = get_configuration_value(configuration={"ExperimentConfiguration": experiment_configuration},
+                                         key_path="ExperimentConfiguration.batch_size")
+    if activated is True and isinstance(batch_size, int) and not isinstance(batch_size, bool) and batch_size == 1:
+        errors.append("'ExperimentConfiguration.batch_size' must be at least 2 when "
+                      "'ClassificationHead.decorrelation.activated' is True: the correlations of the decorrelated "
+                      "features are measured over the images of a batch.")
     return errors
 
 
@@ -268,7 +279,8 @@ def check_classification_configuration(experiment_configuration: Dict[str, Any],
     errors += check_image_task_sequence_settings(model_configuration=model_configuration)
     errors += check_classification_head_configuration(experiment_configuration=experiment_configuration,
                                                       model_configuration=model_configuration)
-    errors += check_classification_decorrelation_configuration(model_configuration=model_configuration)
+    errors += check_classification_decorrelation_configuration(experiment_configuration=experiment_configuration,
+                                                               model_configuration=model_configuration)
     errors += check_classification_evaluation_configuration(experiment_configuration=experiment_configuration,
                                                             model_configuration=model_configuration)
     errors += check_distillation_configuration(model_configuration=model_configuration, task="classification")

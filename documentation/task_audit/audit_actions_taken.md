@@ -12,3 +12,9 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, stale class weights on resume | Implemented | The class weights are set again from the training split when a checkpoint is loaded. |
 | B2, top-k | Implemented | The top-k accuracy ranks the classes on the logits, not on probabilities tied at 0. |
 | B2, probabilities saturated at 1 | Not implemented | Left to the logit temperature, which spreads them before the thresholds are chosen. |
+| B4 | Implemented | With the decorrelation on, the last incomplete training batch is dropped and batches of 1 image are refused. |
+| B5, shuffled test split | Implemented | The test split keeps the order of its manifest. |
+| B5, absent class and label smoothing | Implemented | The class weight multiplies the whole smoothed loss of a sample, so smoothing no longer pulls towards heavy classes. |
+| B5, infinite temperature | Implemented | The inference classifier refuses an infinite or NaN logit temperature. |
+| B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
+| B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |

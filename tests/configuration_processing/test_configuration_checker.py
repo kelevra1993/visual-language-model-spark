@@ -874,6 +874,18 @@ def normalize_the_head_of_single_image_batches(configuration: Dict[str, Any]) ->
     configuration["ClassificationHead"].update({"fully_connected": [64], "fully_connected_normalization": "batch"})
 
 
+def decorrelate_single_image_batches(configuration: Dict[str, Any]) -> None:
+    """
+    Turns the decorrelation loss of the hidden features on, with batches of a single image and a layer-normalized head.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["ExperimentConfiguration"]["batch_size"] = 1
+    configuration["ClassificationHead"].update({"fully_connected": [64], "fully_connected_normalization": "layer"})
+    configuration["ClassificationHead"]["decorrelation"].update({"activated": True, "hidden_layer": 1})
+
+
 @pytest.mark.parametrize(argnames="configuration_name", argvalues=["configuration_example.yaml"])
 def test_classification_configurations_are_consistent(tmp_path: Path, configuration_name: str) -> None:
     """
@@ -1310,6 +1322,9 @@ def teach_without_distillation_weight(configuration: Dict[str, Any]) -> None:
                                                   "'ClassificationHead.fully_connected_normalization' 'batch': the "
                                                   "batch normalization of the hidden layers needs the statistics of "
                                                   "several samples."]),
+    (decorrelate_single_image_batches, ["'ExperimentConfiguration.batch_size' must be at least 2 when "
+                                        "'ClassificationHead.decorrelation.activated' is True: the correlations of the "
+                                        "decorrelated features are measured over the images of a batch."]),
     (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
                                          "'Distillation.teacher_experiment_folder' is set: the classifier learns from "
                                          "its teacher through the distillation loss only."])])

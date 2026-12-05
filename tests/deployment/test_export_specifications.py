@@ -206,7 +206,7 @@ def test_classifier_exports_divide_the_logits_by_the_logit_temperature(tmp_path:
     Verifies the logit temperature of the inference classifier: it divides the class logits before the softmax,
     softening the probabilities without changing the predicted class, the TorchScript and ONNX exports reproduce the
     softened probabilities and hold the temperature (a buffer of the traced module, a named constant of the ONNX
-    graph), and a temperature that is not above 0 is refused.
+    graph), and a temperature that is not a finite number above 0 (0, infinite, NaN) is refused.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -255,9 +255,11 @@ def test_classifier_exports_divide_the_logits_by_the_logit_temperature(tmp_path:
     assert specification["compare_outputs"](reference=reference_outputs, candidate=onnx_outputs,
                                             **specification["comparison_tolerances"]) == []
 
-    # A temperature that is not above 0 is refused, the temperature of the model being kept
-    with pytest.raises(expected_exception=ValueError, match="must be above 0"):
-        inference_model.set_logit_temperature(logit_temperature=0.0)
+    # A temperature that is not a finite number above 0 is refused (an infinite one would flatten every probability),
+    # the temperature of the model being kept
+    for refused_temperature in [0.0, float("inf"), float("nan")]:
+        with pytest.raises(expected_exception=ValueError, match="must be a finite number above 0"):
+            inference_model.set_logit_temperature(logit_temperature=refused_temperature)
     assert float(inference_model.logit_temperature) == 3.0
 
 
