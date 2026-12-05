@@ -41,6 +41,28 @@ Optimization:
   exponential_moving_average:
     activated: false
     decay: 0.9998
+# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened
+# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.
+Distillation:
+  # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
+  # size), null for none (KD run name section); read at every training launch.
+  teacher_experiment_folder: null
+  # Teacher checkpoint iteration, null for the last one.
+  teacher_iteration: null
+  # Loads the moving average of the teacher weights (its checkpoint must hold one), False its trained weights.
+  teacher_averaged_weights: False
+  # Temperature T dividing the teacher and student logits, above 0 (higher spreads the probabilities); the loss is
+  # multiplied by T x T.
+  temperature: 2.0
+  # Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the
+  # labelled images weighing 1 - a.
+  weight: 0.5
+  # Folder of images without labels (subfolders searched, other files ignored), added to every training batch and
+  # labelled by the teacher, null for none.
+  unlabelled_data_folder: null
+  # Unlabelled images added to every training batch, with unlabelled_data_folder.
+  unlabelled_batch_size: 32
+
 Data:
   image_settings:
     size: 512

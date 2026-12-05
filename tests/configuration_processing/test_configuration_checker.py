@@ -6,7 +6,9 @@ pretrained transfers with the initialisation of their new classes, optimization)
 errors naming their path, the run name suffix being accepted null or made of letters, digits, '-' and '.' only, the
 intermediate weight saving smaller than the evaluated weight saving, and the iteration counts converted by the loader
 taken as integers when written in an integral scientific notation but refused when not integral (instead of being
-truncated). The augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
+truncated). The 'Distillation' section of the classification and object detection is checked (teacher, temperature,
+weight, unlabelled images and their batch size, score of the teacher boxes) and refused for the other tasks. The
+augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
 jigsaw refuses an image size that is not a multiple of its grid size, a setting removed from the repository is refused
 alone, before the other checks, and so are the keys no code of the task reads (misspelled keys, a reverted setting, the
 sections of other tasks), the sections keyed by names staying free. The keypoint definitions injected by the loader
@@ -389,6 +391,39 @@ def activate_image_only_augmentation_types(configuration: Dict[str, Any]) -> Non
         configuration["Data"]["data_augmentation"]["types"][augmentation_type]["activated"] = True
 
 
+def set_invalid_distillation_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Writes a number as the teacher folder, a teacher iteration 0, the teacher weights flag as text, a temperature 0, a
+    distillation weight above 1, an unlabelled batch size 0 and a teacher box score 0.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": 5, "teacher_iteration": 0,
+                                          "teacher_averaged_weights": "no", "temperature": 0, "weight": 1.5,
+                                          "unlabelled_batch_size": 0, "pseudo_label_score_threshold": 0})
+
+
+def give_unlabelled_images_without_teacher(configuration: Dict[str, Any]) -> None:
+    """
+    Gives a folder of images without labels to a run without teacher, which nothing would label.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": None, "unlabelled_data_folder": "/data/trucks"})
+
+
+def remove_distillation_section(configuration: Dict[str, Any]) -> None:
+    """
+    Removes the 'Distillation' section, as in the files written before the knowledge distillation and not converted.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    del configuration["Distillation"]
+
+
 # Refusals of the perspective and the jigsaw by the tasks whose boxes, masks or keypoints cannot follow them
 IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.activated' must be False for this "
                             f"task: {augmentation_type} moves the image only, and its bounding boxes, masks or "
@@ -454,7 +489,19 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
         "neck having {'5': 64, '6': 128, '7': 128} channels"]),
     (set_invalid_shared_detection_heads, ["'RegionProposal.shared' must be True or False, got 'yes'.",
                                           "'Detector.shared' must be True or False, got 'no'."]),
-    (remove_shared_detection_head, ["Missing configuration key 'Detector.shared'."])])
+    (remove_shared_detection_head, ["Missing configuration key 'Detector.shared'."]),
+    (set_invalid_distillation_settings, [
+        "'Distillation.teacher_experiment_folder' must be null or the path of a run folder, got 5.",
+        "'Distillation.teacher_iteration' must be an integer >= 1, got 0.",
+        "'Distillation.teacher_averaged_weights' must be True or False, got 'no'.",
+        "'Distillation.temperature' must be a number above 0, got 0.",
+        "'Distillation.weight' must be a probability within [0, 1], got 1.5.",
+        "'Distillation.unlabelled_batch_size' must be an integer >= 1, got 0.",
+        "'Distillation.pseudo_label_score_threshold' must be a number within (0, 1], got 0."]),
+    (give_unlabelled_images_without_teacher, ["'Distillation.unlabelled_data_folder' must be null when "
+                                              "'Distillation.teacher_experiment_folder' is null: the teacher gives "
+                                              "the unlabelled images their targets."]),
+    (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."])])
 def test_inconsistent_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                 modify_function: Callable[[Dict[str, Any]], None],
                                                 expected_messages: List[str]) -> None:
@@ -1236,6 +1283,16 @@ def test_sequence_tasks_keep_their_settings(tmp_path: Path, task_folder: str, co
     assert ("top_k" in experiment_configuration["evaluation"]) == (task_folder == "frame_selection")
 
 
+def teach_without_distillation_weight(configuration: Dict[str, Any]) -> None:
+    """
+    Gives a teacher run to a classifier with a distillation weight of 0, which would learn nothing from it.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0.0})
+
+
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
     (use_binary_labels, ["'Data.label_mapping.mode' must be 'multi_class' for the classification tasks"]),
     (set_invalid_head, ["'ClassificationHead.global_pooling' must be one of ['average', 'max', 'flatten'], got "
@@ -1252,7 +1309,10 @@ def test_sequence_tasks_keep_their_settings(tmp_path: Path, task_folder: str, co
     (normalize_the_head_of_single_image_batches, ["'ExperimentConfiguration.batch_size' must be at least 2 with "
                                                   "'ClassificationHead.fully_connected_normalization' 'batch': the "
                                                   "batch normalization of the hidden layers needs the statistics of "
-                                                  "several samples."])])
+                                                  "several samples."]),
+    (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
+                                         "'Distillation.teacher_experiment_folder' is set: the classifier learns from "
+                                         "its teacher through the distillation loss only."])])
 def test_inconsistent_classification_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                                modify_function: Callable[[Dict[str, Any]], None],
                                                                expected_messages: List[str]) -> None:
@@ -2862,3 +2922,57 @@ def test_keypoint_label_mapping_with_a_gap_is_rejected(tmp_path: Path, capsys: p
     assert ("The classes of the label mapping must be at least two, indexed 0 (background) to K-1 without gaps, got "
             "[0, 1, 3].") in printed_output
     assert "Traceback" not in printed_output
+
+
+def add_teacher_box_score(configuration: Dict[str, Any]) -> None:
+    """
+    Adds the score of the teacher boxes of the object detection to the 'Distillation' section of a classifier, which
+    has no boxes.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["Distillation"]["pseudo_label_score_threshold"] = 0.7
+
+
+def add_distillation_section(configuration: Dict[str, Any]) -> None:
+    """
+    Copies the 'Distillation' section of the object detection example into an instance segmentation configuration,
+    which has no knowledge distillation.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    configuration["Distillation"] = yaml.safe_load(stream=EXAMPLE_CONFIGURATION_PATH.read_text())["Distillation"]
+
+
+@pytest.mark.parametrize(argnames=("task_folder", "configuration_name", "modify_function", "key_path",
+                                   "reading_tasks"), argvalues=[
+    ("classification", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
+     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+    ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
+     ["classification", "object_detection"])])
+def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
+                                                      configuration_name: str,
+                                                      modify_function: Callable[[Dict[str, Any]], None], key_path: str,
+                                                      reading_tasks: List[str]) -> None:
+    """
+    Verifies that the 'Distillation' section is read by the classification and the object detection only, the
+    instance segmentation refusing it, and that the score of the teacher boxes is read by the object detection only.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        task_folder (str): The folder of the configurations of the task, named after the task.
+        configuration_name (str): The file name of the configuration.
+        modify_function (Callable[[Dict[str, Any]], None]): Function adding the key of another task.
+        key_path (str): The dotted path of the refused key.
+        reading_tasks (List[str]): The tasks reading the key.
+    """
+    configuration_path = write_task_configuration(temporary_directory=tmp_path, task_folder=task_folder,
+                                                  configuration_name=configuration_name,
+                                                  modify_function=modify_function)
+    with pytest.raises(expected_exception=SystemExit):
+        load_experiment_configuration(configuration_path=configuration_path)
+    assert (f"'{key_path}' is not read by the task '{task_folder}', only by {reading_tasks}: its value would be "
+            f"ignored. Delete it from the configuration file.") in capsys.readouterr().out

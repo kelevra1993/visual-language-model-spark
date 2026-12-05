@@ -4,8 +4,9 @@ every split, the training loop with its validation passes, the starting weights,
 schedule, the moving average of the weights, the data augmentation with the strengths of the task, the checkpoints and
 the resume, the evaluation of the saved checkpoints on the test split (trained and averaged weights), the MLflow
 tracking of the run (vision_training/tracking), the input batch viewer and the input samples written at the start of
-every training launch (trainers/input_samples.py). The task trainers subclass it and implement its abstract hooks, and
-vision_training/main.py builds them through the task registry.
+every training launch (trainers/input_samples.py), and the teacher run and the images without labels of a knowledge
+distillation ('Distillation' section of the classification and object detection). The task trainers subclass it and
+implement its abstract hooks, and vision_training/main.py builds them through the task registry.
 """
 
 import json
@@ -44,7 +45,7 @@ from vision_training.data.data_record import (CLASSES_RECORD_KEY, COMPARED_SPLIT
                                               build_class_records, build_split_record, find_changed_splits)
 from vision_training.data.label_mapping import (RUN_LABEL_DICTIONARY_FILE_NAME, read_run_label_dictionary,
                                                 write_run_label_dictionary)
-from vision_training.data.loaders import uses_pinned_memory
+from vision_training.data.loaders import get_unlabelled_dataloader, uses_pinned_memory
 from vision_training.deployment.export_size_estimates import estimate_export_sizes, print_export_size_summary
 from vision_training.deployment.export_specifications import (INFERENCE_MODEL_CLASSES, build_inference_model,
                                                               get_export_specification)
@@ -56,6 +57,7 @@ from vision_training.evaluation.evaluation_curves import (AVERAGED_WEIGHTS_COLUM
 from vision_training.evaluation.evaluation_report import report_evaluation_results
 from vision_training.evaluation.report_formatting import HEADER_SEPARATOR, NOTE_STYLE
 from vision_training.evaluation.sample_selection import choose_sample_identifiers
+from vision_training.models.model_loading import load_distillation_teacher
 from vision_training.models.model_registry import MODEL_DTYPE
 from vision_training.models.model_transfer import (LOADED_BACKBONE_BLOCKS_METADATA_KEY, TRANSFERABLE_COMPONENTS,
                                                    count_loaded_backbone_blocks, describe_block_range,
@@ -282,6 +284,23 @@ class BaseTrainer(ABC):
         # and no worker process holds validation samples (build_dataloaders gives None in its place)
         self.builds_validation_loader = self.validation_iteration_ratio > 0 or self.exits_after_diagnosis
 
+        # Knowledge distillation of the tasks holding the 'Distillation' section (classification, object detection):
+        # the teacher run, loaded with the model, and the loader of the images without labels added to every training
+        # batch. Only a training and the speed benchmark of its step use them, a standalone evaluation scoring the
+        # student alone and the other diagnosis modes training nothing
+        self.distillation_configuration = (model_configuration["Distillation"]
+                                           if "Distillation" in model_configuration else None)
+        self.distills = (self.distillation_configuration is not None and
+                         self.distillation_configuration["teacher_experiment_folder"] is not None and
+                         not self.standalone_evaluation and
+                         (not self.exits_after_diagnosis or self.diagnosis_modes["benchmark_speed"]))
+        self.teacher_model = None
+        self.teacher_image_size = None
+        self.teacher_checkpoint_path = None
+        self.unlabelled_dataloader = None
+        self.unlabelled_dataloader_iterator = None
+        self.benchmark_unlabelled_batch = None
+
         # Whether the evaluation reports show every class (table, TensorBoard scalars, confusion matrix image) or only
         # the global metrics, for the runs with many classes
         self.per_class_report = self.experiment_configuration["evaluation"]["per_class_report"]
@@ -347,6 +366,14 @@ class BaseTrainer(ABC):
                                              "Validation Batch Is Loaded")
         self.check_loaders_give_batches()
 
+        # Images without labels of the distillation, read with the image settings of the run, a batch of them being
+        # added to every training batch and labelled by the teacher
+        if self.distills and self.distillation_configuration["unlabelled_data_folder"] is not None:
+            self.unlabelled_dataloader = get_unlabelled_dataloader(
+                image_folder=Path(self.distillation_configuration["unlabelled_data_folder"]),
+                model_configuration=self.model_configuration,
+                batch_size=self.distillation_configuration["unlabelled_batch_size"])
+
         # Record of the images of every split next to the configuration, written for a training only like the run
         # folder, a resumed run whose data changed keeping the record of its previous data
         self.data_record_path = self.experiment_folder / DATA_RECORD_FILE_NAME
@@ -372,6 +399,10 @@ class BaseTrainer(ABC):
         self.optimization_configuration = self.model_configuration["Optimization"]
         self.model = self.build_model()
         self.model.to(device=self.device, dtype=self.dtype)
+
+        # Teacher run of the distillation, frozen in evaluation mode on the device of the model
+        if self.distills:
+            self.load_teacher_model()
 
         # Components transferred from other runs, replacing the PyTorch initialisation of their layers; the blocks of a
         # backbone deeper than its source backbone loaded from it are counted there (None for a whole backbone)
@@ -1350,6 +1381,9 @@ class BaseTrainer(ABC):
                                              f"{format_path_link(path=self.experiment_configuration[split_key])} "
                                              f"({description})")
 
+        # Teacher run of the distillation and the images without labels it labels
+        self.print_distillation_settings()
+
         # One epoch is a full pass over the training samples, without the last incomplete batch when the training
         # loader leaves it out
         self.iterations_per_epoch = math.ceil(self.number_samples_per_split["train_data_folder"] / self.batch_size)
@@ -1492,6 +1526,39 @@ class BaseTrainer(ABC):
                 print_color(color="blue", output=f"    - Learning Rate       : "
                                                  f"{self.learning_rate * learning_rate_multiplier:g} (multiplier "
                                                  f"{learning_rate_multiplier:g} x {self.learning_rate:g})")
+
+    def print_distillation_settings(self) -> None:
+        """
+        Prints, in the experiment information of a run taught by a teacher run ('Distillation' section), the teacher
+        folder, the checkpoint it was loaded from with its weights, its input size (the augmented images of the run
+        being resized to it when it differs), the temperature, the weight of the distillation loss and the factor of
+        the ground truth classification loss, and the folder of the images without labels with their number and the number added to
+        every training batch. Nothing is printed without teacher.
+        """
+        if not self.distills:
+            return
+        distillation_configuration = self.distillation_configuration
+        teacher_folder = Path(distillation_configuration["teacher_experiment_folder"])
+        teacher_weights = "averaged weights" if distillation_configuration["teacher_averaged_weights"] else \
+            "trained weights"
+        teacher_size_description = f"{self.teacher_image_size} pixels"
+        if self.teacher_image_size != self.input_image_size:
+            teacher_size_description += f", the {self.input_image_size} pixel images of the run resized to it"
+        weight = distillation_configuration["weight"]
+        print_color(color="blue", output=f"- Distillation Teacher    : {format_path_link(path=teacher_folder)}")
+        print_color(color="blue", output=f"    - Teacher Checkpoint  : "
+                                         f"{format_path_link(path=self.teacher_checkpoint_path)} ({teacher_weights})")
+        print_color(color="blue", output=f"    - Teacher Input Size  : {teacher_size_description}")
+        print_color(color="blue", output=f"    - Temperature         : {distillation_configuration['temperature']:g}")
+        print_color(color="blue", output=f"    - Loss Weights        : distillation {weight:g}, ground truth "
+                                         f"classification x {1.0 - weight:g}")
+
+        # Images without labels, a batch of them added to every training batch
+        if self.unlabelled_dataloader is not None:
+            unlabelled_folder = Path(distillation_configuration["unlabelled_data_folder"])
+            print_color(color="blue", output=f"- Unlabelled Data Folder  : {format_path_link(path=unlabelled_folder)} "
+                                             f"({len(self.unlabelled_dataloader.dataset)} images, "
+                                             f"{self.unlabelled_dataloader.batch_size} per training batch)")
 
     def setup_tensorboard_writers(self) -> Tuple[SummaryWriter, Optional[SummaryWriter]]:
         """
@@ -1715,6 +1782,11 @@ class BaseTrainer(ABC):
         # One batch as the training loader gives it, the worker processes of the loader stopped at once so that their
         # memory is free before the budget is measured
         loader_batch = next(iter(self.train_dataloader))
+
+        # One batch of the images without labels of a distillation, kept in memory too and added to every timed
+        # training step (add_unlabelled_images), so that no step waits for the unlabelled loader
+        if self.unlabelled_dataloader is not None:
+            self.benchmark_unlabelled_batch = next(iter(self.unlabelled_dataloader))
         self.shutdown_loader_workers()
         source_batch_size = loader_batch["images"].shape[0]
         stored_batch = move_batch(batch=loader_batch, device=self.get_benchmark_batch_device(), pin_memory=False)
@@ -2482,6 +2554,11 @@ class BaseTrainer(ABC):
         training_dataloader_iterator = iter(self.train_dataloader)
         validation_dataloader_iterator = iter(self.validation_dataloader) if validation_enabled else None
 
+        # Iterator of the images without labels of a distillation, forked with the other loaders before the tracker
+        # starts its thread (add_unlabelled_images)
+        if self.unlabelled_dataloader is not None:
+            self.unlabelled_dataloader_iterator = iter(self.unlabelled_dataloader)
+
         # Get the metric trackers of the training and validation batches, which count the batches of their interval
         training_trackers = self.metric_tracker.create_trackers()
         validation_trackers = self.metric_tracker.create_trackers() if validation_enabled else None
@@ -2519,14 +2596,15 @@ class BaseTrainer(ABC):
     def list_dataloaders(self) -> List[Iterable]:
         """
         Lists the loaders whose worker processes are stopped at the end of the training (shutdown_loader_workers): the
-        training, validation (when built) and test loaders, to which a task adds its own (the reference images of the
-        k-nearest neighbour evaluation of the self-supervised task).
+        training, validation (when built) and test loaders, the loader of the images without labels of a distillation
+        (when built), to which a task adds its own (the reference images of the k-nearest neighbour evaluation of the
+        self-supervised task).
 
         Returns:
             List[Iterable]: The loaders of the trainer.
         """
-        return [dataloader for dataloader in [self.train_dataloader, self.validation_dataloader, self.test_dataloader]
-                if dataloader is not None]
+        return [dataloader for dataloader in [self.train_dataloader, self.validation_dataloader, self.test_dataloader,
+                                              self.unlabelled_dataloader] if dataloader is not None]
 
     def shutdown_loader_workers(self) -> None:
         """
@@ -2770,8 +2848,9 @@ class BaseTrainer(ABC):
     def build_tracking_tags(self) -> Dict[str, str]:
         """
         Gives the tags identifying the MLflow run of the training: its task, its run name, its run folder (to find its
-        checkpoints, which are not sent to MLflow) and the source run of every transferable component, as stored in
-        its checkpoints. Also used by the MLflow run of a standalone evaluation.
+        checkpoints, which are not sent to MLflow), the source run of every transferable component, as stored in
+        its checkpoints, and the teacher run of a distillation ('None' without teacher). Also used by the MLflow run
+        of a standalone evaluation.
 
         Returns:
             Dict[str, str]: The value of every tag.
@@ -2782,6 +2861,10 @@ class BaseTrainer(ABC):
         for section_name, pretrained_configuration in self.pretrained_configurations.items():
             tags[f"pretrained_{TRANSFERABLE_COMPONENTS[section_name]}"] = str(pretrained_configuration[
                 "experiment_folder"])
+
+        # Teacher run of a distillation, for the tasks holding the section
+        if self.distillation_configuration is not None:
+            tags["distillation_teacher"] = str(self.distillation_configuration["teacher_experiment_folder"])
         return tags
 
     def start_experiment_tracking(self) -> None:
@@ -2911,6 +2994,84 @@ class BaseTrainer(ABC):
                                              artifact_folder=None)
         self.experiment_tracker.close(status=run_status)
 
+    def add_unlabelled_images(self, batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Adds a batch of images without labels to a training batch of a distillation with an unlabelled data folder
+        ('Distillation.unlabelled_data_folder'), before the batch is prepared and augmented, so that the unlabelled
+        images go through the same augmentation as the labelled ones and the teacher labels them as the student sees
+        them. The next unlabelled batch is fetched like a training batch (get_next_batch: the loader restarted at the
+        end of every pass, a batch failing to load dropped), the speed benchmark adding the one it keeps in memory
+        (benchmark_unlabelled_batch) instead. The task merges the two batches (merge_unlabelled_batch).
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the training loader gives it.
+
+        Returns:
+            Dict[str, Any]: The batch holding the labelled images, then the unlabelled ones, with the 'labelled_mask'
+                telling them apart.
+        """
+        if self.benchmark_unlabelled_batch is not None:
+            return self.merge_unlabelled_batch(batch=batch, unlabelled_batch=self.benchmark_unlabelled_batch)
+        unlabelled_batch, self.unlabelled_dataloader_iterator = self.get_next_batch(
+            dataloader_iterator=self.unlabelled_dataloader_iterator, dataloader=self.unlabelled_dataloader,
+            split_name="Unlabelled")
+        return self.merge_unlabelled_batch(batch=batch, unlabelled_batch=unlabelled_batch)
+
+    def load_teacher_model(self) -> None:
+        """
+        Loads the teacher run of a distillation ('Distillation.teacher_experiment_folder') once the model of the run is
+        built, at every launch of its training and of the speed benchmark (load_distillation_teacher: frozen, in
+        evaluation mode, on the device of the model, refused for another task, other classes or another way of
+        resizing the images), with its input size, to which the augmented images are resized when it differs from the
+        one of the run (resize_teacher_images), and its checkpoint file. The detection trainer also sets the score of
+        the teacher detections kept as the boxes of the unlabelled images.
+        """
+        self.teacher_model, teacher_model_configuration, self.teacher_checkpoint_path = load_distillation_teacher(
+            distillation_configuration=self.distillation_configuration, task=self.TASK_NAME,
+            class_names=self.list_class_names(), keep_ratio=self.data_configuration["image_settings"]["keep_ratio"],
+            device=self.device)
+        self.teacher_image_size = teacher_model_configuration["Data"]["image_settings"]["size"]
+
+    def resize_teacher_images(self, images: torch.Tensor) -> torch.Tensor:
+        """
+        Resizes the prepared and augmented images of a distillation batch to the input size of the teacher run, when it
+        differs from the one of the run, so that the teacher sees exactly the images the student sees: both inputs are
+        square and their images resized and padded the same way ('Data.image_settings.keep_ratio', the same for both,
+        load_distillation_teacher), so a bilinear resizing of the whole input keeps every image at its place, the
+        boxes of the detection only scaling by the ratio of the two sizes. Anti-aliased when it shrinks the images.
+
+        Args:
+            images (torch.Tensor): The [B, 3, S, S] float images of the run, S being 'Data.image_settings.size'.
+
+        Returns:
+            torch.Tensor: The [B, 3, T, T] images at the input size T of the teacher, the same tensor when T is S.
+        """
+        if self.teacher_image_size == self.input_image_size:
+            return images
+        return torch.nn.functional.interpolate(input=images, size=(self.teacher_image_size, self.teacher_image_size),
+                                               mode="bilinear", align_corners=False,
+                                               antialias=self.teacher_image_size < self.input_image_size)
+
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the images without labels of a distillation to a training batch, as the loaders give them (on the CPU),
+        with the boolean 'labelled_mask' of the images, True for the labelled ones placed first: the classification
+        and object detection trainers implement it, the tasks holding the 'Distillation' section.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the training loader gives it.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader, its uint8 'images', float32
+                'image_windows' and 'sample_identifiers'.
+
+        Returns:
+            Dict[str, Any]: The merged batch.
+
+        Raises:
+            NotImplementedError: For a task without distillation.
+        """
+        raise NotImplementedError(f"{type(self).__name__} has no knowledge distillation: only the classification and "
+                                  f"object detection tasks hold the 'Distillation' section.")
+
     def run_training_step(self, batch: Dict[str, Any], iteration: int,
                           tracker_dictionary: Optional[Dict[str, Any]]) -> torch.Tensor:
         """
@@ -2950,7 +3111,8 @@ class BaseTrainer(ABC):
                             apply_augmentation: bool) -> Tuple[torch.Tensor, Dict[str, Any]]:
         """
         Executes one forward pass of the model on a training or validation batch, the same for every task: the batch
-        is prepared (and augmented for training), the model returns its losses, which are summed into the total loss,
+        is prepared (and augmented for training, a batch of images without labels added first when a distillation
+        gives some, see add_unlabelled_images), the model returns its losses, which are summed into the total loss,
         each multiplied by its weight when the task weights its losses (get_loss_weights), and the tracked metrics are
         accumulated and written to TensorBoard, the losses unweighted and the total loss weighted. A total loss that is
         NaN or infinite raises before anything is tracked, so that the interval averages stay finite and the training
@@ -2972,6 +3134,11 @@ class BaseTrainer(ABC):
         Raises:
             NonFiniteLossError: If the total loss of the batch is NaN or infinite, with the value of every loss.
         """
+        # Images without labels of a distillation added to every training batch, labelled by the teacher in the forward
+        # pass of the task
+        if apply_augmentation and self.unlabelled_dataloader is not None:
+            batch = self.add_unlabelled_images(batch=batch)
+
         # Move the batch to the device and precision of the model
         batch = self.prepare_batch(batch=batch)
 

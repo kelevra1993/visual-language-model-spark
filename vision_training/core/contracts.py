@@ -126,11 +126,14 @@ class EvaluationResults(TypedDict):
 class ClassificationBatch(TypedDict):
     """
     Batch of the classification task, on the device and in the precision of the model: one int64 class index per
-    image ([B]), or one float multi-hot vector per image ([B, K]) in multi-label mode.
+    image ([B]), or one float multi-hot vector per image ([B, K]) in multi-label mode. A training batch of a
+    distillation with images without labels holds them after the labelled ones, its labels being those of the
+    labelled images only, told apart by the [B] boolean 'labelled_mask'.
     """
     images: torch.Tensor
     labels: torch.Tensor
     sample_identifiers: torch.Tensor
+    labelled_mask: NotRequired[torch.Tensor]
 
 
 class SelfSupervisedBatch(TypedDict):
@@ -172,13 +175,16 @@ class DetectionBatch(TypedDict):
     """
     Batch of the object detection task, on the device and in the precision of the model, with the [B, 4] window of
     every image in the network input ('image_windows', data/preprocessing.py:compute_image_window), to which the
-    detector clips its detections in evaluation mode.
+    detector clips its detections in evaluation mode. A training batch of a distillation with images without labels
+    holds them after the labelled ones, without boxes until the teacher gives them theirs, told apart by the [B]
+    boolean 'labelled_mask'.
     """
     images: torch.Tensor
     bounding_boxes: List[torch.Tensor]
     labels: List[torch.Tensor]
     sample_identifiers: torch.Tensor
     image_windows: torch.Tensor
+    labelled_mask: NotRequired[torch.Tensor]
 
 
 class InstanceSegmentationBatch(DetectionBatch):

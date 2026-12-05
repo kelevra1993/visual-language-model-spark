@@ -21,6 +21,7 @@
   - [Moving Average Of The Weights](#moving-average-of-the-weights)
   - [Transfer Between Runs](#transfer-between-runs)
   - [Pretrained Models](#pretrained-models)
+  - [Knowledge Distillation](#knowledge-distillation)
 - [Tasks](#tasks)
   - [Label Files](#label-files)
 - [Evaluating Checkpoints](#evaluating-checkpoints)
@@ -268,6 +269,25 @@ If you have no trained runs, start from a shared model. The training downloads i
 Backbone:
   pretrained:
     experiment_folder: pretrained_models/imagenet-classification-small
+```
+
+### Knowledge Distillation
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, with images without labels if you have some ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+
+```yaml
+Distillation:
+  # Trained run of the same task and classes, any architecture or image size
+  teacher_experiment_folder: "/path/to/experiments/CLS_IN-KAR-512_SE-RES-BN-B1x64.2x64.2x64.4x64.5x64.5x64_HFLAT.512.256-HLN-CWB_MC35"
+  # Its last checkpoint, with its trained weights
+  teacher_iteration: null
+  teacher_averaged_weights: False
+  # Softens the teacher and student probabilities
+  temperature: 2.0
+  # Weight of the distillation loss, the classification loss weighing 1 - weight
+  weight: 0.5
+  # Folder of images without labels, a batch of them added to every training batch
+  unlabelled_data_folder: "/path/to/unlabelled_images"
+  unlabelled_batch_size: 32
 ```
 
 ## Tasks

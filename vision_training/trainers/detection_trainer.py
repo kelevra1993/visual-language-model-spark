@@ -10,8 +10,10 @@ sample images of fixed test images with their true and detected boxes, every det
 the object it is matched to, and, with 'evaluation.save_predictions', every detection of every test image restored to
 its original image in predictions.jsonl, so that other metrics can be computed later without running the model. The
 'view_training_targets' diagnosis mode shows the anchors, proposals and sampled regions
-of interest the losses are computed on for every training image, then exits. Registered for the object detection task
-in the task registry, and extended by the instance segmentation trainer.
+of interest the losses are computed on for every training image, then exits. With a teacher run ('Distillation'), the
+teacher classifies the proposals sampled by the detector, whose softened probabilities it learns, and its detections
+become the boxes of the images without labels. Registered for the object detection task in the task registry, and
+extended by the instance segmentation trainer, which has no distillation.
 """
 
 import csv
@@ -28,6 +30,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from vision_training.core.contracts import SAMPLE_IDENTIFIERS_KEY, DetectionBatch, EvaluationResults
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
+from vision_training.data.augmentations import MINIMUM_BOX_SIDE
 from vision_training.data.loaders import get_detection_dataloaders
 from vision_training.data.preprocessing import compute_image_window, restore_boxes_to_original_image
 from vision_training.evaluation.classification.class_metrics_report import write_target_precision
@@ -53,6 +56,7 @@ from vision_training.evaluation.detection.region_recall import (
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
 from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, build_table_renderables,
                                                          format_report_value, print_report)
+from vision_training.losses.distillation_losses import compute_distillation_loss
 from vision_training.models.detection.box_operations import get_intersection_over_union
 from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.trainers.coco_split_trainer import CocoSplitTrainer
@@ -577,31 +581,52 @@ class DetectionTrainer(CocoSplitTrainer):
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
-        Lists the total loss and the four losses of the detector, tracked on every training and validation batch.
+        Lists the total loss and the four losses of the detector, tracked on every training and validation batch, with
+        the distillation loss of the sampled proposals when a teacher run teaches the detector.
 
         Returns:
             Dict[str, str]: The display name of every tracked loss.
         """
-        return {"total_loss": "Total Loss",
-                "region_proposal_classification_loss": "RPN Classification Loss",
-                "region_proposal_localisation_loss": "RPN Regression Loss",
-                "detection_classification_loss": "Detection Classification Loss",
-                "detection_regression_loss": "Detection Regression Loss"}
+        tracked_metrics = {"total_loss": "Total Loss",
+                           "region_proposal_classification_loss": "RPN Classification Loss",
+                           "region_proposal_localisation_loss": "RPN Regression Loss",
+                           "detection_classification_loss": "Detection Classification Loss",
+                           "detection_regression_loss": "Detection Regression Loss"}
+        if self.distills:
+            tracked_metrics["distillation_loss"] = "Distillation Loss"
+        return tracked_metrics
 
     def get_loss_weights(self) -> Optional[Dict[str, float]]:
         """
         Gives the weight of every loss of the detector in the total loss, 'Optimization.loss_weights': the four losses
         of the region proposal and detection heads, and the mask loss of the instance segmentation, which inherits it.
+        With a teacher run, the distillation loss of the sampled proposals weighs 'Distillation.weight' (a) and the
+        detection classification loss its own weight times 1 - a, the other losses keeping theirs.
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output of the model.
         """
-        return self.optimization_configuration["loss_weights"]
+        loss_weights = dict(self.optimization_configuration["loss_weights"])
+        if self.distills:
+            weight = self.distillation_configuration["weight"]
+            loss_weights["detection_classification_loss"] *= 1.0 - weight
+            loss_weights["distillation_loss"] = weight
+        return loss_weights
+
+    def load_teacher_model(self) -> None:
+        """
+        Loads the teacher run of a distillation (BaseTrainer.load_teacher_model), then sets its detection score
+        threshold to 'Distillation.pseudo_label_score_threshold', so that the detections it returns in evaluation mode
+        are those kept as the boxes of the images without labels.
+        """
+        super().load_teacher_model()
+        self.teacher_model.detection_score_threshold = self.distillation_configuration["pseudo_label_score_threshold"]
 
     def prepare_batch(self, batch: Dict[str, Any]) -> DetectionBatch:
         """
         Moves the images, the per-image ground truth boxes and labels and the window of every image of a detection batch
-        to the device, in the precision of the model (labels as int64 class indices).
+        to the device, in the precision of the model (labels as int64 class indices), with the mask of the labelled
+        images of a distillation batch holding images without labels.
 
         Args:
             batch (Dict[str, Any]): The batch dictionary yielded by a COCO loader.
@@ -609,12 +634,18 @@ class DetectionTrainer(CocoSplitTrainer):
         Returns:
             DetectionBatch: The batch ready for the detector.
         """
-        return {"images": batch["images"].to(device=self.device, dtype=self.dtype),
-                "bounding_boxes": [box_tensor.to(device=self.device, dtype=self.dtype)
-                                   for box_tensor in batch["bounding_boxes"]],
-                "labels": [label_tensor.to(device=self.device, dtype=torch.int64) for label_tensor in batch["labels"]],
-                "sample_identifiers": batch["sample_identifiers"],
-                "image_windows": batch["image_windows"].to(device=self.device, dtype=torch.float32)}
+        prepared_batch = {"images": batch["images"].to(device=self.device, dtype=self.dtype),
+                          "bounding_boxes": [box_tensor.to(device=self.device, dtype=self.dtype)
+                                             for box_tensor in batch["bounding_boxes"]],
+                          "labels": [label_tensor.to(device=self.device, dtype=torch.int64)
+                                     for label_tensor in batch["labels"]],
+                          "sample_identifiers": batch["sample_identifiers"],
+                          "image_windows": batch["image_windows"].to(device=self.device, dtype=torch.float32)}
+
+        # Mask of the labelled images of a training batch holding images without labels (merge_unlabelled_batch)
+        if "labelled_mask" in batch:
+            prepared_batch["labelled_mask"] = batch["labelled_mask"].to(device=self.device)
+        return prepared_batch
 
     def augment_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -633,19 +664,110 @@ class DetectionTrainer(CocoSplitTrainer):
         return {**batch, "images": images, "bounding_boxes": bounding_boxes, "labels": labels,
                 "augmentation_reports": augmentation_reports}
 
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the images without labels of a distillation to a training batch (BaseTrainer.add_unlabelled_images),
+        each with no box yet, the teacher giving them theirs in the forward pass, and with its window in the network
+        input, the 'labelled_mask' telling the labelled images placed first apart.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the COCO loader gives it.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader.
+
+        Returns:
+            Dict[str, Any]: The merged batch.
+        """
+        number_labelled = batch["images"].shape[0]
+        number_unlabelled = unlabelled_batch["images"].shape[0]
+        labelled_mask = torch.cat(tensors=[torch.ones(size=(number_labelled,), dtype=torch.bool),
+                                           torch.zeros(size=(number_unlabelled,), dtype=torch.bool)])
+        empty_boxes = [torch.zeros(size=(0, 4), dtype=torch.float32) for _ in range(number_unlabelled)]
+        empty_labels = [torch.zeros(size=(0,), dtype=torch.int64) for _ in range(number_unlabelled)]
+        return {**batch, "images": torch.cat(tensors=[batch["images"], unlabelled_batch["images"]], dim=0),
+                "bounding_boxes": list(batch["bounding_boxes"]) + empty_boxes,
+                "labels": list(batch["labels"]) + empty_labels,
+                "sample_identifiers": torch.cat(tensors=[batch["sample_identifiers"],
+                                                         unlabelled_batch["sample_identifiers"]], dim=0),
+                "image_windows": torch.cat(tensors=[batch["image_windows"], unlabelled_batch["image_windows"]], dim=0),
+                "labelled_mask": labelled_mask}
+
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
         Runs the detector with the ground truth of the batch, so that it samples its training targets and returns its
-        four losses, with the windows of the images, to which the detections of the validation are clipped.
+        four losses, with the windows of the images, to which the detections of the validation are clipped. With a
+        teacher run, the teacher labels the images without labels and classifies the sampled proposals
+        (forward_distillation_pass).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The detector outputs, with its four losses.
+            Dict[str, Any]: The detector outputs, with its four losses, and its distillation loss with a teacher.
         """
+        if self.teacher_model is not None:
+            return self.forward_distillation_pass(batch=batch)
         return self.model(input_tensor=batch["images"], image_windows=batch["image_windows"],
                           ground_truth_bounding_boxes=batch["bounding_boxes"], ground_truth_labels=batch["labels"])
+
+    def forward_distillation_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Runs a training or validation batch of a distillation: the teacher runs in evaluation mode on the same
+        augmented images (resized to its input size), its detections at or above the pseudo-label score
+        ('Distillation.pseudo_label_score_threshold') becoming the boxes of the images without labels, those below
+        MINIMUM_BOX_SIDE pixels left out as the augmentation leaves them out; the detector then samples its training
+        targets from the ground truth and these boxes, and the teacher classifies the sampled proposals on its own
+        feature maps (TwoStageDetector.classify_proposals), the distillation loss comparing the softened class
+        probabilities of the two detectors on every sampled proposal, background included.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
+                without labels.
+
+        Returns:
+            Dict[str, Any]: The detector outputs, with its four losses and its 'distillation_loss'.
+        """
+        # Ratio of the input size of the teacher to the one of the run, scaling the boxes between the two inputs
+        teacher_scale = self.teacher_image_size / self.input_image_size
+
+        # Teacher detections and feature maps of the augmented images, without gradient
+        with torch.no_grad():
+            teacher_stages = self.teacher_model.forward_detection_stages(
+                input_tensor=self.resize_teacher_images(images=batch["images"]),
+                image_windows=batch["image_windows"] * teacher_scale)
+
+        # Ground truth of the labelled images, and the teacher detections of the others, in the input pixels of the run
+        bounding_boxes = list(batch["bounding_boxes"])
+        labels = list(batch["labels"])
+        if "labelled_mask" in batch:
+            teacher_outputs = teacher_stages["model_output_dictionary"]
+            for image_index in torch.where(~batch["labelled_mask"])[0].tolist():
+                number_detections = int(teacher_outputs["number_detections"][image_index])
+                image_boxes = teacher_outputs["final_detection_boxes"][image_index, :number_detections].to(
+                    dtype=self.dtype) / teacher_scale
+                kept_boxes = ((image_boxes[:, 2] - image_boxes[:, 0] >= MINIMUM_BOX_SIDE) &
+                              (image_boxes[:, 3] - image_boxes[:, 1] >= MINIMUM_BOX_SIDE))
+                bounding_boxes[image_index] = image_boxes[kept_boxes]
+                labels[image_index] = teacher_outputs["final_detection_labels"][image_index, :number_detections][
+                    kept_boxes].to(dtype=torch.int64)
+
+        # Detector trained on these boxes, keeping the proposals it sampled and their class logits
+        detection_stages = self.model.forward_detection_stages(
+            input_tensor=batch["images"], image_windows=batch["image_windows"],
+            ground_truth_bounding_boxes=bounding_boxes, ground_truth_labels=labels)
+        model_outputs = detection_stages["model_output_dictionary"]
+        sampled_detections = detection_stages["aggregated_detections_dictionary"]
+
+        # Teacher class logits of the sampled proposals, placed in the input pixels of the teacher
+        with torch.no_grad():
+            sampled_proposals = sampled_detections["sliced_proposals"].detach()
+            teacher_proposals = torch.cat(tensors=[sampled_proposals[:, :1], sampled_proposals[:, 1:] * teacher_scale],
+                                          dim=1)
+            teacher_class_logits = self.teacher_model.classify_proposals(
+                feature_maps=teacher_stages["backbone_output_tensor_dictionary"], proposals=teacher_proposals)
+        model_outputs["distillation_loss"] = compute_distillation_loss(
+            student_logits=sampled_detections["classification_scores"], teacher_logits=teacher_class_logits,
+            temperature=self.distillation_configuration["temperature"], output_mode="multi_class")
+        return model_outputs
 
     @contextmanager
     def evaluation_context(self) -> Iterator[None]:

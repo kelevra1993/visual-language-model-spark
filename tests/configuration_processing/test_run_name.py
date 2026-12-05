@@ -2,9 +2,9 @@
 Tests of build_run_name of vision_training/configuration_processing/run_name.py on the reference configurations of every
 task: the reference run names are fixed, changed settings (backbone modules, detection levels, classes, fusions, tiling,
 mask heads, heads shared by the levels, transfers, sequence normalization, optimizer, weight decay) change the run name
-with their token, the run name suffix ends the name, and the training settings that can change between two resumptions
-(augmentation, batch size, learning rate, schedule, moving average of the weights, dropout rates, grouped batches) keep
-it.
+with their token, a teacher run adds the 'KD' section before the run name suffix, which ends the name, and the
+training settings that can change between two resumptions (augmentation, batch size, learning rate, schedule, moving
+average of the weights, dropout rates, grouped batches, the settings of the distillation) keep it.
 """
 
 import copy
@@ -14,7 +14,7 @@ import yaml
 from pathlib import Path
 from typing import Any, Callable, Dict, Tuple
 
-from vision_training.configuration_processing.run_name import build_run_name
+from vision_training.configuration_processing.run_name import DISTILLATION_TOKEN, build_run_name
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 
 EXAMPLE_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" / "object_detection" /
@@ -649,6 +649,42 @@ def test_run_name_suffix_ends_the_run_name(run_name_suffix: str | None, expected
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == CLASSIFICATION_REFERENCE_RUN_NAME.replace(
         "_MC4", expected_ending)
+
+
+
+def test_teacher_run_adds_the_distillation_section() -> None:
+    """
+    Verifies that a run taught by a teacher run gets the 'KD' section after the optimizer section and before the run
+    name suffix, of the classification and of the object detection, while a run without teacher keeps its name and
+    the other settings of the distillation (temperature, weight, unlabelled images and their score) give no token, so
+    that they can change between two resumptions.
+    """
+    distillation_settings = {"teacher_experiment_folder": None, "teacher_iteration": None,
+                             "teacher_averaged_weights": False, "temperature": 2.0, "weight": 0.5,
+                             "unlabelled_data_folder": None, "unlabelled_batch_size": 32}
+    experiment_configuration, model_configuration = get_classification_reference_configurations()
+    model_configuration["Distillation"] = dict(distillation_settings)
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == CLASSIFICATION_REFERENCE_RUN_NAME
+
+    # A teacher, whatever its other settings, then with an optimizer section and a suffix around the section
+    model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "temperature": 4.0,
+                                                "weight": 0.9, "unlabelled_data_folder": "/data/trucks"})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{CLASSIFICATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
+    model_configuration["Optimization"].update({"optimizer": "adamw", "weight_decay": 1e-4})
+    experiment_configuration["run_name_suffix"] = "v1"
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{CLASSIFICATION_REFERENCE_RUN_NAME}_ADAMW-WD1e-4_{DISTILLATION_TOKEN}_v1"
+
+    # The object detection, its teacher boxes score giving no token either
+    experiment_configuration, model_configuration = get_reference_configurations()
+    model_configuration["Distillation"] = {**distillation_settings, "teacher_experiment_folder": "/runs/teacher",
+                                           "unlabelled_batch_size": 4, "pseudo_label_score_threshold": 0.9}
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == f"{REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
 
 
 SEGMENTATION_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" /

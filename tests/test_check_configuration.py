@@ -3,8 +3,9 @@ Tests of the command line check of configuration files, vision_training/check_co
 with 0 and prints the run name it would train under, an invalid file exits with 1 and prints its problems, every file
 of a call is reported, a file the loader cannot read (missing, unparsable, without its label mapping file) included,
 and --check_paths requires the split folders with their labels.json and data folder (masks folder for the semantic
-segmentation), the label mapping file and the pretrained runs with their checkpoint, never the experiment folder, the
-published models of the repository ('pretrained_models/<name>') being downloaded first, a misspelled name or a manifest
+segmentation), the label mapping file, the pretrained runs with their checkpoint, and the teacher run with its
+checkpoint and the folder of the images without labels of a distillation, never the experiment folder, the published
+models of the repository ('pretrained_models/<name>') being downloaded first, a misspelled name or a manifest
 without bucket being reported. The loader of the trainings keeps printing the same red list and exiting with 1, and the
 module runs with python -m.
 """
@@ -389,6 +390,65 @@ def test_check_paths_requires_the_pretrained_runs(tmp_path: Path, monkeypatch: p
     printed_output = capsys.readouterr().out
     if expected_problem is None:
         assert exit_code == 0 and "Run Name : " in printed_output
+    else:
+        assert exit_code == 1 and expected_problem in printed_output
+
+
+@pytest.mark.parametrize(argnames=("teacher_state", "iteration", "unlabelled_folder_exists", "expected_problem"),
+                         argvalues=[
+    ("complete", None, True, None),
+    ("complete", SOURCE_ITERATION + 1, True, f"'Distillation.teacher_iteration' ({SOURCE_ITERATION + 1}): No "
+                                             f"checkpoint found : "),
+    ("without_checkpoint", None, True, "'Distillation.teacher_iteration' (null, the last checkpoint): No checkpoint "
+                                       "found in the run : "),
+    ("without_configuration", SOURCE_ITERATION, True, "'Distillation.teacher_experiment_folder' holds no "
+                                                      "'training_configuration.yaml' : "),
+    ("missing", None, True, "'Distillation.teacher_experiment_folder' is not a folder : "),
+    ("complete", None, False, "'Distillation.unlabelled_data_folder' is not a folder : ")])
+def test_check_paths_requires_the_teacher_run_and_the_unlabelled_folder(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch,
+                                                                        capsys: pytest.CaptureFixture,
+                                                                        teacher_state: str, iteration: Optional[int],
+                                                                        unlabelled_folder_exists: bool,
+                                                                        expected_problem: Optional[str]) -> None:
+    """
+    Verifies that --check_paths requires the teacher run of a distillation, with its configuration and the checkpoint
+    of its iteration, the last one of the registry when it is null, and the folder of the images without labels, while
+    the loading alone never reads them.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the command line.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        teacher_state (str): The teacher run folder written: "complete", "without_checkpoint", "without_configuration",
+            or "missing" for none.
+        iteration (Optional[int]): The teacher checkpoint iteration requested, None for the last one.
+        unlabelled_folder_exists (bool): Whether the folder of the images without labels exists.
+        expected_problem (Optional[str]): The start of the problem printed, None when the file is valid.
+    """
+    teacher_folder = tmp_path / "teacher_run"
+    if teacher_state != "missing":
+        write_source_run(source_folder=teacher_folder, with_configuration=teacher_state != "without_configuration",
+                         with_checkpoint=teacher_state != "without_checkpoint")
+    unlabelled_folder = tmp_path / "unlabelled_images"
+    if unlabelled_folder_exists:
+        unlabelled_folder.mkdir()
+    split_settings = create_split_folders(dataset_folder=tmp_path / "dataset", folder_names=["data"])
+    configuration_path = write_configuration(
+        source_path=DETECTION_CONFIGURATION_PATH, output_path=tmp_path / "configuration.yaml",
+        settings={**split_settings, "Distillation.teacher_experiment_folder": str(teacher_folder),
+                  "Distillation.teacher_iteration": iteration,
+                  "Distillation.unlabelled_data_folder": str(unlabelled_folder)})
+
+    # The loading alone never reads the teacher run nor the unlabelled images
+    assert run_check(monkeypatch=monkeypatch, arguments=[f"--configuration_path={configuration_path}"]) == 0
+    capsys.readouterr()
+
+    exit_code = run_check(monkeypatch=monkeypatch, arguments=[f"--configuration_path={configuration_path}",
+                                                              "--check_paths"])
+    printed_output = capsys.readouterr().out
+    if expected_problem is None:
+        assert exit_code == 0 and "Run Name : " in printed_output and "_KD" in printed_output
     else:
         assert exit_code == 1 and expected_problem in printed_output
 

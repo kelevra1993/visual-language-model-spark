@@ -53,6 +53,10 @@ SELF_SUPERVISED_METHOD_CODES = {"simclr": "SIMCLR", "barlow_twins": "BT"}
 # transposed convolution, or a bilinear upsampling followed by a convolution
 UPSAMPLING_CODES = {"transposed": "UTC", "bilinear": "UBL"}
 
+# Section of the run names of the runs taught by a teacher run ('Distillation.teacher_experiment_folder' set), written
+# after the optimizer section, the runs without teacher having none so that the runs written before keep their names
+DISTILLATION_TOKEN = "KD"
+
 # Prefix of the tokens of a component initialised by the one of another run: '<prefix>PT' when it is transferred,
 # followed by '<prefix>FRZ' when it is frozen, i.e. PT and FRZ for the backbone, TPT and TFRZ for the temporal module,
 # HPT and HFRZ for the classification head, DPT and DFRZ for the segmentation decoder (DCL between them when its class
@@ -771,7 +775,10 @@ def build_run_name(experiment_configuration: Dict[str, Any], model_configuration
     DSE-DRES-DBN-D7.2x64.256.128_BIN' (without the line break): the task code (DET, INS, CLS, M2O, M2M, CMP, SEG,
     SEL, SSL or KPT), the input and backbone sections shared by every task (build_input_tokens,
     build_backbone_tokens), the sections of the task (e.g. build_detection_sections), then the optimizer section
-    (build_optimizer_tokens), left out when empty, and last the suffix of 'ExperimentConfiguration.run_name_suffix'
+    (build_optimizer_tokens), left out when empty, the distillation section 'KD' of a run taught by a teacher run
+    ('Distillation.teacher_experiment_folder' set; the teacher, its temperature, its weight and the unlabelled images
+    giving no token, so that they can change between two resumptions of a run), and last the suffix of
+    'ExperimentConfiguration.run_name_suffix'
     when it is not null (e.g. '_v1'), which gives a run of the same settings with another batch size, augmentation or
     learning rate a folder of its own instead of resuming the run without suffix.
 
@@ -792,6 +799,11 @@ def build_run_name(experiment_configuration: Dict[str, Any], model_configuration
     optimizer_tokens = build_optimizer_tokens(model_configuration=model_configuration)
     if optimizer_tokens:
         sections.append(optimizer_tokens)
+
+    # Distillation section, only written when a teacher run teaches the run (classification and object detection)
+    if "Distillation" in model_configuration and \
+            model_configuration["Distillation"]["teacher_experiment_folder"] is not None:
+        sections.append([DISTILLATION_TOKEN])
 
     # Suffix chosen in the configuration, last section of the name, left out when null
     run_name_suffix = experiment_configuration["run_name_suffix"]
