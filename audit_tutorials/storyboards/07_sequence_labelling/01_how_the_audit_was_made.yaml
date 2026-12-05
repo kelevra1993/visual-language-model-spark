@@ -1,0 +1,116 @@
+# Sequence labelling audit, chapter 1: how documentation/task_audit/sequence_labelling.md was made (a static read of
+# the code, then short GB10 probes, with the benchmark sweep of the task behind its accuracies), what its statuses say
+# about the strength of the evidence, its scorecard, and where every finding acts on the path of a sequence through the
+# task. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the
+# report by audit_tutorials/figures/sequence_labelling/figures.py. Colours of the categories in every audit video: red
+# for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
+series: sequence_labelling
+series_title: "Audit · Sequence Labelling (M2M)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_sequence_labelling_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_labelling]
+references:
+  - "documentation/task_audit/sequence_labelling.md"
+  - "documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+scenes:
+  - kind: title_card
+    heading: "The sequence labelling audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Sequence Labelling (M2M) · the first chapter"
+    narration:
+      - "This video walks through the audit of the sequence labelling task, which gives every frame of a sequence its own class: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/sequence_labelling.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{sequence_labelling.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes\n{{sequence_labelling.audit.measurement_date}}\nsingle layers timed\non an idle GPU", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 530, 1740, 710], text: "the accuracies: the benchmark sweep of the task, sequence_labelling_experiment_plan.md, batch {{sequence_labelling.l3.winner_batch_size}}\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "Then a few claims were timed on the GB10 GPU, in short probes of single layers."
+      - "The report gives every finding a severity, a status, its lines and a fix."
+      - "The status is the strength of the evidence: Confirmed is proven in the code, a GB10 status is measured, a hypothesis is not."
+      - "Faced with an accuracy in this report, know that it comes from the benchmark sweep of the task: short synthetic runs, a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{sequence_labelling.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{sequence_labelling.scorecard.category_counts}}", value_labels: "{{sequence_labelling.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{sequence_labelling.scorecard.grouped_counts}}", value_labels: "{{sequence_labelling.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 330], text: "{{sequence_labelling.scorecard.measured}} priority findings\nmeasured on the GB10,\n{{sequence_labelling.scorecard.refuted_or_revised}} of them revised\n{{sequence_labelling.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 390, 1740, 680], text: "{{sequence_labelling.scorecard.non_issues}} verified non-issues:\nthe padding isolated,\nthe recall intervals\nover whole sequences", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{sequence_labelling.scorecard.total:words}} priority findings and {{sequence_labelling.scorecard.grouped_total:words}} smaller items: {{sequence_labelling.scorecard.bugs:words}} bugs, {{sequence_labelling.scorecard.accuracy:words}} on accuracy, {{sequence_labelling.scorecard.metrics:words}} on metrics and {{sequence_labelling.scorecard.speed:words}} on speed."
+      - "Of the priority findings, {{sequence_labelling.scorecard.measured:words}} were measured on the GB10 GPU, {{sequence_labelling.scorecard.refuted_or_revised:words}} of them revised, and {{sequence_labelling.scorecard.static:words}} rest on the code itself."
+      - "The report also lists {{sequence_labelling.scorecard.non_issues:words}} verified non-issues, gathered in the last chapter."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/sequence/sequence_labeller.py · SequenceLabeller"
+    elements:
+      - {type: box, box: [12, 30, 277, 170], text: "data set,\ncollate", font: diagram_small, outline: border}
+      - {type: arrow, points: [[281, 100], [302, 100]]}
+      - {type: box, box: [306, 30, 571, 170], text: "frame encoder:\nbackbone, pooling", font: diagram_small, outline: border}
+      - {type: arrow, points: [[575, 100], [596, 100]]}
+      - {type: box, box: [600, 30, 865, 170], text: "temporal\nmodule", font: diagram_small, outline: border}
+      - {type: arrow, points: [[869, 100], [890, 100]]}
+      - {type: box, box: [894, 30, 1159, 170], text: "head,\nloss", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1163, 100], [1184, 100]]}
+      - {type: box, box: [1188, 30, 1453, 170], text: "evaluation,\npredictions file", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1457, 100], [1478, 100]]}
+      - {type: box, box: [1482, 30, 1747, 170], text: "export", font: diagram_small, outline: border}
+      - {type: box, box: [22, 200, 267, 270], text: "unlabelled sequences", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [22, 285, 267, 355], text: "padded batch copies", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [316, 200, 561, 270], text: "GPU waits for CPU", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 200, 855, 270], text: "unclipped, collapses", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [610, 285, 855, 355], text: "filled padded slots", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [904, 200, 1149, 270], text: "batch-wise weights", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1198, 200, 1443, 270], text: "unpickled per frame", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1198, 285, 1443, 355], text: "float64 probabilities", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1198, 370, 1443, 440], text: "micro segment F1", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [1492, 200, 1737, 270], text: "FP16 sensitivity", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
+      - {type: box, box: [20, 560, 425, 640], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 560, 860, 640], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 560, 1295, 640], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 560, 1730, 640], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Suppose you follow one sequence through the task: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
+      - "The data set keeps sequences without a single labelled frame, then pads and copies every batch."
+      - "The frame encoder makes the GPU wait for the CPU, the temporal modules lack guards, and the Transformer leaves its padded slots filled."
+      - "The loss normalizes its class weights batch by batch."
+      - "The evaluation unpickles each sequence twice per frame, keeps float64 and micro-averages its segment F1, and the export drifts in FP16."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 probes", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every finding placed on the path of a sequence", sentences: [2]}
+    narration:
+      - "To recap: the audit read the code first, then timed on the GPU what reading could not settle."
+      - "The status tells how strong a finding is; short runs give directions, not final numbers."
+      - "And the map shows where each finding acts, from the data set to the export."
+      - "The next chapter opens the bugs."

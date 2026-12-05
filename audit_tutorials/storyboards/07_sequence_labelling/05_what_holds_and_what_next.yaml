@@ -1,0 +1,104 @@
+# Sequence labelling audit, chapter 5: what already works (the verified non-issues of
+# documentation/task_audit/sequence_labelling.md and the overflow of the sequence normalization the GB10 cleared), a
+# suggested order of the fixes from their cost and effect, the questions a viewer may have with their answers, and the
+# recap of the whole video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are
+# read from the report by audit_tutorials/figures/sequence_labelling/figures.py. Colours of the categories: red for the
+# bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_labelling
+series_title: "Audit · Sequence Labelling (M2M)"
+chapter: 5
+title: "What holds, what to fix first"
+output_name: audit_sequence_labelling_05_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_labelling]
+references:
+  - "documentation/task_audit/sequence_labelling.md"
+  - "vision_training/models/sequence/frame_encoder.py · encode_frames"
+  - "vision_training/models/classification/classification_head.py · ClassificationHead.forward"
+  - "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.compute_recall_intervals"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization.forward"
+  - "vision_training/deployment/export_model.py · check_tensorrt_export"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "The parts that work, an order for the fixes, and your questions"
+    footnote: "Audit · Sequence Labelling (M2M) · the fifth chapter"
+    narration:
+      - "This last chapter lists what already works, suggests an order for the fixes, and answers the questions this report raises."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "documentation/task_audit/sequence_labelling.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 170], text: "{{sequence_labelling.non_issue.encode_frames}} and {{sequence_labelling.non_issue.head}} gather only the real frames\nbefore batch normalization: padding never reaches the statistics", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 200, 1720, 340], text: "recurrent module, temporal convolution, masked mean and max pooling, attention pooling:\nall {{sequence_labelling.non_issue.temporal_modules}}, the Transformer output aside", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 1720, 510], text: "recall intervals: {{sequence_labelling.non_issue.recall_intervals}} intervals\nover the test sequences, not over correlated frames", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 540, 1720, 680], text: "revised on the GB10: SequenceBatchNormalization in eager FP16 and BF16,\nno overflow even at a scale of {{sequence_labelling.b3.overflow_scale:.0f}}, thanks to its FP32 statistics", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+    narration:
+      - "Encode frames and the classification head gather only the real frames before batch normalization, so padding never reaches the statistics."
+      - "Every temporal module masks the padded frames, the Transformer output aside."
+      - "The recall intervals bootstrap whole test sequences, whose frames are correlated; an edge case is in the shared pipeline video."
+      - "And the GB10 cleared sequence batch normalization of overflow in eager FP16 and BF16."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/sequence_labelling.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "the template: weight average on, layer-normalized head, larger batch, each measured\non your data · save_predictions off on large test splits until it is faster", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "correctness", font: diagram_bold, fill: red, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "drop the sequences without labelled frame, a guarded loss denominator,\nthe logits upcast before the softmax", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "one unpickle per sequence, a float32 accumulator, a single argmax,\nthen the shared fixes of the sequence classification video", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "convergence", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 440, 1720, 560], text: "gradient clipping, a forget-gate bias of one, residuals and LayerNorms\nin the temporal modules, each measured on your data", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 360, 700], text: "metrics", font: diagram_bold, fill: yellow, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 580, 1720, 700], text: "macro and per-class Segment F1@50 next to the micro one", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "This order is a suggestion from the cost and the effect of each fix: first the template, a few lines from its benchmark winner."
+      - "Then the correctness fixes: the filter of empty sequences, the loss denominator and the softmax upcast."
+      - "The evaluation speed follows, the predictions file first, since it runs at every evaluation by default."
+      - "Then the convergence guards and the per-class segment F1, each checked on your own data."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/sequence_labelling.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "My runs keep label smoothing off:\ndoes the loss bug touch me?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "Partly: no amplification without smoothing, but a batch\nof only no_change frames still cancels their weight.", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "Does the Transformer leak\nchange my metrics?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "No: the loss and the metrics ignore padded frames,\nonly raw frame outputs carry it.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Can I ship the labeller\nin TensorRT FP16?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "The export check judges the engine by what FP16 costs:\na drift of {{sequence_labelling.b3.drift_low}} to {{sequence_labelling.b3.drift_high}}; the fixes are not measured yet.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Should I copy the settings\nof the benchmark winner?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Try them: they won short synthetic runs,\na direction, not the number of your data.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+    narration:
+      - "Should you keep label smoothing off, does the loss bug still touch you?"
+      - "Partly: no amplification without smoothing, but a batch of only no_change frames still cancels their weight."
+      - "Does the Transformer leak change your metrics?"
+      - "No: the loss and the metrics ignore padded frames."
+      - "Can you ship the labeller as a TensorRT FP16 engine?"
+      - "The export check judges the engine by what FP16 costs this model, a drift of {{sequence_labelling.b3.drift_low}} to {{sequence_labelling.b3.drift_high}}; the fixes are not measured yet."
+      - "Should you copy the settings of the benchmark winner?"
+      - "Try them: they won short synthetic runs, a direction, not the number of your data."
+
+  - kind: summary
+    title: "Recap of the sequence labelling audit"
+    items:
+      - {text: "Fix the loss denominator, drop empty sequences", sentences: [0]}
+      - {text: "FP16: upcast the softmax, normalize the temporal module", sentences: [1]}
+      - {text: "Guard the temporal modules: clipping, forget bias, norms", sentences: [2]}
+      - {text: "Read the segment F1 per class", sentences: [3]}
+      - {text: "Predictions file and accumulator: time and memory", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+    narration:
+      - "To recap the whole audit: fix the loss denominator and drop the sequences without labelled frames."
+      - "For FP16 exports, upcast the softmax and normalize around the temporal module."
+      - "Guard the temporal modules with gradient clipping, a forget-gate bias of one, residuals and LayerNorms."
+      - "Read the segment F1 next to per-class metrics, since the micro average hides minority events."
+      - "The predictions file, the accumulator and the shared sequence code cost time and memory, not accuracy."
+      - "And the measured gains come from short runs on synthetic data, so confirm them on your own data before changing a default."

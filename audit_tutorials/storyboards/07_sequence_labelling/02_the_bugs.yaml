@@ -1,0 +1,174 @@
+# Sequence labelling audit, chapter 2: the bugs of documentation/task_audit/sequence_labelling.md: the frame loss
+# normalized by the class weights of each batch (smoothing amplified on majority frames, weights cancelled on small
+# batches), the sequences without any labelled frame kept by the data set, the structural causes of the FP16 drift with
+# the part revised on the GB10, and the padded slots the Transformer leaves filled, with the shared sequence bugs left
+# to the sequence classification video. Coordinates of the html scenes are in pixels of the content area (1760 x 740);
+# the facts are read from the report by audit_tutorials/figures/sequence_labelling/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_labelling
+series_title: "Audit · Sequence Labelling (M2M)"
+chapter: 2
+title: "The bugs"
+output_name: audit_sequence_labelling_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_labelling]
+references:
+  - "documentation/task_audit/sequence_labelling.md"
+  - "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
+  - "vision_training/evaluation/sequence/sequence_metrics.py · compute_sequence_exact_matches"
+  - "vision_training/trainers/sequence_labelling_trainer.py · SequenceLabellingTrainer.build_sample_image"
+  - "vision_training/losses/classification_losses.py · convert_logits_to_probabilities"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization.forward"
+  - "vision_training/deployment/export_formats.py · convert_to_half_precision"
+  - "vision_training/deployment/export_model.py · check_tensorrt_export"
+  - "documentation/task_audit/sequence_classification.md"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A loss weighted batch by batch, empty sequences, FP16 drift, filled padding"
+    footnote: "Audit · Sequence Labelling (M2M) · the second chapter"
+    narration:
+      - "The report holds {{sequence_labelling.scorecard.bugs:words}} high-severity bugs for this task, each proven in the code, {{sequence_labelling.scorecard.refuted_or_revised:words}} revised by a GB10 measurement."
+
+  - kind: code
+    title: "The loss divides by the weights of its batch"
+    code_reference: "vision_training/losses/sequence_losses.py · compute_sequence_labelling_loss"
+    source:
+      file: vision_training/losses/sequence_losses.py
+      function: compute_sequence_labelling_loss
+    highlights:
+      - {match: "target=flat_labels, weight=class_weights", sentences: [0]}
+      - {match: "ignore_index=IGNORED_LABEL_INDEX, label_smoothing=label_smoothing", sentences: [0]}
+      - {match: "frame_weights = class_weights\\[flat_labels.clamp", sentences: [1]}
+      - {match: "return frame_losses.sum\\(\\) / frame_weights.sum\\(\\)", sentences: [1]}
+    narration:
+      - "Compute sequence labelling loss takes the weighted and smoothed cross entropy of every frame."
+      - "It then divides their sum by the class weights of the labelled frames of this batch alone."
+
+  - kind: html
+    page: diagram
+    title: "Smoothing amplified on no_change frames"
+    code_reference: "vision_training/losses/sequence_losses.py · compute_sequence_labelling_loss"
+    elements:
+      - {type: text, position: [40, 20], text: "class weights of the report example: no_change {{sequence_labelling.b1.majority_weight}}, each of the {{sequence_labelling.b1.event_class_count}} event classes {{sequence_labelling.b1.event_weight:.0f}}, mean {{sequence_labelling.b1.mean_weight}}", font: diagram_small, colour: dim, anchor: la, highlight: [0]}
+      - {type: box, box: [40, 70, 860, 210], text: "a batch of no_change frames\nsmoothing weighted by the mean weight\ndivided by w[y] = {{sequence_labelling.b1.majority_weight}}", font: diagram_text, outline: red, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [900, 70, 1720, 210], text: "a batch of event frames\nsmoothing weighted by the mean weight\ndivided by w[y] = {{sequence_labelling.b1.event_weight:.0f}}", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - type: bars
+        box: [40, 250, 1080, 410]
+        orientation: horizontal
+        values: "{{sequence_labelling.b1.smoothing_bars}}"
+        labels: ["event frames", "no_change frames"]
+        value_labels: "{{sequence_labelling.b1.smoothing_bar_labels}}"
+        colours: [aqua, red]
+        label_width: 260
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [1370, 250, 1720, 410], text: "F.cross_entropy,\nmean reduction:\nthe same loss", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 440, 1720, 570], text: "with smoothing off, as in the template: a batch of only no_change frames cancels their weight\na {{sequence_labelling.b1.long_sequence_frames}}-frame sequence weighs {{sequence_labelling.b1.sequence_gradient_ratio}}× a {{sequence_labelling.b1.short_sequence_frames}}-frame one · an empty batch: denominator clamped, backward ×{{sequence_labelling.b1.backward_multiplier:.1e}}", font: diagram_small, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: a denominator weighing the smoothing like the numerator, or the count of labelled frames,\nand no loss for a batch without labelled frame instead of the clamp", font: diagram_text, outline: aqua, appear: 5, highlight: [5]}
+    narration:
+      - "Take the example of the report: no_change weighs {{sequence_labelling.b1.majority_weight}}, while each of the {{sequence_labelling.b1.event_class_count:words}} event classes weighs {{sequence_labelling.b1.event_weight:.0f}}."
+      - "Suppose you turn label smoothing on: the smoothing term carries the mean weight, while the denominator carries the weight of the true class."
+      - "On a batch of no_change frames, the smoothing is then amplified about {{sequence_labelling.b1.amplification}} times compared with a batch of event frames."
+      - "Yet F.cross_entropy with mean reduction gives the same loss: this is the convention of PyTorch, not a departure from it."
+      - "With smoothing off, as in the template, a batch of only no_change frames still cancels their low weight, and long sequences outweigh short ones."
+      - "The fix weighs the denominator like the numerator, or counts the labelled frames, and gives an empty batch no loss."
+
+  - kind: html
+    page: diagram
+    title: "Sequences without a labelled frame"
+    code_reference: "vision_training/data/sequence/sequence_dataset.py · SequenceDataset.__init__"
+    # Made-up batch of six sequences, one of them holding only frames of unmapped categories (EXAMPLE_SEQUENCE_LENGTHS
+    # of the figure script), to show where such a sequence goes
+    example: true
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 110]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/sequence/sequence_dataset.py, start: "            if len\\(frames\\) == 0 or \\(label_type == \"sequence\"", end: "                continue"}
+        highlights:
+          - {match: "label_type == \"sequence\" and sequence\\[\"category_id\"\\] not in label_dictionary", sentences: [0]}
+      - {type: text, position: [40, 140], text: "a batch: labelled frames bright, frames of unmapped categories dim, padding dark", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [40, 180, 700, 480], values: "{{sequence_labelling.b2.label_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, appear: 1}
+      - {type: box, box: [32, 326, 708, 384], text: "", fill: null, outline: red, width: 4, appear: 1, highlight: [1]}
+      - {type: box, box: [760, 180, 1720, 280], text: "training: its frames move the BatchNorm statistics, with no gradient;\na batch of them logs a zero loss and a zero accuracy", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [760, 300, 1720, 400], text: "evaluation: inference spent, left out of the exact match,\nstill counted in the test data set and data.json", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [760, 420, 1720, 480], text: "sample image: \"0/0 labelled frames right\", in green", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: SequenceDataset drops the sequences whose frames are all IGNORED_LABEL_INDEX when label_type is frame", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "SequenceDataset drops unmapped categories only for whole-sequence labels; per frame, an unmapped frame just gets the ignored label."
+      - "Picture a sequence whose frames are all unmapped: it stays in the data set."
+      - "In training, its frames move the batch statistics without gradient, and a batch of them logs zero loss and zero accuracy."
+      - "In evaluation, the exact match leaves it out while the data set counts it, and its sample image reads zero out of zero, in green."
+      - "The fix is one filter in SequenceDataset that drops such sequences."
+
+  - kind: html
+    page: diagram
+    title: "Structural causes of the FP16 drift"
+    code_reference: "vision_training/models/sequence/sequence_model.py · SequenceFrameModel.compute_class_outputs"
+    elements:
+      - {type: cuboid, box: [40, 70, 160, 190], depth: 24, fill: blue, label: "last map", highlight: [1]}
+      - {type: arrow, points: [[200, 125], [300, 125]], label: "flatten", label_position: [250, 100]}
+      - {type: box, box: [310, 50, 720, 200], text: "{{sequence_labelling.b3.flatten_features:,}} ReLU features\nper frame, unnormalized", font: diagram_text, outline: red, highlight: [1]}
+      - {type: arrow, points: [[730, 125], [790, 125]]}
+      - {type: box, box: [800, 50, 1260, 200], text: "LSTM gates W_ih · x\ncell state over up to {{sequence_labelling.b3.recurrent_steps}}\nframes, no LayerNorm", font: diagram_text, outline: red, highlight: [1]}
+      - {type: arrow, points: [[1270, 125], [1320, 125]]}
+      - {type: box, box: [1330, 50, 1720, 200], text: "softmax of the logits\nwithout FP32 upcast", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 240, 860, 340], text: "Pre-LN Transformer without final LayerNorm,\ntemporal convolution without normalization", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 240, 1720, 340], text: "FP16 probabilities drift by {{sequence_labelling.b3.drift_low}} to {{sequence_labelling.b3.drift_high}}\nthe FP16 TorchScript copy keeps the LSTM in FP32", font: diagram_small, outline: yellow, highlight: [0, 4]}
+      - {type: box, box: [40, 380, 1720, 560], text: "revised on the GB10: SequenceBatchNormalization computes its statistics in FP32\nno overflow in eager FP16 or BF16, even at a scale of {{sequence_labelling.b3.overflow_scale:.0f}}\nthe square passes the FP16 maximum of {{sequence_labelling.b3.fp16_maximum:,}} only if a TensorRT FP16 engine strips that cast", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: upcast the logits before the softmax, LayerNorm around the temporal module,\nthe temporal and softmax layers kept in FP32 in a TensorRT FP16 engine", font: diagram_text, outline: aqua, appear: 5, highlight: [5]}
+    narration:
+      - "In FP16, the probabilities of the labeller drift by {{sequence_labelling.b3.drift_low}} to {{sequence_labelling.b3.drift_high}}, and the report traces this to the structure of the model."
+      - "The template flattens each frame into {{sequence_labelling.b3.flatten_features:,}} unnormalized ReLU features feeding the LSTM gates, whose cell state builds up over up to {{sequence_labelling.b3.recurrent_steps}} frames without LayerNorm."
+      - "The softmax skips the FP32 upcast the frame selection loss makes, and the Transformer and the temporal convolution let magnitudes grow with depth."
+      - "The GB10 revised one suspect: sequence batch normalization computes its statistics in FP32, so eager FP16 never overflowed; only a TensorRT engine stripping that cast could."
+      - "In the code, convert to half precision already keeps the recurrent layers in FP32 for the FP16 TorchScript export."
+      - "The fix upcasts the logits, adds LayerNorm around the temporal module, and keeps those layers in FP32 in TensorRT."
+
+  - kind: html
+    page: diagram
+    title: "The Transformer leaves its padded slots filled"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule.forward"
+    # Made-up frame outputs of three padded sequences, to show the padded slots the Transformer leaves filled and those
+    # the other temporal modules zero
+    example: true
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 190]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "        encoded_frames = self.encoder\\(src=frame_tokens", end: "        return compute_masked_mean\\(features=encoded_frames"}
+        highlights:
+          - {match: "            return encoded_frames", sentences: [0]}
+      - type: listing
+        box: [40, 205, 1720, 245]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "        frame_outputs = \\(features \\* frame_weights\\)", end: "        frame_outputs = \\(features \\* frame_weights\\)"}
+        highlights:
+          - {match: "frame_outputs = \\(features \\* frame_weights\\)", sentences: [1]}
+      - {type: text, position: [40, 275], text: "Transformer, keep_time_axis", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 310, 820, 460], values: [[0.9, 0.8, 1, 0.85, 0.9, 0.95, 0.8, 0.9], [0.9, 0.85, 1, 0.8, 0.9, 0.5, 0.45, 0.55], [0.85, 1, 0.9, 0.5, 0.55, 0.45, 0.5, 0.5]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: text, position: [940, 275], text: "recurrent module, temporal convolution", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [940, 310, 1720, 460], values: [[0.9, 0.8, 1, 0.85, 0.9, 0.95, 0.8, 0.9], [0.9, 0.85, 1, 0.8, 0.9, 0, 0, 0], [0.85, 1, 0.9, 0, 0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 490, 1720, 570], text: "the loss and the metrics ignore padded frames: only code reading the raw frame outputs sees them · fix: zero them, like the other modules", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 720], text: "inherited from the shared sequence code: the padded speed benchmark, long test sequences dropped, Triton batches of equal lengths,\nthe maximum length unchecked at inference, the ONNX crash at a maximum length of one → the sequence classification video", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "When it keeps the time axis, TransformerTemporalModule returns the encoder output as it is, padded slots included."
+      - "The recurrent module and the temporal convolution zero those slots; the Transformer leaves bias, positions and feed-forward output in them."
+      - "The loss and the metrics ignore padded frames, so only code reading the raw frame outputs sees them; the fix zeroes them too."
+      - "The shared sequence bugs it inherits, such as the padded speed benchmark, are covered in the sequence classification video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "The loss normalizes class weights batch by batch", sentences: [0]}
+      - {text: "Sequences without a labelled frame stay in the data set", sentences: [1]}
+      - {text: "FP16 drift: structural causes, one revised on the GB10", sentences: [2]}
+      - {text: "The Transformer keeps values in its padded slots", sentences: [3]}
+    narration:
+      - "To recap: the loss divides by the weights of each batch, which amplifies smoothing on no_change frames."
+      - "Sequences without a labelled frame stay in the data set and move the statistics."
+      - "The FP16 drift comes from unnormalized features, a softmax without upcast and missing LayerNorms."
+      - "And the Transformer keeps values in its padded slots, which the loss and the metrics ignore."
+      - "The next chapter turns to accuracy and convergence."
