@@ -474,7 +474,7 @@ The evaluated and exported representation is the pooled feature map before the p
 - `block_key`: the attribute shared by a block of `images_per_block` images (at least 2, dividing the batch size).
 - `batch_key`: the attribute shared by a whole batch, or `null`.
 
-`GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) rebuilds batches at every pass. A split with none of the keys keeps random batches with a warning; one where only some samples hold them stops the launch. The test split is not grouped.
+`GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) rebuilds batches at every pass. The `N mod batch_size` images left out of a pass are drawn over the whole split, so images of groups smaller than a block are used as often as the others. A split with none of the keys keeps random batches with a warning; one where only some samples hold them stops the launch. The test split is not grouped.
 
 **Views.** Both views are drawn by `Data.data_augmentation`, which must be on, at `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` ([Data Augmentation](training_reference.md#data-augmentation)).
 - `random_crop` is the random resized crop of SimCLR, at probability 1.0. The counted shapes configurations turn it off, a crop changing the count.
