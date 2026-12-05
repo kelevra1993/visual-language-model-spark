@@ -82,7 +82,38 @@ Should a new question come up, add one entry under the series it belongs to, wit
   - **Answer**: the task, the part of the video, and the chapter of that part (chapter 2 of 3). The video never says so.
   - **What the video should do**: explain the header in the first chapter, and list the chapters with what each covers.
 
+### Many classes through a narrow head (finding L1)
+- **Scene**: `03_classification/03_accuracy_and_convergence.yaml`, "Many classes through a narrow head", "The test behind it", "What you would see, and how it was proven".
+- **Question**: is the problem that 8,192 features are narrowed to 512, then 256 (or 128), before 21,841 classes? Would one linear layer straight to the classes be better?
+  - **Answer**: yes. Every class score is built from the last 256 numbers only. Dropout before each layer hides part of them again.
+  - **What the video should do**: draw the head with its widths (8,192 → 512 → 256 → 21,841) and mark where each dropout sits.
+- **Question**: "one direct linear layer" means no hidden layer, `fully_connected: []`?
+  - **Answer**: yes. In the probe it was 512 features straight to 2,000 classes. In a configuration file it is `ClassificationHead.fully_connected: []`, which the head accepts.
+  - **What the video should do**: show the setting of each compared head, not only its name.
+- **Question**: a direct 8,192 → 21,841 layer has more weights than 8,192 → 512 → 256 → 21,841. Is that a problem?
+  - **Answer**: yes, it costs memory. Direct: 179 million weights. Narrow head: about 10 million. 8,192 → 1,024 → 21,841: about 31 million. The audit fix is a middle ground: a last layer of 512 to 1,024 units, average pooling instead of flatten (with wider final backbone channels), and dropout only before the last layer.
+  - **What the video should do**: give the weight count of each option, so that the viewer sees the price of the fix.
+- **Question**: what is the effective rank of 38? Is it 38 classes among the 256 test images?
+  - **Answer**: no, it does not count classes. It counts how many directions the 256 units of the second hidden layer really use. It was measured on two random batches of 256 test images of ImageNet-1k (many different classes, not recorded). Independent random features give about 128 on the same batches; the head gives 38, so most of its 256 units repeat each other. The step was 115,000, not "1 and 15,000".
+  - **What the video should do**: define the effective rank, show the random baseline next to the measured value, say what the test batches contain, and write large step numbers on screen.
+
+### An augmentation that is all or nothing (finding L2)
+- **Scene**: `03_classification/03_accuracy_and_convergence.yaml`, "An augmentation that is all or nothing", "The test behind it", "What you would see, and how it was proven".
+- **Question**: what does the video suggest, concretely?
+  - **Answer**: the shipped files augment only 30 % of the images, and those get each of 26 types with its own probability (0.25, 0.5 for the left-right flip), about 6.75 types at once. The probe compared that with a smooth stack: 80 % of the images augmented, only 4 types (left-right flip, crop, brightness/contrast/saturation, blur). The fix: flips and crops on most images, 1 or 2 mild colour changes, no channel swap, no jigsaw.
+  - **What the video should do**: show both stacks as configuration excerpts (probability, types, per-type probability) and the proposed setting.
+- **Question**: what are the parameters of the smooth stack ("flips and crops on most images")?
+  - **Answer**: the report gives only 80 % and the 4 types. It did not record their per-type probabilities. The repository's supervised strengths are: crop keeps 75 to 100 % of each side; brightness shifts by up to 40 levels, contrast and saturation scaled by 0.7 to 1.0; blur uses a 9 × 9 Gaussian kernel of sigma 2.5.
+  - **What the video should do**: show every parameter of a compared setting, or say that it was not recorded.
+- **Question**: why do jigsaw, translation and zoom matter for the head?
+  - **Answer**: flatten ties each first-layer weight to one fixed cell of the 8 × 8 feature map. Those augmentations move the content between cells, so the same object lands on different weights.
+  - **What the video should do**: show one object moving from one cell to another, and the weights it meets.
+
 ## Lessons For The Next Rewrites
+- Show every compared setting in full (probabilities, types, strengths, layer widths), as a configuration excerpt. A name such as "smooth stack" is not enough.
+- State the proposed fix as concrete settings, with what it costs (weights, memory, time).
+- Define a measure (effective rank) with a baseline value before giving the measured one, and say what data it was measured on.
+- Write large numbers on screen when they are spoken (115,000), so that the voice cannot be misheard.
 - Label every axis and every row of a made-up example (class index, logit, probability). Say what each number is before saying what goes wrong.
 - When the problem is a comparison (ranked on probabilities and ranked on logits), show both results next to each other, not only the broken one.
 - Explain why the fix works in one sentence, not only what it changes.
