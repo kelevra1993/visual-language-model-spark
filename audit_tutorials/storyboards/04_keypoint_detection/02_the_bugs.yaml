@@ -1,0 +1,305 @@
+# Keypoint detection audit, chapter 2: the bugs of documentation/task_audit/keypoint_detection.md: the higher
+# resolution branch fed attached tags and its GB10 ablation, the push and pull losses averaged over images without
+# pairs, the Hungarian matching keeping invalid pairs (run on the repository code), the rounded tag distance and the
+# continuous distance refuted on a converged checkpoint, the DARK offsets shrunk by the peak cell set to one, the
+# plateau duplicates, the boxes without area, the upsampled tag maps, and the smaller bugs. Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/keypoint_detection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: keypoint_detection
+series_title: "Audit · Keypoint Detection (KPT)"
+chapter: 2
+title: "The bugs"
+output_name: audit_keypoint_detection_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [keypoint_detection]
+references:
+  - "documentation/task_audit/keypoint_detection.md"
+  - "vision_training/models/keypoints/hrnet.py · HigherResolutionBranch.forward"
+  - "vision_training/losses/keypoint_losses.py · compute_tag_losses"
+  - "vision_training/models/keypoints/keypoint_grouping.py · match_candidates_to_objects"
+  - "vision_training/data/keypoints/heatmap_targets.py · draw_gaussian_heatmaps"
+  - "vision_training/models/keypoints/keypoint_detector.py · compute_peak_offsets"
+  - "vision_training/models/keypoints/keypoint_detector.py · extract_keypoint_candidates"
+  - "vision_training/evaluation/keypoints/object_keypoint_similarity.py · compute_keypoint_boxes"
+  - "vision_training/deployment/keypoint_deployment.py"
+  - "vision_training/models/task_model.py · TaskModel.print_receptive_field_summary"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A branch fed raw tags, a diluted push, matches that fracture objects, a fix that crashed"
+    footnote: "Audit · Keypoint Detection (KPT) · the second chapter"
+    narration:
+      - "The report holds {{keypoint_detection.scorecard.bugs:words}} bugs and {{keypoint_detection.scorecard.bugs_grouped:words}} smaller ones; {{keypoint_detection.scorecard.bugs_measured:words}} were measured on the GB10 GPU."
+
+  - kind: html
+    page: diagram
+    title: "The branch reads attached tags"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · KeypointDetector.forward"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 70]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/keypoints/keypoint_detector.py, start: "            heatmap_logits.append\\(self.keypoint_head\\[\"higher_resolution_branch\"\\]", end: "predictions=predictions\\)\\)"}
+        highlights:
+          - {match: "predictions=predictions", sentences: [0]}
+      - {type: box, box: [40, 220, 340, 380], text: "quarter-resolution\nhead", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[350, 270], [440, 180]]}
+      - {type: arrow, points: [[350, 330], [440, 420]]}
+      - {type: stack, box: [450, 110, 640, 250], count: 4, offset: 8, fill: aqua, label: "C heatmap logits", highlight: [0]}
+      - {type: stack, box: [450, 350, 640, 490], count: 4, offset: 8, fill: magenta, label: "C tags, attached", highlight: [0, 1]}
+      - {type: arrow, points: [[690, 180], [800, 270]]}
+      - {type: arrow, points: [[690, 420], [800, 330]]}
+      - {type: box, box: [810, 210, 1190, 390], text: "HigherResolutionBranch\nConvTranspose2d on the\nfeatures, logits and tags", font: diagram_small, outline: red, highlight: [0, 1]}
+      - {type: arrow, points: [[1000, 400], [700, 500]], colour: red, dash: [10, 8], label: "focal gradient into the tags", label_position: [890, 520], appear: 1, highlight: [1]}
+      - {type: box, box: [1260, 110, 1720, 250], text: "official HigherHRNet:\nheatmaps only", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1260, 290, 1720, 430], text: "the repository:\nlogits and attached tags", font: diagram_text, outline: red, appear: 2}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: feed torch.sigmoid(heatmap_logits[0]).detach() to the branch, never the tags", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Suppose the higher resolution branch is on: forward hands it the heatmap logits and the tags, still attached."
+      - "Its focal loss then trains the tags directly, over their diluted embedding losses."
+      - "Official HigherHRNet feeds heatmaps only, and so does the fix: the detached sigmoid of the heatmap logits."
+
+  - kind: html
+    page: diagram
+    title: "The branch fix on the GB10 GPU"
+    code_reference: "documentation/task_audit/keypoint_detection.md"
+    elements:
+      - {type: text, position: [40, 20], text: "test error of the EMA weights, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 880, 400]
+        orientation: horizontal
+        values: "{{keypoint_detection.ablation.ema_errors}}"
+        labels: ["repository", "branch fix", "branch + push fixes"]
+        value_labels: "{{keypoint_detection.ablation.ema_error_labels}}"
+        colours: [dim, aqua, aqua]
+        label_width: 280
+        highlight: [1]
+      - {type: text, position: [1000, 20], text: "tag gap between objects / spread within one", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [1000, 70, 1720, 400]
+        orientation: horizontal
+        values: "{{keypoint_detection.ablation.ratios}}"
+        labels: ["repository", "branch fix", "branch + push"]
+        value_labels: "{{keypoint_detection.ablation.ratio_labels}}"
+        colours: [dim, aqua, aqua]
+        label_width: 230
+        appear: 2
+        highlight: [2, 3]
+      - {type: box, box: [40, 440, 860, 590], text: "OKS mAP {{keypoint_detection.b7.repository_ema:percent}} → {{keypoint_detection.b7.fixed_ema:percent}}, {{keypoint_detection.b7.ema_gain:points}}\n{{keypoint_detection.b7.parameter_reduction:percent}} fewer parameters, {{keypoint_detection.b7.seconds_saved}} s faster", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 440, 1720, 590], text: "pull loss {{keypoint_detection.b7.pull_ratio}}× lower\nwith the push fixes: OKS mAP {{keypoint_detection.b2.third_run_ema:percent}}", font: diagram_text, outline: border, appear: 2, highlight: [2, 3]}
+      - {type: box, box: [40, 620, 1720, 720], text: "setup: {{keypoint_detection.b7.class_count}}-class synthetic_shapes, {{keypoint_detection.b7.image_size}} px, {{keypoint_detection.b7.channels}} channels, {{keypoint_detection.b7.steps:,}} cosine steps, batch {{keypoint_detection.b7.batch_size}}, seed {{keypoint_detection.b7.seed}}, the same batch order", font: diagram_small, outline: border, highlight: [0]}
+    narration:
+      - "The audit trained the repository against the branch fix, alone and with both push fixes, on one seed and batch order."
+      - "The branch fix lifted the EMA OKS mAP from {{keypoint_detection.b7.repository_ema:percent}} to {{keypoint_detection.b7.fixed_ema:percent}}, {{keypoint_detection.b7.ema_gain:points}}, with {{keypoint_detection.b7.parameter_reduction:percent}} fewer parameters."
+      - "It cut the pull loss {{keypoint_detection.b7.pull_ratio}} times, and the separation ratio of the tags rose from {{keypoint_detection.b7.repository_ratio:.2f}} to {{keypoint_detection.b7.fixed_ratio}}."
+      - "The push fixes raised that ratio to {{keypoint_detection.b2.third_run_ratio}}, but not the mAP: in this short run, the score gain comes from the branch."
+
+  - kind: html
+    page: diagram
+    title: "Push and pull averaged over every image"
+    code_reference: "vision_training/losses/keypoint_losses.py · compute_tag_losses"
+    # The push weights the report proposes, quoted whole since rounding them would merge them
+    exact_facts: [keypoint_detection.b2.push_weight_low, keypoint_detection.b2.push_weight_high]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 95]
+        font: diagram_monospace_small
+        source: {file: vision_training/losses/keypoint_losses.py, start: "    tag_differences = reference_tags", end: "    return pull_losses.mean\\(\\), push_losses.mean\\(\\)"}
+        highlights:
+          - {match: "return pull_losses.mean\\(\\), push_losses.mean\\(\\)", sentences: [0]}
+      - {type: text, position: [40, 135], text: "a batch of {{keypoint_detection.b7.batch_size}} synthetic shapes images, bright when it holds a same-class pair", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 175, 1120, 255], values: "{{keypoint_detection.b2.batch_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: box, box: [40, 300, 560, 470], text: "{{keypoint_detection.b2.paired_share:percent}} of images with a pair:\npush weight {{keypoint_detection.b2.configured_push_weight}}\nacts as ~{{keypoint_detection.b2.effective_push_weight}}", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [600, 300, 1120, 470], text: "repository run, raw push:\n{{keypoint_detection.b2.repository_push_start}} → {{keypoint_detection.b2.repository_push_end}}\nnever going down", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1170, 175, 1720, 470], text: "COCO, by the report:\npull diluted ~{{keypoint_detection.b2.coco_pull_dilution}}×\npush diluted ~{{keypoint_detection.b2.coco_push_dilution}}×", font: diagram_text, outline: border, appear: 2}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: average pull and push over the images that have them, and lower tag_push_weight to {{keypoint_detection.b2.push_weight_low}}–{{keypoint_detection.b2.push_weight_high}}", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Compute tag losses averages pull and push over every image, even those without a same-class pair."
+      - "On synthetic shapes, {{keypoint_detection.b2.zero_pair_share:percent}} of the images have no pair, so the push acts about {{keypoint_detection.b2.dilution:words}} times weaker than its weight."
+      - "In the repository run, the raw push never went down."
+      - "The fix averages over the images with pairs, and lowers the push weight to {{keypoint_detection.b2.push_weight_low}} to {{keypoint_detection.b2.push_weight_high}} to compensate."
+
+  - kind: html
+    page: diagram
+    title: "Invalid matches steal valid ones"
+    code_reference: "vision_training/models/keypoints/keypoint_grouping.py · match_candidates_to_objects"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 95]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/keypoints/keypoint_grouping.py, start: "    candidate_indices, object_indices = linear_sum_assignment", end: "        if object_index < number_objects and tag_distances"}
+        highlights:
+          - {match: "linear_sum_assignment\\(cost_matrix=costs\\)", sentences: [0]}
+          - {match: "tag_distances\\[candidate_index, object_index\\] < tag_threshold", sentences: [0]}
+      - {type: text, position: [560, 135], text: "rounded tag distance × {{constant:vision_training/models/keypoints/keypoint_grouping.py#TAG_DISTANCE_COST:.0f}}, the cost of every pair", font: diagram_small, colour: dim, anchor: ma}
+      - type: grid
+        box: [330, 210, 790, 500]
+        values: "{{keypoint_detection.b1.cost_grid}}"
+        show_values: true
+        decimals: 0
+        font: diagram_text
+        row_labels: ["candidate {{keypoint_detection.b1.near_candidate_tag}}", "candidate {{keypoint_detection.b1.far_candidate_tag}}"]
+        column_labels: ["object {{keypoint_detection.b1.first_object_tag}}", "object {{keypoint_detection.b1.second_object_tag}}"]
+        low_colour: box
+        high_colour: red
+        marks: [{row: 0, column: 1, sentences: [1]}, {row: 0, column: 0, sentences: [2]}, {row: 1, column: 1, sentences: [2]}]
+        appear: 1
+      - {type: box, box: [900, 150, 1720, 290], text: "straight {{keypoint_detection.b1.straight_total}} < crossed {{keypoint_detection.b1.crossed_total}}\nboth chosen pairs beyond the threshold", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 320, 1720, 440], text: "the repository gives {{keypoint_detection.b1.repository_assignment}}: both start new objects", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 470, 1720, 590], text: "with the fix: {{keypoint_detection.b1.fixed_assignment}}, a valid match", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 620, 1720, 720], text: "fix: costs[tag_distances >= tag_threshold] = UNMATCHED_COST before the solver, a dummy column per candidate", font: diagram_monospace_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Match candidates to objects solves the Hungarian matching on rounded tag distances, and drops the pairs beyond the tag threshold only afterwards."
+      - "In the report's counterexample, run here on the repository code, the near candidate lies {{keypoint_detection.b1.valid_distance}} from the second object, a valid match."
+      - "Yet the straight assignment costs {{keypoint_detection.b1.straight_total}} against {{keypoint_detection.b1.crossed_total}}: the solver picks the invalid pairs, both are dropped, and the object fractures."
+      - "The fix gives every pair beyond the threshold the cost of a new object before solving."
+
+  - kind: html
+    page: diagram
+    title: "The naive fix, refuted on the GB10 GPU"
+    code_reference: "vision_training/models/keypoints/keypoint_grouping.py · match_candidates_to_objects"
+    # The tag gap of the report, quoted whole: rounded, it would read as a quarter or less
+    exact_facts: [keypoint_detection.b3.repository_tag_gap]
+    elements:
+      - {type: text, position: [40, 15], text: "OKS mAP@[0.5:0.95] of the converged checkpoint, {{keypoint_detection.b3.image_count:,}} test images", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 60, 1000, 460]
+        orientation: horizontal
+        groups: "{{keypoint_detection.b3.threshold_groups}}"
+        label_width: 230
+        series:
+          - {name: "np.round, the repository", colour: aqua, values: "{{keypoint_detection.b3.rounded_maps}}", value_labels: "{{keypoint_detection.b3.rounded_labels}}"}
+          - {name: "continuous, best weight", colour: red, values: "{{keypoint_detection.b3.continuous_high_maps}}", value_labels: "{{keypoint_detection.b3.continuous_high_labels}}"}
+          - {name: "continuous, worst weight", colour: magenta, values: "{{keypoint_detection.b3.continuous_low_maps}}", value_labels: "{{keypoint_detection.b3.continuous_low_labels}}"}
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1260, 60, 1720, 190], text: "keypoint_threshold {{keypoint_detection.b3.keypoint_threshold}}:\nnoise peaks of ~{{keypoint_detection.b3.phantom_score}}\nstart phantom objects", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1260, 205, 1720, 335], text: "repository tags ~{{keypoint_detection.b3.repository_tag_gap}} apart:\na phantom {{keypoint_detection.b3.closer_by}} closer steals\na real keypoint of {{keypoint_detection.b3.real_score}}", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1260, 350, 1720, 460], text: "np.round ties them:\nthe earlier, real object wins", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 500, 1720, 600], text: "do not replace np.round(d) on existing models: −{{keypoint_detection.b3.smallest_loss_points:.2f}} to −{{keypoint_detection.b3.largest_loss_points:.2f}} points", font: diagram_text, outline: red, text_colour: red, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 620, 1720, 720], text: "fix: keep np.round, add the invalid-edge mask and the grouping order: {{keypoint_detection.m1.map:percent}}, {{keypoint_detection.m1.gain:points}}, no retraining", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Rounding ties every distance under {{keypoint_detection.b3.rounding_limit}} together, so the continuous distance looks like the obvious fix."
+      - "Measured on all {{keypoint_detection.b3.image_count:,}} test images of a converged checkpoint, it dropped the OKS mAP from {{keypoint_detection.b3.repository_map:percent}} to between {{keypoint_detection.b3.continuous_low:percent}} and {{keypoint_detection.b3.continuous_high:percent}}, whatever its weight."
+      - "Faced with a keypoint threshold of {{keypoint_detection.b3.keypoint_threshold}}, noise peaks scoring about {{keypoint_detection.b3.phantom_score}} start phantom objects, and the repository tags lie only about {{keypoint_detection.b3.repository_tag_gap}} apart."
+      - "With continuous distances, a phantom steals a real keypoint whenever its tag is {{keypoint_detection.b3.closer_by}} closer; rounding ties them, and the solver keeps the earlier, real object."
+      - "So keep the rounding on existing models, add the invalid-edge mask and the grouping order, and revisit continuous distances only once tags separate and phantoms are filtered."
+
+  - kind: html
+    page: diagram
+    title: "Offsets shrunk by the peak cell"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · compute_peak_offsets"
+    # The one of the decoded offset delta / (1 + delta squared), the formula of the report
+    literal_numbers: ["1"]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 45]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/keypoints/heatmap_targets.py, start: "    values\\[:, radius, radius\\] = 1.0", end: "    values\\[:, radius, radius\\] = 1.0"}
+        highlights:
+          - {match: "values\\[:, radius, radius\\] = 1.0", sentences: [0]}
+      - type: curve
+        box: [200, 100, 860, 500]
+        series:
+          - {name: "exact Gaussian peak", colour: dim, points: "{{keypoint_detection.b4.exact_points}}"}
+          - {name: "peak set to one", colour: red, points: "{{keypoint_detection.b4.decoded_points}}", highlight: [1]}
+        x_range: "{{keypoint_detection.b4.offset_range}}"
+        y_range: "{{keypoint_detection.b4.offset_range}}"
+        x_ticks: "{{keypoint_detection.b4.offset_ticks}}"
+        y_ticks: "{{keypoint_detection.b4.offset_ticks}}"
+        x_label: "true offset of the keypoint, cells"
+        y_label: "decoded offset"
+        appear: 1
+      - {type: box, box: [1250, 100, 1720, 300], text: "on an exact target:\ndecoded = δ / (1 + δ²)\nhalf a cell → {{keypoint_detection.b4.largest_decoded_offset}}", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1250, 330, 1720, 500], text: "focal loss: neighbours\npushed down, not to\ntheir Gaussian value", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: a light offset head trained with an L1 loss, or invert δ / (1 + δ²) when keeping focal loss and DARK", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Draw gaussian heatmaps sets each keypoint cell to exactly one, but compute peak offsets fits a log-parabola through it."
+      - "On an exact target, a keypoint half a cell away then decodes at {{keypoint_detection.b4.largest_decoded_offset}}, a shrinkage of {{keypoint_detection.b4.maximum_bias:percent}}, proven in the code."
+      - "The focal loss adds to it; the fix is a light offset head, or inverting the formula on screen."
+
+  - kind: html
+    page: diagram
+    title: "Plateau duplicates, boxes without area"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · extract_keypoint_candidates"
+    # Made-up heatmap values of one saturated peak, two neighbouring cells tied at its maximum
+    example: true
+    elements:
+      - {type: text, position: [230, 20], text: "one saturated peak", font: diagram_small, colour: dim, anchor: ma}
+      - {type: grid, box: [40, 60, 420, 440], values: [[0.2, 0.4, 0.4, 0.2, 0.1], [0.4, 0.9, 0.9, 0.4, 0.2], [0.5, 1.0, 1.0, 0.6, 0.2], [0.4, 0.9, 0.9, 0.4, 0.2], [0.2, 0.4, 0.4, 0.2, 0.1]], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, marks: [{row: 2, column: 1, sentences: [0]}, {row: 2, column: 2, sentences: [0]}]}
+      - {type: box, box: [460, 60, 880, 240], text: "both cells equal the\nwindow maximum:\na duplicate object", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [460, 270, 880, 440], text: "FP16: logits {{keypoint_detection.b5.plateau_lowest_logit}} to {{keypoint_detection.b5.plateau_highest_logit}}\nall give {{keypoint_detection.b5.fp16_value}}", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [960, 60, 1720, 170], text: "an unmatched detection, one keypoint found", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1340, 175], [1340, 215]], appear: 2}
+      - {type: box, box: [960, 220, 1720, 330], text: "compute_keypoint_boxes: a box without area", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1340, 335], [1340, 375]], appear: 2}
+      - {type: box, box: [960, 380, 1720, 490], text: "{{constant:vision_training/evaluation/detection/object_sizes.py#OBJECT_SIZE_NAMES.under_1_16}}, whatever the size of its object", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: non-maximum suppression on the logits, before the sigmoid · sizes: the report leaves the fix open", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+    narration:
+      - "Candidates are the cells equal to their window maximum, so tied cells of one peak each start an object."
+      - "In an FP16 export, every logit from {{keypoint_detection.b5.plateau_lowest_logit}} to {{keypoint_detection.b5.plateau_highest_logit}} gives the same sigmoid, so saturated peaks tie; the fix suppresses on the logits."
+      - "And compute keypoint boxes gives an unmatched single-keypoint detection a box without area, so it always counts as Extra Small."
+
+  - kind: html
+    page: diagram
+    title: "Upsampled tag maps"
+    code_reference: "vision_training/models/keypoints/keypoint_detector.py · extract_keypoint_candidates"
+    elements:
+      - {type: text, position: [230, 20], text: "bilinear weights of a doubled tag", font: diagram_small, colour: dim, anchor: ma}
+      - {type: grid, box: [60, 60, 420, 420], values: "{{keypoint_detection.b8.bilinear_weights}}", show_values: true, decimals: 4, font: diagram_text, low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 0, sentences: [1]}], appear: 1}
+      - {type: box, box: [470, 60, 1100, 200], text: "the whole map upsampled: {{keypoint_detection.b8.full_map_gibibytes:.2f}} GiB\nat batch {{keypoint_detection.b8.batch_size}}, for {{keypoint_detection.b8.candidate_count}} tags per channel", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [470, 230, 1100, 400], text: "nearest cell, trained: {{keypoint_detection.b8.supervised_share:percent}}\nits neighbours, never trained:\n{{keypoint_detection.b8.unsupervised_share:percent}} of every tag", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 60, 1720, 400], text: "nearest-cell gather, tried first:\ntags moved {{keypoint_detection.b8.tag_shift_mean}} on average\nOKS mAP {{keypoint_detection.b8.repository_map:percent}}\n→ {{keypoint_detection.b8.nearest_map:percent}}, −{{keypoint_detection.b8.loss_points}} points", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1720, 720], text: "fix: F.grid_sample at the {{keypoint_detection.b8.candidate_count}} candidates of each channel: the same bilinear values, no full map", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "With the branch on, extract keypoint candidates upsamples the whole tag map for {{keypoint_detection.b8.candidate_count}} tags per channel: {{keypoint_detection.b8.full_map_gibibytes:.2f}} gibibytes at batch {{keypoint_detection.b8.batch_size}}."
+      - "Each upsampled tag also takes {{keypoint_detection.b8.unsupervised_share:percent}} of its value from cells no loss trained."
+      - "A nearest-cell gather lost {{keypoint_detection.b8.loss_points}} points, so the revised fix samples only the peaks, bilinearly."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 30
+    columns:
+      - heading: "losses and checks"
+        lines:
+          - "compute_tag_losses: objects of"
+          - "  a single keypoint dilute the pull"
+          - ""
+          - "no check against flips without"
+          - "  a left and right keypoint swap"
+          - ""
+          - "letterbox rounding, integer"
+          - "  COCO keypoints: shared pipeline"
+      - heading: "export and summaries"
+        lines:
+          - "keypoint_channels.json omits"
+          - "  keypoint_threshold, tag_threshold"
+          - "  and object_score_threshold"
+          - ""
+          - "print_receptive_field_summary"
+          - "  traces the stem, not HRNet"
+    narration:
+      - "Among the smaller bugs, single-keypoint objects dilute the pull, flips go unchecked, and the exported channel file omits the grouping thresholds."
+      - "The receptive field summary ignores HRNet, and the letterbox rounding is covered in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Branch fed detached heatmaps: {{keypoint_detection.b7.ema_gain:points}}", sentences: [0]}
+      - {text: "Pull and push averaged over images without pairs", sentences: [1]}
+      - {text: "Invalid pairs kept in the Hungarian matching", sentences: [2]}
+      - {text: "Keep np.round: the continuous distance crashed", sentences: [3]}
+      - {text: "Peak cell set to one: offsets shrunk by {{keypoint_detection.b4.maximum_bias:percent}}", sentences: [4]}
+      - {text: "Plateau ties, boxes without area, full tag maps", sentences: [5]}
+      - {text: "Smaller: the pull, the flip checks, the export", sentences: [6]}
+    narration:
+      - "To recap: feeding the branch detached heatmaps instead of raw tags gained {{keypoint_detection.b7.ema_gain:points}}."
+      - "Pull and push average over images without pairs, which weakens the push about {{keypoint_detection.b2.dilution:words}} times."
+      - "Invalid pairs stay in the Hungarian matching and can fracture an object."
+      - "Keep the rounded distance: the continuous one cost up to {{keypoint_detection.b3.largest_loss_points}} points on a trained model."
+      - "The peak cell set to one shrinks the decoded offsets by up to {{keypoint_detection.b4.maximum_bias:percent}}."
+      - "Plateau ties duplicate objects, boxes without area skew sizes, and full tag maps waste memory."
+      - "And the smaller bugs touch the pull, the flip checks and the export."
+      - "The next chapter turns to accuracy and convergence."
