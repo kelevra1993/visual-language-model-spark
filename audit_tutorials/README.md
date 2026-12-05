@@ -9,7 +9,9 @@
 ## Description
 If you would rather watch the task audit than read its reports, these videos explain it.
 One narrated video per report of `documentation/task_audit`: the shared pipeline (up to 25 minutes), then every task
-(up to 15 minutes each). Each video gives the bugs, the accuracy and convergence findings, the metric findings and the
+(up to 16 minutes each), except image classification, told in two videos of 18 to 22 minutes in the story format below:
+`classification` (the bugs and what holds accuracy back) and `classification_part_2` (the metrics, the speed and
+memory, what holds and what to fix first). Each video gives the bugs, the accuracy and convergence findings, the metric findings and the
 speed and memory findings of its report, with the evidence behind each one (a static code proof or a short GB10
 measurement), the fix, the measured gain, what already works, a suggested order for the fixes and the questions the
 report tends to raise.
@@ -62,7 +64,7 @@ The videos, their subtitles and `index.html` are written to `~/Data/audit_tutori
 
 ## Writing A Series
 Should a new report be added, `sequence_comparison` is the series to copy: its figure script reads every quoted number
-with `build_series_facts` of `audit_reader.py`, and its five chapters follow the order of every audit video (how the
+with `build_series_facts` of `audit_reader.py`, and its five chapters follow the order of the audit videos (how the
 audit was made, the bugs, accuracy and convergence, metrics speed and memory, what holds and what to fix first). The
 category colours are the same in every video: red for the bugs, aqua for accuracy and convergence, yellow for metrics
 and evaluation, violet for speed and memory. The shared pipeline video splits its bugs and its metrics chapters in two,
@@ -75,3 +77,14 @@ So that the videos read as one set, every series also keeps:
 - The closing sentences of the chapters: "The next chapter opens the bugs.", "The next chapter turns to accuracy and convergence.", "The next chapter covers the metrics, the speed and the memory.", "The last chapter gathers what already works, an order for the fixes, and your questions." and, last of the video, "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
 - "Stall" rather than "wait" for the GPU, since the voice makes "wait" sound like "weight".
 - A finding of another report named by its video ("covered in the shared pipeline video").
+
+### Story Format
+So that a viewer new to a finding can follow it, the two image classification videos tell every priority finding as a
+story; the other series are to follow once their format is approved. Each story:
+- Opens on the situation in which you would meet the finding in your own run ("Suppose you train a multi-label classifier…").
+- Shows what is meant to happen with a simple picture (made-up values in an `example: true` scene), then what the code does instead, with the line that causes it lit in a `listing`.
+- Says what you would see in your results and how the audit proved it. A measured result first gets a test card, the scene "The test behind it": one row per sentence for the model, the data, the training length (steps and batch size), the score (which metric, on which images) and what was compared; a size computed without a run gets "The calculation behind it" instead, and a result computed rather than run says so.
+- Ends on the fix and what to do if one of your runs is affected.
+- Explains every term the first time it is said (logits, F1, softmax, cache, sync), and lights the part of a busy screen being talked about (`highlight` on every element, one box per sentence for the smaller items instead of a text panel).
+- Gives the smaller items one plain sentence each.
+- Defines the scores it uses once, before the findings ("The scores used in this video").

@@ -10,8 +10,11 @@ series:
     title: "Audit · The Shared Pipeline"
     description: "The findings of the audit that touch every task: the configuration, the data loading, the training loop, the optimization, the evaluation and the export, what was measured on the GB10, what to fix first and what already works."
   - name: classification
-    title: "Audit · Image Classification (CLS)"
-    description: "The image classification findings: bugs, accuracy and convergence, metrics and speed, with the evidence behind each one and the measured gains."
+    title: "Audit · Image Classification (CLS) · Bugs and accuracy"
+    description: "The first image classification video: the bugs and what holds accuracy back, each finding told from the situation of a run to its fix, with the evidence behind it and the measured gains."
+  - name: classification_part_2
+    title: "Audit · Image Classification (CLS) · Metrics and speed"
+    description: "The second image classification video: the metrics you deploy with, the speed and memory of the evaluation, what already works and an order for the fixes, each finding told from the situation of a run to its fix."
   - name: object_detection
     title: "Audit · Object Detection (DET)"
     description: "The object detection findings: anchors, proposals, heads, losses, postprocessing and box mAP, with the evidence behind each one and the measured gains."

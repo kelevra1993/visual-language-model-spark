@@ -1,5 +1,5 @@
 """
-Facts of the sequence comparison audit video (audit_tutorials/storyboards/08_sequence_comparison), read from
+Facts of the sequence comparison audit video (audit_tutorials/storyboards/09_sequence_comparison), read from
 documentation/task_audit/sequence_comparison.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the benchmark under-report, the size of the
 cross attention, the pooling ablations, the synchronizations and the memory of the padded batches), each read from the

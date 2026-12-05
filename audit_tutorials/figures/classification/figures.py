@@ -1,6 +1,7 @@
 """
-Facts of the image classification audit video (audit_tutorials/storyboards/01_classification), read from
-documentation/task_audit/classification.md by the shared reader audit_reader.py: the scorecard of the report, the
+Facts of the two image classification audit videos (audit_tutorials/storyboards/01_classification and
+02_classification_part_2), read from documentation/task_audit/classification.md by the shared reader audit_reader.py:
+the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the multi-label weighting ablation, the
 float32 softmax limits, the decorrelation spike, the head probe, the augmentation ablation, the squeeze and excitation
 benchmark, the one-image test split, the large-K evaluation memory, the training softmax timing and the syncs of the
@@ -13,12 +14,13 @@ Started by audit_tutorials/figures/make_figures.py, which writes the facts to fa
 
 import ast
 import math
+import re
 import yaml
 
 from pathlib import Path
 from typing import Any, Dict, List
 
-from audit_tutorials.figures.audit_reader import build_series_facts
+from audit_tutorials.figures.audit_reader import build_series_facts, convert_value
 from tutorial_builder.figure_context import find_repository_root
 
 # Report of the series, in the folder of the audit reports given as the experiments folder of the build
@@ -53,6 +55,15 @@ FACT_PATTERNS = {
     "b1.fixed_gain": ("B1", r"all-F1 \(`\+([0-9.]+)` points over unweighted", "points"),
     "b1.fixed_rare_f1": ("B1", r"points over repo\), `([0-9.]+) %` rare-F1", "percent"),
     "b1.rare_f1_ratio": ("B1", r"rare-F1 \(`([0-9.]+)×` unweighted\)", "number"),
+    "b1.common_count": ("B1", r"images, [0-9]+ classes: ([0-9]+) common at", "integer"),
+    "b1.common_positive_low": ("B1", r"common at `([0-9.]+) %`–", "percent"),
+    "b1.common_positive_high": ("B1", r"common at `[0-9.]+ %`–`([0-9.]+) %` pos", "percent"),
+    "b1.repo_common_weight_low": ("B1", r"`w ≈ ([0-9.]+)\.\.[0-9.]+` common", "number"),
+    "b1.repo_common_weight_high": ("B1", r"`w ≈ [0-9.]+\.\.([0-9.]+)` common", "number"),
+    "b1.repo_rare_weight_low": ("B1", r"` common, `([0-9.]+)\.\.[0-9.]+` rare\)", "number"),
+    "b1.repo_rare_weight_high": ("B1", r"` common, `[0-9.]+\.\.([0-9.]+)` rare\)", "number"),
+    "b1.unweighted_rare_recall": ("B1", r"rare-F1, `([0-9.]+) %` rare recall\)", "percent"),
+    "b1.fixed_rare_recall": ("B1", r"unweighted\), `([0-9.]+) %` rare recall\*\*", "percent"),
 
     # Float32 softmax: the logit gaps that underflow to 0 and saturate to 1
     "b2.underflow_gap": ("B2", r"more than `([0-9.]+)` below", "number"),
@@ -180,6 +191,29 @@ FACT_PATTERNS = {
 # Classification configurations whose settings the video shows, relative to the repository
 CONFIGURATION_FOLDER = Path("vision_training/configurations/classification")
 
+# Documents of the repository the report cites as the source of a measurement, relative to the repository: the
+# architecture benchmark behind the squeeze and excitation finding, and the suggestions holding the underfitting
+# ImageNet-1k run of the narrow head finding, read so that the test cards of the video name their data and length
+BENCHMARK_PLAN_PATH = Path("documentation/architecture_benchmarking/experiment_plan.md")
+SUGGESTIONS_PATH = Path("documentation/suggestions.md")
+
+# Every number the test cards quote from those documents: its name, the document, the pattern whose first group is the
+# value, and its kind (audit_reader.FACT_KINDS)
+DOCUMENT_PATTERNS = {
+    "l3.benchmark_classes": (BENCHMARK_PLAN_PATH, r"synthetic shapes classification, ([0-9]+) classes", "integer"),
+    "l3.benchmark_train_images": (BENCHMARK_PLAN_PATH, r"classification, [0-9]+ classes.*?, ([0-9,]+) train /", "integer"),
+    "l3.benchmark_test_images": (BENCHMARK_PLAN_PATH, r"[0-9,]+ validation / ([0-9,]+) test images", "integer"),
+    "l3.benchmark_image_size": (BENCHMARK_PLAN_PATH, r"test images, resized to ([0-9]+) pixels", "integer"),
+    "l3.benchmark_batch_size": (BENCHMARK_PLAN_PATH, r"- `batch_size`: ([0-9]+)", "integer"),
+    "l3.benchmark_iterations": (BENCHMARK_PLAN_PATH, r"- `number_iterations`: ([0-9]+) \(", "integer"),
+    "l3.benchmark_evaluation_interval": (BENCHMARK_PLAN_PATH, r"- `weight_saving_iterations`: ([0-9]+),", "integer"),
+    "l3.benchmark_last_evaluations": (BENCHMARK_PLAN_PATH, r"The mean of the last ([0-9]+) evaluations \(iterations", "integer"),
+    "l3.benchmark_last_first_iteration": (BENCHMARK_PLAN_PATH, r"evaluations \(iterations ([0-9]+) to [0-9]+\) leans", "integer"),
+    "l1.run_first_iteration": (SUGGESTIONS_PATH, r"The Medium run underfits \(iterations ([0-9]+) to", "integer"),
+    "l1.run_last_iteration": (SUGGESTIONS_PATH, r"underfits \(iterations [0-9]+ to ([0-9]+):", "integer"),
+    "l1.rank_images": (SUGGESTIONS_PATH, r"on two batches of ([0-9]+) test images", "integer"),
+}
+
 # Evaluation modules whose constants the video quotes, relative to the repository
 TEMPERATURE_EXPLORER_PATH = Path("vision_training/evaluation/classification/temperature_explorer.py")
 SCORE_CURVES_PATH = Path("vision_training/evaluation/classification/score_curves.py")
@@ -208,6 +242,33 @@ def read_module_constant(module_path: Path, constant_name: str) -> Any:
     if not values:
         raise KeyError(f"{module_path} assigns no constant {constant_name}.")
     return values[-1]
+
+
+def read_document_facts(repository_root: Path) -> Dict[str, Any]:
+    """
+    Reads the setup of the measurements the report cites from other documents of the repository (the squeeze and
+    excitation benchmark, the underfitting ImageNet-1k run), so that the test cards of the video say on which data, for
+    how long and with which score they were measured, and stop the build when a document no longer says it.
+
+    Args:
+        repository_root (Path): The repository holding the documents.
+
+    Returns:
+        Dict[str, Any]: The facts of DOCUMENT_PATTERNS.
+
+    Raises:
+        ValueError: If a pattern no longer matches its document.
+    """
+    document_paths = {path for path, _, _ in DOCUMENT_PATTERNS.values()}
+    texts = {path: (repository_root / path).read_text(encoding="utf-8") for path in document_paths}
+    facts = {}
+    # Read every value from its document, failing on the first pattern that no longer matches
+    for name, (path, pattern, kind) in DOCUMENT_PATTERNS.items():
+        match = re.search(pattern=pattern, string=texts[path])
+        if match is None:
+            raise ValueError(f"{path} no longer matches the pattern of {name}: {pattern}")
+        facts[name] = convert_value(written=match.group(1), kind=kind)
+    return facts
 
 
 def count_convolution_layers(configuration: Dict[str, Any]) -> int:
@@ -442,7 +503,21 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     # Squeeze and excitation: test errors of the last evaluations, the accuracies being close to each other
     off_error, on_error = round(1.0 - facts["l3.off_last_mean"], 4), round(1.0 - facts["l3.on_last_mean"], 4)
 
+    # The worked example of the weighting bug: one rare class in a batch of the ablation, its 'yes' images (the
+    # positives) and 'no' images, the accuracy of always answering 'no', and the pos_weight of the fix
+    example_positives = round(facts["b1.batch_size"] * facts["b1.rare_positive_high"])
+    example_negatives = facts["b1.batch_size"] - example_positives
+    yes_share = round(example_positives / facts["b1.batch_size"], 4)
+
     return {
+        "b1.example_positives": example_positives,
+        "b1.example_negatives": example_negatives,
+        "b1.example_pos_weight": round(example_negatives / example_positives),
+        "b1.always_no_accuracy": round(1.0 - facts["b1.rare_positive_high"], 4),
+        "b1.yes_share_bars": [yes_share, yes_share, 0.5],
+        "b1.yes_share": yes_share,
+        "b1.batch_grid": [[1 if row * 8 + column < example_positives else 0 for column in range(8)]
+                          for row in range(facts["b1.batch_size"] // 8)],
         "l3.off_error": off_error,
         "l3.on_error": on_error,
         "l3.error_bars": [on_error, off_error],
@@ -563,4 +638,10 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     repository_root = find_repository_root()
     facts.update(read_configuration_facts(repository_root=repository_root))
     facts.update(check_code_facts(facts=facts, repository_root=repository_root))
+
+    # Setup of the measurements the report cites from other documents, for the test cards
+    facts.update(read_document_facts(repository_root=repository_root))
+    if facts["l3.benchmark_last_evaluations"] * facts["l3.benchmark_evaluation_interval"] != \
+            facts["l3.benchmark_iterations"] - facts["l3.benchmark_last_first_iteration"] + facts["l3.benchmark_evaluation_interval"]:
+        raise ValueError("The last evaluations of the benchmark do not end at its last iteration.")
     return facts

@@ -1,0 +1,213 @@
+# Image classification audit, part 2, chapter 1: the metric and evaluation findings of
+# documentation/task_audit/classification.md, each told from the situation of a user to the fix: the class thresholds
+# and the logit temperature fitted on the test split without a calibration metric, the element-wise multi-label batch
+# accuracy against the subset accuracy of the test, the ImageNet-22k test split of one image per class, and the
+# medium and low-severity metric items in a sentence each. Coordinates of the html scenes are in pixels of the content
+# area (1760 x 740); the facts are read from the report by audit_tutorials/figures/classification/figures.py, shared
+# with the first classification video. Colours of the categories: red for the bugs, aqua for accuracy, yellow for
+# metrics, violet for speed.
+series: classification_part_2
+series_title: "Audit · Image Classification (CLS) · Metrics and speed"
+chapter: 1
+title: "Metrics and evaluation"
+output_name: audit_classification_part_2_01_metrics_and_evaluation
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [classification]
+references:
+  - "documentation/task_audit/classification.md"
+  - "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+  - "vision_training/evaluation/classification/temperature_explorer.py · describe_temperature"
+  - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_batch_metrics"
+  - "vision_training/evaluation/classification/classification_metrics.py · compute_metrics_from_confusion_matrix"
+scenes:
+  - kind: title_card
+    heading: "The classification audit, continued"
+    subheading: "Metrics you deploy with, speed and memory, what to fix first"
+    footnote: "Audit · Image Classification (CLS) · Metrics and speed · the first chapter"
+    narration:
+      - "This is the second video of the image classification audit: the first covered the bugs and what holds accuracy back, and this one covers the metrics you deploy with, the speed and memory of the evaluation, what already works, and an order for the fixes."
+      - "Every finding is told the same way: the situation in which you would meet it, what is meant to happen, what the code does instead, what you would see and how it was proven, then the fix."
+      - "Most findings of this video are proven by reading the code, and each says so; the one timed on the GB10 GPU gets a test card naming what was measured, on what, and against what."
+
+  # The scores the metric findings name, explained once before them
+  - kind: html
+    page: diagram
+    title: "The scores of this video"
+    code_reference: "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "precision", font: diagram_bold, fill: yellow, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "of the images given a class, the share that truly hold it", font: diagram_text, outline: yellow, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "recall", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "of the images that truly hold a class, the share given it", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "threshold", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "the score from which a class is given; the target precision each one must reach:\n{{config:vision_training/configurations/classification/configuration_medium_model.yaml#ExperimentConfiguration.evaluation.target_precision}} in the files", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "calibration", font: diagram_bold, fill: yellow, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "whether the probabilities match how often the model is right", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "macro, micro", font: diagram_bold, fill: yellow, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "macro: a mean over the classes, each weighing the same;\nmicro: every decision of every class pooled together", font: diagram_text, outline: yellow, appear: 4, highlight: [4]}
+    narration:
+      - "The findings of this video name a few scores, so here they are once: precision looks at the images given a class, and counts the share that truly hold it."
+      - "Recall looks the other way, at the images that truly hold a class, and counts the share that were given it."
+      - "A threshold is the score from which a class is given, and each class gets its own, the one keeping the most right answers while still reaching a target precision, {{config:vision_training/configurations/classification/configuration_medium_model.yaml#ExperimentConfiguration.evaluation.target_precision}} in the files."
+      - "Calibration says whether the probabilities match how often the model is right, so that among the images scored at a given probability, about that share is right."
+      - "And a macro score is a mean over the classes, each weighing the same, while a micro score pools every decision of every class together."
+
+  # Thresholds fitted on the test split: the situation and what a threshold for a target precision is
+  - kind: html
+    page: diagram
+    title: "Thresholds you deploy with"
+    code_reference: "vision_training/evaluation/classification/threshold_finder.py · find_score_threshold"
+    # Made-up test scores of one class, sorted, to show how a threshold for a target precision is chosen
+    example: true
+    elements:
+      - {type: text, position: [40, 10], text: "made-up test images of one class, sorted by score: aqua the right answers, red the wrong ones", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 100, 1720, 190], values: [[1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0]], show_values: false, column_labels: ["0.99", "0.98", "0.97", "0.95", "0.93", "0.91", "0.90", "0.88", "0.86", "0.84", "0.80", "0.77", "0.74", "0.70", "0.65", "0.60"], low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: box, box: [40, 220, 860, 420], text: "a threshold accepts every image\nscored at or above it:\nprecision is the share of the\naccepted ones that are right", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [900, 220, 1740, 420], text: "class_thresholds.json: for each class,\nthe cut keeping the most right answers\nwhile precision reaches the target:\nfor 100 %, 0.88, just before the first red", font: diagram_text, outline: yellow, appear: 1, highlight: [2]}
+      - {type: box, box: [40, 460, 1740, 600], text: "the lower the threshold, the more right answers it keeps: the code goes as low as the target allows on these images", font: diagram_text, outline: yellow, appear: 2, highlight: [3]}
+    narration:
+      - "Suppose you deploy a classifier with a target precision per class, so that, say, nearly every image it labels as a cat really is a cat."
+      - "A threshold accepts every image scored at or above it, and its precision is the share of the accepted images that are right."
+      - "At every test evaluation, the trainer finds, for each class, the threshold that keeps the most right answers while its precision still reaches the target, and writes it to class thresholds json for the export."
+      - "With a target of one hundred percent on this made-up class, that cut sits just before the first red image."
+
+  # What the code does: the threshold and the temperature are both fitted on the test split
+  - kind: html
+    page: diagram
+    title: "Fitted and scored on the same images"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_evaluation_results"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 190]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/classification_trainer.py, start: "        class_thresholds = \\[find_class_thresholds\\(probabilities=probabilities", end: "target_thresholds=class_thresholds, logit_temperature=1.0\\)"}
+        highlights:
+          - {match: "class_thresholds = \\[find_class_thresholds", sentences: [0]}
+      - {type: box, box: [40, 230, 860, 470], text: "the test images choose the cut\nand then score it:\nthe best-looking cut among many\nlooks better than it will be", font: diagram_text, outline: yellow, highlight: [0, 1]}
+      - {type: box, box: [900, 230, 1740, 470], text: "the temperature explorer, where you\nchoose the logit temperature of the\nexport, works from the same test split\nand reports no calibration error", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 510, 1740, 700], text: "with fewer than about {{classification.m1.few_positives}} right answers for a class,\nthe precision you get in production falls short of the target, sometimes far short", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "The problem is that the same test images both choose the threshold and then report its precision."
+      - "Among all the possible cuts, taking the one that looks best on these images is like keeping the luckiest of many coin flips: on new images, it will do worse."
+      - "The temperature explorer, where you choose the logit temperature of the export, the number that divides the logits so that probabilities match how often the model is right, works from that same split, and reports no calibration error to check your choice."
+      - "So for a class with fewer than about {{classification.m1.few_positives}} right answers in the test split, expect the precision you get in production to fall short of the target you asked for."
+
+  # Why the test images flatter the threshold, on made-up scores of one class
+  - kind: html
+    page: diagram
+    title: "Why the same images flatter the threshold"
+    code_reference: "vision_training/evaluation/classification/threshold_finder.py · find_score_threshold"
+    # Made-up scores of one class on the test images and on new images, cut at the same threshold
+    example: true
+    elements:
+      - {type: text, position: [40, 10], text: "the test images of a made-up class, sorted by score: aqua right, red wrong", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 60, 1720, 150], values: [[1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0]], show_values: false, low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: text, position: [40, 200], text: "new images of the same class, sorted by score, cut at the same place", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [40, 250, 1720, 340], values: [[1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0]], show_values: false, low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[880, 40], [880, 360]], colour: yellow, head: none, dash: [10, 8], label: "the threshold", label_position: [890, 375], label_anchor: la}
+      - {type: box, box: [40, 420, 860, 600], text: "test images: 8 of 8 right above the cut\nprecision 100 %", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [900, 420, 1720, 600], text: "new images: 7 of 8 right above the cut\nprecision 87.5 %, below the target", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 630, 1720, 720], text: "the fewer test images a class has, the more of its threshold is luck", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "Picture it on a made-up class: on its test images, the cut lands just before the first wrong answer, so eight of the eight images above it are right, a precision of one hundred percent."
+      - "On new images of the same class, nothing keeps a wrong answer from scoring above that cut, and here one does: seven of eight, below the target."
+      - "With many test images, such luck averages out; the fewer a class has, the more of its threshold is luck."
+
+  # How it was proven, the fix, and what to do
+  - kind: html
+    page: diagram
+    title: "The proof, the fix, and what to do"
+    code_reference: "vision_training/evaluation/classification/temperature_explorer.py · describe_temperature"
+    elements:
+      - {type: box, box: [40, 30, 1740, 170], text: "proven by reading the code: the test probabilities feed find_class_thresholds and the temperature explorer;\nno run was needed to show the selection, its size depends on your data", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 210, 1740, 370], text: "fix: fit thresholds and temperature on a separate calibration split, or require a lower confidence bound\non the precision; report the negative log-likelihood and the calibration error in the explorer", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 410, 1740, 570], text: "until then: hold back labelled images the thresholds never saw, evaluate the checkpoint on them\nwith scripts/evaluation/evaluate_checkpoint.py, and compare the precision with the target", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "This was proven by reading the code, no run needed: the test probabilities feed both the threshold search and the temperature explorer, and how much precision you lose depends on your data."
+      - "The fix fits both on a separate calibration split, or requires a lower confidence bound on the precision, and adds a calibration error to the explorer."
+      - "Until then, hold back labelled images the thresholds never saw, evaluate the checkpoint on them with the evaluate checkpoint script, which takes another labelled split, and compare the precision you get with the target."
+
+  # Multi-label batch accuracy: the situation, the two metrics on a made-up batch
+  - kind: html
+    page: diagram
+    title: "A training accuracy that looks fine"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_batch_metrics"
+    # Made-up multi-label batch of six images over twelve classes, with a model predicting no class at all
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "made-up batch: rows are images, columns classes, bright the true labels", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 70], text: "labels", font: diagram_bold, anchor: la}
+      - {type: grid, box: [40, 110, 640, 410], values: [[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]], low_colour: box, high_colour: yellow, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: text, position: [700, 70], text: "predictions: no class at all", font: diagram_bold, anchor: la}
+      - {type: grid, box: [700, 110, 1300, 410], values: [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], low_colour: box, high_colour: yellow, minimum: 0, maximum: 1, highlight: [1]}
+      - {type: box, box: [1340, 110, 1740, 250], text: "batch accuracy:\n66 of 72 yes-or-no\ndecisions right", font: diagram_small, outline: red, appear: 1, highlight: [2]}
+      - {type: box, box: [1340, 270, 1740, 410], text: "subset accuracy:\n0 of 6 images\nfully right", font: diagram_small, outline: yellow, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 450, 1740, 560], text: "computed, not run: on sparse labels, predicting nothing scores {{classification.m2.batch_accuracy_low:percent_label}} to {{classification.m2.batch_accuracy_high:percent_label}} batch accuracy · subset accuracy near zero on {{classification.m2.class_count}}+ classes", font: diagram_small, outline: border, appear: 3, highlight: [4]}
+      - {type: box, box: [40, 590, 1740, 710], text: "fix: micro or macro F1 per batch; macro F1 or macro average precision as the multi-label headline", font: diagram_text, outline: aqua, appear: 4, highlight: [5]}
+    narration:
+      - "Say you watch a multi-label run in TensorBoard, where most images hold only one or a few of many classes."
+      - "Here is a model that predicts no class at all, for any image."
+      - "The training batch accuracy counts every yes-or-no decision of every image, and since most answers should be no, it reads 66 of 72 right: a model that has learned nothing looks good."
+      - "The test headline, subset accuracy, counts an image as right only if every one of its classes is right, so here it reads 0 of 6, and stays near zero for much of a long run."
+      - "This one was not run: from how sparse the labels are, the report computes that a model predicting nothing would read {{classification.m2.batch_accuracy_low:percent_label}} to {{classification.m2.batch_accuracy_high:percent_label}} batch accuracy, so the two numbers you watch disagree, and neither tells you how the run is going."
+      - "The fix tracks F1 per batch, and makes macro F1 or macro average precision the headline of a multi-label run."
+
+  # The one-image test split: the situation, what each metric becomes, what to do
+  - kind: html
+    page: diagram
+    title: "One test image per class"
+    # zero or one: the only recalls a class with a single test image can have
+    literal_numbers: [zero]
+    code_reference: "vision_training/evaluation/classification/classification_metrics.py · compute_metrics_from_confusion_matrix"
+    elements:
+      - {type: text, position: [40, 20], text: "the ImageNet-22k test split, classes by number of test images", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 1000, 270]
+        orientation: horizontal
+        values: "{{classification.m3.class_bars}}"
+        labels: ["one image", "no image"]
+        value_labels: ["{{classification.m3.single_image_classes:,}} classes", "{{classification.m3.absent_classes:,}} classes"]
+        colours: [yellow, dim]
+        label_width: 200
+        highlight: [0]
+      - {type: box, box: [40, 310, 560, 540], text: "the recall of a class:\nzero or one\nbalanced accuracy\n= accuracy", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [600, 310, 1140, 540], text: "macro F1 counts\nan absent class once\na prediction lands on it", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1180, 310, 1720, 540], text: "a threshold from\none image: no meaning,\nyet {{classification.m3.sorts:,}} sorts", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 1720, 710], text: "no fix in the report: read the per-class metrics of this split with care, and do not deploy its thresholds", font: diagram_text, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "Suppose you evaluate an ImageNet-22k model on the test split of the example, Small, Medium and Large files: it holds a single image for each of {{classification.m3.single_image_classes:,}} classes, and none at all for {{classification.m3.absent_classes:,}}."
+      - "Recall, the share of a class's images that are found, can then only be zero or one, so balanced accuracy, the mean recall over classes, is just the accuracy again."
+      - "Macro F1, the mean F1 over classes, counts an absent class only once a prediction lands on it, which punishes some mistakes and not others."
+      - "And a threshold chosen from one image means nothing, yet the evaluation still runs {{classification.m3.sorts:,}} sorts to find them."
+      - "The report proposes no fix: read the per-class metrics of this split with care, and do not deploy its thresholds."
+
+  # The medium and low-severity metric items, a sentence each
+  - kind: html
+    page: diagram
+    title: "The smaller metric items"
+    # zero: the score an absent class gets in macro F1 and in TensorBoard
+    literal_numbers: [zero]
+    code_reference: "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+    elements:
+      - {type: box, box: [40, 20, 1720, 220], text: "single-label runs: independent per-class thresholds can accept several classes\nfor one image, unlike the deployed model, which keeps the top class", font: diagram_text, outline: yellow, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 240, 1720, 440], text: "curves: evenly spread points leave only a handful at the high-precision end,\nwhere the thresholds sit", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 460, 1720, 660], text: "a class absent from the test split: a dash in the report table, a zero in macro F1\nonce predicted, fake zero scores in TensorBoard when never predicted", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "The smaller metric items, in a sentence each: in a single-label run, each class has its own threshold, so a low one can accept several classes for the same image, unlike the deployed model, which keeps only the top class."
+      - "The curves keep evenly spread points, which leaves only a handful at the high-precision end where thresholds sit."
+      - "And a class absent from the test split shows as a dash in the report table, yet counts as zero in macro F1 once something predicts it, and when nothing does, it logs fake zero scores to TensorBoard."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Thresholds and temperature fitted on the test split", sentences: [0]}
+      - {text: "Multi-label batch accuracy looks high on a model that learned nothing", sentences: [1]}
+      - {text: "One test image per class: metrics that say little", sentences: [2]}
+      - {text: "Smaller: thresholds per class, sparse curve points, absent classes", sentences: [3]}
+    narration:
+      - "To recap: the test split both chooses the thresholds and scores them, so deployed precision falls short, most for classes with few test images."
+      - "In multi-label runs, the batch accuracy looks high even for a model predicting nothing, so watch F1 instead."
+      - "The ImageNet-22k test split of one image per class makes balanced accuracy, macro F1 and thresholds say little."
+      - "And the smaller items touch thresholds per class, sparse curve points and absent classes."
+      - "The next chapter turns to the speed and memory of the evaluation."

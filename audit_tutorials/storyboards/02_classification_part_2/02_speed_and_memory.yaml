@@ -1,0 +1,306 @@
+# Image classification audit, part 2, chapter 2: the speed and memory findings of
+# documentation/task_audit/classification.md, each told from the situation of a user to the fix: the strided column
+# sorts and the copied tables of the large-K evaluation, the softmax of every training step timed on the GB10 and
+# downgraded, the float64 softmaxes of the temperature explorer, the GPU syncs of the error images, and the medium and
+# low-severity speed items in a sentence each. Coordinates of the html scenes are in pixels of the content area
+# (1760 x 740); the facts are read from the report by audit_tutorials/figures/classification/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: classification_part_2
+series_title: "Audit · Image Classification (CLS) · Metrics and speed"
+chapter: 2
+title: "Speed and memory"
+output_name: audit_classification_part_2_02_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [classification]
+references:
+  - "documentation/task_audit/classification.md"
+  - "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+  - "vision_training/models/classification/image_classifier.py · ImageClassifier.forward"
+  - "vision_training/models/classification/inference_classifier.py · InferenceClassifier.forward"
+  - "vision_training/evaluation/classification/temperature_explorer.py · describe_temperature"
+  - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.dump_errors"
+scenes:
+  - kind: title_card
+    heading: "Speed and memory"
+    subheading: "A large evaluation table, a softmax nobody reads, an explorer and error images that stall"
+    footnote: "Audit · Image Classification (CLS) · Metrics and speed · the second chapter"
+    narration:
+      - "This chapter covers where the evaluation and the training lose time and memory: {{classification.scorecard.speed:words}} priority findings, then the smaller ones in a sentence each."
+
+  # Large-K evaluation: the situation, the table, and why reading a column is slow
+  - kind: html
+    page: diagram
+    title: "An evaluation that fills the shared memory"
+    code_reference: "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+    elements:
+      - {type: box, box: [40, 20, 1720, 110], text: "the GB10: the CPU and the GPU share one memory, so what the evaluation takes, a training beside it loses", font: diagram_text, outline: border, highlight: [0]}
+      - {type: text, position: [40, 140], text: "the test probabilities: one row per image, one column per class, stored row after row", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [40, 180, 900, 480], values: [[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], show_values: false, low_colour: box, high_colour: violet, minimum: 0, maximum: 1, appear: 1, highlight: [2]}
+      - {type: box, box: [940, 180, 1720, 300], text: "{{classification.p1.low_images:,}} to {{classification.p1.high_images:,}} images\nby {{classification.p1.class_count:,}} classes", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [940, 320, 1720, 480], text: "one class: one value per row,\n{{classification.p1.stride_kilobytes}} KB apart in memory,\nnearly every read misses the cache", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 520, 1720, 700], text: "find_class_thresholds: one column at a time,\na CPU sort for every class and every target precision", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you evaluate an ImageNet-22k checkpoint on the GB10, where the CPU and the GPU share the same memory, so whatever the evaluation takes, a training running beside it loses."
+      - "The test probabilities form a table with one row per image and one column per class: {{classification.p1.low_images:,}} to {{classification.p1.high_images:,}} images, by {{classification.p1.class_count:,}} classes."
+      - "The table is stored row after row, so the values of one class sit {{classification.p1.stride_kilobytes}} kilobytes apart, and reading them misses the processor cache, the small fast memory next to the cores, at nearly every value."
+      - "Yet find class thresholds reads the table one column at a time, and sorts every column on the CPU, once per class and per target precision."
+
+  # Large-K evaluation: the copy of the joined table, the memory peak, and how it was proven
+  - kind: html
+    page: diagram
+    title: "The table, copied"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_evaluation_results"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 90]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/classification_trainer.py, function: ClassificationTrainer.compute_evaluation_results, start: "        probabilities = torch.cat\\(tensors=accumulator", end: "        labels = torch.cat\\(tensors=accumulator"}
+        highlights:
+          - {match: "probabilities = torch.cat", sentences: [0]}
+      - type: grouped_bars
+        box: [40, 130, 1180, 450]
+        orientation: horizontal
+        groups: ["{{classification.p1.low_images:,}} images", "{{classification.p1.high_images:,}} images"]
+        label_width: 220
+        series:
+          - {name: "list of batches", colour: violet, values: "{{classification.p1.list_values}}", value_labels: ["{{classification.p1.table_low}} GB", "{{classification.p1.table_high}} GB"]}
+          - {name: "joined copy", colour: magenta, values: "{{classification.p1.list_values}}", value_labels: ["{{classification.p1.table_low}} GB", "{{classification.p1.table_high}} GB"]}
+          - {name: "boolean right answers", colour: yellow, values: "{{classification.p1.mask_values}}", value_labels: ["{{classification.p1.mask_low}} GB", "{{classification.p1.mask_high}} GB"]}
+        highlight: [0, 1]
+      - {type: box, box: [1220, 130, 1720, 450], text: "peak near\n{{classification.p1.peak_low}} to {{classification.p1.peak_high}} GB", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 490, 1720, 700], text: "proven from the shapes: the number of images times the number of classes gives every size;\nhow much faster the fix runs was not measured, a hypothesis", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "Before that, torch cat joins the test batches into one table, while the list of batches stays alive beside it: a copy and its original, of {{classification.p1.table_low}} to {{classification.p1.table_high}} gigabytes each."
+      - "A boolean table of the right answers adds up to {{classification.p1.mask_high}} gigabyte more, so the evaluation peaks near {{classification.p1.peak_low}} to {{classification.p1.peak_high}} gigabytes."
+      - "Those sizes are proven from the shapes alone, the number of images times the number of classes; how much faster the fix would run was not measured, so it stays a hypothesis."
+
+  # Large-K evaluation: the calculation behind the memory sizes, on the card of a proof without a run
+  - kind: html
+    page: diagram
+    title: "The calculation behind it"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "table", font: diagram_bold, fill: violet, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "one float32 number per test image and class: {{classification.p1.low_images:,}} to {{classification.p1.high_images:,}} images\nby {{classification.p1.class_count:,}} classes, {{classification.p1.table_low}} to {{classification.p1.table_high}} GB", font: diagram_text, outline: violet, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "copies", font: diagram_bold, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "the list of batches and the joined table, alive together: twice that", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "right answers", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "one boolean per image and class: {{classification.p1.mask_low}} to {{classification.p1.mask_high}} GB", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "peak", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "{{classification.p1.peak_low}} to {{classification.p1.peak_high}} GB at once, from the shapes alone", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "not measured", font: diagram_bold, fill: violet, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "how long the column sorts take, and how much faster the fix would be", font: diagram_text, outline: violet, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the calculation behind those sizes, since no run measured them: the table holds one float32 number per test image and per class, {{classification.p1.table_low}} to {{classification.p1.table_high}} gigabytes."
+      - "The list of batches and the joined table are alive together, so twice that."
+      - "The table of right answers holds one boolean per image and class, up to {{classification.p1.mask_high}} gigabyte more."
+      - "Added up, the evaluation peaks near {{classification.p1.peak_low}} to {{classification.p1.peak_high}} gigabytes, from the shapes alone."
+      - "What was not measured is how long the column sorts take, and how much faster the fix would be: that part stays a hypothesis."
+
+  # Large-K evaluation: the fix and what to do until then
+  - kind: html
+    page: diagram
+    title: "The fix, and what to do"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 200], text: "fix, when no threshold is needed: the headline metrics streamed on the GPU,\nbatch after batch, in under a megabyte", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 230, 1720, 430], text: "when thresholds are needed: free the list once joined, skip classes with no test image,\none sort for every target, contiguous tiles sorted on the GPU", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 460, 1720, 640], text: "until then: plan for a peak near {{classification.p1.peak_high}} GB at every ImageNet-22k evaluation,\nwhen you choose what trains beside it", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+    narration:
+      - "The fix streams the headline metrics on the GPU, batch after batch, when no threshold is needed."
+      - "And when thresholds are needed, it frees the list once joined, skips classes with no test image, sorts each class once for every target, and sorts contiguous tiles on the GPU."
+      - "Until then, plan for a peak near {{classification.p1.peak_high}} gigabytes at every ImageNet-22k evaluation when you choose what trains beside it."
+
+  # Training softmax: the situation, what is meant to happen, the line, the measurement and the downgrade
+  - kind: html
+    page: diagram
+    title: "A softmax nobody reads in training"
+    code_reference: "vision_training/models/classification/image_classifier.py · ImageClassifier.forward"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 110]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/classification/image_classifier.py, start: "        outputs = \\{\"class_logits\": class_logits,", end: "output_mode=self.output_mode\\)\\}"}
+        highlights:
+          - {match: "class_probabilities", sentences: [1]}
+      - {type: box, box: [40, 150, 860, 400], text: "the loss reads the logits\nand makes its own probabilities:\nnothing in training reads\nclass_probabilities", font: diagram_text, outline: border, highlight: [0, 1]}
+      - {type: box, box: [900, 150, 1720, 400], text: "the softmax keeps what the\nbackward pass would need,\nat every training step", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+    narration:
+      - "Say you profile a training step of an ImageNet-22k model to see where the time goes: the loss reads the logits and makes its own probabilities from them."
+      - "Yet at every step, the ImageClassifier also computes class probabilities with a softmax, and keeps what the backward pass would need, though nothing reads them."
+
+  # Training softmax: the test behind the timing, on the card of every measurement
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the classification head and its cross entropy loss, on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "a batch of {{classification.p2.batch_size}} images over {{classification.p2.class_count:,}} classes, the size of ImageNet-22k", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "number format", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "FP32, then BF16", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "milliseconds added to each training step,\nand the share of the time of the head and the loss", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "the forward pass with the softmax, and without it", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the test behind its cost: the classification head and its cross entropy loss, timed on the GB10 GPU."
+      - "The data: a batch of {{classification.p2.batch_size}} images over {{classification.p2.class_count:,}} classes, the size of the ImageNet-22k models."
+      - "It was timed in FP32, the full-precision floats, then in BF16, the half-size floats of mixed precision."
+      - "The score: the milliseconds the softmax adds to each training step, and its share of the time of the head and the loss."
+      - "And the comparison: the same forward pass with the softmax, and without it."
+
+  # Training softmax: what the timing found, the double softmax at inference, the fix, and what to do
+  - kind: html
+    page: diagram
+    title: "What the timing found, and the fix"
+    code_reference: "vision_training/models/classification/inference_classifier.py · InferenceClassifier.forward"
+    elements:
+      - {type: box, box: [40, 10, 860, 200], text: "FP32: +{{classification.p2.fp32_milliseconds}} ms a step, +{{classification.p2.fp32_head_share:percent}}\nof the head and the loss", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 10, 1720, 200], text: "BF16: +{{classification.p2.bf16_milliseconds}} ms a step, +{{classification.p2.bf16_head_share:percent}}\nof the head and the loss", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [40, 220, 1720, 330], text: "under {{classification.p2.step_share:percent_label}} of a full step with the backbone: lowered from {{classification.p2.previous_severity}} to {{classification.P2.severity}}", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - type: listing
+        box: [40, 350, 1720, 440]
+        appear: 2
+        font: diagram_monospace_small
+        source: {file: vision_training/models/classification/inference_classifier.py, start: "        class_logits = self.model\\(input_tensor=images\\)\\[\"class_logits\"\\]", end: "output_mode=self.output_mode\\)$"}
+        highlights:
+          - {match: "self.model\\(input_tensor=images\\)", sentences: [2]}
+          - {match: "convert_logits_to_probabilities", sentences: [2]}
+      - {type: box, box: [40, 460, 1720, 560], text: "the model computes probabilities that are thrown away, then the classifier computes them again", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 575, 1720, 650], text: "fix: class probabilities only when asked for; InferenceClassifier runs backbone, pooling and head directly", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 665, 1720, 735], text: "remove it because nothing reads it, not for the speed", font: diagram_small, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "In FP32 the softmax added {{classification.p2.fp32_milliseconds}} milliseconds per step, and in BF16 {{classification.p2.bf16_milliseconds}}: about a third more time on the head and the loss."
+      - "But a full training step also runs the backbone, and next to it, the softmax stays under {{classification.p2.step_share:percent_label}} of the step, so the timing lowered the finding from {{classification.p2.previous_severity}} to {{classification.P2.severity}}."
+      - "The exported inference classifier does the same: the model computes probabilities that are thrown away, then the classifier computes them again, from the logits divided by the temperature."
+      - "The fix computes class probabilities only when asked for, and lets the inference classifier run the backbone, the pooling and the head directly."
+      - "So remove it because nothing reads it, not to make your training faster."
+
+  # Temperature explorer: what the page is for, before what it costs
+  - kind: html
+    page: diagram
+    title: "What the temperature explorer is for"
+    code_reference: "vision_training/evaluation/classification/temperature_explorer.py · describe_temperature"
+    elements:
+      - {type: box, box: [40, 15, 1720, 155], text: "probabilities piled up near one: a threshold can hardly separate right from wrong", font: diagram_text, outline: yellow, highlight: [0]}
+      - {type: box, box: [40, 175, 1720, 335], text: "temperature_explorer.html, written with the per-class report: a slider of temperatures;\nthe logits divided by a temperature above one spread the probabilities squeezed against one", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 355, 1720, 515], text: "for every class drawn: a histogram of the scores of its own images,\nits threshold and recall at every target precision", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 535, 1720, 695], text: "scripts/evaluation/serve_temperature_explorer.py saves the chosen temperature\nwith its thresholds, and the export reads them when use_saved_temperature is on", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose the probabilities of your classifier pile up near one, so that a threshold can hardly separate the right answers from the wrong ones: the temperature explorer is the page made for that."
+      - "Written with the per-class report, it offers a slider of temperatures: dividing the logits by a temperature above one spreads the probabilities squeezed against one."
+      - "For every class it draws, it shows a histogram of the scores of the class's own images, with the threshold and the recall reached at every target precision."
+      - "Once you pick a temperature, the serve temperature explorer script saves it with its thresholds, and the export reads them when you ask it to."
+
+  # Temperature explorer: what it needs, what the code does, the fix
+  - kind: html
+    page: diagram
+    title: "The explorer: every class, to show a few"
+    code_reference: "vision_training/evaluation/classification/temperature_explorer.py · describe_temperature"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 110]
+        font: diagram_monospace_small
+        source: {file: vision_training/evaluation/classification/temperature_explorer.py, start: "    probabilities = compute_temperature_probabilities\\(class_logits=class_logits", end: "    shown_probabilities = probabilities\\[:, shown_class_indices\\]"}
+        highlights:
+          - {match: "probabilities = compute_temperature_probabilities", sentences: [1]}
+          - {match: "shown_probabilities = ", sentences: [1]}
+      - {type: box, box: [40, 150, 860, 400], text: "a slider of {{classification.p3.temperature_count}} temperatures,\nat most {{classification.p3.shown_classes}} classes drawn", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [900, 150, 1720, 400], text: "at every temperature: a float64\nsoftmax of every class, then\nat most {{classification.p3.shown_classes}} classes kept", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 430, 1720, 550], text: "and the trainer joins the logits twice, and builds the right answers again", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 710], text: "fix: keep the drawn classes before the softmax, reuse the joined logits and the right answers;\nruns only with per_class_report, off in the ImageNet-22k files", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "For each of the {{classification.p3.temperature_count:words}} temperatures of its slider, the page needs the scores of at most {{classification.p3.shown_classes}} classes, the ones it draws."
+      - "Yet at every temperature, describe temperature computes a float64 softmax over every class, and only then keeps the drawn ones."
+      - "The trainer also joins the logits twice in a row, and the explorer builds the table of right answers again; all of this is proven by reading the code."
+      - "The fix keeps the drawn classes first and reuses what exists; until then, the cost only comes with the per-class report, which the ImageNet-22k files leave off."
+
+  # Error images: what a stall of the CPU on the GPU looks like, on a made-up timeline
+  - kind: html
+    page: diagram
+    title: "What a stall looks like"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.dump_errors"
+    # Made-up timeline of the CPU and the GPU, with and without a read of a single GPU value
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "usually: the CPU queues work and moves on, both stay busy", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 90], text: "CPU", font: diagram_bold, anchor: la}
+      - {type: box, box: [200, 70, 560, 140], text: "queue step a", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [580, 70, 940, 140], text: "queue step b", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [960, 70, 1320, 140], text: "queue step c", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: text, position: [40, 180], text: "GPU", font: diagram_bold, anchor: la}
+      - {type: box, box: [380, 160, 760, 230], text: "run step a", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: box, box: [770, 160, 1150, 230], text: "run step b", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: box, box: [1160, 160, 1540, 230], text: "run step c", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: text, position: [40, 320], text: "with a read of one GPU value in Python: the CPU stops until the GPU is done, then the GPU sits idle", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: text, position: [40, 390], text: "CPU", font: diagram_bold, anchor: la, appear: 1}
+      - {type: box, box: [200, 370, 560, 440], text: "queue step a", font: diagram_small, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [570, 370, 950, 440], text: "stalled: reading a value", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [960, 370, 1320, 440], text: "queue step b", font: diagram_small, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 480], text: "GPU", font: diagram_bold, anchor: la, appear: 1}
+      - {type: box, box: [570, 460, 950, 530], text: "run step a", font: diagram_small, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [960, 460, 1320, 530], text: "idle", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1330, 460, 1710, 530], text: "run step b", font: diagram_small, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 590, 1720, 710], text: "inside a Python loop over the images of a batch, the stall comes back at every read", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+    narration:
+      - "First, what a stall is: usually the CPU queues work for the GPU and moves on at once, so both stay busy."
+      - "But when Python reads a single value held by the GPU, the CPU must stop until the GPU has finished everything queued before it, and the GPU then sits idle until the CPU queues more."
+      - "Inside a Python loop over the images of a batch, that stall comes back at every read."
+
+  # Error images: the situation, the loop, the syncs, the fix
+  - kind: html
+    page: diagram
+    title: "Error images, one stall per read"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.dump_errors"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 90]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/classification_trainer.py, start: "            true_class_index = int\\(batch\\[\"labels\"\\]\\[sample_index\\]\\)", end: "            predicted_class_index = int\\(probabilities\\[sample_index\\].argmax\\(\\)\\)"}
+        highlights:
+          - {match: "int\\(", sentences: [1]}
+      - {type: box, box: [40, 130, 860, 360], text: "a read of one GPU value from Python:\nthe CPU stalls until the GPU\nhas finished all its queued work", font: diagram_text, outline: border, highlight: [1]}
+      - {type: box, box: [900, 130, 1720, 360], text: "{{classification.p4.per_sample_low}} to {{classification.p4.per_sample_high}} reads per image:\n{{classification.p4.syncs_low}} to {{classification.p4.syncs_high}} stalls\nper batch of {{classification.p4.batch_size}}", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 390, 1720, 520], text: "the CPU copies of the same values, made a few lines earlier, are left unused", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 550, 1720, 710], text: "fix: read the CPU copies, and loop over the wrong images only;\nerror_dumps is off in the files, so this costs only when you turn it on", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Faced with a class that keeps being confused, you may turn on error dumps, which saves every misclassified test image with its true and predicted class."
+      - "To find them, dump errors loops over the images of a batch in Python and reads single values from the GPU: the stall just drawn, at every read."
+      - "With {{classification.p4.per_sample_low}} to {{classification.p4.per_sample_high}} reads per image, that is {{classification.p4.syncs_low}} to {{classification.p4.syncs_high}} stalls per batch of {{classification.p4.batch_size}}, while CPU copies of the same values, made a few lines earlier, sit unused."
+      - "The fix reads those copies and loops over the wrong images only; until then, the cost only comes when you turn error dumps on."
+
+  # The medium and low-severity speed items, a sentence each
+  - kind: html
+    page: diagram
+    title: "The smaller speed items"
+    code_reference: "documentation/task_audit/classification.md"
+    elements:
+      - {type: box, box: [40, 20, 1720, 180], text: "save_predictions: a Python dictionary for every image and class held in memory\nbefore the file is written; writing the rows one by one would do", font: diagram_text, outline: violet, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 200, 1720, 360], text: "the curve and confusion figures are drawn with matplotlib on the training thread,\nand the macro curve metrics are computed twice", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 380, 1720, 540], text: "the dataset reads every record again to count its classes,\ninstead of counting them in the pass that already reads them", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1720, 720], text: "shared with every task: the batched augmentation, and one test pass for both weight copies\n(the shared pipeline video)", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+    narration:
+      - "The smaller speed items, in a sentence each: save predictions holds a Python dictionary for every image and every class in memory before writing the file, where writing the rows one by one would do."
+      - "The curve and confusion figures are drawn with matplotlib on the training thread, and the macro curve metrics are computed twice."
+      - "The dataset reads every record again to count its classes, instead of counting them in the pass that already reads them."
+      - "And the speedups shared with every task, a batched augmentation and a single test pass for both copies of the weights, are told in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Large-K evaluation: column sorts, a peak near {{classification.p1.peak_high}} GB", sentences: [0]}
+      - {text: "Training softmax: real but small, lowered to {{classification.P2.severity}}", sentences: [1]}
+      - {text: "Explorer: every class at every temperature", sentences: [2]}
+      - {text: "Error images: a stall at every read", sentences: [3]}
+      - {text: "Smaller: predictions file, figures, class counts", sentences: [4]}
+    narration:
+      - "To recap: an ImageNet-22k evaluation sorts its table column by column and keeps it twice in memory, so plan for its memory peak."
+      - "The training softmax is real but small, so remove it because nothing reads it, not for speed."
+      - "The temperature explorer computes every class at every temperature, though it shows only a few."
+      - "The error images stall the CPU at every value read from the GPU, but only when you turn them on."
+      - "And the smaller items touch the predictions file, the figures and the class counts."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
