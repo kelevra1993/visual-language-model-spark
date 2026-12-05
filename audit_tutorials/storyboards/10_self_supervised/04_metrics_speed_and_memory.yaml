@@ -1,0 +1,214 @@
+# Self-supervised learning audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/self_supervised.md: more k-NN voters than reference images per class in the ImageNet-22k
+# template, the uncentered representations and the centering measured in two regimes, the views drawn one image at a
+# time and their GB10 timings, the projection head run by the evaluation for nothing, the k-NN and the effective rank on
+# the CPU, the startup reads of a large data set and the smaller metric items. Coordinates of the html scenes are in
+# pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/self_supervised/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
+# yellow for metrics, violet for speed.
+series: self_supervised
+series_title: "Audit · Self-Supervised Learning (SSL)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_self_supervised_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "documentation/task_audit/self_supervised.md"
+  - "vision_training/evaluation/self_supervised/representation_metrics.py · compute_nearest_neighbour_predictions"
+  - "vision_training/evaluation/self_supervised/representation_metrics.py · compute_effective_rank"
+  - "vision_training/evaluation/self_supervised/representation_metrics.py · select_reference_samples"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.represent"
+  - "vision_training/data/augmentations.py · DataAugmenter.create_views"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.encode_reference_images"
+  - "vision_training/data/grouped_batch_sampler.py · build_grouped_batch_sampler"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "Votes from other classes, uncentered vectors, views drawn one by one"
+    footnote: "Audit · Self-Supervised Learning (SSL) · the fourth chapter"
+    narration:
+      - "This chapter covers how the k-NN can mislead, then where time goes, measured on the GB10 GPU."
+
+  - kind: html
+    page: diagram
+    title: "More voters than references per class"
+    code_reference: "vision_training/evaluation/self_supervised/representation_metrics.py · compute_nearest_neighbour_predictions"
+    elements:
+      - type: listing
+        box: [40, 10, 900, 220]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/self_supervised/configuration_example.yaml, keys: [ExperimentConfiguration.evaluation.number_neighbours, ExperimentConfiguration.evaluation.number_reference_images_per_class], comments: false}
+        highlights:
+          - {key: ExperimentConfiguration.evaluation.number_neighbours, sentences: [0]}
+          - {key: ExperimentConfiguration.evaluation.number_reference_images_per_class, sentences: [0]}
+      - {type: box, box: [960, 10, 1720, 220], text: "{{self_supervised.m1.neighbours}} voters, at most\n{{self_supervised.m1.references_per_class}} from the right class", font: diagram_text, outline: yellow, highlight: [0]}
+      - type: listing
+        box: [40, 250, 1720, 310]
+        font: diagram_monospace_small
+        source: {file: vision_training/evaluation/self_supervised/representation_metrics.py, start: "    number_voting_neighbours = min\\(number_neighbours", end: "    number_voting_neighbours = min\\(number_neighbours"}
+        highlights:
+          - {match: "min\\(number_neighbours, normalized_references.shape\\[0\\]\\)", sentences: [2]}
+        appear: 2
+      - {type: text, position: [40, 350], text: "the votes for one test image of a perfect encoder", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [40, 390, 1720, 470], values: "{{self_supervised.m1.vote_grid}}", low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 500, 870, 590], text: "at least {{self_supervised.m1.wrong_share_minimum:percent}} of the votes\nfrom other classes", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 500, 1720, 590], text: "the cap is all the references,\nnot those of one class", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 615, 1720, 730], text: "fix: number_neighbours at most number_reference_images_per_class,\nand a warning in self_supervised_checks.py", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The ImageNet template lets {{config:vision_training/configurations/self_supervised/configuration_example.yaml#ExperimentConfiguration.evaluation.number_neighbours:words}} neighbours vote, but keeps only {{config:vision_training/configurations/self_supervised/configuration_example.yaml#ExperimentConfiguration.evaluation.number_reference_images_per_class:words}} reference images per class."
+      - "Picture a perfect encoder: it still gets at least {{self_supervised.m1.wrong_share_minimum:percent}} of its votes from other classes."
+      - "The code caps the vote at all the references; the fix keeps the neighbours at or below the references per class."
+
+  - kind: html
+    page: diagram
+    title: "Uncentered vectors after the ReLU"
+    code_reference: "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.represent"
+    elements:
+      - {type: box, box: [40, 20, 840, 230], text: "the backbone ends in a ReLU: no negative value\ncosines: mean {{self_supervised.m2.mean_cosine}}, minimum {{self_supervised.m2.minimum_cosine}}\nminus the mean of the references:\nmean {{self_supervised.m2.centered_mean_cosine}}, minimum {{self_supervised.m2.centered_minimum_cosine}}", font: diagram_small, outline: yellow, highlight: [0]}
+      - {type: text, position: [900, 20], text: "change of the k-NN accuracy once centered", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - type: bars
+        box: [900, 60, 1500, 470]
+        orientation: horizontal
+        values: "{{self_supervised.m2.gain_bars}}"
+        labels: ["SimCLR", "SimCLR, output BN", "Barlow Twins, wide", "Barlow Twins, narrow", "converged, k = {{self_supervised.m2.small_neighbours}}", "converged, k = {{self_supervised.m2.large_neighbours}}"]
+        value_labels: ["{{self_supervised.m2.simclr_gain:points}}", "{{self_supervised.m2.normalized_gain:points}}", "{{self_supervised.m2.wide_gain:points}}", "{{self_supervised.m2.narrow_gain:points}}", "{{self_supervised.m2.small_change:points}}", "{{self_supervised.m2.large_change:points}}"]
+        colours: [aqua, aqua, aqua, aqua, red, red]
+        label_width: 290
+        value_width: 150
+        appear: 1
+        highlight: [1, 2]
+      - {type: box, box: [40, 260, 840, 520], text: "short runs: {{self_supervised.setup.steps:,}} steps, {{self_supervised.m2.short_image_size}} pixels, k = {{self_supervised.m2.short_neighbours}}\nconverged: {{self_supervised.m2.converged_steps:,}} steps, {{self_supervised.m2.converged_image_size}} pixels,\n{{self_supervised.m2.converged_references:,}} references, {{self_supervised.m2.converged_tests:,}} test images\nthe vote temperature {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}}\nalready sharpens its neighbourhoods", font: diagram_small, outline: border, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 615, 1720, 730], text: "revised fix: reference-mean centering as an optional evaluation toggle, not a new default", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The backbone ends in a ReLU, so the cosines of its representations crowd into the positive half."
+      - "Subtracting the mean of the references gained {{self_supervised.m2.status_gain_low:points}} to {{self_supervised.m2.status_gain_high:points}} on every short run."
+      - "On the converged checkpoint of {{self_supervised.m2.converged_steps:,}} steps it changed k-NN by {{self_supervised.m2.small_change:points}} and {{self_supervised.m2.large_change:points}}, so the fix became an optional toggle."
+
+  - kind: html
+    page: diagram
+    title: "Views drawn one image at a time"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.create_views"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 300]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/augmentations.py, start: "            for view_index in range\\(NUMBER_VIEWS\\):", end: "                views.append\\(torch.stack\\(tensors=view_images\\)\\)"}
+        highlights:
+          - {match: "for image in float_images:", sentences: [0]}
+          - {match: "report = self.augment_sample\\(", sentences: [0]}
+      - type: grouped_bars
+        box: [40, 330, 1180, 600]
+        orientation: horizontal
+        groups: ["batch {{self_supervised.p1.small_batch}}", "batch {{self_supervised.p1.medium_batch}}", "batch {{self_supervised.p1.large_batch}}"]
+        label_width: 180
+        series:
+          - {name: "image by image, the repository", colour: violet, values: "{{self_supervised.p1.loop_bars}}", value_labels: ["{{self_supervised.p1.loop_small_milliseconds}} ms", "{{self_supervised.p1.loop_medium_milliseconds}} ms", "{{self_supervised.p1.loop_large_milliseconds}} ms"]}
+          - {name: "batched on the GPU", colour: aqua, values: "{{self_supervised.p1.batched_bars}}", value_labels: ["{{self_supervised.p1.batched_small_milliseconds}} ms", "{{self_supervised.p1.batched_medium_milliseconds}} ms", "{{self_supervised.p1.batched_large_milliseconds}} ms"]}
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1240, 330, 1720, 600], text: "{{self_supervised.p1.slowdown_low}}× to {{self_supervised.p1.slowdown_high}}× slower\n{{self_supervised.p1.kernels_low:,}} to {{self_supervised.p1.kernels_high:,}} tiny\nkernels per step at\nbatch {{self_supervised.p1.large_batch}}, reports\nformatted, then dropped", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 620, 1720, 730], text: "fix: one batched path for all the views, without the reports: {{self_supervised.p1.expected_low}}× to {{self_supervised.p1.expected_high}}× faster expected", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Create views loops over the images of the batch, view by view, calling augment sample on one image at a time."
+      - "Say you train at batch {{self_supervised.p1.medium_batch}}: create views took {{self_supervised.p1.loop_medium_milliseconds}} milliseconds on the GB10 against {{self_supervised.p1.batched_medium_milliseconds}} batched, {{self_supervised.p1.slowdown_low}} times slower, and {{self_supervised.p1.slowdown_high}} at batch {{self_supervised.p1.large_batch}}."
+      - "The fix is a batched path without the reports, expected {{self_supervised.p1.expected_low:words}} to {{self_supervised.p1.expected_high:words}} times faster."
+
+  - kind: html
+    page: diagram
+    title: "The head runs for nothing at evaluation"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.predict_batch"
+    # A unit word after the parameter counts of the heads, read from the report in millions
+    literal_numbers: [million]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 80]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/self_supervised_trainer.py, start: "        return self.model\\(input_tensor=batch\\[\"images\"\\]\\)", end: "        return self.model\\(input_tensor=batch\\[\"images\"\\]\\)"}
+        highlights:
+          - {match: "self.model\\(input_tensor=batch", sentences: [0]}
+      - {type: box, box: [40, 130, 480, 300], text: "test and reference\nimages", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[490, 215], [550, 215]]}
+      - {type: box, box: [560, 130, 1080, 300], text: "backbone and pooling\nrepresentations: read", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: arrow, points: [[1090, 215], [1150, 215]]}
+      - {type: box, box: [1160, 130, 1720, 300], text: "projection head\nembeddings: thrown away", font: diagram_text, outline: red, text_colour: red, highlight: [0]}
+      - {type: box, box: [40, 350, 860, 570], text: "compact SimCLR head {{self_supervised.p2.compact_head}}:\n{{self_supervised.p2.without_head_milliseconds}} against {{self_supervised.p2.with_head_milliseconds}} ms\nover {{self_supervised.p2.timed_images:,}} images, +{{self_supervised.p2.slowdown:percent}}", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 350, 1720, 570], text: "Barlow Twins heads: {{self_supervised.p2.head_millions_low}} to {{self_supervised.p2.head_millions_high}}\nmillion parameters, run on up to\n{{self_supervised.p2.images_per_checkpoint:,}} images per checkpoint", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 610, 1720, 730], text: "fix: predict_batch returns self.model.represent(images),\nand build_sample_image calls represent too", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "At evaluation, predict batch runs the whole model, projection head included, and throws its embeddings away."
+      - "The compact SimCLR head cost only {{self_supervised.p2.slowdown:percent}}, but Barlow Twins heads hold {{self_supervised.p2.head_millions_low}} to {{self_supervised.p2.head_millions_high}} million parameters."
+      - "The fix calls represent instead."
+
+  - kind: html
+    page: diagram
+    title: "The k-NN and the rank on the CPU"
+    code_reference: "vision_training/evaluation/self_supervised/representation_metrics.py · compute_effective_rank"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 70]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/self_supervised_trainer.py, start: "                representations.append\\(predictions\\[\"representations\"\\].detach\\(\\).float\\(\\).cpu\\(\\)\\)", end: "                representations.append\\(predictions\\[\"representations\"\\].detach\\(\\).float\\(\\).cpu\\(\\)\\)"}
+        highlights:
+          - {match: "\\.cpu\\(\\)", sentences: [0]}
+      - type: listing
+        box: [40, 90, 1720, 150]
+        font: diagram_monospace_small
+        source: {file: vision_training/evaluation/self_supervised/representation_metrics.py, start: "    singular_values = torch.linalg.svdvals", end: "    singular_values = torch.linalg.svdvals"}
+        highlights:
+          - {match: "svdvals\\(A=representations.double\\(\\)\\)", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 190, 860, 420], text: "k-NN: [{{constant:vision_training/evaluation/self_supervised/representation_metrics.py#SIMILARITY_CHUNK_SIZE}}, F] × [F, {{self_supervised.p3.reference_count:,}}],\ntop-k and votes on the CPU;\nthe bank: {{self_supervised.p3.bank_megabytes}} MB on the GPU", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 190, 1720, 420], text: "effective rank: a full float64\ndecomposition on the CPU,\n{{self_supervised.p3.decomposition_gibibytes}} GiB in the report's example", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 610, 1720, 730], text: "fix: chunked k-NN on the GPU; the rank from a thin QR on the GPU, the same singular values\nthe speed-up is a hypothesis", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The k-NN then runs on the CPU, over {{self_supervised.p3.reference_count:,}} references on ImageNet-22k, though the bank takes {{self_supervised.p3.bank_megabytes}} megabytes on the GPU."
+      - "The effective rank runs a full float64 decomposition on the CPU too."
+      - "The fix moves both to the GPU, the rank through a thin QR; the speed-up is a hypothesis."
+
+  - kind: text_panel
+    title: "Startup reads and smaller items"
+    font_size: 30
+    # A unit word after the record count, read from the report in millions
+    literal_numbers: [million]
+    columns:
+      - heading: "ImageNet-22k startup, evaluation"
+        lines:
+          - "select_reference_samples"
+          - "  keeps all {{self_supervised.p4.record_millions}}M records in RAM;"
+          - "  a bounded heap: ~{{self_supervised.p4.memory_ratio}}× less"
+          - "build_grouped_batch_sampler"
+          - "  unpickles the records {{self_supervised.p4.unpickle_count}}×"
+          - "EMA test evaluation decodes"
+          - "  ~{{self_supervised.p4.decoded_thousands}}k JPEGs twice"
+          - "  (the shared pipeline video)"
+      - heading: "smaller metric items"
+        lines:
+          - "the collapse watch"
+          - "  reads the first view only"
+          - "early effective rank near one:"
+          - "  unsettled batch statistics,"
+          - "  not a collapse, as the docstring"
+          - "  of compute_effective_rank warns"
+          - "Barlow Twins builds [D, D]"
+          - "  intermediates it can skip"
+    narration:
+      - "On ImageNet-22k, select reference samples holds all {{self_supervised.p4.record_millions}} million records in memory, and other reads repeat, as the shared pipeline video shows."
+      - "Smaller: the collapse watch reads only the first view, and early effective ranks near one come from unsettled batch statistics."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "More k-NN voters than references per class", sentences: [0]}
+      - {text: "Centering: gains on short runs, not when converged", sentences: [1]}
+      - {text: "Views image by image: {{self_supervised.p1.slowdown_low}}× to {{self_supervised.p1.slowdown_high}}× slower", sentences: [2]}
+      - {text: "The projection head runs at evaluation for nothing", sentences: [3]}
+      - {text: "k-NN and rank on the CPU, heavy startup reads", sentences: [4]}
+    narration:
+      - "To recap: the template lets more neighbours vote than a class has references."
+      - "Centering helps short runs only, so it becomes an option."
+      - "The views are drawn image by image, {{self_supervised.p1.slowdown_low}} to {{self_supervised.p1.slowdown_high}} times slower than a batch."
+      - "The projection head runs at evaluation for nothing."
+      - "And the k-NN and the rank run on the CPU, while startup reads too much."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
