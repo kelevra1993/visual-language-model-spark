@@ -1,0 +1,206 @@
+# Semantic segmentation audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/semantic_segmentation.md: the GB10 ladder lifting the 36-class synthetic recipe out of its
+# background collapse, the stationary point of cross entropy plus soft Dice at the class prior, the narrow last decoder
+# level, the residual shortcuts missing where a block changes its channel count with the unnormalized upsampling, the
+# recipe without warmup or deep supervision, and the class weights and receptive field of the medium-severity items.
+# Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/semantic_segmentation/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: semantic_segmentation
+series_title: "Audit · Semantic Segmentation (SEG)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_semantic_segmentation_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [semantic_segmentation]
+references:
+  - "documentation/task_audit/semantic_segmentation.md"
+  - "vision_training/losses/segmentation_losses.py · compute_dice_loss"
+  - "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter"
+  - "vision_training/models/segmentation/segmentation_decoder.py · SegmentationDecoder"
+  - "vision_training/models/components/convolution_block.py · ConvolutionBlock"
+  - "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "Why many classes collapse to background, and the ladder that lifted them"
+    footnote: "Audit · Semantic Segmentation (SEG) · the third chapter"
+    narration:
+      - "This chapter covers why the default recipe collapses to background on many classes, and the changes that lifted it."
+
+  - kind: html
+    page: diagram
+    title: "The ladder of changes"
+    code_reference: "documentation/task_audit/semantic_segmentation.md"
+    elements:
+      - {type: text, position: [40, 20], text: "foreground mean IoU, {{semantic_segmentation.setup.large_image_size}} pixels, {{semantic_segmentation.setup.large_steps:,}} cosine steps, higher is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 1150, 420]
+        orientation: horizontal
+        values: "{{semantic_segmentation.ladder.foreground_bars}}"
+        labels: ["repository default", "stabilized U-Net", "+ shortcuts", "+ foreground Log-Dice"]
+        value_labels: ["{{semantic_segmentation.ladder.default_foreground:percent}}", "{{semantic_segmentation.ladder.stabilized_foreground:percent}}", "{{semantic_segmentation.ladder.shortcut_foreground:percent}}", "{{semantic_segmentation.ladder.logdice_foreground:percent}}"]
+        colours: [red, aqua, aqua, aqua]
+        label_width: 330
+        highlight: [1, 2, 3]
+      - {type: box, box: [1420, 70, 1740, 420], text: "shape classes\nactive\n{{semantic_segmentation.ladder.default_active}} of {{semantic_segmentation.setup.foreground_class_count}}\nthen\n{{semantic_segmentation.ladder.stabilized_active}} of {{semantic_segmentation.setup.foreground_class_count}}", font: diagram_text, outline: aqua, highlight: [1, 2]}
+      - {type: box, box: [40, 450, 1740, 580], text: "stabilized: last level of {{semantic_segmentation.ladder.stabilized_channels}} channels, cross entropy without Dice, square-root class weights, deep supervision,\nbilinear upsampling, no squeeze and excitation · {{semantic_segmentation.ladder.stabilized_parameters:,}} parameters against {{semantic_segmentation.ladder.default_parameters:,}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 610, 1740, 720], text: "every rung: synthetic_shapes, {{semantic_segmentation.setup.large_train_images:,}} training images, batch {{semantic_segmentation.setup.batch_size}}, AdamW with cosine decay\nthe first rung changes many settings at once: its gain cannot be split among them", font: diagram_small, outline: red, appear: 4, highlight: [4]}
+    narration:
+      - "Faced with the {{semantic_segmentation.setup.class_count:words}}-class synthetic shapes, {{semantic_segmentation.setup.background_share:percent}} background, the default recipe paints almost everything background."
+      - "At {{semantic_segmentation.setup.large_image_size}} pixels, the repository model reached {{semantic_segmentation.ladder.default_foreground:percent}} foreground mean IoU, with {{semantic_segmentation.ladder.default_active:words}} of the {{semantic_segmentation.setup.foreground_class_count:words}} shape classes active."
+      - "Changing the head width, the losses, the class weights and the supervision together lifted it to {{semantic_segmentation.ladder.stabilized_foreground:percent}}, every class active."
+      - "Shortcuts with normalized upsampling then added {{semantic_segmentation.ladder.shortcut_gain:points}}, and a foreground Log-Dice {{semantic_segmentation.ladder.logdice_gain:points}}, for {{semantic_segmentation.ladder.logdice_foreground:percent}}."
+      - "Every rung used AdamW with cosine decay, and the first changed many settings at once, so its gain cannot be split."
+
+  - kind: html
+    page: diagram
+    title: "A stationary point at the class prior"
+    code_reference: "vision_training/losses/segmentation_losses.py · compute_dice_loss"
+    # "zero": the gradient of the proof of the report is exactly zero at the class prior, a property, not a measurement
+    literal_numbers: [zero]
+    elements:
+      - type: listing
+        box: [40, 20, 800, 200]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml, keys: [SegmentationLoss.cross_entropy_weight, SegmentationLoss.focal_gamma, SegmentationLoss.class_weighting, SegmentationLoss.dice_weight], comments: false}
+        highlights:
+          - {key: SegmentationLoss.focal_gamma, sentences: [0]}
+          - {key: SegmentationLoss.class_weighting, sentences: [0]}
+          - {key: SegmentationLoss.dice_weight, sentences: [0]}
+      - {type: box, box: [860, 20, 1720, 200], text: "every pixel predicts the class shares\nargmax: background everywhere\nmean IoU {{semantic_segmentation.l1.prior_mean_iou:percent}}", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 240, 820, 400], text: "at that point, cross entropy and soft Dice\nboth have a zero gradient\nfor every class bias", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: text, position: [880, 240], text: "gradient on a rare foreground pixel", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - type: bars
+        box: [880, 280, 1420, 400]
+        orientation: horizontal
+        values: "{{semantic_segmentation.l1.gradient_bars}}"
+        labels: ["cross entropy", "soft Dice"]
+        value_labels: ["reference", "{{semantic_segmentation.l1.dice_weaker}}× weaker"]
+        colours: [dim, red]
+        label_width: 200
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [40, 430, 1720, 540], text: "from a uniform start, the background Dice gradient is {{semantic_segmentation.l1.background_dice_stronger}}× the foreground one: the logits are pushed into the basin", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: foreground-only Log-Dice or Focal-Tversky, background out of Dice, focal_gamma {{semantic_segmentation.l1.focal_gamma}}, dampened class weights\nmeasured on the stabilized U-Net: Log-Dice at {{semantic_segmentation.ladder.logdice_weight}}, {{semantic_segmentation.ladder.logdice_gain:points}} foreground, {{semantic_segmentation.ladder.logdice_binary_gain:points}} binary foreground IoU", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "The recipe adds soft Dice to an unweighted cross entropy; picture a model predicting the class shares everywhere: its argmax is background, a mean IoU of {{semantic_segmentation.l1.prior_mean_iou:percent}}."
+      - "The report proves that both losses have a zero gradient there for every class bias, so training can rest there."
+      - "On a rare foreground pixel, the area boost of Dice cancels the softmax slope, leaving a gradient {{semantic_segmentation.l1.dice_weaker:words}} times weaker than cross entropy."
+      - "From a uniform start, the background Dice gradient is {{semantic_segmentation.l1.background_dice_stronger:words}} times the foreground one, pushing the logits into that basin."
+      - "The fix keeps Dice on the foreground only, in log form, with a focal factor and dampened weights; that Log-Dice added {{semantic_segmentation.ladder.logdice_gain:points}}."
+
+  - kind: html
+    page: diagram
+    title: "A narrow last decoder level"
+    code_reference: "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter"
+    elements:
+      - type: listing
+        box: [40, 20, 600, 400]
+        font: diagram_monospace_small
+        source: {file: vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml, keys: [SegmentationDecoder.convolutions], comments: false}
+        highlights:
+          - {match: "\"1\": \\[", sentences: [0, 1]}
+      - {type: cuboid, box: [660, 140, 760, 240], depth: 24, fill: blue, label: "[B, {{semantic_segmentation.l2.final_channels}}, H, W]", highlight: [0, 1]}
+      - {type: arrow, points: [[820, 190], [980, 190]], label: "pointwise", label_position: [900, 160]}
+      - {type: cuboid, box: [1010, 90, 1170, 250], depth: 40, fill: aqua, label: "[B, {{semantic_segmentation.l2.class_count}}, H, W]", highlight: [0]}
+      - {type: box, box: [1280, 40, 1720, 330], text: "{{semantic_segmentation.l2.class_count}} class scores\nin {{semantic_segmentation.l2.final_channels}} dimensions\n{{semantic_segmentation.l2.filled_hollow_pairs}} filled and hollow\npairs among them", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - type: listing
+        box: [40, 420, 1720, 550]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/segmentation/semantic_segmenter.py, start: "        self.segmentation_head = nn.Sequential\\(", end: "kernel_size=1, device=device, dtype=dtype\\)\\)$"}
+        highlights:
+          - {match: "out_channels=self.number_classes", sentences: [0]}
+      - {type: box, box: [40, 580, 1720, 720], text: "fix: widen the last level to at least {{semantic_segmentation.l2.fix_channels}} channels, in a pair of convolutions\nthe stabilized rung did: {{semantic_segmentation.ladder.stabilized_parameters:,}} parameters against {{semantic_segmentation.ladder.default_parameters:,}}", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The last decoder level is a single convolution with {{semantic_segmentation.l2.final_channels:words}} channels, and the head maps them to {{semantic_segmentation.l2.class_count:words}} classes."
+      - "So {{semantic_segmentation.l2.class_count:words}} class scores, {{semantic_segmentation.l2.filled_hollow_pairs:words}} filled and hollow pairs among them, share {{semantic_segmentation.l2.final_channels:words}} dimensions; even the example configuration uses only {{semantic_segmentation.l2.example_channels:words}}."
+      - "The fix widens it to at least {{semantic_segmentation.l2.fix_channels:words}} channels in a pair of convolutions, as the stabilized rung did."
+
+  - kind: html
+    page: diagram
+    title: "No shortcut where the channels change"
+    code_reference: "vision_training/models/components/convolution_block.py · ConvolutionBlock"
+    elements:
+      - type: listing
+        box: [40, 15, 1720, 125]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/components/convolution_block.py, start: "        # When the first layer changes the channel count, the block input cannot be added", end: "        self.residual_parity = 1 if input_channels != output_channels else 0"}
+        highlights:
+          - {match: "self.residual_parity = 1 if input_channels != output_channels else 0", sentences: [0]}
+      - {type: text, position: [40, 190], text: "backbone blocks", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: box, box: [300, 160, 520, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.input_channels}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.1[1]}}\nnone", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [540, 160, 760, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.1[1]}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.2[1]}}\nnone", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [780, 160, 1000, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.2[1]}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.3[1]}}\nshortcut", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [1020, 160, 1240, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.3[1]}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.4[1]}}\nnone", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1260, 160, 1480, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.4[1]}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.5[1]}}\nshortcut", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [1500, 160, 1720, 240], text: "{{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.5[1]}} → {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#Backbone.convolutions.6[1]}}\nnone", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 300], text: "decoder levels", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: box, box: [300, 270, 1720, 340], text: "every level widens its input at the skip concatenation: none", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 380, 1720, 520], text: "the upsampling (ConvTranspose2d) enters the concatenation without normalization or ReLU, next to normalized skips\nsqueeze and excitation pools over images {{semantic_segmentation.setup.background_share:percent}} background", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1720, 720], text: "fix: pointwise projection shortcuts in ConvolutionBlock, normalization and ReLU after the upsampling, bilinear by default\nmeasured together: {{semantic_segmentation.ladder.stabilized_foreground:percent}} → {{semantic_segmentation.ladder.shortcut_foreground:percent}}, {{semantic_segmentation.ladder.shortcut_gain:points}} foreground mean IoU", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "When a block changes its channel count, ConvolutionBlock starts its residual pairs after the first layer, so a block of a pair of layers gets none."
+      - "That leaves {{semantic_segmentation.l3.backbone_blocks_without:words}} of the {{semantic_segmentation.l3.backbone_block_count:words}} backbone blocks without one, and every decoder level, since each widens at its concatenation."
+      - "The upsampled features also enter that concatenation with no normalization or activation, and squeeze and excitation pools over mostly background."
+      - "Shortcuts plus normalized upsampling, measured together, added {{semantic_segmentation.ladder.shortcut_gain:points}}."
+
+  - kind: yaml
+    title: "A recipe without a safety net"
+    code_reference: "vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml · Optimization"
+    source:
+      file: vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml
+      keys: [Optimization.optimizer, Optimization.learning_rate_schedule, Optimization.warmup_iterations, Optimization.exponential_moving_average.activated, Backbone.pretrained.learning_rate_multiplier, SegmentationDecoder.deep_supervision_weights]
+      comments: false
+    highlights:
+      - {key: Optimization.optimizer, sentences: [0]}
+      - {key: Optimization.learning_rate_schedule, sentences: [0]}
+      - {key: Optimization.warmup_iterations, sentences: [0]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [0]}
+      - {key: SegmentationDecoder.deep_supervision_weights, sentences: [0, 2]}
+      - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [1]}
+    narration:
+      - "The recipe gives this deep network no help: constant Adam, no warmup, no weight averaging, no deep supervision."
+      - "Should you load a pre-trained backbone, it trains at the full learning rate from the first random gradients."
+      - "The fix: deep supervision on the middle levels, {{semantic_segmentation.l4.warmup_iterations:words}} warmup iterations or more, AdamW with cosine decay, weight averaging, and a backbone multiplier of {{semantic_segmentation.l4.backbone_multiplier}}."
+
+  - kind: html
+    page: diagram
+    title: "Class weights and the receptive field"
+    code_reference: "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
+    elements:
+      - {type: text, position: [40, 20], text: "foreground mean IoU, {{semantic_segmentation.setup.small_image_size}} pixels, {{semantic_segmentation.setup.small_steps:,}} steps, higher is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 70, 1050, 420]
+        orientation: horizontal
+        values: "{{semantic_segmentation.small.foreground_bars}}"
+        labels: ["repository default", "stabilized, no weights", "+ balanced, uncapped", "+ square-root weights"]
+        value_labels: ["{{semantic_segmentation.small.default_foreground:percent}}", "{{semantic_segmentation.small.stabilized_foreground:percent}}", "{{semantic_segmentation.small.balanced_foreground:percent}}", "{{semantic_segmentation.small.sqrt_foreground:percent}}"]
+        colours: [red, dim, red, aqua]
+        label_width: 330
+        highlight: [1, 2]
+      - {type: box, box: [1330, 70, 1740, 420], text: "binary\nforeground IoU\nuncapped\n{{semantic_segmentation.small.balanced_binary:percent}}\nsquare root\n{{semantic_segmentation.l6.sqrt_binary:percent}}", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 450, 1740, 570], text: "uncapped inverse frequency: weight ratios of {{semantic_segmentation.l6.weight_ratio_low}}× to {{semantic_segmentation.l6.weight_ratio_high:,}}×\nbackground predicted on {{semantic_segmentation.l6.balanced_background:percent}} of the pixels where {{semantic_segmentation.l6.true_background:percent}} is true", font: diagram_text, outline: red, appear: 1, highlight: [0, 1]}
+      - {type: box, box: [40, 600, 1740, 720], text: "also: a receptive field of {{semantic_segmentation.l6.receptive_field}} pixels for shapes up to {{semantic_segmentation.l6.largest_shape}}\nweight decay and normalization layers: covered in the shared pipeline video", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "Class weights need care: the repository offers none or the uncapped inverse frequency, with ratios up to {{semantic_segmentation.l6.weight_ratio_high:,}}."
+      - "At {{semantic_segmentation.setup.small_image_size}} pixels, uncapped weights over-predicted foreground: {{semantic_segmentation.l6.balanced_background:percent}} background where {{semantic_segmentation.l6.true_background:percent}} is true, a binary foreground IoU of {{semantic_segmentation.small.balanced_binary:percent}}."
+      - "Square-root weights kept {{semantic_segmentation.l6.sqrt_binary:percent}}, and reached {{semantic_segmentation.small.sqrt_foreground:percent}} foreground mean IoU, {{semantic_segmentation.l6.sqrt_gain_ratio}} times either alternative."
+      - "Besides, the backbone sees {{semantic_segmentation.l6.receptive_field}} pixels for shapes up to {{semantic_segmentation.l6.largest_shape}}, and the shared optimizer issues are covered in the shared pipeline video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Default recipe: {{semantic_segmentation.ladder.default_foreground:percent}} foreground mean IoU", sentences: [0]}
+      - {text: "Cross entropy plus soft Dice: a background basin", sentences: [1]}
+      - {text: "A narrow last level, no shortcuts where channels change", sentences: [2]}
+      - {text: "No warmup, no deep supervision, full backbone rate", sentences: [3]}
+      - {text: "Class weights: dampened, never uncapped", sentences: [4]}
+    narration:
+      - "To recap: the default recipe stalls near background, at {{semantic_segmentation.ladder.default_foreground:percent}} foreground mean IoU."
+      - "Cross entropy plus soft Dice has a stationary point there, and a weak foreground gradient."
+      - "The last level squeezes every class through {{semantic_segmentation.l2.final_channels:words}} channels, and widening blocks get no shortcut."
+      - "The recipe has no warmup, no deep supervision and a full backbone learning rate."
+      - "And class weights help only when dampened."
+      - "The next chapter covers the metrics, the speed and the memory."
