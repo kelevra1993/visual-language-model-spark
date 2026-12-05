@@ -1,9 +1,11 @@
 """
 Tests of vision_training/losses/classification_losses.py: the weighted, smoothed multi-class and multi-label losses, the
-balanced class weights and the decorrelation loss of the hidden features.
+balanced class weights (multi-label weights of the positive targets included) and the decorrelation loss of the hidden
+features.
 """
 
 import math
+import pytest
 import torch
 
 from vision_training.losses.classification_losses import (compute_balanced_class_weights, compute_classification_loss,
@@ -29,7 +31,8 @@ def test_multi_class_loss_is_weighted_smoothed_cross_entropy() -> None:
 def test_multi_label_loss_smooths_targets_towards_one_half() -> None:
     """
     Verifies that the multi-label loss is the binary cross entropy of the sigmoid of every class, the targets being
-    smoothed towards 0.5 (1 becomes 1 - s / 2 and 0 becomes s / 2), and every class weighted by its class weight.
+    smoothed towards 0.5 (1 becomes 1 - s / 2 and 0 becomes s / 2), and the positive targets of every class weighted by
+    its class weight while its negative targets keep 1.
     """
     class_logits = torch.tensor(data=[[1.0, -2.0], [0.0, 3.0]])
     labels = torch.tensor(data=[[1.0, 0.0], [0.0, 1.0]])
@@ -38,9 +41,50 @@ def test_multi_label_loss_smooths_targets_towards_one_half() -> None:
     loss = compute_classification_loss(class_logits=class_logits, labels=labels, output_mode="multi_label",
                                        label_smoothing=0.2, class_weights=class_weights)
     smoothed_targets = torch.tensor(data=[[0.9, 0.1], [0.1, 0.9]])
+    target_weights = torch.tensor(data=[[1.0, 1.0], [1.0, 2.0]])
     expected_loss = torch.nn.functional.binary_cross_entropy_with_logits(input=class_logits, target=smoothed_targets,
-                                                                         weight=class_weights)
+                                                                         weight=target_weights)
     assert torch.allclose(input=loss, other=expected_loss)
+
+
+def test_multi_label_class_weights_scale_only_the_positive_targets() -> None:
+    """
+    Verifies that without label smoothing the multi-label class weights are the 'pos_weight' of the binary cross
+    entropy, and not its 'weight', which would scale the positive and the negative targets of a class alike: a rare
+    class weighted 31 gets a loss far from the one of the 'weight' argument, and a weight of 1 changes nothing.
+    """
+    generator = torch.Generator().manual_seed(0)
+    class_logits = torch.randn(size=(8, 3), generator=generator)
+    labels = torch.tensor(data=[[1.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0],
+                                [0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+    class_weights = torch.tensor(data=[31.0, 0.5, 1.0])
+
+    loss = compute_classification_loss(class_logits=class_logits, labels=labels, output_mode="multi_label",
+                                       label_smoothing=0.0, class_weights=class_weights)
+    assert torch.allclose(input=loss, other=torch.nn.functional.binary_cross_entropy_with_logits(
+        input=class_logits, target=labels, pos_weight=class_weights))
+    assert not torch.allclose(input=loss, other=torch.nn.functional.binary_cross_entropy_with_logits(
+        input=class_logits, target=labels, weight=class_weights))
+    unweighted_loss = compute_classification_loss(class_logits=class_logits, labels=labels, output_mode="multi_label",
+                                                  label_smoothing=0.0, class_weights=torch.ones(size=(3,)))
+    assert torch.allclose(input=unweighted_loss, other=torch.nn.functional.binary_cross_entropy_with_logits(
+        input=class_logits, target=labels))
+
+
+def test_balanced_positive_weights_of_several_classes_per_sample() -> None:
+    """
+    Verifies the balanced multi-label weights: the samples without a class over the samples with it, so that its
+    positive and negative targets weigh the same in the loss, 1 for a class absent from every sample or present in
+    every sample, and an error for a class counted in more samples than the split holds.
+    """
+    positive_weights = compute_balanced_class_weights(class_counts=[2, 30, 0, 64, 48], number_samples=64)
+    assert torch.allclose(input=positive_weights, other=torch.tensor(data=[31.0, 34 / 30, 1.0, 1.0, 16 / 48]))
+    assert positive_weights.dtype == torch.float32
+
+    # The weighted positive targets of a balanced class sum to its negative targets
+    assert torch.isclose(input=positive_weights[0] * 2, other=torch.tensor(data=62.0))
+    with pytest.raises(expected_exception=ValueError, match="held by 65 training samples, more than the 64"):
+        compute_balanced_class_weights(class_counts=[65], number_samples=64)
 
 
 def test_balanced_class_weights() -> None:

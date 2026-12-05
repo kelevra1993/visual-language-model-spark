@@ -1,7 +1,8 @@
 """
 Smoke tests of ClassificationTrainer of vision_training/trainers/classification_trainer.py on a synthetic dataset:
 multi-class training saves, evaluates and resumes, with the report, the per-class metrics, the class thresholds, the
-predictions file, the error images and the sample images checked; above MAXIMUM_DENSE_CONFUSION_CLASSES classes, the
+predictions file, the error images and the sample images checked; multi-label training holds the balanced weights of
+the positive targets, set again from the training split on resume; above MAXIMUM_DENSE_CONFUSION_CLASSES classes, the
 evaluation scored from the non-zero cells of the confusion matrix gives the metrics and files of the dense matrix,
 its long table 'confusion_cells.csv' holding the non-zero cells of 'confusion_matrix.csv'.
 """
@@ -222,6 +223,60 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
                                    weights_only=True)["model_state"]
     for parameter_name, parameter_value in resumed_trainer.model.state_dict().items():
         assert torch.equal(input=parameter_value.cpu(), other=saved_model_state[parameter_name])
+    resumed_trainer.run_training_loop()
+
+    # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
+    console_output = capsys.readouterr().out
+    assert "Error encountered during iteration" not in console_output
+    assert "Critical Error" not in console_output
+
+
+def test_multi_label_balanced_weights_follow_the_training_split_on_resume(tmp_path: Path,
+                                                                         capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the balanced class weights of a multi-label training on a generated counted shapes dataset: the model
+    holds the weights of the positive targets of every class (its training images without the class over its images
+    with it, 1 for a class absent from every image or present in every image), and a resumed run sets them again from
+    its training split instead of keeping the weights saved in its checkpoint (here the former balanced weights of a
+    checkpoint saved before the positive weights). No training step may fail silently.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
+    """
+    dataset_folder = tmp_path / "synthetic_counted_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
+                             split_sizes={"train": 16, "validation": 8, "test": 6}, maximum_objects=10,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="multi_label_classification")
+    head_settings = {"output_mode": "multi_label", "class_weighting": "balanced"}
+    evaluation_settings = {"error_dumps": {"activated": False, "maximum_per_class_pair": 1}}
+
+    # First run of 2 iterations, saving its intermediate checkpoint at iteration 2
+    trainer = build_trainer(configuration_path=write_smoke_configuration(
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=2, head_settings=head_settings,
+        evaluation_settings=evaluation_settings))
+    class_counts = torch.tensor(data=trainer.train_dataloader.dataset.get_class_counts(), dtype=torch.float32)
+    negative_counts = 16 - class_counts
+    expected_weights = torch.where(condition=(class_counts > 0) & (negative_counts > 0),
+                                   input=negative_counts / class_counts.clamp(min=1.0), other=1.0)
+    assert torch.allclose(input=trainer.model.class_weights.cpu(), other=expected_weights)
+    assert bool((expected_weights != 1.0).any())
+    trainer.run_training_loop()
+
+    # Former balanced weights written into the saved checkpoint, as saved before the positive weights
+    checkpoint_path = trainer.weights_directory / "Iteration_2" / "model_000002.pt"
+    checkpoint = torch.load(f=checkpoint_path, map_location="cpu", weights_only=True)
+    clamped_counts = class_counts.clamp(min=1.0)
+    checkpoint["model_state"]["class_weights"] = clamped_counts.sum() / (len(clamped_counts) * clamped_counts)
+    torch.save(obj=checkpoint, f=checkpoint_path)
+
+    # Second run of 3 iterations in the same folder: resumed from iteration 2, with the positive weights of its split
+    resumed_trainer = build_trainer(configuration_path=write_smoke_configuration(
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=3, head_settings=head_settings,
+        evaluation_settings=evaluation_settings))
+    assert resumed_trainer.experiment_folder == trainer.experiment_folder
+    assert resumed_trainer.start_iteration == 3
+    assert torch.allclose(input=resumed_trainer.model.class_weights.cpu(), other=expected_weights)
     resumed_trainer.run_training_loop()
 
     # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
