@@ -18,6 +18,25 @@ Should a new question come up, add one entry under the series it belongs to, wit
 
 ## Image Classification
 
+### Multi-label balanced weights (finding B1)
+- **Scene**: `03_classification/02_the_bugs.yaml`, "The fix, and what to do", box "configuration_synthetic_counted_shapes: multi-label with balanced weights, exactly this combination".
+- **Question**: what does "ships exactly this combination" mean?
+  - **Answer**: the bug needs two settings together, `output_mode: "multi_label"` and `class_weighting: "balanced"`. The tracked configuration `configuration_synthetic_counted_shapes.yaml` sets both, so every run started from it has the bug.
+  - **What the video should do**: name the two settings. Show the two lines of the configuration file, highlighted.
+- **Question**: was that configuration really harmed?
+  - **Answer**: barely. Every class is in about 19 % of its 512,000 training images, so the former weights were 0.994 to 1.005, almost no weighting. The collapse to 0 % F1 needs rare classes, as in the audit's 10-class run.
+  - **What the video should do**: say whether the shipped data triggers the problem, with its numbers. A configuration that holds the settings is not always a broken run.
+- **Scene**: same scene, box "your multi-label runs with balanced weights: do they ever answer yes? If almost never, retrain once fixed".
+- **Question**: what does this box ask me to do?
+  - **Answer**: the bug shows as a model that answers "no" for every class: in the audit's run every probability stayed under the 0.5 threshold (0.29 at most). Look at your past multi-label runs with balanced weights. If they almost never predict "yes" (recall and F1 near 0), retrain them after the fix. "Once" means "after", not "one time".
+  - **What the video should do**: write "after the fix", not "once fixed". Show where to look: the recall and F1 columns of `class_metrics.csv`.
+- **Question**: is this only for multi-label classification?
+  - **Answer**: yes. Single-label runs use the softmax cross entropy, where balanced weights already work.
+  - **What the video should do**: say it at the start of the finding, not only in the last box.
+- **Question**: is the positive weight already a configuration option, or does it need code?
+  - **Answer**: at the time it needed code: `class_weighting` only took "none" or "balanced", and the loss passed `weight=`. Since `b804beab`, "balanced" in multi-label weighs the positive targets (no new key).
+  - **What the video should do**: say whether the fix is a setting to change or a code change, and which key it uses.
+
 ### Probabilities that run out of digits (finding B2)
 - **Scene**: `03_classification/02_the_bugs.yaml`, "Probabilities that run out of digits" and "A wrong top-k, thresholds out of reach".
 - **Question**: are -150, -120, -140 class indexes?
@@ -40,3 +59,6 @@ Should a new question come up, add one entry under the series it belongs to, wit
 - Label every axis and every row of a made-up example (class index, logit, probability). Say what each number is before saying what goes wrong.
 - When the problem is a comparison (ranked on probabilities and ranked on logits), show both results next to each other, not only the broken one.
 - Explain why the fix works in one sentence, not only what it changes.
+- Avoid words with two meanings in boxes ("once fixed"). Write the plain action ("retrain after the fix").
+- When a finding names a shipped configuration, check its real data and say whether it is harmed.
+- Say early which runs the finding concerns (multi-label only, single-label only) and whether the fix is a setting or a code change.
