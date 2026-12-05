@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from vision_training.core.contracts import SequenceBatch
+from vision_training.data.label_mapping import check_unique_class_names
 from vision_training.data.loaders import get_sequence_dataloaders
 from vision_training.data.split_description import count_split_sequences
 from vision_training.models.sequence.temporal_modules import ORDERED_TEMPORAL_TYPES
@@ -79,7 +80,7 @@ class SequenceClassificationTrainer(ClassificationTrainer):
     def build_dataloaders(self) -> Tuple[Iterable, Optional[Iterable], Iterable]:
         """
         Builds the sequence loaders of the three splits, and takes the class names from the categories of the
-        training manifest.
+        training manifest, refusing two classes of one name (check_unique_class_names).
 
         Returns:
             Tuple[Iterable, Optional[Iterable], Iterable]: The training, validation (None when it is not
@@ -93,6 +94,10 @@ class SequenceClassificationTrainer(ClassificationTrainer):
         training_dataset = loaders[0].dataset
         self.class_names = [training_dataset.class_names[class_index]
                             for class_index in range(training_dataset.number_classes)]
+
+        # The per-class outputs key the classes by name, so two classes may not share one
+        check_unique_class_names(class_names=self.class_names,
+                                 labels_file=Path(self.experiment_configuration["train_data_folder"]) / "labels.json")
         return loaders
 
     def get_member_length(self, batch: Dict[str, Any]) -> int:

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from vision_training.core.contracts import SAMPLE_IDENTIFIERS_KEY, ClassificationBatch, EvaluationResults
+from vision_training.data.label_mapping import check_unique_class_names
 from vision_training.data.loaders import get_classification_dataloaders
 from vision_training.data.split_description import count_split_samples
 from vision_training.evaluation.classification.classification_metrics import (MAXIMUM_DENSE_CONFUSION_CLASSES,
@@ -128,7 +129,7 @@ class ClassificationTrainer(BaseTrainer):
     def build_dataloaders(self) -> Tuple[Iterable, Optional[Iterable], Iterable]:
         """
         Builds the classification loaders of the three splits, and takes the class names from the categories of the
-        training manifest.
+        training manifest, refusing two classes of one name (check_unique_class_names).
 
         Returns:
             Tuple[Iterable, Optional[Iterable], Iterable]: The training, validation (None when it is not
@@ -141,6 +142,10 @@ class ClassificationTrainer(BaseTrainer):
         training_dataset = loaders[0].dataset
         self.class_names = [training_dataset.class_names[class_index]
                             for class_index in range(training_dataset.number_classes)]
+
+        # The per-class outputs key the classes by name, so two classes may not share one
+        check_unique_class_names(class_names=self.class_names,
+                                 labels_file=Path(self.experiment_configuration["train_data_folder"]) / "labels.json")
         return loaders
 
     def drops_last_training_batch(self) -> bool:
@@ -148,12 +153,17 @@ class ClassificationTrainer(BaseTrainer):
         Tells whether the training loader leaves out the last incomplete batch of every epoch, read by the loaders of
         the classification and sequence tasks: when the hidden layers of the classification head are batch
         normalized ('ClassificationHead.fully_connected_normalization' "batch"), since a last batch of a single image
-        or sequence gives no batch statistics and fails at every epoch.
+        or sequence gives no batch statistics and fails at every epoch, and when the decorrelation loss of the image
+        classifier is on ('ClassificationHead.decorrelation'), whose floor of chance correlations grows as
+        D (D - 1) / (N - 1) with fewer images N (about 64 times higher for 5 leftover images than for a batch of 256 at
+        256 units), a single leftover image giving no loss and no gradient.
 
         Returns:
             bool: True when the last incomplete training batch is left out.
         """
-        return self.model_configuration["ClassificationHead"]["fully_connected_normalization"] == "batch"
+        batch_normalized_head = \
+            self.model_configuration["ClassificationHead"]["fully_connected_normalization"] == "batch"
+        return batch_normalized_head or self.decorrelation_activated
 
     def list_class_names(self) -> Optional[List[str]]:
         """

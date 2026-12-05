@@ -21,7 +21,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
 | P2 | Performance | Medium | Confirmed (GB10) | `image_classifier.py:103-110`, `inference_classifier.py:70-72`, `base_trainer.py:2986-3000` | Wasted `[B, K]` training softmax adds `+0.23 ms` BF16 / `+0.61 ms` FP32 at `B=256, K=21 841` (modest `<0.1 %` total share); double softmax in `InferenceClassifier` |
 | B3 | Bug | High | Confirmed | `evaluation/classification/score_curves.py:135-160` | `format_threshold_label` has binary-float floor drop, FP32 round-trip collision near `1.0`, and `OverflowError` on tiny float64 scores |
-| B4 | Bug | High | Confirmed | `classification_trainer.py:142-152`, `classification_losses.py:43-76`, `classification_checks.py:141-177` | `drops_last_training_batch()` ignores `decorrelation.activated`, causing ~64× loss spikes on small trailing batches and zero grad at $N = 1$ |
 | L3 | Learning / Perf | High | Confirmed | `configurations/classification/*.yaml:228,231`, `experiment_plan.md:286-311` | `squeeze_and_excite: True` (61 per-conv SE modules) remains on in all 6 CLS configs despite the settled benchmark favoring `False` (25–33 % faster) |
 | L4 | Learning | High | Confirmed / Hypothesis | `base_trainer.py:806-844`, `configurations/classification/*.yaml:64,81-92` | Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay allows unbounded logit growth; enabling WD decays BN/LN/biases |
 | L5 | Learning | High | Confirmed | `configurations/classification/configuration_example.yaml:15-18,30,97,261` | Example template sets `class_weighting: "balanced"` on long-tailed ImageNet-22k (~1 500× weight ratio), EMA off, and val equal to test |
@@ -45,17 +44,8 @@ In order to avoid silent gradient distortion, metric corruption, and deployment 
   3. On tiny float64 probabilities (such as `1e-315`, possible from `compute_temperature_probabilities` or `SequenceLabellingTrainer`), `10 ** 309` raises `OverflowError`.
 - **Fix:** Use `decimal.Decimal` floor rounding, clamp `maximum_decimals`, and verify strict separation after `np.float32` round-trip.
 
-### B4. `drops_last_training_batch()` ignores `decorrelation.activated`, causing ~64× loss spikes on trailing batches
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/trainers/classification_trainer.py:142-152`; `vision_training/losses/classification_losses.py:43-76`; `vision_training/configuration_processing/classification_checks.py:141-177`
-- **Mechanism:** `drops_last_training_batch()` only returns `True` when `fully_connected_normalization == "batch"`, leaving `drop_last=False` for all `"layer"` configs even when `decorrelation.activated: True`. Because the off-diagonal squared-correlation noise floor scales as $D(D-1)/(N-1)$, a trailing batch of $N = 5$ (at $D = 256$) spikes the decorrelation loss by **~64×** every epoch, and a trailing batch of $N = 1$ produces zero loss and zero gradient. `classification_checks.py` also fails to require `batch_size >= 2` when decorrelation is active.
-- **Fix:** Return `True` from `drops_last_training_batch()` whenever `decorrelation.activated` is `True`, and enforce `batch_size >= 2` in `check_classification_decorrelation_configuration`.
-
 ### B5. Medium and low-severity classification bugs
-- **Shuffled test split (`loaders.py:51,94,359`, `classification_dataset.py:47,113-114`, Medium, Confirmed):** Both dataset `__init__` and test `DataLoader` shuffle the test split, making `predictions.csv`, `class_logits.npz`, and `Errors/` non-deterministic across checkpoints (cross-ref [general.md M1](general.md#m1-test-dataloaders-default-to-shuffletrue-and-all-datasets-pre-shuffle-in-__init__)).
-- **Absent classes clamped to `min=1.0` distort weighted label smoothing (`classification_losses.py:34-35,96-109`, Medium, Confirmed):** Clamping `count == 0` to `1.0` gives absent classes massive weight $N / K$; with `label_smoothing > 0`, `F.cross_entropy` places $N/K$-weighted smoothing mass on classes never seen in training. Absent classes should get weight `0.0`.
-- **`InferenceClassifier.set_logit_temperature` accepts `float("inf")` (`inference_classifier.py:54-56`, Low, Confirmed):** `not logit_temperature > 0` lets `+inf` through, collapsing probabilities to uniform or NaN. Check `not math.isfinite(logit_temperature)`.
-- **Device mismatch, duplicate class names, and `multi_label` $K=1$ (`threshold_finder.py:40,43,98-100`, `score_curves.py:200,213,217`, `classification_checks.py:57`, Low, Confirmed):** Helper tensors omit `device=...`; duplicate resolved class names silently overwrite dict keys in `class_thresholds.json` and crash `export_model.py`; `classification_checks.py:57` rejects valid single-class multi-label ($K=1$).
+- **`multi_label` $K=1$ rejected (`classification_checks.py:57`, Low, Confirmed):** `classification_checks.py:57` rejects valid single-class multi-label ($K=1$).
 
 ---
 

@@ -10,6 +10,7 @@ import torch
 
 from typing import Dict, List, Optional
 
+from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.losses.self_supervised_losses import compute_feature_cross_correlation
 
 
@@ -18,15 +19,21 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
     """
     Computes the classification loss of the classification-like tasks: the cross entropy of the softmax for a single
     class per sample, or the binary cross entropy of the sigmoid of every class for several classes per sample. Both
-    support label smoothing and per-class weights (e.g. to balance rare classes). With a single class per sample, the
-    weight of a class multiplies the loss of its samples. With several classes per sample, it multiplies only the loss
-    of its positive targets (the samples holding the class), its negative targets keeping 1: without label smoothing
-    this is the 'pos_weight' of the binary cross entropy, and with it every target keeps its smoothed value as optimum.
+    support label smoothing and per-class weights (e.g. to balance rare classes), the smoothed targets staying the
+    optimum of every sample whatever the weights.
+
+    With a single class per sample, the weight of its true class multiplies the whole smoothed loss of a sample, and
+    the weighted losses are averaged over the sum of the weights: without label smoothing this is the 'weight' of the
+    cross entropy. Unlike that argument with label smoothing, the smoothing part of the loss is not weighted class by
+    class, which would pull the probabilities of every sample towards the heavily weighted classes (rare classes, and
+    above all a class absent from training, weighted like a class of a single sample). With several classes per
+    sample, the weight of a class multiplies only the loss of its positive targets (the samples holding the class), its
+    negative targets keeping 1: without label smoothing this is the 'pos_weight' of the binary cross entropy.
 
     Args:
         class_logits (torch.Tensor): The [N, K] class logits.
-        labels (torch.Tensor): The [N] int64 class indices ("multi_class"), or the [N, K] multi-hot targets
-            ("multi_label").
+        labels (torch.Tensor): The [N] int64 class indices ("multi_class"), IGNORED_LABEL_INDEX for a sample without
+            class, or the [N, K] multi-hot targets ("multi_label").
         output_mode (str): "multi_class" or "multi_label".
         label_smoothing (float): The label smoothing, 0 for none.
         class_weights (torch.Tensor): The [K] weight of every class ("multi_class"), or of the positive targets of
@@ -36,8 +43,16 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
         torch.Tensor: The scalar loss.
     """
     if output_mode == "multi_class":
-        return torch.nn.functional.cross_entropy(input=class_logits, target=labels, weight=class_weights,
-                                                 label_smoothing=label_smoothing)
+        # Smoothed cross entropy of every sample, 0 for a sample without class
+        sample_losses = torch.nn.functional.cross_entropy(input=class_logits, target=labels,
+                                                          ignore_index=IGNORED_LABEL_INDEX,
+                                                          label_smoothing=label_smoothing, reduction="none")
+
+        # Weight of the true class of every sample, 0 for a sample without class, the weighted losses averaged over the
+        # sum of the weights like the weighted mean of the cross entropy
+        labelled_samples = labels != IGNORED_LABEL_INDEX
+        sample_weights = class_weights[labels.clamp(min=0)] * labelled_samples
+        return (sample_losses * sample_weights).sum() / sample_weights.sum()
 
     # Smooth the multi-hot targets towards 0.5, the same amount for the positive and the negative classes
     smoothed_targets = labels * (1.0 - label_smoothing) + 0.5 * label_smoothing

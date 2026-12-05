@@ -175,6 +175,31 @@ def get_class_names(categories: List[Dict[str, Any]], label_dictionary: Dict[Any
     return class_names
 
 
+def check_unique_class_names(class_names: List[str], labels_file: str | Path) -> None:
+    """
+    Refuses classes sharing a name before a classification-like run trains, since its per-class outputs key the
+    classes by name ('class_thresholds.json', the thresholds of the frame selection, the exports reading them): two
+    classes of one name would silently overwrite each other there. Called by the classification and sequence trainers
+    once they have named the classes from the training manifest (get_class_names).
+
+    Args:
+        class_names (List[str]): The name of every class, in class index order.
+        labels_file (str | Path): The training manifest the names come from, for the message.
+
+    Raises:
+        ValueError: If several classes share a name.
+    """
+    seen_names, duplicated_names = set(), []
+    for class_name in class_names:
+        if class_name in seen_names and class_name not in duplicated_names:
+            duplicated_names.append(class_name)
+        seen_names.add(class_name)
+    if duplicated_names:
+        raise ValueError(f"Several classes share the names {duplicated_names} in {format_path_link(path=labels_file)}: "
+                         f"the class thresholds and the exports key the classes by name. Rename their categories in "
+                         f"the manifest, or merge them into one class in the label mapping.")
+
+
 def write_label_mapping(categories: List[Dict[str, Any]], output_folder: str | Path) -> Path:
     """
     Writes the 'label_mapping.json' file of the 'multi_class' label mapping mode for manifests whose categories are

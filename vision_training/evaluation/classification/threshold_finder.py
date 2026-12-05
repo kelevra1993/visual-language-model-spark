@@ -37,10 +37,12 @@ def find_score_threshold(scores: torch.Tensor, positives: torch.Tensor, number_p
     order = torch.argsort(input=scores, descending=True, stable=True)
     sorted_scores = scores[order]
     true_positives = torch.cumsum(input=positives[order].to(dtype=torch.float64), dim=0)
-    precision = true_positives / torch.arange(start=1, end=len(scores) + 1, dtype=torch.float64)
+    precision = true_positives / torch.arange(start=1, end=len(scores) + 1, dtype=torch.float64, device=scores.device)
 
-    # A threshold can only cut between two different scores, so only the last position of every score counts
-    is_cut = torch.cat(tensors=[sorted_scores[1:] != sorted_scores[:-1], torch.tensor(data=[True])])
+    # A threshold can only cut between two different scores, so only the last position of every score counts, the
+    # helper tensors being built on the device of the scores
+    last_position = torch.tensor(data=[True], device=scores.device)
+    is_cut = torch.cat(tensors=[sorted_scores[1:] != sorted_scores[:-1], last_position])
     valid_cuts = torch.nonzero(input=is_cut & (precision >= target_precision) & (true_positives > 0)).flatten()
     if len(valid_cuts) == 0:
         return None
