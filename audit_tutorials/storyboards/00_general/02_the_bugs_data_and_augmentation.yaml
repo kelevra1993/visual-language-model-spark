@@ -1,11 +1,10 @@
-# Shared pipeline audit, part 1, chapter 2: the bugs of documentation/task_audit/general.md that corrupt images,
-# targets or group sampling before the model sees them, each told as a five-step story: the bilinear fill of
-# rotate_on_device attenuating rotated border pixels twice, preprocess_boxes and restore_boxes_to_original_image scaling
-# by the unrounded factor while preprocess_image resizes to rounded sides, GroupedBatchSampler starving small groups
-# permanently when leftovers fit in less than one batch, and COCO integer keypoints lacking the half-pixel centre shift
-# while zero-edge keypoints vanish on flip or quarter turn. Coordinates of the html scenes are in pixels of the content
-# area (1760 x 740); the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the
-# categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+# Shared pipeline audit, part 1, chapter 2: the open data and augmentation bugs of documentation/task_audit/general.md,
+# rewritten with full navigation (chapter agenda, agenda transitions announcing every finding, top marker bars, explicit
+# closings) and uniform depth through every smaller item. Three earlier data/augmentation bugs (rotation fill, per-axis
+# box scale, grouped batch sampler) are already fixed in audit_actions_taken.md and noted up front. Covers 1 priority
+# bug (COCO integer keypoint offset and edge drop) and 5 smaller items (box/keypoint cleaning mask, manifest class count
+# on unlabelled COCO and binary category zero, plasma border over-scaling and CLAHE reflect guard, four data/utility
+# edge cases across two screens, and the cleared worker_init_fn hypothesis on PyTorch 2.14). Coordinates in 1760 x 740.
 series: general
 series_title: "Audit · The Shared Pipeline · Bugs"
 chapter: 2
@@ -16,279 +15,350 @@ voice: {name: af_heart, language: en-us}
 figures: [general]
 references:
   - "documentation/task_audit/general.md"
-  - "vision_training/data/device_image_operations.py · rotate_on_device"
-  - "vision_training/data/augmentations.py · DataAugmenter.random_rotation"
-  - "vision_training/data/preprocessing.py · compute_letterbox_region"
-  - "vision_training/data/preprocessing.py · preprocess_boxes"
-  - "vision_training/data/preprocessing.py · restore_boxes_to_original_image"
-  - "vision_training/data/detection/coco_masks.py · rasterize_polygons"
-  - "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
+  - "documentation/task_audit/audit_actions_taken.md"
   - "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_keypoints"
   - "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+  - "vision_training/data/augmentations.py · refine_plasma_map"
+  - "vision_training/data/device_image_operations.py · compute_clahe_tiles"
+  - "vision_training/data/data_record.py · count_manifest_classes"
+  - "vision_training/data/data_record.py · map_categories_to_classes"
+  - "vision_training/data/manifest_cache.py · read_manifests_once"
+  - "vision_training/data/serialized_records.py · SerializedRecords"
+  - "vision_training/utilities/tensor_utilities.py · fork_random_state"
+  - "vision_training/data/loaders.py · build_native_loader"
 scenes:
   - kind: title_card
     heading: "The bugs: data and augmentation"
-    subheading: "Darkened borders, shifted boxes, starved groups, lost keypoints"
+    subheading: "Keypoint shift, box cleaning, manifests, filters and edge cases"
     footnote: "Audit · The Shared Pipeline · Bugs · the second chapter"
     narration:
-      - "This chapter walks through the bugs that corrupt images, targets or sampling before the model even sees a batch, each proven by reading the code."
+      - "This chapter covers every open shared bug in data loading, manifests and augmentation, all proven by reading the code."
+      - "{{general.actions.implemented_count:words}} earlier data bugs — rotation fill, per-axis box scale, and grouped batch leftovers — are already fixed on main and summarized in the third video."
 
-  # B1, steps 1 & 2: the situation and what bilinear rotation fill is meant to do
+  # Chapter 2 Agenda: list all 6 findings in order, then announce Bug 1 of 6
   - kind: html
     page: diagram
-    title: "A rotated image at its border"
-    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
-    # Made-up border pixel of a white square rotated onto a black or coloured background, half covered by the image
-    example: true
+    title: "Chapter agenda: data and augmentation"
+    code_reference: "documentation/task_audit/general.md"
     elements:
-      - {type: text, position: [40, 20], text: "made-up border pixel: half inside a bright square (255), half outside in the fill", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [150, 80, 470, 480], values: [[255, 0], [255, 0]], show_values: true, decimals: 0, column_labels: ["inside", "outside"], row_labels: ["top", "bottom"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 255, highlight: [0, 1]}
-      - {type: box, box: [500, 80, 1720, 210], text: "bilinear sampling averages the four neighbouring pixels:\nthe share of those four weights that land inside the image is the coverage C", font: diagram_text, outline: aqua, highlight: [1]}
-      - {type: box, box: [500, 240, 1720, 360], text: "at coverage C = 0.5, a bright border pixel (255) on black fill (0)\nshould blend to 0.5 × 255 + 0.5 × 0 = 127.5", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [500, 390, 1720, 510], text: "with fill matching the image (both 255), rotating a plain square\nshould stay 255 everywhere, with no visible border seam", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 550, 1720, 700], text: "why it matters: random_rotation calls rotate_on_device on every task that rotates images,\nand any dark seam along the border teaches the model an artificial edge that never exists at test time", font: diagram_text, outline: border, appear: 4, highlight: [4]}
-    narration:
-      - "Suppose you turn on random rotation in your data augmentation, tilting images of shapes or parcels by a few degrees during training."
-      - "Bilinear sampling computes each output pixel as a weighted blend of its four neighbours; along the rotated border, the share of weight landing inside the original image is called the coverage."
-      - "When a border pixel of brightness 255 is half covered on a black background, half of it comes from the image and half from the fill, so it should blend to 127.5."
-      - "And if the fill colour matches a plain image, rotating that image should leave every pixel at the exact same brightness, with no seam along the edge."
-      - "Getting that blend wrong draws a dark artificial rim around every rotated image during training, an edge the model never sees at test time."
-
-  # B1, steps 3 & 4: what rotate_on_device does instead, the offending line, and the exact numbers
-  - kind: html
-    page: diagram
-    title: "What rotate_on_device does instead"
-    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
-    # zero: padding_mode="zeros" of grid_sample and fill equal to zero; 1: (1 - C) uncovered share of the blend formula
-    literal_numbers: [zero, "1"]
-    elements:
-      - type: listing
-        box: [40, 10, 1720, 85]
-        font: diagram_monospace_tiny
-        source: {file: vision_training/data/device_image_operations.py, start: "sampled_images = torch_functional.grid_sample\\(input=torch.cat", end: "mode=interpolation, padding_mode=\"zeros\", align_corners=False\\)"}
-        highlights:
-          - {match: "padding_mode=\"zeros\"", sentences: [0]}
-      - type: listing
-        box: [40, 105, 1720, 165]
-        font: diagram_monospace_tiny
-        source: {file: vision_training/data/device_image_operations.py, start: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)", end: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)"}
-        highlights:
-          - {match: "sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)", sentences: [1]}
-      - {type: text, position: [40, 200], text: "border pixel of {{general.b1.pixel_value:.0f}}, coverage {{general.b1.coverage}}, black fill", font: diagram_small, colour: dim, anchor: la, appear: 1}
-      - type: bars
-        box: [40, 240, 820, 440]
-        orientation: horizontal
-        values: "{{general.b1.border_bars}}"
-        maximum: "{{general.b1.pixel_value}}"
-        labels: ["expected", "rotate_on_device"]
-        value_labels: ["{{general.b1.correct_value}}", "{{general.b1.attenuated_value}}"]
-        colours: [aqua, red]
-        label_width: 240
-        appear: 1
-        highlight: [1, 2]
-      - {type: text, position: [900, 200], text: "plain image equal to fill ({{general.b1.seam_correct_value:.0f}}), coverage {{general.b1.coverage}}", font: diagram_small, colour: dim, anchor: la, appear: 2}
-      - type: bars
-        box: [900, 240, 1680, 440]
-        orientation: horizontal
-        values: "{{general.b1.seam_bars}}"
-        maximum: "{{general.b1.pixel_value}}"
-        labels: ["expected", "dark seam"]
-        value_labels: ["{{general.b1.seam_correct_value:.0f}}", "{{general.b1.seam_value}}"]
-        colours: [aqua, red]
-        label_width: 220
-        appear: 2
-        highlight: [2]
-      - {type: box, box: [40, 490, 1720, 690], text: "grid_sample with zero padding already multiplies inside pixels by coverage C;\nthe highlighted line multiplies by C a second time: C² × pixel + (1 − C) × fill\nproven by reading the code, no run needed · masks use nearest sampling, so masks are unaffected", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-    narration:
-      - "Here is what rotate on device actually runs: grid sample samples the image alongside a mask of ones using zero padding, so outside neighbours contribute nothing and the sampled image already comes back multiplied by the coverage."
-      - "Then the bilinear branch subtracts the fill, multiplies by the coverage a second time, and adds the fill back: at coverage {{general.b1.coverage}}, a {{general.b1.pixel_value:.0f}} border pixel on black fill drops to {{general.b1.attenuated_value}} instead of {{general.b1.correct_value}}."
-      - "With a non-zero fill matching the image, the same double factor carves a dark seam of {{general.b1.seam_value}} instead of {{general.b1.seam_correct_value:.0f}} along every edge."
-      - "This is proven by reading the code, no run needed; segmentation and instance masks use nearest sampling, so only the RGB images hit this branch."
-
-  # B1, step 5: the fix and what to do
-  - kind: html
-    page: diagram
-    title: "The fix, and what to do"
-    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
-    # zero: fill equal to zero, where no coverage channel is needed
-    literal_numbers: [zero]
-    elements:
-      - {type: box, box: [40, 30, 1720, 180], text: "replace: sampled_images.sub_(fill).mul_(coverage).add_(fill)\nwith:    sampled_images.add_(other=1.0 - coverage, alpha=fill)", font: diagram_monospace_small, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 220, 1720, 370], text: "when fill is zero (every image rotated by random_rotation): skip allocating\nand concatenating the coverage channel completely, which is exact and faster", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 410, 1720, 550], text: "note: the docstring calls it a port of torchvision, which blends the same way,\nso the fix departs from torchvision's border values on purpose", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 580, 1720, 710], text: "land the one-line fix before new runs\nand before any non-zero fill is used", font: diagram_text, outline: border, appear: 3, highlight: [3]}
-    narration:
-      - "The fix is one line: since the sampled image is already weighted by coverage, simply add the fill times the uncovered share."
-      - "Even better, when the fill is zero, which random rotation uses on every image, skip allocating the coverage channel altogether: that is exact and saves memory."
-      - "Because the function ported torchvision, which carries the same double blend, this fix intentionally departs from torchvision's border values."
-      - "Land the one-line fix before your next runs, and before any non-zero fill is used."
-
-  # B2, steps 1 & 2: the situation and what letterboxing is meant to do
-  - kind: html
-    page: diagram
-    title: "Boxes and masks on a letterboxed photo"
-    code_reference: "vision_training/data/preprocessing.py · compute_letterbox_region"
-    # Made-up wide photo placed inside a square network input with keep_ratio enabled
-    example: true
-    elements:
-      - {type: text, position: [40, 20], text: "letterboxing (keep_ratio: True): shrink a rectangular photo to fit a square input, pad the leftover space", font: diagram_small, colour: dim, anchor: la}
-      - {type: box, box: [40, 90, 560, 350], text: "original wide photo\n640 × 427 pixels\nwith a cat's box,\npolygon and keypoints", font: diagram_text, outline: border, highlight: [0]}
-      - {type: arrow, points: [[570, 220], [720, 220]], label: "shrink to 512", label_position: [645, 190]}
-      - {type: box, box: [730, 70, 1170, 510], text: "", fill: box, outline: border, highlight: [1]}
-      - {type: box, box: [730, 155, 1170, 425], text: "resized photo\n512 × 342 pixels\n(rounded to whole rows)", font: diagram_small, fill: card, outline: aqua, highlight: [1]}
-      - {type: box, box: [1220, 90, 1720, 500], text: "what is meant to happen:\nimage pixels, boxes,\npolygons, keypoints and\nRLE masks all scale by\nthe exact same factor:\nresized side / original side", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 550, 1720, 700], text: "why it matters: detection, instance segmentation and keypoint runs rely on targets lining up\nwith the resized image; when they drift, polygon masks and RLE masks disagree on the same object", font: diagram_text, outline: border, appear: 3, highlight: [3]}
-    narration:
-      - "Say you train a detector, an instance segmenter or a keypoint model on rectangular photos with keep ratio turned on."
-      - "Letterboxing shrinks the photo to fit inside a square network input while keeping its proportions, rounding the resized width and height to whole pixels and padding the leftover margins with black bars."
-      - "Every target that rides along with the photo, boxes, polygons, keypoints and run-length encoded masks, is meant to use the exact same axis scale as the resized image."
-      - "If targets scale differently from the pixels, boxes drift off object edges and polygon masks shift relative to run-length masks on the very same photo."
-
-  # B2, steps 3 & 4: what preprocess_boxes does instead and where the rounding lands
-  - kind: html
-    page: diagram
-    title: "What the code does instead"
-    code_reference: "vision_training/data/preprocessing.py · preprocess_boxes"
-    elements:
-      - type: listing
-        box: [40, 15, 1720, 145]
-        font: diagram_monospace_tiny
-        source: {file: vision_training/data/preprocessing.py, start: "start_y, start_x, _, _ = compute_letterbox_region", end: "scale_x, scale_y, offset_x, offset_y = scale, scale, start_x, start_y"}
-        highlights:
-          - {match: "start_y, start_x, _, _ = compute_letterbox_region", sentences: [0]}
-          - {match: "scale = image_size / max\\(image_height, image_width\\)", sentences: [0]}
-      - {type: box, box: [40, 180, 860, 410], text: "COCO photo {{general.b2.image_width}} × {{general.b2.image_height}} at {{general.b2.image_size}} px:\nimage resized to {{general.b2.rounded_height}} rows (rounded)\nboxes × {{general.b2.scale}} end at {{general.b2.unrounded_height}}\ngap: {{general.b2.mismatch}} px (up to {{general.b2.maximum_mismatch}} px on odd ratios)", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 180, 1720, 410], text: "extreme aspect ratio, {{general.b2.extreme_short_side}} × {{general.b2.extreme_long_side:,}} at {{general.b2.image_size}} px:\nimage stays {{general.b2.extreme_short_side}} pixel tall (true scale 1)\nboxes multiply by {{general.b2.extreme_scale:.2f}}:\nfull-height boxes lose {{general.b2.extreme_shrink:percent}}", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 440, 1720, 560], text: "in coco_masks.py, polygon masks call preprocess_boxes (unrounded) while RLE masks call preprocess_image (rounded),\nshifting both mask formats against each other · proven by reading the code, no run needed", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 590, 1720, 710], text: "fix: keep resized_height and resized_width from compute_letterbox_region, and use\nscale_x = resized_width / image_width, scale_y = resized_height / image_height in both functions", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
-    # 1: the true vertical scale of a one-pixel-tall image kept at one pixel
-    literal_numbers: ["1"]
-    narration:
-      - "Look at preprocess boxes: it calls compute letterbox region, discards the rounded height and width into underscores, and scales every coordinate by the unrounded ratio instead; restore boxes to original image does the exact same thing."
-      - "On a standard COCO photo of {{general.b2.image_width}} by {{general.b2.image_height}} at {{general.b2.image_size}} pixels, the image gets {{general.b2.rounded_height}} rows while boxes end at {{general.b2.unrounded_height}}, a {{general.b2.mismatch}} pixel drift, reaching {{general.b2.maximum_mismatch}} pixels on odd ratios."
-      - "On an extreme strip of {{general.b2.extreme_short_side:words}} by {{general.b2.extreme_long_side:,}} pixels, the resized image clamps to {{general.b2.extreme_short_side:words}} pixel tall while boxes still shrink by the unrounded factor, cutting full-height boxes by {{general.b2.extreme_shrink:percent}}."
-      - "In coco masks, polygons go through preprocess boxes while run-length masks go through preprocess image, shifting both mask formats apart; all proven by reading the code, no run needed."
-      - "The fix keeps the rounded dimensions from compute letterbox region and computes separate horizontal and vertical scales in both preprocess boxes and restore boxes to original image."
-
-  # B8, steps 1 & 2: the situation and what GroupedBatchSampler is meant to do
-  - kind: html
-    page: diagram
-    title: "Keeping related images together in a batch"
-    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
-    # Made-up data set of four cameras with blocks of 32 images and batches of 128 images
-    example: true
-    elements:
-      - {type: text, position: [40, 20], text: "made-up example: grouped batches enabled, blocks of 32 images, batches of 128 (4 blocks per batch)", font: diagram_small, colour: dim, anchor: la}
-      - {type: box, box: [40, 70, 380, 140], text: "camera A · 160 images", font: diagram_small, outline: border, highlight: [0, 1]}
-      - {type: box, box: [400, 70, 540, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [550, 70, 690, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [700, 70, 840, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [850, 70, 990, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [1000, 70, 1140, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [40, 160, 380, 230], text: "camera B · 96 images", font: diagram_small, outline: border, highlight: [1]}
-      - {type: box, box: [400, 160, 540, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [550, 160, 690, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [700, 160, 840, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
-      - {type: box, box: [40, 250, 380, 320], text: "camera C · 40 images", font: diagram_small, outline: border, appear: 2, highlight: [2]}
-      - {type: box, box: [400, 250, 540, 320], text: "block", font: diagram_small, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [550, 250, 840, 320], text: "8 images left over", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 340, 380, 410], text: "camera D · 20 images", font: diagram_small, outline: border, appear: 2, highlight: [2]}
-      - {type: box, box: [400, 340, 840, 410], text: "all 20 images left over", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
-      - {type: box, box: [1200, 70, 1720, 410], text: "what is meant to happen:\ngrouping puts images from\nthe same camera together\n(harder negatives for\ncontrastive training),\nwhile every camera still\ngets seen fairly over time", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 470, 1720, 680], text: "here, cameras A, B and C form 9 full blocks (2 batches, leaving 1 block of 32 images),\nplus 28 stray images from C and D: 60 images in the leftover pool, less than one batch of 128", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-    narration:
-      - "Faced with a self-supervised or multi-camera data set, you may turn on grouped batches so images from the same camera or parcel site land in the same batch as harder negatives."
-      - "The grouped batch sampler slices each group into fixed-size blocks, say 32 images per block, and packs four blocks into each batch of 128, while every camera is still meant to be seen fairly over training."
-      - "Any group smaller than one block, like camera D with only 20 images, cannot form a block at all, so all of its images fall into a leftover pool alongside the stray images of other cameras."
-      - "In this picture, cameras A, B and C make 9 full blocks, leaving 1 stray block of 32 plus 28 leftover images: 60 images in the leftover pool, smaller than one full batch of 128."
-
-  # B8, steps 3, 4 & 5: what GroupedBatchSampler does instead, proof, fix and workaround
-  - kind: html
-    page: diagram
-    title: "Small groups dropped on every pass"
-    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
-    elements:
-      - type: listing
-        box: [40, 10, 1720, 150]
-        font: diagram_monospace_small
-        source: {file: vision_training/data/grouped_batch_sampler.py, function: GroupedBatchSampler.__iter__, start: "shuffled_leftover_indices = \\[leftover_indices\\[position\\]", end: "for batch_index in range\\(len\\(shuffled_leftover_indices\\) // self.batch_size\\)\\]"}
-        highlights:
-          - {match: "len\\(shuffled_leftover_indices\\) // self.batch_size", sentences: [0]}
-      - {type: box, box: [40, 190, 860, 420], text: "when leftover_indices < batch_size:\ninteger division gives zero batches\nevery small group is dropped on\n{{general.b8.always_dropped:percent_label}} of the epochs, never seen once", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 190, 1720, 420], text: "even when leftovers fill a batch:\nsmall groups absorb all the remainder\ndrop rate, up to {{general.b8.maximum_drop:percent}} per epoch,\nwhile large aligned groups lose none", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 450, 1720, 560], text: "proven by reading the code, no run needed · affects any run with Data.grouped_batches enabled", font: diagram_small, outline: border, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 590, 1720, 710], text: "fix: carry dropped leftover indices into the next epoch, or pad leftover batches from full groups;\nuntil then, check how many samples sit in groups smaller than images_per_block", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
-    # zero: zero batches produced by integer division when leftovers are smaller than batch_size
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (priority) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: red, highlight: [0, 2]}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (smaller) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (smaller) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (smaller) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    # zero: zero-area boxes and category zero in binary mode
     literal_numbers: [zero]
     narration:
-      - "Here is the line at the end of grouped batch sampler: it forms leftover batches by integer-dividing the leftover pool size by the batch size."
-      - "Whenever the entire leftover pool holds fewer images than one batch, integer division returns zero: every sample in every small group is dropped on {{general.b8.always_dropped:percent_label}} of the epochs and never trains the model even once."
-      - "Even when leftovers do make a batch, small groups absorb the entire remainder drop rate, up to {{general.b8.maximum_drop:percent}} every pass, while large aligned groups lose nothing."
-      - "This is proven by reading the code, no run needed, and hits any training using grouped batches."
-      - "The fix carries dropped leftover indices into the next pass or pads mixed batches from full groups; until it lands, check how many of your groups sit below images per block."
+      - "Chapter {{general.nav.pos_2:words}} opens with {{general.nav.p1_ch2_priority:words}} priority bug: COCO integer keypoints missing the half-pixel centre shift and vanishing on edges."
+      - "Then {{general.nav.p1_ch2_smaller:words}} smaller findings in full: box cleaning masks, manifest class counts, plasma and CLAHE filters, utility edge cases, and the worker seeding check."
+      - "We start with the first bug of this chapter: COCO integer keypoint offset and dropped edge keypoints."
 
-  # B9, steps 1 & 2: the situation and pixel-centre vs pixel-edge coordinates
+  # ============================================================================
+  # BUG 1 OF 6 (B9): COCO integer keypoint +0.5 offset and 0.0 edge drop
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Where a keypoint pixel sits"
     code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_keypoints"
-    # Made-up pixel row showing integer COCO indices at 0, 1, 2 versus continuous pixel centres at 0.5, 1.5, 2.5
+    # Made-up pixel row comparing integer COCO indices (0, 1, 2, 3) with continuous pixel centres (0.5, 1.5, 2.5, 3.5)
     example: true
     elements:
-      - {type: text, position: [40, 20], text: "made-up row of four pixels: where is the centre of the first pixel?", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [40, 80, 1000, 210], values: [[1, 0, 0, 0]], show_values: false, column_labels: ["pixel 0 (0 to 1)", "pixel 1 (1 to 2)", "pixel 2 (2 to 3)", "pixel 3 (3 to 4)"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
-      - {type: box, box: [1060, 70, 1720, 220], text: "raw COCO 2017 JSON:\nfirst pixel centre written 0\ncontinuous edge convention:\nfirst pixel centre sits at 0.5", font: diagram_text, outline: aqua, highlight: [1]}
-      - {type: box, box: [40, 270, 860, 480], text: "what is meant to happen on load:\nconvert integer pixel indices by adding 0.5\nso keypoints match cv2.resize and the\nGaussian heatmaps", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [900, 270, 1720, 480], text: "what is meant to happen on a flip:\na keypoint on the left edge (x = 0)\nflips to the right edge and stays\na valid labelled keypoint", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 530, 1720, 690], text: "why it matters: every raw COCO keypoint shifts up-left across the whole data set,\nand keypoints sitting right on the left or top edge silently vanish when flipped or quarter-turned", font: diagram_text, outline: border, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} · COCO keypoint offset and edge drop · steps {{general.nav.pos_1}} and {{general.nav.pos_2}} of {{general.nav.story_steps}}: situation and intent", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 126], text: "applies to: keypoint detection runs loaded from raw COCO 2017 integer manifests (not boxes or masks)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: text, position: [40, 140], text: "made-up row of four pixels: where is the centre of the first pixel?", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: grid, box: [40, 220, 1000, 340], values: [[1, 0, 0, 0]], show_values: false, column_labels: ["pixel 0 (0 to 1)", "pixel 1 (1 to 2)", "pixel 2 (2 to 3)", "pixel 3 (3 to 4)"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, appear: 1, highlight: [1]}
+      - {type: box, box: [1050, 200, 1720, 355], text: "raw COCO 2017 JSON:\nfirst pixel centre written 0\ncontinuous edge convention:\nfirst pixel centre sits at 0.5", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 385, 860, 540], text: "meant to happen on load:\nadd 0.5 to integer pixel indices\nso keypoints align with cv2.resize\nand Gaussian heatmaps", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 385, 1720, 540], text: "meant to happen on flip or turn:\na keypoint on the left edge (x = 0)\nmirrors to the right edge and stays\na valid labelled keypoint", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 570, 1720, 705], text: "why you should care: every raw COCO keypoint shifts up and left across the whole data set,\nand joints sitting on the first column or top row silently vanish when flipped or quarter-turned", font: diagram_text, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "Imagine you train a pose or keypoint detector on a raw COCO 2017 keypoint data set, where every joint is saved as an integer pixel index."
-      - "In COCO, the first pixel is numbered zero, whereas OpenCV resize and this repository's Gaussian heatmaps use continuous pixel edges, where the first pixel spans zero to one and its centre sits at zero point five."
-      - "Loading integer keypoints cleanly is meant to shift them by half a pixel so the heatmap peaks land on the true joint centres."
-      - "And flipping an image left to right is meant to mirror a keypoint sitting on the left edge onto the right edge without losing its label."
-      - "Getting either wrong shifts every keypoint up and to the left, and silently erases edge joints during augmentation."
+      - "Suppose you train a keypoint detector on raw COCO 2017 integer annotations; this bug affects keypoint runs only."
+      - "Picture four made-up pixels: raw COCO numbers the first pixel zero, while OpenCV resize and Gaussian heatmaps place its centre at zero point five."
+      - "Loading integer keypoints cleanly is meant to add zero point five so target heatmaps peak on the true joint centres."
+      - "And flipping or quarter-turning an image is meant to mirror an edge joint to the opposite edge without losing its label."
+      - "Why care? Every joint shifts up-left across the whole split, and edge keypoints quietly disappear during augmentation."
 
-  # B9, steps 3, 4 & 5: what the code does instead, listing, proof and fix
   - kind: html
     page: diagram
-    title: "Shifted up-left, and erased on the edge"
+    title: "Shifted up-left and erased on the edge"
     code_reference: "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
-    # 0 and zero: COCO's zero-based first pixel index, a convention of the format
+    # 0 and zero: COCO zero-based first pixel index
     literal_numbers: ["0", zero]
     elements:
-      - {type: box, box: [40, 15, 1720, 130], text: "CocoDetectionDataset.add_keypoints sends raw integer COCO coordinates straight to preprocess_boxes:\nno +{{general.b9.offset}} pixel-centre shift, moving every keypoint up-left by {{general.b9.offset}} × scale", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} · COCO keypoint offset and edge drop · steps {{general.nav.pos_3}} and {{general.nav.pos_4}} of {{general.nav.story_steps}}: code and proof", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 1720, 165], text: "in CocoDetectionDataset.add_keypoints: raw integer COCO coordinates go straight into preprocess_boxes\nwith no +{{general.b9.offset}} pixel-centre shift, pulling every keypoint up-left by {{general.b9.offset}} × scale", font: diagram_text, outline: red, highlight: [0]}
       - type: listing
-        box: [40, 160, 1720, 260]
+        box: [40, 190, 1720, 300]
         font: diagram_monospace_small
         source: {file: vision_training/data/augmentations.py, start: "inside_image = \\(\\(keypoints\\[\\.\\.\\., 0\\] >= 0.0\\)", end: "keypoints = torch.where\\(labelled\\[\\.\\.\\., None\\]"}
         highlights:
           - {match: "keypoints\\[\\.\\.\\., 0\\] < image_width", sentences: [1]}
           - {match: "torch.zeros_like", sentences: [2]}
         appear: 1
-      - {type: box, box: [40, 300, 820, 480], text: "a keypoint at x = 0 flipped left-right\nlands at x = image_width\n(same for y = 0 on vertical flip\nand edges on quarter turns)", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[830, 390], [920, 390]], appear: 2}
-      - {type: box, box: [930, 300, 1720, 480], text: "fails the strict < image_width test:\nsilently reset to unlabelled (0, 0, 0)\nwithout the +{{general.b9.offset}} shift, pixel 0 sits at 0", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 510, 1720, 585], text: "proven by reading the code, no run needed", font: diagram_small, outline: border, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 605, 1720, 720], text: "fix: optional +{{general.b9.offset}} offset for integer keypoint manifests, and clamp flipped edge points inside the image", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 330, 820, 530], text: "what happens on a horizontal flip:\na valid point at x = 0 flips to\nx = image_width (same for y = 0 on\nvertical flip and edges on quarter turns)", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[830, 430], [910, 430]], appear: 2}
+      - {type: box, box: [920, 330, 1720, 530], text: "fails the strict < image_width check:\nsilently overwritten with (0, 0, 0)\nand missing +{{general.b9.offset}} puts every first-pixel\njoint right on x = 0 or y = 0", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1720, 705], text: "proven by reading the code, no training run needed:\nboth add_keypoints and clean_bounding_boxes show the shift and the strict boundary inequality directly", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "In add keypoints, the code passes raw integer COCO coordinates straight to preprocess boxes with no plus {{general.b9.offset}} offset, shifting every keypoint up and to the left."
-      - "Then look at clean bounding boxes: it keeps a keypoint only when its x coordinate is strictly less than image width and its y coordinate strictly less than image height."
-      - "A left-right flip mirrors a valid point at zero straight onto image width, where it fails the strict inequality and is silently zeroed out as unlabelled; vertical flips and quarter turns do the same, and the missing half-pixel shift puts every first-pixel joint right on that edge."
-      - "This is proven by reading the code, no training run needed."
-      - "The fix adds an optional half-pixel shift for integer manifests and clamps flipped boundary keypoints inside the image; until then, keypoint runs already keep horizontal flips off for another reason covered in the second video."
+      - "Still on the first bug: add keypoints passes raw integer coordinates straight to preprocess boxes with no plus {{general.b9.offset}} offset."
+      - "Then look at clean bounding boxes: a keypoint survives only when x is strictly less than image width and y strictly less than image height."
+      - "Flipping a point at zero lands it right at image width, failing that strict test and wiping it to unlabelled zero — and without the half-pixel shift, every first-pixel joint sits on zero."
+      - "Both behaviours are proven directly by reading the code, with no training run needed."
+
+  - kind: html
+    page: diagram
+    title: "The fix, and what to do"
+    code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_keypoints"
+    # 0 and zero: boundary x = 0 and y = 0
+    literal_numbers: ["0", zero]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} · COCO keypoint offset and edge drop · step {{general.nav.pos_5}} of {{general.nav.story_steps}}: fix and action", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 62, 1720, 230], text: "fix (code change, plus optional config flag): add an optional +{{general.b9.offset}} pixel-centre shift for integer COCO\nkeypoint manifests in add_keypoints, and clamp flipped or quarter-turned boundary points inside [0, width − eps]", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 260, 1720, 430], text: "why this fix works: adding {{general.b9.offset}} aligns integer COCO indices with continuous heatmap centres and moves\nfirst-pixel joints off the zero edge, while clamping keeps exact-boundary points from failing strict inequality", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 460, 1720, 695], text: "what to do now:\n• if you use synthetic continuous-coordinate keypoints, no +{{general.b9.offset}} shift is needed\n• if you train on raw COCO keypoints, land the shift before your next training run\n• note: horizontal flips already stay off on keypoint runs for a separate reason covered in the second video", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "Still on the first bug: fixing this needs a code change — an optional plus {{general.b9.offset}} shift for integer manifests, plus clamping flipped boundary points inside the image."
+      - "That works because shifting by half a pixel matches continuous heatmap centres and moves first-pixel joints off zero, while clamping preserves boundary joints."
+      - "Synthetic continuous keypoints need no shift; raw COCO pose runs should land this fix before retraining, noting horizontal flips stay off until the second video's swap fix lands."
+      - "That closes the first bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 2 OF 6 (B10.3)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: zero-area boxes and category zero
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (done) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (smaller · next) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (smaller) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (smaller) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: dim}
+    narration:
+      - "We move on to the second bug of this chapter: clean bounding boxes keeping keypoint-less objects and zero-area boxes."
+
+  # BUG 2 OF 6 (B10.3): clean_bounding_boxes kept_mask OR logic
+  - kind: html
+    page: diagram
+    title: "Empty objects and zero-area boxes kept"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+    # zero: zero-area boxes
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (smaller) · clean_bounding_boxes mask logic · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 145], text: "situation & scope (keypoint runs with crops or shifts): when a crop cuts off part of an object,\nclean_bounding_boxes decides which boxes and keypoint sets survive augmentation", font: diagram_text, outline: blue, highlight: [0]}
+      - type: listing
+        box: [40, 155, 1720, 300]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/augmentations.py, function: DataAugmenter.clean_bounding_boxes, start: "kept_mask \\|= labelled.any\\(dim=1\\)", end: "kept_mask \\|= labelled.any\\(dim=1\\)"}
+        highlights:
+          - {match: "kept_mask \\|= labelled.any\\(dim=1\\)", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 320, 840, 500], text: "what goes wrong (proven in code):\nusing bitwise OR lets an object survive\nif EITHER its box OR any keypoint survived —\nso empty-keypoint objects and zero-area boxes pass", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 320, 1720, 500], text: "why it matters:\nkeypoint targets get ghost objects with zero\njoints, while box-based losses or anchor matchers\nreceive collapsed zero-area boxes", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 520, 1720, 705], text: "fix & action (code change): require at least one surviving keypoint when keypoints are present,\nand drop zero-area boxes separately instead of overriding kept_mask with OR · no retrain needed on box-only runs", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Picture cropping a keypoint image so an object's joints fall outside the frame while a sliver of its box stays inside, or the reverse."
+      - "Look at clean bounding boxes: bitwise OR keeps an entry whenever either a positive-area box or any single keypoint survives — proven by reading the code."
+      - "That feeds keypoint training ghost objects with no visible joints, or keeps degenerate zero-area boxes when an outside keypoint survived."
+      - "The code fix checks surviving keypoints separately from box area instead of combining them with OR; box-only detection runs are unaffected."
+      - "That closes the second bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 3 OF 6 (B10.4)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: zero-area boxes and category zero
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (done) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (done) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (smaller · next) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (smaller) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: dim}
+    narration:
+      - "We move on to the third bug of this chapter: manifest class counting on unlabelled COCO splits and binary category zero."
+
+  # BUG 3 OF 6 (B10.4): count_manifest_classes & map_categories_to_classes
+  - kind: html
+    page: diagram
+    title: "Unlabelled COCO splits and binary category zero"
+    code_reference: "vision_training/data/data_record.py · count_manifest_classes"
+    # zero, 0, 1: category_id == 0 mapped to foreground 1 in binary mode
+    literal_numbers: [zero, "0", "1"]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (smaller) · manifest class counting and binary mapping · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 145], text: "situation & scope: startup calls data_record.py on every COCO run to record per-class sample counts\nin data.json, including unlabelled test splits and binary foreground-versus-background runs", font: diagram_text, outline: blue, highlight: [0]}
+      - type: listing
+        box: [40, 160, 1720, 275]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/data_record.py, function: count_manifest_classes, start: "annotation_classes = \\[\\(annotation\\[\"image_id\"\\]", end: "if annotation\\[\"category_id\"\\] in category_classes\\]"}
+        highlights:
+          - {match: "labels\\[\"annotations\"\\]", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 298, 840, 505], text: "problem A (unlabelled COCO split):\nCocoDetectionDataset allows an unlabelled test\nmanifest with no annotations key, yet\ncount_manifest_classes indexes labels[\"annotations\"]\nand crashes with KeyError at startup", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 298, 1720, 505], text: "problem B (binary mode category 0):\nmap_categories_to_classes maps every COCO\ncategory id — even 0 — to foreground class 1,\nmiscounting background annotations in data.json", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 528, 1720, 705], text: "proven in code · fix (code change): return empty counts when \"annotations\" is absent,\nand exclude background category 0 in binary mode · safe until you pass unlabelled test manifests or id 0", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you launch a COCO run with an unlabelled test manifest, or a binary run whose background uses category zero."
+      - "Look at count manifest classes: it reads labels annotations unconditionally, crashing with a key error even though the COCO data set allows unlabelled test splits."
+      - "And in binary mode, map categories to classes maps category zero to foreground class one, inflating the foreground counts recorded in data json."
+      - "Proven by reading the code: fix both by skipping missing annotations cleanly and excluding background category zero in binary mode — unaffected unless your manifests hit those cases."
+      - "That closes the third bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 4 OF 6 (B10.5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: zero-area boxes and category zero
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (done) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (done) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (done) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (smaller · next) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: dim}
+    narration:
+      - "We move on to the fourth bug of this chapter: plasma shadow border over-scaling and the CLAHE reflect-padding guard."
+
+  # BUG 4 OF 6 (B10.5): refine_plasma_map border_compensation & compute_clahe_tiles padding guard
+  - kind: html
+    page: diagram
+    title: "Plasma border brightening and CLAHE guard"
+    code_reference: "vision_training/data/device_image_operations.py · compute_clahe_tiles"
+    # zero: zero padding assumption behind the 4/3 factor
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (smaller) · plasma shadow border and CLAHE padding · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 145], text: "situation & scope: runs enabling plasma shadow augmentation or CLAHE local contrast enhancement\n(especially on very small images or crops)", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 170, 840, 465], text: "plasma shadow (augmentations.py):\nrefine_plasma_map calls Kornia filter2d with\nreflect padding, then multiplies borders by\n{{general.b10.border_compensation_numerator}}/{{general.b10.border_compensation_denominator}} (a correction meant for zero padding)\n→ image borders brighten at every refinement step", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 170, 1720, 465], text: "CLAHE tiles (device_image_operations.py):\ncompute_clahe_tiles checks padding_height >\nimage_height instead of >= before calling\nF.pad(..., mode=\"reflect\")\n→ crashes PyTorch when padding equals image size", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 500, 1720, 705], text: "proven in code · fix (code change): drop border_compensation when using reflect padding (or replace with\nstrided neighbour averages from Part {{general.nav.pos_3}}), and change > to >= in compute_clahe_tiles · standard large images rarely hit the crash", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Say your augmentation stack turns on plasma shadows or CLAHE local contrast enhancement."
+      - "In refine plasma map, Kornia filter2d already uses reflect padding, yet the code multiplies borders by {{general.b10.border_compensation_numerator:words}} thirds — a factor meant for zero padding — brightening every border repeatedly."
+      - "In compute CLAHE tiles, PyTorch reflect padding fails whenever padding equals or exceeds the side length, yet the guard only checks strictly greater, crashing when they are equal."
+      - "Proven by reading the code: remove border compensation under reflect padding and change greater-than to greater-or-equal in CLAHE; standard full-size images rarely hit the crash."
+      - "That closes the fourth bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 5 OF 6 (B10.10, split over 2 crisp screens)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: zero-area boxes and category zero
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (done) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (done) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (done) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (done) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller · next) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: dim}
+    narration:
+      - "We move on to the fifth bug of this chapter: the remaining small data and utility edge cases, told across {{general.nav.smaller_parts:words}} short screens."
+
+  # BUG 5 OF 6, PART 1 OF 2 (B10.10 first pair: read_manifests_once & SerializedRecords)
+  - kind: html
+    page: diagram
+    title: "Manifest cache nesting and negative indices"
+    code_reference: "vision_training/data/serialized_records.py · SerializedRecords"
+    # -1: negative Python index convention for last record
+    literal_numbers: ["-1"]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · data and utility edge cases · part {{general.nav.pos_1}} of {{general.nav.smaller_parts}}", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 840, 415], text: "read_manifests_once (manifest_cache.py):\nuses one module-level global cache dict\nwith no nesting counter — if nested helpers\ncall with read_manifests_once(), the inner\nexit wipes the outer cache early", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [900, 58, 1720, 415], text: "SerializedRecords.__getitem__:\ndoes not normalize negative indices like\nrecords[-1] — checks bounds against length\nonly after indexing, or raises IndexError\ninstead of returning the last record", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 450, 1720, 705], text: "proven in code · why it matters & fix: normal single-trainer runs never nest read_manifests_once,\nbut helper scripts and tests can hit both traps · fix with a nesting depth counter (or ContextVar)\nand standard negative-index normalization in SerializedRecords.__getitem__", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "First pair of edge cases: read manifests once stores a single global dictionary without a nesting counter, so nested calls let the inner exit clear the outer cache."
+      - "Second, serialized records getitem does not handle negative indices like minus one, breaking standard Python sequence access in scripts or notebooks."
+      - "Proven by reading the code: normal single launches are unaffected, and the code fix adds a nesting depth counter plus negative-index normalization."
+
+  # BUG 5 OF 6, PART 2 OF 2 (B10.10 second pair: fork_random_state & duplicate sample IDs)
+  - kind: html
+    page: diagram
+    title: "RNG fork gaps and duplicate sample IDs"
+    code_reference: "vision_training/utilities/tensor_utilities.py · fork_random_state"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (smaller) · data and utility edge cases · part {{general.nav.pos_2}} of {{general.nav.smaller_parts}}", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 58, 840, 415], text: "fork_random_state (tensor_utilities.py):\nsaves Python random and PyTorch CUDA RNG,\nyet skips NumPy's random state and omits\ndevice_type — leaking NumPy draws and\nfailing on Apple MPS devices", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [900, 58, 1720, 415], text: "duplicate sample IDs (CLS and SEG):\nClassificationDataset and SegmentationDataset\ndo not reject duplicate image identifiers —\nevaluate_test_split later overwrites or\nsilently skips duplicate test samples", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 450, 1720, 705], text: "proven in code · fix & action: save and restore np.random.get_state() and pass device_type\nin fork_random_state; reject duplicate sample IDs on dataset init · check your custom manifests for duplicate IDs", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Still on the fifth bug: fork random state saves Python and PyTorch CUDA generators but skips NumPy random state and omits device type, breaking Apple MPS runs."
+      - "And classification and segmentation data sets accept duplicate sample identifiers, which later silently overwrite or drop samples during test evaluation."
+      - "Proven by reading the code: save NumPy state and pass device type in fork random state, and reject duplicate IDs at load time; check custom manifests for duplicates today."
+      - "That closes the fifth bug of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 6 OF 6 (B10.9 CLEARED)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: zero-area boxes and category zero
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "Bug {{general.nav.pos_1}} of {{general.nav.p1_ch2_total}} (done) · COCO integer keypoint offset and dropped edge keypoints", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 140, 1720, 235], text: "Bug {{general.nav.pos_2}} of {{general.nav.p1_ch2_total}} (done) · clean_bounding_boxes keeping keypoint-less objects and zero-area boxes", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 250, 1720, 345], text: "Bug {{general.nav.pos_3}} of {{general.nav.p1_ch2_total}} (done) · count_manifest_classes on unlabelled COCO splits and binary category zero", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 360, 1720, 455], text: "Bug {{general.nav.pos_4}} of {{general.nav.p1_ch2_total}} (done) · plasma shadow border over-scaling and CLAHE reflect-padding guard", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 470, 1720, 565], text: "Bug {{general.nav.pos_5}} of {{general.nav.p1_ch2_total}} (done) · manifest re-entrancy, negative record indices, RNG fork and duplicate IDs", font: diagram_text, outline: dim}
+      - {type: box, box: [40, 580, 1720, 675], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared · next) · missing worker_init_fn hypothesis checked on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: aqua, highlight: [0]}
+    narration:
+      - "We move on to the sixth and final item of this chapter: the report's hypothesis on missing worker init functions, which checking PyTorch cleared."
+
+  # BUG 6 OF 6 (B10.9 CLEARED): worker_init_fn on PyTorch 2.14
+  - kind: html
+    page: diagram
+    title: "Cleared: DataLoader worker seeding"
+    code_reference: "vision_training/data/loaders.py · build_native_loader"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{general.nav.pos_6}} of {{general.nav.p1_ch2_total}} (cleared) · DataLoader worker_init_fn hypothesis · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 62, 1720, 200], text: "what the report worried about: build_native_loader sets no worker_init_fn, so if multiple workers\nwere ever enabled, Python random calls (like SegmentationDataset.cut_tile) might repeat identical draws", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 235, 1720, 445], text: "what verifying PyTorch {{general.audit.pytorch_version}} showed:\n1) PyTorch's DataLoader already seeds Python random and NumPy independently per worker automatically\n2) furthermore, this repository deliberately fixes NUMBER_LOADER_WORKERS = {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}}", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 480, 1720, 695], text: "action: nothing needs doing — leave build_native_loader as it is and spend effort on the real bugs instead", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    # 1) and 2): numbered points explaining why worker_init_fn is clean
+    literal_numbers: ["1", "2"]
+    narration:
+      - "The report listed a hypothesis that omitting worker init in build native loader could make multiple workers repeat identical random tile crops."
+      - "Checking PyTorch {{general.audit.pytorch_version}} cleared it: DataLoader already seeds Python random and NumPy independently per worker, and the repository keeps {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS:words}} worker anyway."
+      - "Action: nothing needs doing here — leave build native loader untouched."
+      - "That closes the sixth item and finishes the data and augmentation bugs."
 
   - kind: summary
     title: "Recap"
-    # zero: fill other than zero, the non-black fill case of rotate_on_device
+    # zero: zero-area boxes and binary category zero
     literal_numbers: [zero]
     items:
-      - {text: "rotate_on_device weights border pixels by coverage twice", sentences: [0]}
-      - {text: "Boxes scale unrounded while images resize rounded", sentences: [1]}
-      - {text: "GroupedBatchSampler drops small groups permanently", sentences: [2]}
-      - {text: "COCO keypoints shift half a pixel and drop on edges", sentences: [3]}
+      - {text: "{{general.actions.implemented_count}} earlier data bugs already fixed on main", sentences: [0]}
+      - {text: "COCO keypoints lack +{{general.b9.offset}} shift and drop on edges", sentences: [1]}
+      - {text: "clean_bounding_boxes OR keeps empty objects and zero-area boxes", sentences: [2]}
+      - {text: "Manifest class count crashes unlabelled COCO and counts id zero", sentences: [3]}
+      - {text: "Plasma borders over-scale; CLAHE reflect guard misses equality", sentences: [4]}
+      - {text: "Edge cases in cache, records, RNG, IDs; worker seeding is clean", sentences: [5]}
     narration:
-      - "To recap: bilinear rotation multiplies border pixels by their coverage twice, darkening edges and creating seams on non-zero fills."
-      - "Boxes and polygon masks use an unrounded scale while resized images and run-length masks use rounded sides."
-      - "The grouped batch sampler drops every small group on every epoch whenever the leftover pool is smaller than one batch."
-      - "And raw COCO keypoints miss the half-pixel centre shift while flips and quarter turns erase edge keypoints."
+      - "To recap: {{general.actions.implemented_count:words}} earlier data bugs — rotation fill, box scale, and grouped leftovers — are already fixed on main."
+      - "Raw COCO integer keypoints still lack the half-pixel centre shift and drop edge joints on flips or quarter turns."
+      - "Clean bounding boxes uses bitwise OR, keeping objects with zero surviving joints or zero-area boxes."
+      - "Manifest class counting crashes on unlabelled COCO splits and maps category zero to foreground in binary mode."
+      - "Plasma shadows over-brighten reflect-padded borders, and CLAHE's reflect guard misses equality."
+      - "Small utility edge cases remain in cache nesting, negative indices, RNG forks and duplicate IDs, while worker seeding is clean on PyTorch {{general.audit.pytorch_version}}."
       - "The next chapter turns to the bugs of the training loop, the backbone and the export."

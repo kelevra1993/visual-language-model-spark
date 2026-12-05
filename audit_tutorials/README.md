@@ -9,7 +9,8 @@
 ## Description
 If you would rather watch the task audit than read its reports, these videos explain it.
 One narrated video per report of `documentation/task_audit` (up to 16 minutes each), except the shared pipeline and
-image classification, which follow the story format below in videos of 18 to 22 minutes each: the shared pipeline in
+image classification, which follow the story format below (up to 30 minutes each for parts carrying the full
+navigation and smaller-item format): the shared pipeline in
 three parts (`general` for how the audit was made and the bugs, `general_part_2` for accuracy and metrics, and
 `general_part_3` for speed, memory, what holds and what to fix first), and image classification in two parts
 (`classification` for the bugs and what holds accuracy back, and `classification_part_2` for the metrics, the speed and
@@ -89,5 +90,5 @@ priority finding as a story; the remaining task series are to follow. Each story
 - Says what you would see in your results and how the audit proved it. A measured result first gets a test card, the scene "The test behind it": one row per sentence for the model, the data, the training length (steps and batch size), the score (which metric, on which images) and what was compared; a size computed without a run gets "The calculation behind it" instead, and a result computed rather than run says so.
 - Ends on the fix and what to do if one of your runs is affected.
 - Explains every term the first time it is said (logits, F1, softmax, cache, sync), and lights the part of a busy screen being talked about (`highlight` on every element, never a `text_panel`).
-- Explains the smaller items in full too (situation, plain problem, why it matters and action) rather than one-line lists, opens each chapter with an agenda, announces and closes every finding, and marks every screen with the finding position and story step (as in `classification_part_2`, whose facts are read by `figures/classification_part_2/figures.py`).
+- Explains the smaller items in full too (situation, plain problem, why it matters and action) rather than one-line lists, opens each chapter with an agenda, announces and closes every finding, and marks every screen with the finding position and story step (as in `general`, `general_part_2`, `general_part_3` and `classification_part_2`).
 - Defines the scores it uses once, before the findings ("The scores used in this video").

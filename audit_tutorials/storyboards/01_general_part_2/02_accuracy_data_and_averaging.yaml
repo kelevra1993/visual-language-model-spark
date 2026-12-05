@@ -1,12 +1,10 @@
-# Shared pipeline audit, part 2, chapter 2: the data-pipeline and weight-averaging accuracy findings of
-# documentation/task_audit/general.md, each told as a five-step story: random_crop sampling across black letterbox bars
-# and after CPU downsampling (with its GB10 view probe), preprocess_image shrinking with bilinear interpolation instead
-# of area interpolation (with its GB10 ablation), ExponentialMovingAverage double-smoothing BatchNorm running statistics
-# and why the GB10 test rejected copying live statistics in favour of update_bn, and the smaller accuracy items (one
-# plain box per sentence, verified against the current code). Coordinates of the html scenes are in pixels of the
-# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours
-# of the categories: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for
-# speed and memory, blue for test cards.
+# Shared pipeline audit, part 2, chapter 2: data-pipeline, weight-averaging and remaining accuracy findings of
+# documentation/task_audit/general.md, rewritten with full navigation (chapter agenda, agenda transitions announcing
+# every finding, top marker bars, explicit closings) and uniform depth through every finding. Covers 3 priority
+# findings in full 5-step stories with test cards (random_crop over keep_ratio black bars, INTER_LINEAR vs INTER_AREA
+# downsampling, EMA BatchNorm lag where copying live BN failed and update_bn won) and 4 smaller items in full (missing
+# left-right keypoint flip swap, photometric augmentations on black bars, resume RNG/epoch state, and custom losses
+# inside bfloat16 autocast preserving the live-code cross-entropy note). Coordinates in 1760 x 740.
 series: general_part_2
 series_title: "Audit · The Shared Pipeline · Accuracy and metrics"
 chapter: 2
@@ -19,117 +17,162 @@ references:
   - "documentation/task_audit/general.md"
   - "vision_training/data/augmentations.py · DataAugmenter.draw_area_crop"
   - "vision_training/data/augmentations.py · DataAugmenter.random_crop"
+  - "vision_training/data/augmentations.py · DataAugmenter.random_left_right_flip"
   - "vision_training/data/classification/classification_dataset.py · ClassificationDataset.__getitem__"
   - "vision_training/data/preprocessing.py · preprocess_image"
   - "vision_training/data/segmentation/segmentation_dataset.py · SegmentationDataset.cut_tile"
   - "vision_training/deployment/input_contract.py · INTERPOLATION_VALUES"
   - "vision_training/trainers/weight_averaging.py · ExponentialMovingAverage.update"
   - "vision_training/trainers/weight_averaging.py · AVERAGED_BUFFER_SUFFIXES"
+  - "vision_training/trainers/checkpointing.py · save_checkpoint"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
 scenes:
   - kind: title_card
     heading: "Cropping, resizing and weight averaging"
-    subheading: "Crops over bars, aliased downsampling, an EMA fix that reversed"
+    subheading: "Crops over bars, aliasing, an EMA fix reversed, and smaller items"
     footnote: "Audit · The Shared Pipeline · Accuracy and metrics · the second chapter"
     narration:
-      - "This chapter continues the accuracy findings: cropping over letterbox bars, bilinear downsampling, the BatchNorm lag of averaged weights, and the smaller accuracy items."
+      - "This chapter continues the accuracy findings: {{general.nav.p2_ch2_priority:words}} priority findings backed by GB10 tests, followed by {{general.nav.p2_ch2_smaller:words}} smaller findings explained in full."
 
-  # L4, steps 1 to 3: the situation, what random_crop is meant to do, and what the code does instead
+  # Chapter 2 Agenda: 7 findings (3 priority + 4 smaller)
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: data and weight averaging"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (priority) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: aqua, highlight: [0, 2]}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (priority) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (priority) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (smaller) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "Chapter {{general.nav.pos_2:words}} opens with {{general.nav.p2_ch2_priority:words}} priority findings: cropping over letterbox bars, bilinear downsampling, and EMA BatchNorm statistics."
+      - "Then {{general.nav.p2_ch2_smaller:words}} smaller findings in full: keypoint flip swaps, photometric padding bars, checkpoint resume state, and bfloat16 custom losses."
+      - "We start with the first accuracy finding of this chapter: random crop sampling blindly over black letterbox bars."
+
+  # ============================================================================
+  # ACCURACY 1 OF 7 (L4): random_crop over keep_ratio black bars
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Crops landing on the black letterbox bars"
     code_reference: "vision_training/data/augmentations.py · DataAugmenter.draw_area_crop"
     elements:
-      - {type: text, position: [40, 15], text: "a {{general.l4.triple_ratio}} wide photo letterboxed into a square: real pixels aqua, black bars dark, crop box red", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [40, 60, 410, 430], values: "{{general.l4.letterbox_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
-      - {type: box, box: [130, 110, 380, 360], text: "", fill: null, outline: red, width: 4, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} · random_crop over letterbox bars · steps {{general.nav.pos_1}} to {{general.nav.pos_3}} of {{general.nav.story_steps}}: situation, intent and code", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 54], text: "applies when keep_ratio: True with random_crop · {{general.l4.triple_ratio}} photo: aqua = real pixels, dark = black bars, red = crop", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 94, 410, 464], values: "{{general.l4.letterbox_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: box, box: [130, 144, 380, 394], text: "", fill: null, outline: red, width: 4, appear: 1, highlight: [1]}
       - type: listing
-        box: [460, 55, 1720, 215]
+        box: [460, 94, 1720, 250]
         font: diagram_monospace_tiny
         source: {file: vision_training/data/augmentations.py, function: DataAugmenter.draw_area_crop, start: "target_area = image_height \\* image_width", end: "if 0 < crop_width <= image_width and 0 < crop_height <= image_height:"}
         highlights:
           - {match: "image_height \\* image_width", sentences: [1]}
         appear: 1
-      - {type: box, box: [460, 260, 1720, 435], text: "what is meant to happen: draw crops inside image_window (the active non-bar pixels),\nand crop from the source resolution before shrinking\nwhat happens instead: draw_area_crop samples over the whole padded square, bars included", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 470, 1720, 700], text: "double loss of detail: images are first shrunk on the CPU to image_size, then zoomed back in on the GPU;\nwhen several geometric augmentations fire together, pixels pass through {{general.l4.minimum_resamplings}} to {{general.l4.maximum_resamplings}} sequential bilinear resamplings", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [460, 275, 1720, 464], text: "meant to happen: sample crops inside image_window\n(real pixels only) and crop before downsampling\nwhat happens instead: draw_area_crop samples over the\nwhole padded square, pulling black letterbox bars in", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 495, 1720, 705], text: "extra detail loss: the CPU shrinks every photo to image_size before GPU cropping zooms back in,\nstacking {{general.l4.minimum_resamplings}} to {{general.l4.maximum_resamplings}} sequential bilinear resamplings when geometric augmentations fire together", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
     narration:
-      - "Suppose you train a classifier or a self-supervised backbone on wide-screen photos with keep ratio turned on, which adds black letterbox bars above and below the image."
-      - "Random crop is meant to sample inside image window, the real picture area; instead, draw area crop knows nothing about image window and draws crops across the whole padded square, pulling black bars straight into the view."
-      - "Worse, the CPU shrinks the photo to network size before GPU cropping zooms back in, discarding source detail and stacking up to {{general.l4.minimum_resamplings:words}} to {{general.l4.maximum_resamplings:words}} sequential bilinear resamplings when multiple geometric augmentations fire."
+      - "Suppose you train a classifier or self-supervised model on wide photos with keep ratio on: aqua shows the real image strip and dark rows show the black letterbox bars."
+      - "Random crop should stay inside image window; instead, draw area crop ignores image window and draws the red box across the whole square, pulling black bars inside."
+      - "On top of that, CPU preprocessing shrinks photos first before GPU crops zoom back in, stacking {{general.l4.minimum_resamplings:words}} to {{general.l4.maximum_resamplings:words}} sequential bilinear resamplings."
 
-  # L4, step 4 (first half): the test card behind the letterbox crop probe
   - kind: html
     page: diagram
     title: "The test behind it"
     code_reference: "documentation/task_audit/general.md"
-    elements:
-      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
-      - {type: box, box: [360, 15, 1720, 143], text: "the real DataAugmenter.create_views running random_crop alone\n(crop_area_range from {{general.l4.minimum_area}}) on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [360, 158, 1720, 286], text: "letterboxed synthetic images at three wide aspect ratios: {{general.l4.wide_ratio}}, {{general.l4.double_ratio}}, and {{general.l4.triple_ratio}}", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 301, 330, 429], text: "samples", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [360, 301, 1720, 429], text: "{{general.l4.view_count}} views drawn per aspect ratio (no network trained in this probe)", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [360, 444, 1720, 572], text: "mean share of black-bar pixels inside the cropped views, and share of views more than half black", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
-      - {type: box, box: [360, 587, 1720, 715], text: "reference: the black-bar share of the uncropped letterboxed square (geometry, not measured)", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
-    # three: the three wide aspect ratios listed in the same box (16:9, 2:1, 3:1)
+    # three: the three wide aspect ratios listed in the same box
     literal_numbers: [three]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} · random_crop over letterbox bars · step {{general.nav.pos_4}} of {{general.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "the real DataAugmenter.create_views running random_crop alone\n(crop_area_range from {{general.l4.minimum_area}}) on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "letterboxed synthetic images at three wide aspect ratios: {{general.l4.wide_ratio}}, {{general.l4.double_ratio}}, and {{general.l4.triple_ratio}}", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "samples", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{general.l4.view_count}} views drawn per aspect ratio (no network trained in this probe)", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "mean share of black-bar pixels inside the cropped views, and share of views more than half black", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "reference: the black-bar share of the uncropped letterboxed square (geometry, not measured)", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "Here is the probe behind it: the real create views method running random crop alone on the GB10, with the self-supervised minimum crop area of {{general.l4.minimum_area}}."
-      - "The data: letterboxed synthetic images at aspect ratios of {{general.l4.wide_ratio}}, {{general.l4.double_ratio}}, and {{general.l4.triple_ratio}}."
-      - "No model was trained here; the probe drew {{general.l4.view_count}} views for each aspect ratio."
-      - "The score: the average share of black-bar pixels landing inside each view, and how often a view came out more than half black."
-      - "And the reference: the black-bar share of the uncropped square, computed from the geometry rather than measured."
+      - "Still on the first accuracy finding, here is the probe behind it: real create views running random crop alone on the GB10, minimum area {{general.l4.minimum_area}}."
+      - "The data: letterboxed synthetic images at {{general.l4.wide_ratio}}, {{general.l4.double_ratio}}, and {{general.l4.triple_ratio}}."
+      - "No model was trained; the probe drew {{general.l4.view_count}} views per ratio."
+      - "The score: mean share of black-bar pixels inside each view, and how often a view exceeded half black."
+      - "And the reference: the black-bar share of the uncropped square, computed directly from geometry."
 
-  # L4, steps 4 (second half) & 5: results and fix
   - kind: html
     page: diagram
     title: "What you would see, and the fix"
     code_reference: "documentation/task_audit/general.md"
     elements:
-      - {type: text, position: [40, 20], text: "mean share of black pixels in the views ({{general.l4.view_count}} views per ratio), lower is better", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} · random_crop over letterbox bars · steps {{general.nav.pos_4}} and {{general.nav.pos_5}} of {{general.nav.story_steps}}: results and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 54], text: "mean black share in views ({{general.l4.view_count}} views/ratio): red = measured in views, grey = uncropped square bars", font: diagram_small, colour: dim, anchor: la}
       - type: grouped_bars
-        box: [40, 65, 1220, 410]
+        box: [40, 94, 1180, 420]
         orientation: horizontal
         groups: ["{{general.l4.wide_ratio}}", "{{general.l4.double_ratio}}", "{{general.l4.triple_ratio}}"]
         label_width: 140
         maximum: 1
         series:
-          - {name: "black in the views, measured", colour: red, values: "{{general.l4.black_shares}}", value_labels: ["{{general.l4.wide_black:percent}}", "{{general.l4.double_black:percent}}", "{{general.l4.triple_black:percent}}"]}
-          - {name: "bars in the uncropped square", colour: dim, values: "{{general.l4.bar_shares}}", value_labels: ["{{general.l4.bar_shares[0]:percent}}", "{{general.l4.bar_shares[1]:percent}}", "{{general.l4.bar_shares[2]:percent}}"]}
+          - {name: "black in views, measured", colour: red, values: "{{general.l4.black_shares}}", value_labels: ["{{general.l4.wide_black:percent}}", "{{general.l4.double_black:percent}}", "{{general.l4.triple_black:percent}}"]}
+          - {name: "bars in uncropped square", colour: dim, values: "{{general.l4.bar_shares}}", value_labels: ["{{general.l4.bar_shares[0]:percent}}", "{{general.l4.bar_shares[1]:percent}}", "{{general.l4.bar_shares[2]:percent}}"]}
         highlight: [0]
-      - {type: box, box: [1280, 60, 1720, 410], text: "the test card:\ncreate_views,\nrandom_crop alone\n{{general.l4.view_count}} views per ratio\n\n{{general.l4.mostly_black_share:percent}} of {{general.l4.triple_ratio}}\nviews are more\nthan half black", font: diagram_small, outline: border, highlight: [0, 1]}
-      - {type: box, box: [40, 440, 1720, 560], text: "in self-supervised learning, both positive views of a wide photo inherit its black bars,\nleaking the camera's aspect ratio as an easy shortcut instead of learning visual content", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 585, 1720, 715], text: "fix: constrain draw_area_crop to image_window (or crop before resizing when keep_ratio is on),\nand compose affine transforms into one grid_sample · the self-supervised video measures the downstream gain", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1240, 94, 1720, 420], text: "the test card:\ncreate_views,\nrandom_crop alone\n{{general.l4.view_count}} views per ratio\n\n{{general.l4.mostly_black_share:percent}} of {{general.l4.triple_ratio}}\nviews are more\nthan half black", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: box, box: [40, 445, 1720, 555], text: "in self-supervised learning, both positive views inherit the same black bars, leaking aspect ratio\nas an easy matching shortcut instead of visual content", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 580, 1720, 710], text: "fix (code change): constrain draw_area_crop to image_window (or crop before resizing), and compose affine\ntransforms into one grid_sample · keeps views filled with real pixels · SSL video measures the downstream gain", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Even on standard wide-screen {{general.l4.wide_ratio}} photos, cropped views averaged {{general.l4.wide_black:percent}} black pixels, rising to {{general.l4.double_black:percent}} on {{general.l4.double_ratio}} and {{general.l4.triple_black:percent}} on {{general.l4.triple_ratio}} images."
-      - "At {{general.l4.triple_ratio}}, {{general.l4.mostly_black_share:percent}} of all views were more than half black; in self-supervised training, both views of a photo share those bars, leaking the aspect ratio as a shortcut."
-      - "The fix constrains crops to image window or crops before resizing, and composes affine augmentations into a single grid sample; the self-supervised video measures the accuracy gain."
+      - "Still on the first accuracy finding: red bars show black pixels measured in cropped views beside grey uncropped bar shares — {{general.l4.wide_black:percent}} at {{general.l4.wide_ratio}}, {{general.l4.double_black:percent}} at {{general.l4.double_ratio}}, and {{general.l4.triple_black:percent}} at {{general.l4.triple_ratio}}."
+      - "At {{general.l4.triple_ratio}}, {{general.l4.mostly_black_share:percent}} of views were more than half black; in self-supervised runs, both positive views share those bars, leaking aspect ratio as a shortcut."
+      - "The code fix constrains crops inside image window — or crops before resizing — and fuses affine transforms into one grid sample so every view holds sharp real pixels."
+      - "That closes the first accuracy finding of this chapter."
 
-  # L5, steps 1 to 3: the situation, bilinear vs area interpolation, and what preprocess_image does
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 2 OF 7 (L5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (priority · next) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (priority) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (smaller) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the second accuracy finding of this chapter: shrinking photos with bilinear interpolation instead of area interpolation."
+
+  # ============================================================================
+  # ACCURACY 2 OF 7 (L5): INTER_LINEAR vs INTER_AREA downsampling
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Shrinking photos without antialiasing"
     code_reference: "vision_training/data/preprocessing.py · preprocess_image"
-    # Made-up 4x4 block of source pixels shrunk to 1 output pixel, contrasting bilinear 2x2 sampling against area averaging
+    # Made-up 2x2 neighbourhood comparison explaining bilinear vs area downsampling
     example: true
     elements:
-      - {type: box, box: [40, 15, 840, 260], text: "cv2.INTER_LINEAR (bilinear):\nreads only a 2 × 2 neighbourhood of source pixels\nper output pixel — skipping pixels between them,\ncausing Moiré patterns and erasing thin edges", font: diagram_text, outline: red, highlight: [0]}
-      - {type: box, box: [900, 15, 1720, 260], text: "cv2.INTER_AREA (area interpolation):\naverages every source pixel that falls into an\noutput pixel — antialiasing cleanly and preserving\nthin edges and extra-small objects", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} · bilinear vs area downsampling · steps {{general.nav.pos_1}} to {{general.nav.pos_3}} of {{general.nav.story_steps}}: situation, intent and code", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 840, 275], text: "cv2.INTER_LINEAR (bilinear):\nreads only a 2 × 2 patch of source pixels\nper output pixel — skipping pixels in between,\ncausing Moiré aliasing and erasing thin edges", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [900, 56, 1720, 275], text: "cv2.INTER_AREA (area interpolation):\naverages every source pixel covered by an\noutput pixel — antialiasing cleanly and keeping\nthin lines and extra-small objects visible", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
       - type: listing
-        box: [40, 295, 1720, 415]
+        box: [40, 305, 1720, 425]
         font: diagram_monospace_small
         source: {file: vision_training/data/preprocessing.py, start: "def preprocess_image\\(image: np.ndarray", end: "interpolation: int = cv2.INTER_LINEAR, padding_value: int = 0\\)"}
         highlights:
           - {match: "interpolation: int = cv2.INTER_LINEAR", sentences: [2]}
         appear: 2
-      - {type: box, box: [40, 455, 1720, 700], text: "every non-tiled task calls preprocess_image with the default cv2.INTER_LINEAR\nmeanwhile, SegmentationDataset.cut_tile already switches to cv2.INTER_AREA when shrinking,\nand deployment's input_contract.py already supports \"area\" in INTERPOLATION_VALUES", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 460, 1720, 700], text: "applies to every non-tiled task: preprocess_image defaults to cv2.INTER_LINEAR,\neven though SegmentationDataset.cut_tile already switches to cv2.INTER_AREA when shrinking\nand deployment's input_contract.py already supports \"area\" in INTERPOLATION_VALUES", font: diagram_text, outline: border, appear: 2, highlight: [2]}
     narration:
-      - "Imagine shrinking sharp photos of parcels or small shapes down to network resolution: bilinear interpolation looks at only a two-by-two patch of source pixels per output pixel, skipping everything in between and causing aliasing that erases thin edges."
-      - "Area interpolation averages every source pixel covered by an output pixel, acting as built-in antialiasing that keeps fine lines and extra-small objects visible."
-      - "Yet preprocess image defaults to linear interpolation across every non-tiled task, even though tiled segmentation already uses area interpolation when shrinking and the export input contract already supports it."
+      - "Imagine shrinking sharp photos of parcels or shapes to network size: bilinear interpolation samples only a 2 by 2 patch per output pixel, skipping pixels in between and erasing thin edges."
+      - "Area interpolation averages every source pixel falling inside each output pixel, acting as built-in antialiasing that keeps thin edges and extra-small objects intact."
+      - "Yet preprocess image defaults to linear interpolation across every non-tiled task, even though tiled segmentation already uses area interpolation and the export input contract already supports it."
 
-  # L5, step 4 (first half): the test card behind bilinear vs area interpolation
   - kind: html
     page: diagram
     title: "The test behind it"
@@ -137,34 +180,35 @@ scenes:
     # 1 and 5: top-1 and top-5 accuracy names
     literal_numbers: ["1", "5"]
     elements:
-      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
-      - {type: box, box: [360, 15, 1720, 143], text: "the real {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet-v1 ImageClassifier, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [360, 158, 1720, 286], text: "synthetic {{general.setup.class_count}}-class shape images, {{general.l5.source_size}} px source images shrunk {{general.l5.downsampling_factor}}× to {{general.setup.image_size}} px", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 301, 330, 429], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [360, 301, 1720, 429], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, cosine learning rate, identical seed {{general.setup.first_seed}}", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [360, 444, 1720, 572], text: "validation top-1 accuracy, top-5 accuracy, and cross-entropy at the end of training", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
-      - {type: box, box: [360, 587, 1720, 715], text: "cv2.INTER_LINEAR against cv2.INTER_AREA for image downsampling, everything else identical", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} · bilinear vs area downsampling · step {{general.nav.pos_4}} of {{general.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "the real {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet-v1 ImageClassifier, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "synthetic {{general.setup.class_count}}-class shape images, {{general.l5.source_size}} px source shrunk {{general.l5.downsampling_factor}}× to {{general.setup.image_size}} px", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, cosine learning rate, identical seed {{general.setup.first_seed}}", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "validation top-1 accuracy, top-5 accuracy, and cross-entropy at the end of training", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "cv2.INTER_LINEAR against cv2.INTER_AREA for image downsampling, everything else identical", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "Here is the test behind it: the real {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier trained on the GB10 GPU."
-      - "The data: {{general.l5.source_size}} pixel synthetic shape images across {{general.setup.class_count}} classes, shrunk by only {{general.l5.downsampling_factor}} times down to {{general.setup.image_size}} pixels."
-      - "The training: {{general.setup.steps:,}} cosine steps of {{general.setup.batch_size}} images on the exact same random seed {{general.setup.first_seed}}."
-      - "The score: validation top-1 accuracy, top-5 accuracy, and cross-entropy at the end of training."
-      - "And the comparison: linear interpolation against area interpolation, with nothing else changed."
+      - "Still on the second accuracy finding, here is the test behind it: the real {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier on the GB10."
+      - "The data: {{general.l5.source_size}} pixel synthetic shapes across {{general.setup.class_count}} classes, shrunk only {{general.l5.downsampling_factor}} times to {{general.setup.image_size}} pixels."
+      - "The training: {{general.setup.steps:,}} cosine steps of {{general.setup.batch_size}} images on identical seed {{general.setup.first_seed}}."
+      - "The score: final validation top-1, top-5 accuracy, and cross-entropy."
+      - "And what was compared: linear versus area downsampling, nothing else changed."
 
-  # L5, steps 4 (second half) & 5: results and fix
   - kind: html
     page: diagram
     title: "What you would see, and the fix"
     code_reference: "documentation/task_audit/general.md"
-    # 1 and 5: top-1 and top-5 accuracy names
-    literal_numbers: ["1", "5"]
+    # 1 and 5: top-1 and top-5 accuracy names; 100: full backward compatibility
+    literal_numbers: ["1", "5", "100"]
     elements:
-      - {type: text, position: [40, 20], text: "validation top-1 error after {{general.setup.steps:,}} steps, seed {{general.setup.first_seed}}, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} · bilinear vs area downsampling · steps {{general.nav.pos_4}} and {{general.nav.pos_5}} of {{general.nav.story_steps}}: results and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 56], text: "validation top-1 error after {{general.setup.steps:,}} steps, seed {{general.setup.first_seed}} — shorter bar is better (grey = linear, aqua = area)", font: diagram_small, colour: dim, anchor: la}
       - type: bars
-        box: [40, 65, 1140, 320]
+        box: [40, 95, 1120, 330]
         orientation: horizontal
         values: ["{{general.l5.linear_error}}", "{{general.l5.area_error}}"]
         labels: ["cv2.INTER_LINEAR, as today", "cv2.INTER_AREA"]
@@ -172,47 +216,68 @@ scenes:
         colours: [dim, aqua]
         label_width: 350
         highlight: [0]
-      - {type: box, box: [1200, 60, 1720, 320], text: "the test card:\n{{general.l5.source_size}} → {{general.setup.image_size}} px ({{general.l5.downsampling_factor}}×)\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}}\nidentical seed {{general.setup.first_seed}}", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 360, 1720, 520], text: "even on a mild {{general.l5.downsampling_factor}}× shrink, area interpolation beat linear by {{general.l5.gain:points}}:\n{{general.l5.area_accuracy:percent}} vs {{general.l5.linear_accuracy:percent}} top-1 (and {{general.l5.area_top5:percent}} vs {{general.l5.linear_top5:percent}} top-5)", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 560, 1720, 710], text: "fix: add a configuration option to shrink with cv2.INTER_AREA and record it in input_contract.py,\nso already-deployed linear models stay compatible while new runs gain cleaner inputs", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1190, 95, 1720, 330], text: "the test card:\n{{general.l5.source_size}} → {{general.setup.image_size}} px ({{general.l5.downsampling_factor}}×)\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}}\nidentical seed {{general.setup.first_seed}}", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 365, 1720, 520], text: "even on a mild {{general.l5.downsampling_factor}}× shrink, area interpolation beat linear by {{general.l5.gain:points}}:\n{{general.l5.area_accuracy:percent}} vs {{general.l5.linear_accuracy:percent}} top-1 (and {{general.l5.area_top5:percent}} vs {{general.l5.linear_top5:percent}} top-5)", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 555, 1720, 710], text: "fix (code + config option): gate cv2.INTER_AREA behind a config setting recorded in input_contract.py —\navoiding aliasing on new runs while keeping already-deployed linear models 100 % compatible", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Even on a mild {{general.l5.downsampling_factor}} times shrink, area interpolation beat bilinear by {{general.l5.gain:points}}, reaching {{general.l5.area_accuracy:percent}} against {{general.l5.linear_accuracy:percent}} top-1 accuracy."
-      - "Top-5 accuracy and cross-entropy improved alongside it, and on real high-resolution photos shrunk several times further, antialiasing matters even more."
-      - "The fix gates area interpolation behind a configuration setting recorded in the input contract, keeping older deployed models intact while letting new runs switch cleanly."
+      - "Still on the second accuracy finding: even on a mild {{general.l5.downsampling_factor}} times shrink, aqua area interpolation beat grey linear by {{general.l5.gain:points}} — {{general.l5.area_accuracy:percent}} against {{general.l5.linear_accuracy:percent}}."
+      - "Top-5 accuracy and cross-entropy improved too, and real high-resolution photos shrunk further benefit even more from antialiasing."
+      - "The fix gates area interpolation behind a configuration setting written to input contract, preserving deployed linear models while giving new runs cleaner inputs."
+      - "That closes the second accuracy finding of this chapter."
 
-  # L6, steps 1 to 3: the situation, EMA double-smoothing BN stats, and the obvious fix we tested
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 3 OF 7 (L6)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (done) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (priority · next) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (smaller) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the third accuracy finding of this chapter: how averaged weights track BatchNorm statistics, and why GB10 tests overturned the obvious fix."
+
+  # ============================================================================
+  # ACCURACY 3 OF 7 (L6): EMA BatchNorm lag (COPYING LIVE BN REFUTED!)
+  # ============================================================================
   - kind: html
     page: diagram
     title: "The BatchNorm lag of averaged weights"
     code_reference: "vision_training/trainers/weight_averaging.py · ExponentialMovingAverage.update"
+    # three: the three EMA BatchNorm variants compared
+    literal_numbers: [three]
+    exact_facts: [config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay]
     elements:
-      - {type: box, box: [40, 15, 1720, 130], text: "an exponential moving average (EMA) keeps a slow smoothed copy of the weights, which usually scores\nbetter at evaluation time · most files set decay {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}} (about a {{general.l6.lag_steps:,}}-step lag once warmed up)", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} · EMA BatchNorm lag · steps {{general.nav.pos_1}} to {{general.nav.pos_3}} of {{general.nav.story_steps}}: situation, intent and code", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "applies to every run with exponential moving average (EMA) enabled: EMA keeps a slow smoothed weight copy\nat decay {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}} (roughly a {{general.l6.lag_steps:,}}-step lag once warmed up)", font: diagram_small, outline: blue, highlight: [0]}
       - type: listing
-        box: [40, 150, 1720, 240]
+        box: [40, 168, 1720, 250]
         font: diagram_monospace_tiny
         source: {file: vision_training/trainers/weight_averaging.py, start: "if buffer_name.endswith\\(AVERAGED_BUFFER_SUFFIXES\\):", end: "trained_buffers.append\\(buffer\\)"}
         highlights:
           - {match: "AVERAGED_BUFFER_SUFFIXES", sentences: [1]}
         appear: 1
       - type: listing
-        box: [40, 260, 1720, 325]
+        box: [40, 265, 1720, 330]
         font: diagram_monospace_tiny
         source: {file: vision_training/trainers/weight_averaging.py, start: "torch._foreach_lerp_\\(self=averaged_tensors", end: "torch._foreach_lerp_\\(self=averaged_tensors"}
         highlights:
           - {match: "_foreach_lerp_", sentences: [1]}
         appear: 1
-      - {type: box, box: [40, 355, 860, 535], text: "what the code does:\nrunning_mean and running_var are already\nmoving averages — blending them again at\ndecay {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}} double-smooths them", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 355, 1720, 535], text: "the obvious fix on paper:\njust copy the live model's BatchNorm\nstatistics straight into the EMA model\n(or recompute them with update_bn)", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 570, 1720, 710], text: "so the audit measured all three inside one real training run on the GB10:\nthe current lagged EMA, copying live BatchNorm statistics, and recomputing with update_bn", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
-    # three: the three EMA BatchNorm variants compared in the ablation (lagged, copied live, update_bn)
-    literal_numbers: [three]
-    exact_facts: [config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay]
+      - {type: box, box: [40, 360, 860, 540], text: "what the code does:\nrunning_mean and running_var are already\nmoving averages — blending them again at\ndecay {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}} double-smooths them", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 360, 1720, 540], text: "the obvious fix on paper:\ncopy live BatchNorm buffers straight into\nthe EMA model — or recompute them directly\non the EMA weights with update_bn", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 570, 1720, 705], text: "so the audit tested all three inside one real training run on the GB10:\ncurrent lagged EMA, copied live BatchNorm, and recomputed update_bn", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Suppose you watch your exponential moving average — EMA — weights during training: EMA keeps a slowly smoothed copy of the weights, using a decay of {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}} in most configurations, which creates roughly a {{general.l6.lag_steps:,}}-step lag once warmed up."
-      - "Look at update in weight averaging: it also blends BatchNorm running mean and running variance with that same decay, even though those buffers are already moving averages of past batches."
-      - "On paper, copying the live model's BatchNorm statistics straight into the EMA weights looked like an easy fix, so the audit tested lagged statistics, copied live statistics, and recomputing them with update bn on the GB10."
+      - "Suppose you evaluate exponential moving average — EMA — weights during training: at decay {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.exponential_moving_average.decay}}, EMA smooths weights over roughly {{general.l6.lag_steps:,}} steps."
+      - "Look at weight averaging update: it also blends BatchNorm running mean and variance at that same decay, double-smoothing buffers that are already moving averages."
+      - "On paper, copying live BatchNorm statistics into EMA looked easy, so the audit tested lagged stats, copied live stats, and update bn inside a real GB10 run."
 
-  # L6, step 4 (first half): the test card behind the EMA BatchNorm ablation
   - kind: html
     page: diagram
     title: "The test behind it"
@@ -220,24 +285,24 @@ scenes:
     # 1: top-1 accuracy name
     literal_numbers: ["1"]
     elements:
-      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
-      - {type: box, box: [360, 15, 1720, 143], text: "the EMA copy of the {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier, evaluated on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [360, 158, 1720, 286], text: "synthetic {{general.setup.image_size}} pixel images of shapes, {{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 301, 330, 429], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [360, 301, 1720, 429], text: "measured inside the {{general.setup.steps:,}}-step cosine run (batch {{general.setup.batch_size}}), at steps {{general.l6.first_step:,}}, {{general.l6.second_step:,}} and {{general.l6.third_step:,}}", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [360, 444, 1720, 572], text: "validation top-1 accuracy and cross-entropy of the EMA weights", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
-      - {type: box, box: [360, 587, 1720, 715], text: "same EMA weights with lagged BN, copied live BN, or update_bn over {{general.l6.update_batches}} training batches", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} · EMA BatchNorm lag · step {{general.nav.pos_4}} of {{general.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "the EMA copy of the {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier, evaluated on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "synthetic {{general.setup.image_size}} pixel images of shapes, {{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "measured inside the {{general.setup.steps:,}}-step cosine run (batch {{general.setup.batch_size}}), at steps {{general.l6.first_step:,}}, {{general.l6.second_step:,}} and {{general.l6.third_step:,}}", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "validation top-1 accuracy and cross-entropy of the EMA weights", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "identical EMA weights with lagged BN, copied live BN, or update_bn over {{general.l6.update_batches}} training batches", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "Here is the test behind it: the exact same EMA weights inside the {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier on the GB10."
-      - "The data: {{general.setup.image_size}} pixel synthetic shape images across {{general.setup.class_count}} classes."
-      - "The training: evaluated inside the {{general.setup.steps:,}}-step cosine run at steps {{general.l6.first_step:,}}, {{general.l6.second_step:,}} and {{general.l6.third_step:,}}."
-      - "The score: validation top-1 accuracy and cross-entropy of the EMA weights."
-      - "And what was compared: only the BatchNorm statistics changed — lagged as today, copied from the live model, or recomputed with a {{general.l6.update_batches}}-batch update bn forward pass."
+      - "Still on the third accuracy finding, here is the test behind it: the exact same EMA weights inside the {{general.setup.layer_count}}-layer ResNet-v1 on the GB10."
+      - "The data: {{general.setup.image_size}} pixel synthetic shapes across {{general.setup.class_count}} classes."
+      - "The checkpoints: evaluated inside the {{general.setup.steps:,}}-step cosine run at steps {{general.l6.first_step:,}}, {{general.l6.second_step:,}}, and {{general.l6.third_step:,}}."
+      - "The score: validation top-1 accuracy and cross-entropy of those EMA weights."
+      - "And what changed: only BatchNorm buffers — lagged as today, copied from live weights, or recomputed with {{general.l6.update_batches}} batches of update bn."
 
-  # L6, steps 4 (second half) & 5: what the run showed and why the fix changed
   - kind: html
     page: diagram
     title: "What the run showed, and why the fix changed"
@@ -245,9 +310,10 @@ scenes:
     # 1: top-1 accuracy name
     literal_numbers: ["1"]
     elements:
-      - {type: text, position: [40, 15], text: "EMA validation top-1 accuracy during the {{general.setup.steps:,}}-step run, higher is better", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} · EMA BatchNorm lag · steps {{general.nav.pos_4}} and {{general.nav.pos_5}} of {{general.nav.story_steps}}: results and revised fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 54], text: "EMA validation top-1 accuracy (higher is better): grey = lagged, red = live BN copied, aqua = update_bn", font: diagram_small, colour: dim, anchor: la}
       - type: grouped_bars
-        box: [40, 55, 1180, 425]
+        box: [40, 92, 1170, 425]
         orientation: horizontal
         groups: ["step {{general.l6.first_step:,}}", "step {{general.l6.second_step:,}}", "step {{general.l6.third_step:,}}"]
         label_width: 190
@@ -257,38 +323,163 @@ scenes:
           - {name: "live BN copied", colour: red, values: "{{general.l6.copied_bars}}", value_labels: ["{{general.l6.first_copied:percent}}", "{{general.l6.second_copied:percent}}", "{{general.l6.third_copied:percent}}"]}
           - {name: "update_bn ({{general.l6.update_batches}} batches)", colour: aqua, values: "{{general.l6.update_bars}}", value_labels: ["{{general.l6.first_update:percent}}", "{{general.l6.second_update:percent}}", "{{general.l6.third_update:percent}}"]}
         highlight: [0, 1, 2]
-      - {type: box, box: [1240, 55, 1720, 425], text: "the test card:\nsame EMA weights\nstep {{general.l6.first_step:,}} (moving):\ncopy {{general.l6.first_copied_loss:points}}\nupdate_bn {{general.l6.first_update_gain:points}}\n\nstep {{general.l6.third_step:,}} (converged):\nnearly tied", font: diagram_small, outline: border, highlight: [0, 1]}
-      - {type: box, box: [40, 455, 1720, 570], text: "why copying live BN failed: noisy live-weight activations do not match the smoother EMA weights,\nso copying them breaks normalization while training is still moving", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 595, 1720, 715], text: "revised fix: never copy live BN into EMA · keep lagged stats for quick checks, and run update_bn\n({{general.l6.fix_minimum_batches}} to {{general.l6.fix_maximum_batches}} training batches) before evaluation or export on constant or high-learning-rate runs", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1230, 92, 1720, 425], text: "the test card:\nsame EMA weights\nstep {{general.l6.first_step:,}} (moving):\ncopy {{general.l6.first_copied_loss:points}}\nupdate_bn {{general.l6.first_update_gain:points}}\n\nstep {{general.l6.third_step:,}} (converged):\nnearly tied", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: box, box: [40, 450, 1720, 565], text: "why copying live BN failed: noisy live weights produce different channel distributions than smoother\nEMA weights, so copying live buffers mismatches every normalized channel while weights are moving", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 590, 1720, 710], text: "revised fix (code change): never copy live BN into EMA · keep lagged stats for intermediate checks,\nand run update_bn ({{general.l6.fix_minimum_batches}}–{{general.l6.fix_maximum_batches}} training batches) before final evaluation or export on high/constant LR runs", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "Copying live BatchNorm statistics turned out badly wrong: at step {{general.l6.first_step:,}}, while training was actively moving, it plunged by {{general.l6.first_copied_loss:points}}, from {{general.l6.first_lagged:percent}} down to {{general.l6.first_copied:percent}}, and still lost {{general.l6.second_copied_loss:points}} at step {{general.l6.second_step:,}}."
-      - "The reason is simple: noisy live weights produce different feature distributions than the smoother EMA weights, so copying live statistics mismatches every channel."
-      - "Recomputing statistics directly on the EMA weights with update bn over {{general.l6.update_batches}} batches was the only change that helped, gaining {{general.l6.first_update_gain:points}} at step {{general.l6.first_step:,}} and becoming neutral once the cosine schedule converged at step {{general.l6.third_step:,}}."
-      - "So the fix reversed: never copy live BatchNorm buffers into EMA — run a short update bn pass of {{general.l6.fix_minimum_batches}} to {{general.l6.fix_maximum_batches}} batches before final evaluation and export, especially under constant learning rates."
+      - "Still on the third accuracy finding: grey is today's lagged EMA, red copies live BatchNorm, and aqua runs update bn — at step {{general.l6.first_step:,}}, copying live buffers crashed by {{general.l6.first_copied_loss:points}}."
+      - "Why? Noisy live weights create different channel activations than smooth EMA weights, mismatching every BatchNorm layer while learning is active."
+      - "Only aqua update bn helped, gaining {{general.l6.first_update_gain:points}} at step {{general.l6.first_step:,}}, {{general.l6.second_update_gain:points}} at step {{general.l6.second_step:,}}, and tying once the cosine schedule converged at step {{general.l6.third_step:,}}."
+      - "So the fix reversed: never copy live buffers into EMA — run update bn over {{general.l6.fix_minimum_batches}} to {{general.l6.fix_maximum_batches}} training batches before final evaluation or export on constant or high learning rates."
+      - "That closes the third accuracy finding of this chapter."
 
-  # L7: the smaller accuracy items, one plain box per sentence (verified against current code: 6 active items + float32 note)
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 4 OF 7 (L7.3)
+  # ============================================================================
   - kind: html
     page: diagram
-    title: "The smaller accuracy items"
+    title: "Next in this chapter"
     code_reference: "documentation/task_audit/general.md"
-    # zero: zero_init_residual and zero warmup; two, three: two-layer branches and 3x3 pooling projection; million: weight unit
-    literal_numbers: [zero, two, three, million]
     elements:
-      - {type: box, box: [40, 10, 1720, 102], text: "PyTorch's default init gives {{general.l7.variance_factor}}× smaller variance than He ReLU init, and deep residual backbones\nstart without zero-initialized closing BatchNorm scales while most templates set zero warmup steps", font: diagram_small, outline: aqua, appear: 0, highlight: [0]}
-      - {type: box, box: [40, 114, 1720, 206], text: "squeeze-and-excitation on all {{general.l7.se_layers}} layers adds ~{{general.l7.se_parameters_millions}} million weights and {{general.l7.se_gemms}} tiny GEMMs,\nand runs before ReLU on zero-mean residual closing layers, halving the initial residual branch", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 218, 1720, 310], text: "horizontal flips never swap left and right keypoint channels, forcing pose templates to keep flips off", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 322, 1720, 414], text: "InceptionConvolution skips internal normalization on its two-layer branches and uses a three-by-three\npooling projection instead of one-by-one ({{general.l7.inception_extra_factor}}× extra compute and parameters)", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 426, 1720, 518], text: "photometric augmentations such as contrast, CLAHE and haze count black letterbox bars in their statistics\nand brighten the padding bars that stay black at test and deployment time", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
-      - {type: box, box: [40, 530, 1720, 622], text: "resuming a checkpoint does not restore random state or loader position, restarting shuffling at epoch start", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
-      - {type: box, box: [40, 634, 1720, 726], text: "custom losses run inside bfloat16 autocast: the classification and detection cross-entropy losses\nhave no explicit float32 cast", font: diagram_small, outline: border, appear: 6, highlight: [6]}
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (done) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (done) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (smaller · next) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: dim}
     narration:
-      - "The smaller accuracy items, a sentence each: PyTorch's default initialization gives {{general.l7.variance_factor:words}} times smaller variance than He initialization for ReLU, and deep residual backbones start without zero-initialized closing scales while most templates set zero warmup."
-      - "Placing squeeze-and-excitation after all {{general.l7.se_layers}} layers adds roughly {{general.l7.se_parameters_millions}} million weights and {{general.l7.se_gemms}} tiny matrix multiplies, and on residual closing layers runs before ReLU on zero-mean inputs, halving the initial residual branch."
-      - "Horizontal flips never swap symmetric left and right keypoints, forcing pose templates to leave horizontal flips off."
-      - "Inception convolution leaves its two-layer branches unnormalized and uses a three-by-three pooling projection instead of pointwise, costing {{general.l7.inception_extra_factor:words}} times extra work."
-      - "Photometric augmentations such as contrast, CLAHE and haze include black letterbox bars in their statistics and brighten padding that stays black at test time."
-      - "Resuming a checkpoint omits random and loader state, so resumed runs restart shuffling from the start of the epoch."
-      - "And custom losses run inside bfloat16 autocast, where the classification and detection cross-entropy losses are never cast explicitly to float32."
+      - "We move on to the fourth accuracy finding of this chapter: horizontal flips never swapping symmetric left and right keypoints."
+
+  # ACCURACY 4 OF 7 (L7.3): Missing left-right keypoint flip swap
+  - kind: html
+    page: diagram
+    title: "Horizontal flips without left-right joint swaps"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.random_left_right_flip"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (smaller) · missing keypoint flip swap · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope (keypoint detection only): flipping a person or animal image horizontally turns the\nleft shoulder into the right shoulder — so left and right joint channels must swap places", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\nrandom_left_right_flip mirrors keypoint x coordinates\nwithout swapping symmetric channel pairs,\nleaving left joints labelled as left on mirrored poses", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\nit forces every pose configuration to keep\nhorizontal flips turned off, giving up one of the\ncheapest, strongest data augmentations in pose", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 700], text: "fix & action (code + config): accept a list of symmetric flip_pairs in the keypoint configuration\nand swap those channels inside random_left_right_flip · until then, keep horizontal flip off on pose runs", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Picture flipping a pose image left to right: the left shoulder becomes the right shoulder, so symmetric keypoint channels must swap."
+      - "In random left right flip, coordinates mirror horizontally without swapping symmetric channel pairs — proven in code."
+      - "That forces keypoint templates to turn horizontal flips completely off, giving up a major pose augmentation."
+      - "The fix adds a symmetric flip-pairs config list swapped inside random left right flip; keep horizontal flips off on pose runs until it lands."
+      - "That closes the fourth accuracy finding of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 5 OF 7 (L7.6)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (done) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (done) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (done) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller · next) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the fifth accuracy finding of this chapter: photometric augmentations counting and brightening black letterbox bars."
+
+  # ACCURACY 5 OF 7 (L7.6): Photometric augmentations including black letterbox padding
+  - kind: html
+    page: diagram
+    title: "Photometric ops tinting letterbox bars"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.random_crop"
+    # zero: exact zero black padding at test/deployment time
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (smaller) · photometric augmentations on letterbox bars · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: rectangular photos trained with keep_ratio: True alongside contrast, CLAHE or haze\n(square images without padding bars are unaffected)", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\ncontrast means, CLAHE tile histograms and haze\ninclude the zero-filled letterbox bars — skewing\nthe real picture's contrast and brightening the bars", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\nat test and deployment time, letterbox bars stay\nexact zero — creating a train-versus-test shift\nalong the border of every non-square photo", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 700], text: "fix & action (code change): compute contrast and CLAHE statistics inside image_window only,\nand re-zero padding bars after photometric ops · biggest impact on wide or tall photos", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Say you train on rectangular photos with keep ratio enabled alongside contrast, CLAHE, or haze augmentation."
+      - "Proven in code: contrast means and CLAHE histograms count the black letterbox bars, skewing contrast on the real image while brightening the padding."
+      - "At test and deployment time those bars stay exact zero, creating a mismatch between training and inference."
+      - "The code fix computes photometric statistics inside image window and restores zero padding afterwards; square images are unaffected."
+      - "That closes the fifth accuracy finding of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 6 OF 7 (L7.7)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (done) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (done) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (done) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (done) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller · next) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: dim}
+    narration:
+      - "We move on to the sixth accuracy finding of this chapter: checkpoint resume omitting random generator and loader epoch state."
+
+  # ACCURACY 6 OF 7 (L7.7): Checkpoint resume omits RNG and DataLoader epoch state
+  - kind: html
+    page: diagram
+    title: "Resumed runs restart shuffling from scratch"
+    code_reference: "vision_training/trainers/checkpointing.py · save_checkpoint"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (smaller) · checkpoint resume RNG and loader state · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope (every task): stopping and resuming a long training run on a huge data set\nwhere one epoch takes thousands of iterations", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\nsave_checkpoint stores model, EMA and optimizer\nstate, yet omits Python, NumPy and PyTorch RNG\nstate and the DataLoader's position in the epoch", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\nevery resume restarts shuffling from the beginning\nof a fresh epoch, repeatedly over-visiting some\nimages while skipping others on multi-day splits", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 700], text: "fix & action (code change): save RNG states and sampler offset inside checkpoints so resumed runs continue\nseamlessly · uninterrupted runs or multi-epoch runs resumed rarely are minimally affected", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you pause and resume a multi-day run on a huge data set where a single epoch spans thousands of steps."
+      - "Proven in code: save checkpoint stores weights and optimizer state, yet omits random generator states and the loader's position inside the epoch."
+      - "Frequently resumed runs restart shuffling from the start each time, repeating some samples while under-visiting others."
+      - "The code fix saves RNG state and sampler offset inside checkpoints; uninterrupted runs need no action."
+      - "That closes the sixth accuracy finding of this chapter."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 7 OF 7 (L7.5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{general.nav.pos_1}} of {{general.nav.p2_ch2_total}} (done) · random_crop sampling over black letterbox bars and after CPU shrink", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{general.nav.pos_2}} of {{general.nav.p2_ch2_total}} (done) · preprocess_image downsampling with bilinear instead of area interpolation", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{general.nav.pos_3}} of {{general.nav.p2_ch2_total}} (done) · EMA BatchNorm lag (why copying live stats failed and update_bn won)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 326, 1720, 410], text: "Accuracy {{general.nav.pos_4}} of {{general.nav.p2_ch2_total}} (done) · missing left-right keypoint flip swap on pose tasks", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 428, 1720, 512], text: "Accuracy {{general.nav.pos_5}} of {{general.nav.p2_ch2_total}} (done) · photometric augmentations counting and brightening black letterbox bars", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{general.nav.pos_6}} of {{general.nav.p2_ch2_total}} (done) · checkpoint resume omitting random generator and DataLoader position", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller · next) · custom losses running inside bfloat16 autocast", font: diagram_small, outline: aqua, highlight: [0]}
+    narration:
+      - "We move on to the seventh and final accuracy finding of this chapter: custom task losses running inside bfloat16 autocast."
+
+  # ACCURACY 7 OF 7 (L7.5): Custom losses inside bfloat16 autocast (preserving Claude's exact live-code finding!)
+  - kind: html
+    page: diagram
+    title: "Custom losses inside bfloat16 autocast"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{general.nav.pos_7}} of {{general.nav.p2_ch2_total}} (smaller) · custom losses inside bfloat16 autocast · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope (every BF16 mixed-precision run): bfloat16 speeds up convolutions safely,\nbut keeps only a {{general.l7.bf16_mantissa_bits}}-bit mantissa — roughly two decimal digits of precision", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\nrun_model_iteration wraps both model forward\nand task losses inside torch.autocast(bfloat16) —\nchecking the code confirms classification and\ndetection cross-entropy have no explicit float32 cast", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\ncustom losses like IoU, CIoU, Dice, Focal, Barlow\nTwins, SimCLR and tag losses divide small numbers\nor sum across batches, risking BF16 rounding noise", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 700], text: "fix & action (code change): exit autocast — or upcast logits and boxes to float32 — before computing\ncustom task losses, keeping BF16 speed on the network with full float32 precision in the loss", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # two: roughly two decimal digits of precision for a 7-bit mantissa
+    literal_numbers: [two]
+    narration:
+      - "In every BF16 mixed-precision run, bfloat16 speeds up convolutions cleanly, yet holds only a {{general.l7.bf16_mantissa_bits}}-bit mantissa — roughly two decimal digits of precision."
+      - "Proven in code: run model iteration wraps both the model and the loss inside bfloat16 autocast, and classification and detection cross-entropy have no explicit float32 cast."
+      - "Custom losses such as IoU, Dice, Focal, Barlow Twins, and SimCLR sum and divide small terms where bfloat16 rounding adds avoidable noise."
+      - "The code fix closes autocast or casts inputs to float32 right before the loss, keeping fast BF16 backbones with exact float32 gradients."
+      - "That closes the seventh accuracy finding and finishes all accuracy items."
 
   - kind: summary
     title: "Recap"
@@ -296,10 +487,12 @@ scenes:
       - {text: "random_crop draws over letterbox bars and after CPU shrink", sentences: [0]}
       - {text: "cv2.INTER_AREA beat bilinear by {{general.l5.gain:points}} on a mild shrink", sentences: [1]}
       - {text: "EMA BatchNorm: never copy live stats; use update_bn", sentences: [2]}
-      - {text: "Smaller items: init, SE, flips, inception, bars, resume", sentences: [3]}
+      - {text: "Pose flips need pair swaps; photometric ops tint bars", sentences: [3]}
+      - {text: "Resume drops RNG/epoch state; losses run inside BF16", sentences: [4]}
     narration:
-      - "To recap: random crop samples over black letterbox bars and zooms into photos already shrunk on the CPU."
-      - "Area interpolation beat bilinear by {{general.l5.gain:points}} even on a mild shrink, and the export input contract already supports it."
-      - "Copying live BatchNorm statistics into EMA hurt by {{general.l6.first_copied_loss:points}}; run update bn instead when weights are still moving."
-      - "And the smaller accuracy items touch initialization, squeeze-and-excitation, keypoint flips, inception blocks, photometric bars and resume order."
+      - "To recap: random crop samples across black letterbox bars and zooms into images already shrunk on the CPU."
+      - "Area interpolation beat bilinear by {{general.l5.gain:points}} even on a mild shrink, and the export contract already supports it."
+      - "Copying live BatchNorm buffers into EMA hurt by {{general.l6.first_copied_loss:points}}; run update bn instead when weights are moving."
+      - "Keypoint flips need symmetric channel swaps, and photometric ops need to exclude black letterbox padding."
+      - "Resuming checkpoints omits RNG and loader position, and custom losses run inside bfloat16 autocast without an explicit float32 cast."
       - "The next chapter turns to the shared metric and evaluation findings."
