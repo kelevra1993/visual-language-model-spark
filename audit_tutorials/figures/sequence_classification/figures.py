@@ -1,5 +1,5 @@
 """
-Facts of the sequence classification audit video (audit_tutorials/storyboards/07_sequence_classification), read from
+Facts of the sequence classification audit video (audit_tutorials/storyboards/09_sequence_classification), read from
 documentation/task_audit/sequence_classification.md by the shared reader audit_reader.py: the scorecard of the report,
 the severity and status of every finding, and every number the chapters quote (the oversized first GRU layer of the
 template, the recurrent probe of the final states, the forget gate bias and the pooled outputs, the synchronizations of

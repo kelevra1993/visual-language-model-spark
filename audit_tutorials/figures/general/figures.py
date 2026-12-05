@@ -1,12 +1,12 @@
 """
-Facts of the shared pipeline audit video (audit_tutorials/storyboards/00_general), read from
-documentation/task_audit/general.md by the shared reader audit_reader.py: the scorecard of the report (with the
-numbered smaller bugs the reader cannot count, counted here), the severity and status of every finding, and every number
-the seven chapters quote (the rotation fill, the box scales, the starved groups, the tolerance of the TensorRT check,
-the weight decay, projection shortcut, interpolation and EMA ablations, the recall interval, the GPU waits, the compiler
-gains, the augmentation loop and the memory findings), each read from the section of its finding so that a changed
-report changes the video, or stops the build when a number is gone. Started by audit_tutorials/figures/make_figures.py,
-which writes the facts to facts.json for the storyboards.
+Facts of the three shared pipeline audit videos (audit_tutorials/storyboards/00_general, 01_general_part_2 and
+02_general_part_3), read from documentation/task_audit/general.md by the shared reader audit_reader.py: the scorecard
+of the report (with the numbered smaller bugs the reader cannot count, counted here), the severity and status of every
+finding, and every number the three parts quote (the rotation fill, the box scales, the starved groups, the tolerance
+of the TensorRT check, the pre-activation, weight decay, projection shortcut, crop, interpolation and EMA ablations,
+the recall interval, the GPU stalls, the compiler gains, the augmentation loop and the memory findings), each read from
+the section of its finding so that a changed report changes the videos, or stops the build when a number is gone.
+Started by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
 """
 
 import re
@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List
 
-from scipy.stats import norm, t
+from scipy.stats import beta, norm, t
 
 from audit_tutorials.figures.audit_reader import build_series_facts, read_report
 
@@ -100,17 +100,23 @@ FACT_PATTERNS = {
     "b5.v2_parameters": ("B5", r"`BN -> ReLU`, `([0-9  ]+)` params", "integer"),
     "b5.v2_step_milliseconds": ("B5", r"params, `([0-9.]+) ms/step`\):\*\*", "number"),
     "b5.v2_accuracy": ("B5", r"\*\*`([0-9.]+) %` Top-1 \(`val_ce = [0-9.]+`\)\*\* on seed 42", "percent"),
+    "b5.v2_val_ce": ("B5", r"\*\*`[0-9.]+ %` Top-1 \(`val_ce = ([0-9.]+)`\)\*\* on seed 42", "number"),
     "b5.v1_accuracy": ("B5", r"on seed 42 \(\*\*`\+[0-9.]+` points\*\* over ResNet-v1 `([0-9.]+) %`\)", "percent"),
     "b5.v2_gain": ("B5", r"on seed 42 \(\*\*`(\+[0-9.]+)` points\*\*", "points"),
     "b5.v2_accuracy_second_seed": ("B5", r"\*\*`([0-9.]+) %` Top-1 \(`val_ce = [0-9.]+`\)\*\* on seed 101", "percent"),
     "b5.v1_accuracy_second_seed": ("B5", r"on seed 101 \(\*\*`\+[0-9.]+` points\*\* over ResNet-v1 `([0-9.]+) %`",
                                    "percent"),
     "b5.v2_gain_second_seed": ("B5", r"on seed 101 \(\*\*`(\+[0-9.]+)` points\*\*", "points"),
+    "b5.strip_leading_milliseconds": ("B5", r"\(`A6`, `([0-9.]+) ms/step`\):\*\*", "number"),
     "b5.strip_leading_accuracy": ("B5", r"\(`A6`, `[0-9.]+ ms/step`\):\*\* dropped to \*\*`([0-9.]+) %`", "percent"),
     "b5.strip_leading_loss": ("B5", r"\(`A6`, .*?`(-[0-9.]+)` points WORSE than repo", "points"),
     "b5.strip_trailing_accuracy": ("B5", r"\(`A6b`, true He v2 pre-activation\):\*\* dropped to \*\*`([0-9.]+) %`",
                                    "percent"),
     "b5.strip_trailing_loss": ("B5", r"\(`A6b`, .*?`(-[0-9.]+)` points WORSE than repo", "points"),
+    "b5.strip_trailing_projection_accuracy": ("B5", r"projection shortcuts \(`A7b`\) only reached `([0-9.]+) %`",
+                                              "percent"),
+    "b5.strip_trailing_projection_loss": ("B5", r"\(`A7b`\) only reached `[0-9.]+ %` \(`(-[0-9.]+)` points below",
+                                          "points"),
     "b5.step_time_low": ("B5", r"\(`\+([0-9.]+) %`–`[0-9.]+ %` step time\)", "percent"),
     "b5.step_time_high": ("B5", r"\(`\+[0-9.]+ %`–`([0-9.]+) %` step time\)", "percent"),
 
@@ -133,6 +139,8 @@ FACT_PATTERNS = {
     "l1.final_excluded": ("L1", r"step [0-9]+ \*\*`([0-9.]+) %` \(`val_ce", "percent"),
     "l1.final_global": ("L1", r"\(`val_ce [0-9.]+`\) vs `([0-9.]+) %` \(`val_ce", "percent"),
     "l1.final_gain": ("L1", r"`val_ce [0-9.]+`, `(\+[0-9.]+)` points\)\*\*", "points"),
+    "l1.moderate_lr_start": ("L1", r"`cosine ([0-9e.-]+) -> [0-9e.-]+, wd =", "number"),
+    "l1.moderate_lr_end": ("L1", r"`cosine [0-9e.-]+ -> ([0-9e.-]+), wd =", "number"),
     "l1.moderate_weight_decay": ("L1", r"`cosine [0-9e.-]+ -> [0-9e.-]+, wd = ([0-9.]+)`", "number"),
     "l1.moderate_cumulative": ("L1", r"`sum\(lr\) \* wd = ([0-9.]+)`, 2 seeds", "number"),
     "l1.first_seed_excluded": ("L1", r"; seed [0-9]+ `([0-9.]+) %` vs `", "percent"),
@@ -152,6 +160,7 @@ FACT_PATTERNS = {
     "l3.parameter_increase": ("L3", r"\(`\+([0-9.]+) %` params:", "percent"),
     "l3.baseline_parameters": ("L3", r"params: `([0-9  ]+) -> ", "integer"),
     "l3.projection_parameters": ("L3", r"params: `[0-9  ]+ -> ([0-9  ]+)`", "integer"),
+    "l3.segmentation_classes": ("L3", r"fg-mIoU in ([0-9]+)-class segmentation", "integer"),
     "l3.segmentation_gain": ("L3", r"contributed to `(\+[0-9.]+)` points fg-mIoU", "points"),
     "l3.stacked_accuracy": ("L3", r"scored `([0-9.]+) %` and did not stack", "percent"),
 
@@ -171,6 +180,8 @@ FACT_PATTERNS = {
     # Area interpolation against bilinear when the photos are shrunk
     "l5.area_accuracy": ("L5", r"\*\*`([0-9.]+) %` vs `[0-9.]+ %`\*\*, `val_top5", "percent"),
     "l5.linear_accuracy": ("L5", r"\*\*`[0-9.]+ %` vs `([0-9.]+) %`\*\*, `val_top5", "percent"),
+    "l5.area_top5": ("L5", r"`val_top5 ([0-9.]+) %` vs `[0-9.]+ %`", "percent"),
+    "l5.linear_top5": ("L5", r"`val_top5 [0-9.]+ %` vs `([0-9.]+) %`", "percent"),
     "l5.gain": ("L5", r"`(\+[0-9.]+)` points Top-1", "points"),
     "l5.source_size": ("L5", r"downsampled only `[0-9.]+×` from `([0-9]+) px`", "integer"),
     "l5.downsampling_factor": ("L5", r"downsampled only `([0-9.]+)×` from", "number"),
@@ -191,6 +202,8 @@ FACT_PATTERNS = {
     "l6.second_live": ("L6", r"\*\*Step [0-9]+ \(live `([0-9.]+) %`\)", "percent"),
     "l6.second_lagged": ("L6", r"\(live `[0-9.]+ %`\):\*\* repo lagged `([0-9.]+) %`", "percent"),
     "l6.second_copied": ("L6", r"\(`[0-9.]+`\), copied live BN `([0-9.]+) %` \(`-[0-9.]+` points\), \*\*", "percent"),
+    "l6.second_copied_loss": ("L6", r"\(`[0-9.]+`\), copied live BN `[0-9.]+ %` \(`(-[0-9.]+)` points\), \*\*",
+                              "points"),
     "l6.second_update": ("L6", r"\*\*`update_bn` `([0-9.]+) %`", "percent"),
     "l6.second_update_gain": ("L6", r"\*\*`update_bn` `[0-9.]+ %` \(`(\+[0-9.]+)` points", "points"),
     "l6.third_step": ("L6", r"\*\*Step ([0-9]+) \(converged", "integer"),
@@ -199,6 +212,17 @@ FACT_PATTERNS = {
     "l6.third_copied": ("L6", r"copied live BN `([0-9.]+) %` \(`-[0-9.]+` points\), `update_bn`", "percent"),
     "l6.third_copied_loss": ("L6", r"copied live BN `[0-9.]+ %` \(`(-[0-9.]+)` points\), `update_bn`", "points"),
     "l6.third_update": ("L6", r"\), `update_bn` `([0-9.]+) %`", "percent"),
+
+    # Smaller learning hindrances (L7)
+    "l7.variance_factor": ("L7", r"gives ([0-9]+)× smaller variance than He init", "integer"),
+    "l7.se_layers": ("L7", r"on all ([0-9]+) layers adds", "integer"),
+    "l7.se_parameters_millions": ("L7", r"adds ~([0-9.]+)M parameters", "number"),
+    "l7.se_gemms": ("L7", r"parameters and ([0-9]+) tiny GEMMs", "integer"),
+    "l7.inception_extra_factor": ("L7", r"\(([0-9]+)× extra FLOPs/params\)", "integer"),
+
+    # Shuffled test loaders (M1)
+    "m1.short_sequence_frames": ("M1", r"mixes ([0-9]+)-frame and [0-9]+-frame sequences", "integer"),
+    "m1.long_sequence_frames": ("M1", r"mixes [0-9]+-frame and ([0-9]+)-frame sequences", "integer"),
 
     # The bootstrap recall interval falling back to the pixel count
     "m2.group_count": ("M2", r"\(for example ([0-9]+) segmentation images", "integer"),
@@ -220,10 +244,14 @@ FACT_PATTERNS = {
     "p1.large_share": ("P1", r"and \*\*`\+[0-9.]+ ms/step` \(`\+([0-9.]+) %`", "percent"),
     "p1.large_before": ("P1", r"and \*\*`\+[0-9.]+ ms/step` \(`\+[0-9.]+ %`, `([0-9.]+) -> ", "number"),
     "p1.large_after": ("P1", r"and \*\*`\+[0-9.]+ ms/step` \(`\+[0-9.]+ %`, `[0-9.]+ -> ([0-9.]+) ms`", "number"),
+    "p1.throttle_low": ("P1", r"or every ([0-9]+)–[0-9]+ steps\)", "integer"),
+    "p1.throttle_high": ("P1", r"or every [0-9]+–([0-9]+) steps\)", "integer"),
 
     # The per-sample loop of the augmentation and of the self-supervised views
     "p2.image_size": ("P2", r"Measured on GB10 \(`([0-9]+)×[0-9]+`\)", "integer"),
     "p2.sequential_passes": ("P2", r"\(`([0-9]+)` sequential passes at", "integer"),
+    "p2.kernels_low": ("P2", r"launching ~([0-9  ]+)–[0-9  ]+ `B=1` GPU kernels", "integer"),
+    "p2.kernels_high": ("P2", r"launching ~[0-9  ]+–([0-9  ]+) `B=1` GPU kernels", "integer"),
     "p2.small_batch": ("P2", r"`create_views` takes \*\*`[0-9.]+ ms`\*\* \(`B=([0-9]+)`\)", "integer"),
     "p2.middle_batch": ("P2", r"\(`B=[0-9]+`\), \*\*`[0-9.]+ ms`\*\* \(`B=([0-9]+)`\), and", "integer"),
     "p2.large_batch": ("P2", r"and \*\*`[0-9.]+ ms`\*\* \(`B=([0-9]+)`\) vs", "integer"),
@@ -238,6 +266,7 @@ FACT_PATTERNS = {
     "p2.augment_milliseconds": ("P2", r"`augment_batch` \(`p=[0-9.]+`\) takes \*\*`([0-9.]+) ms`\*\*", "number"),
     "p2.augment_batched": ("P2", r"slower\*\* than `([0-9.]+) ms` batched", "number"),
     "p2.augment_ratio": ("P2", r"\(\*\*`([0-9.]+)×` slower\*\* than", "number"),
+    "p2.augment_p03_milliseconds": ("P2", r"`([0-9.]+) ms` even at `p=0\.3`\)", "number"),
 
     # The CUDA synchronizations of the augmentation, audited op by op
     "p3.syncing_image_ops": ("P3", r"\*\*`([0-9]+) / [0-9]+`\*\* image-only ops \(including", "integer"),
@@ -254,12 +283,15 @@ FACT_PATTERNS = {
     "p4.baseline_milliseconds": ("P4", r"baseline BF16 `([0-9.]+) ms/step`", "number"),
     "p4.baseline_memory": ("P4", r"baseline BF16 `[0-9.]+ ms/step` / `([0-9.]+) GiB` peak", "number"),
     "p4.fp32_milliseconds": ("P4", r"FP32 no-TF32 `([0-9.]+) ms`", "number"),
+    "p4.fp32_memory": ("P4", r"FP32 no-TF32 `[0-9.]+ ms` / `([0-9.]+) GiB`\)", "number"),
     "p4.tf32_milliseconds": ("P4", r"\(`[0-9.]+ -> ([0-9.]+) ms`\), with modest", "number"),
     "p4.tf32_gain": ("P4", r"cut FP32 step time by \*\*`-([0-9.]+) %`\*\*", "percent"),
     "p4.benchmark_milliseconds": ("P4", r"impact in BF16 \(`([0-9.]+) ms`\)", "number"),
     "p4.fused_milliseconds": ("P4", r"trimmed BF16 step time to `([0-9.]+) ms`", "number"),
     "p4.channels_last_milliseconds": ("P4", r"cut step time to \*\*`([0-9.]+) ms` \(`-[0-9.]+ %`", "number"),
     "p4.channels_last_gain": ("P4", r"cut step time to \*\*`[0-9.]+ ms` \(`-([0-9.]+) %`", "percent"),
+    "p4.channels_last_speedup": ("P4", r"cut step time to \*\*`[0-9.]+ ms` \(`-[0-9.]+ %`, `([0-9.]+)×` faster",
+                                 "number"),
     "p4.compile_milliseconds": ("P4", r"delivered the best result: \*\*`([0-9.]+) ms`", "number"),
     "p4.compile_gain": ("P4", r"delivered the best result: \*\*`[0-9.]+ ms` \(`-([0-9.]+) %`", "percent"),
     "p4.compile_speedup": ("P4", r"delivered the best result: \*\*`[0-9.]+ ms` \(`-[0-9.]+ %`, `([0-9.]+)×` faster",
@@ -283,9 +315,16 @@ FACT_PATTERNS = {
     "p8.copy_image_size": ("P8", r"per batch of [0-9]+ at ([0-9]+) px\)", "integer"),
     "p9.imagenet_classes": ("P9", r"such as ([0-9  ]+)-class ImageNet\)", "integer"),
 
-    # The slowest of the smaller speed items, measured on the GB10
+    # Smaller speed items (P10), including SequenceBatchNormalization measured on the GB10
+    "p10.plasma_calls": ("P10", r"replacing ([0-9]+) `filter2d` calls", "integer"),
+    "p10.transfers_low": ("P10", r"issues ([0-9]+)–[0-9]+ synchronous", "integer"),
+    "p10.transfers_high": ("P10", r"issues [0-9]+–([0-9]+) synchronous", "integer"),
     "p10.sequence_normalization_slowdown": ("P10", r"Measured \*\*`([0-9.]+)×` slower\*\* than `nn\.BatchNorm2d`",
                                             "number"),
+    "p10.sequence_bf16_milliseconds": ("P10", r"in BF16 \(`([0-9.]+) ms` vs `[0-9.]+ ms`", "number"),
+    "p10.bn2d_bf16_milliseconds": ("P10", r"in BF16 \(`[0-9.]+ ms` vs `([0-9.]+) ms`", "number"),
+    "p10.unused_stats_milliseconds": ("P10", r"alone costing `([0-9.]+) ms`/layer\)", "number"),
+    "p10.sequence_fp32_slowdown": ("P10", r"and `([0-9.]+)×` slower in FP32", "number"),
 }
 
 
@@ -435,10 +474,24 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     tail_probability = (1.0 - RECALL_CONFIDENCE_LEVEL) / 2.0
     degrees_of_freedom_factor = (norm.ppf(q=1.0 - tail_probability) /
                                  t.ppf(q=1.0 - tail_probability, df=facts["m2.group_count"] - 1)) ** 2
-    recomputed_size = round(facts["m2.sample_count"] * degrees_of_freedom_factor)
+    exact_effective_size = facts["m2.sample_count"] * degrees_of_freedom_factor
+    recomputed_size = round(exact_effective_size)
     if recomputed_size != facts["m2.effective_size"]:
         raise ValueError(f"The effective sample size recomputed from the pixels is {recomputed_size}, the report says "
                          f"{facts['m2.effective_size']}.")
+
+    # Exact Clopper-Pearson half-width at recall 0.5 matching recall_intervals.py, for both pixel and group fallbacks
+    exact_half_width = round((0.5 - float(beta.ppf(q=tail_probability, a=0.5 * exact_effective_size,
+                                                   b=0.5 * exact_effective_size + 1.0))) * 100.0, 2)
+    group_half_width = round((0.5 - float(beta.ppf(q=tail_probability, a=0.5 * facts["m2.group_count"],
+                                                   b=0.5 * facts["m2.group_count"] + 1.0))) * 100.0, 2)
+
+    # Check the second-step copied-BN loss and the A7b loss against their accuracies
+    check_difference(name="b5.strip_trailing_projection_loss", first=facts["b5.v2_accuracy"],
+                     second=facts["b5.strip_trailing_projection_accuracy"],
+                     difference=facts["b5.strip_trailing_projection_loss"], tolerance=1e-4)
+    check_difference(name="l6.second_copied_loss", first=facts["l6.second_lagged"], second=facts["l6.second_copied"],
+                     difference=facts["l6.second_copied_loss"], tolerance=1e-4)
 
     # The GPU waits of the .item() reads: the added time is the difference of the step times, and its share
     for batch in ["small", "large"]:
@@ -469,7 +522,8 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"{name} does not follow from {baseline} and {value}.")
 
     # The copy of the resized images: a batch of uint8 BGR images, in mebibytes
-    copy_mebibytes = facts["p8.copy_batch_size"] * facts["p8.copy_image_size"] ** 2 * 3 / 2 ** 20
+    mebibytes_per_image = facts["p8.copy_image_size"] ** 2 * 3 / 2 ** 20
+    copy_mebibytes = facts["p8.copy_batch_size"] * mebibytes_per_image
     if copy_mebibytes != facts["p8.copy_megabytes"]:
         raise ValueError(f"The copied batch of the report holds {copy_mebibytes} MiB, the report says "
                          f"{facts['p8.copy_megabytes']}.")
@@ -508,14 +562,19 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
         "l6.update_bars": [facts["l6.first_update"], facts["l6.second_update"], facts["l6.third_update"]],
         "l6.live_bars": [facts["l6.first_live"], facts["l6.second_live"], facts["l6.third_live"]],
         "m2.degrees_of_freedom_factor": round(degrees_of_freedom_factor, 4),
+        "m2.exact_half_width": exact_half_width,
+        "m2.group_half_width": group_half_width,
         "p1.small_bars": [facts["p1.small_before"], facts["p1.small_after"]],
         "p1.large_bars": [facts["p1.large_before"], facts["p1.large_after"]],
         "p2.loop_bars": [facts["p2.views_small"], facts["p2.views_middle"], facts["p2.views_large"]],
         "p2.batched_bars": [facts["p2.batched_small"], facts["p2.batched_middle"], facts["p2.batched_large"]],
+        "p2.augment_bars": [facts["p2.augment_milliseconds"], facts["p2.augment_batched"]],
         "p4.step_bars": [facts["p4.baseline_milliseconds"], facts["p4.benchmark_milliseconds"],
                          facts["p4.fused_milliseconds"], facts["p4.channels_last_milliseconds"],
                          facts["p4.compile_channels_last_milliseconds"], facts["p4.compile_milliseconds"]],
+        "p4.fp32_bars": [facts["p4.fp32_milliseconds"], facts["p4.tf32_milliseconds"]],
         "p4.memory_bars": [facts["p4.baseline_memory"], facts["p4.compile_memory"]],
+        "p8.mebibytes_per_image": int(mebibytes_per_image),
     }
 
 

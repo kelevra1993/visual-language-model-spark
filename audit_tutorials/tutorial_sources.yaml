@@ -9,6 +9,8 @@ runs: {}
 # made those measurements were not kept, so a report changed by a new measurement changes the videos at their next build.
 repository_files:
   general: documentation/task_audit/general.md
+  general_part_2: documentation/task_audit/general.md
+  general_part_3: documentation/task_audit/general.md
   classification: documentation/task_audit/classification.md
   classification_part_2: documentation/task_audit/classification.md
   object_detection: documentation/task_audit/object_detection.md

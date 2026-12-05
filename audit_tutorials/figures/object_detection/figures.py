@@ -1,5 +1,5 @@
 """
-Facts of the object detection audit video (audit_tutorials/storyboards/03_object_detection), read from
+Facts of the object detection audit video (audit_tutorials/storyboards/05_object_detection), read from
 documentation/task_audit/object_detection.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the crash of the proposal padding, the cost
 of the export postprocessing at 601 classes, the head and loss ablations of the real TwoStageDetector, the missing

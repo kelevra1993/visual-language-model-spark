@@ -1,0 +1,290 @@
+# Shared pipeline audit, part 2, chapter 1: the optimization and architecture findings of
+# documentation/task_audit/general.md that hold accuracy back across every task, each told as a five-step story: global
+# weight decay applied to normalization layers, biases and embeddings (with its GB10 high-resolution ablation in two
+# regimes), redundant bias=True directly before BatchNorm across backbone, neck, region proposer and heads, and missing
+# 1x1 projection shortcuts in channel-changing ConvolutionBlock stages (with its GB10 ablation). Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/general/figures.py. Colours of the categories: red for the bugs, aqua for accuracy and
+# convergence, yellow for metrics and evaluation, violet for speed and memory, blue for test cards.
+series: general_part_2
+series_title: "Audit · The Shared Pipeline · Accuracy and metrics"
+chapter: 1
+title: "Optimization and architecture"
+output_name: audit_general_part_2_01_accuracy_optimization_and_architecture
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.build_optimizer"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.create_optimizer"
+  - "vision_training/models/backbones/backbone.py · Backbone.__init__"
+  - "vision_training/models/detection/region_proposer.py · RegionProposal.__init__"
+  - "vision_training/models/keypoints/hrnet.py · has_convolution_bias"
+  - "vision_training/models/components/convolution_block.py · ConvolutionBlock.compute_layers"
+  - "vision_training/configurations/classification/configuration_example.yaml · Optimization.weight_decay"
+  - "vision_training/configurations/semantic_segmentation/configuration_example.yaml · Backbone"
+scenes:
+  - kind: title_card
+    heading: "The shared pipeline audit, continued"
+    subheading: "What holds accuracy back, and the shared evaluation metrics"
+    footnote: "Audit · The Shared Pipeline · Accuracy and metrics · the first chapter"
+    narration:
+      - "This is the second video of the shared pipeline audit: the first covered how the audit was made and the shared bugs, this one covers what slows accuracy and convergence along with the shared evaluation metrics, and the third covers speed, memory, what already works, and what to fix first."
+      - "Every priority finding follows the same order: the situation in your own run, what is meant to happen, what the code does instead, the test card or code proof behind it, and the fix."
+
+  # The scores used across Part 2, defined once up front so the video stands on its own
+  - kind: html
+    page: diagram
+    title: "The scores of this video"
+    code_reference: "documentation/task_audit/general.md"
+    # 1: the name of top-1 accuracy, the share of images whose highest-scored class is right
+    literal_numbers: ["1"]
+    elements:
+      - {type: box, box: [40, 15, 420, 143], text: "top-1 accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [450, 15, 1720, 143], text: "the share of validation images whose highest-scored class is the right one", font: diagram_text, outline: aqua, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 420, 286], text: "cross-entropy loss", font: diagram_bold, fill: aqua, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [450, 158, 1720, 286], text: "how confident and right the predicted probabilities are: lower is better", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 420, 429], text: "recall interval", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [450, 301, 1720, 429], text: "the confidence range around a measured recall, sized by independent images, not pixels", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 420, 572], text: "seed spread", font: diagram_bold, fill: border, text_colour: text, appear: 3, highlight: [3]}
+      - {type: box, box: [450, 444, 1720, 572], text: "on the shared {{general.setup.image_size}} px shape setup, repeating one recipe on another seed moved\nglobal weight decay by {{general.l1.global_seed_spread}} points: read a gap near a point as a hint, not a guarantee", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 420, 715], text: "shared baseline", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [450, 587, 1720, 715], text: "several accuracy ablations share one {{general.setup.steps:,}}-step baseline at {{general.setup.baseline_accuracy:percent}} top-1", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "A quick reminder of the scores this video uses: top-1 accuracy is the share of validation images whose top predicted class is right."
+      - "Cross-entropy loss measures how confident and right the probabilities are, so lower is better."
+      - "A recall interval gives the confidence range around a measured recall, which should reflect the number of independent images rather than pixels."
+      - "Watch out for seed noise: on the shared {{general.setup.image_size}} pixel shape runs, repeating one global weight decay recipe on another seed moved accuracy by {{general.l1.global_seed_spread}} points, so read a small single-seed gap as a hint rather than a guarantee."
+      - "And several findings below compare directly against one shared {{general.setup.steps:,}}-step baseline at {{general.setup.baseline_accuracy:percent}} top-1."
+
+  # L1, steps 1 & 2: the situation and what weight decay is meant to do
+  - kind: html
+    page: diagram
+    title: "Turning on weight decay for a long run"
+    code_reference: "vision_training/configurations/classification/configuration_example.yaml · Optimization.weight_decay"
+    elements:
+      - {type: box, box: [40, 20, 1720, 145], text: "weight decay pulls weights slightly towards zero at every step to keep a model from overfitting;\nevery checked-in configuration file currently leaves weight_decay at {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.weight_decay}}, so this wakes up once you turn it on", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 185, 840, 440], text: "meant to be decayed:\nconvolution kernels and linear weight\nmatrices (parameters with a shape\nof rank two or higher)", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 185, 1720, 440], text: "meant to stay undecayed:\nBatchNorm and LayerNorm scale (gamma)\nand shift (beta), layer biases, and\npositional embeddings", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 700], text: "why it matters: decaying BatchNorm scales towards zero shrinks every channel's output\nand fights the normalization layer, slowing convergence most on long runs or strong weight decay", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+    # two: rank two or higher (parameter.ndim >= 2); zero: weight decay pulls parameters towards zero
+    literal_numbers: [two, zero]
+    narration:
+      - "Suppose you switch from Adam to AdamW and raise weight decay above zero to keep a long training from overfitting; every checked-in configuration file currently leaves weight decay at {{config:vision_training/configurations/classification/configuration_example.yaml#Optimization.weight_decay}}, so this issue activates the moment you enable it."
+      - "Weight decay is meant to shrink only convolution kernels and linear weight matrices, keeping features smooth without crushing layer scales."
+      - "Normalization parameters, BatchNorm and LayerNorm scales and shifts, biases, and positional embeddings are meant to stay undecayed."
+      - "Shrinking BatchNorm scales towards zero weakens every channel's output and destabilizes training, especially when learning rate times weight decay adds up over a long run."
+
+  # L1, step 3: what build_optimizer / create_optimizer does instead
+  - kind: html
+    page: diagram
+    title: "What the optimizer builder does instead"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.create_optimizer"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 260]
+        font: diagram_monospace_small
+        source: {file: vision_training/trainers/base_trainer.py, function: BaseTrainer.create_optimizer, start: "optimizer_name = self.optimization_configuration", end: "return torch.optim.Adam\\(params=parameter_groups"}
+        highlights:
+          - {match: "weight_decay=weight_decay", sentences: [0]}
+      - {type: box, box: [40, 300, 1720, 480], text: "build_optimizer groups parameters only by pre-trained learning-rate multiplier;\ncreate_optimizer then passes one global weight_decay to every parameter in every group", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 520, 1720, 700], text: "so under AdamW or SGD with decay above zero, every BatchNorm gamma and beta,\nevery LayerNorm scale, every bias and every temporal positional embedding decays towards zero", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+    # zero: weight_decay above zero and parameters shrinking towards zero
+    literal_numbers: [zero]
+    narration:
+      - "Look at create optimizer: it passes one global weight decay argument straight to AdamW, SGD or Adam."
+      - "Before that, build optimizer groups parameters solely by their pre-trained learning rate multiplier, never separating normalization weights or biases."
+      - "As a result, turning on weight decay shrinks every BatchNorm scale, every LayerNorm weight, every bias, and the positional embeddings of sequence transformers."
+
+  # L1, step 4 (first half): the test card behind the weight decay ablations
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    # 1: the name of top-1 accuracy
+    literal_numbers: ["1"]
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the real {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet ImageClassifier, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "synthetic {{general.setup.image_size}} pixel images of shapes, {{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, tested at high decay (constant lr {{general.l1.high_learning_rate}}, wd {{general.l1.high_weight_decay}})\nand moderate decay (cosine {{general.l1.moderate_lr_start}} → {{general.l1.moderate_lr_end}}, wd {{general.l1.moderate_weight_decay}}, seeds {{general.setup.first_seed}} and {{general.setup.second_seed}})", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "validation top-1 accuracy, cross-entropy, and mean absolute BatchNorm scale (gamma)", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "global weight decay on all parameters against excluding norms and biases, nothing else changed", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    exact_facts: [general.l1.high_learning_rate, general.l1.moderate_lr_start, general.l1.moderate_lr_end]
+    narration:
+      - "Here is the test behind it: the real {{general.setup.layer_count}}-layer ResNet ImageClassifier trained on the GB10 GPU."
+      - "The data: {{general.setup.image_size}} pixel synthetic shape images across {{general.setup.class_count}} classes."
+      - "The training: {{general.setup.steps:,}} steps of {{general.setup.batch_size}} images in both a strong-decay regime, constant learning rate {{general.l1.high_learning_rate}} with decay {{general.l1.high_weight_decay}}, and a moderate cosine regime with decay {{general.l1.moderate_weight_decay}} across seeds {{general.setup.first_seed}} and {{general.setup.second_seed}}."
+      - "The score: validation top-1 accuracy, cross-entropy, and the mean BatchNorm scale across the network."
+      - "And what was compared: global weight decay on every parameter against excluding normalization layers and biases, with every other setting identical."
+
+  # L1, steps 4 (second half) & 5: results of both regimes and the fix
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/general.md"
+    # 1: the name of top-1 accuracy
+    literal_numbers: ["1"]
+    elements:
+      - {type: text, position: [40, 15], text: "high cumulative decay ({{general.l1.high_cumulative}}): validation top-1 accuracy during training", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 55, 880, 385]
+        orientation: horizontal
+        groups: ["step {{general.l1.early_step}}", "step {{general.l1.middle_step:,}}", "step {{general.l1.final_step:,}}"]
+        label_width: 170
+        maximum: 1
+        series:
+          - {name: "norms, biases excluded", colour: aqua, values: "{{general.l1.high_decay_excluded_bars}}", value_labels: ["{{general.l1.early_excluded:percent}}", "{{general.l1.middle_excluded:percent}}", "{{general.l1.final_excluded:percent}}"]}
+          - {name: "global decay", colour: dim, values: "{{general.l1.high_decay_global_bars}}", value_labels: ["{{general.l1.early_global:percent}}", "{{general.l1.middle_global:percent}}", "{{general.l1.final_global:percent}}"]}
+        highlight: [0, 1]
+      - {type: text, position: [920, 15], text: "moderate decay ({{general.l1.moderate_cumulative}}): top-1 at step {{general.setup.steps:,}}", font: diagram_small, colour: dim, anchor: la, appear: 2}
+      - type: grouped_bars
+        box: [920, 55, 1720, 385]
+        orientation: horizontal
+        groups: ["seed {{general.setup.first_seed}}", "seed {{general.setup.second_seed}}", "mean"]
+        label_width: 150
+        maximum: 1
+        series:
+          - {name: "excluded", colour: aqua, values: "{{general.l1.moderate_excluded_bars}}", value_labels: ["{{general.l1.first_seed_excluded:percent}}", "{{general.l1.second_seed_excluded:percent}}", "{{general.l1.mean_excluded:percent}}"]}
+          - {name: "global", colour: dim, values: "{{general.l1.moderate_global_bars}}", value_labels: ["{{general.l1.first_seed_global:percent}}", "{{general.l1.second_seed_global:percent}}", "{{general.l1.mean_global:percent}}"]}
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [40, 415, 880, 560], text: "high decay BN gamma shrunk -{{general.l1.gamma_shrink:percent}} ({{general.l1.gamma_global:.2f}} vs {{general.l1.gamma_excluded:.2f}})\nexcluding won every checkpoint: {{general.l1.early_gain:points}}, {{general.l1.middle_gain:points}}, {{general.l1.final_gain:points}}", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [920, 415, 1720, 560], text: "the test card: {{general.setup.class_count}} classes, {{general.setup.image_size}} px,\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}} · moderate decay:\n{{general.l1.first_seed_gain:points}} (seed {{general.setup.first_seed}}), {{general.l1.second_seed_gain:points}} (seed {{general.setup.second_seed}}), mean {{general.l1.mean_gain:points}}", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 590, 1720, 715], text: "fix: split every learning-rate group into decayed weights and zero-decay norms, biases and embeddings;\nlow-risk standard practice — land it before turning weight_decay above zero on long runs", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # zero: weight_decay equal to zero for the undecayed parameter group
+    literal_numbers: ["1", zero]
+    narration:
+      - "At high cumulative decay, global decay shrank the mean BatchNorm scale by {{general.l1.gamma_shrink:percent}}, from {{general.l1.gamma_excluded:.2f}} down to {{general.l1.gamma_global:.2f}}."
+      - "Excluding norms and biases won at every checkpoint: {{general.l1.early_gain:points}} at step {{general.l1.early_step}}, {{general.l1.middle_gain:points}} at step {{general.l1.middle_step:,}}, and {{general.l1.final_gain:points}} at the end."
+      - "At moderate decay, seed variance showed up clearly — {{general.l1.first_seed_gain:points}} on seed {{general.setup.first_seed}} and {{general.l1.second_seed_gain:points}} on seed {{general.setup.second_seed}} — for a mean gain of {{general.l1.mean_gain:points}}."
+      - "The fix splits each learning-rate group into decayed weight matrices and zero-decay norms, biases and embeddings: a low-risk standard to put in place before turning weight decay on."
+
+  # L2, steps 1 to 5: redundant bias=True before BatchNorm
+  - kind: html
+    page: diagram
+    title: "A bias cancelled by the very next layer"
+    code_reference: "vision_training/models/backbones/backbone.py · Backbone.__init__"
+    elements:
+      - {type: box, box: [40, 15, 520, 145], text: "Conv2d or Linear\ny = W × x + b", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[530, 80], [610, 80]]}
+      - {type: box, box: [620, 15, 1200, 145], text: "BatchNorm subtracts\nthe channel mean:\nmean(W × x + b) = mean(W × x) + b", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: arrow, points: [[1210, 80], [1290, 80]]}
+      - {type: box, box: [1300, 15, 1720, 145], text: "+ b cancels out\ncompletely before\nBatchNorm's own beta", font: diagram_small, outline: red, highlight: [0]}
+      - type: listing
+        box: [40, 180, 1720, 325]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/models/backbones/backbone.py, start: "convolution_block = ConvolutionBlock\\(input_channels=current_input_channels", end: "feature_map_normalization=self.feature_map_normalization,"}
+        highlights:
+          - {match: "bias=True", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 355, 860, 540], text: "hardcoded bias=True before BatchNorm across:\nBackbone, fully_connected_block, FeatureNeck,\nRegionProposal, DetectionHead, MaskHead,\nand SegmentationDecoder", font: diagram_small, outline: red, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [900, 355, 1720, 540], text: "only hrnet.py already disables bias before\nnormalization · wasted biases absorb floating-point\nnoise, waste EMA and Adam updates, and can\nblock Conv-plus-BatchNorm kernel fusion", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 575, 1720, 715], text: "proven by reading the code, no run needed · fix: set bias off whenever normalization is batch or sequence\non post-activation layers (keep checkpoints of older runs compatible until new runs start)", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Say a convolution or linear layer adds a bias right before BatchNorm: BatchNorm immediately subtracts the channel mean, which cancels that bias mathematically while supplying its own shift parameter."
+      - "Yet look at backbone init: bias is hardcoded to true, and the same happens in the fully connected block, feature neck, region proposer, detection head, mask head and segmentation decoder."
+      - "Only the high-resolution keypoint network already disables bias before normalization; everywhere else, redundant biases collect rounding noise, burn optimizer and moving-average updates, and can block kernel fusion."
+      - "Proven by reading the code, no run needed; the fix disables bias whenever post-activation convolutions or linear layers feed batch or sequence normalization, while leaving older checkpoints compatible until you start fresh runs."
+
+  # L3, steps 1 & 2: the situation and what residual projection shortcuts are meant to do
+  - kind: html
+    page: diagram
+    title: "Blocks that lose their shortcut"
+    code_reference: "vision_training/models/components/convolution_block.py · ConvolutionBlock.compute_layers"
+    # two: a residual pair spans two convolution layers; zero: zero shortcuts; 2, 4, 6, four, six, 2C: channel-changing block indices and width
+    literal_numbers: [two, zero, four, six, "2", "4", "6", "2C"]
+    elements:
+      - {type: text, position: [40, 15], text: "a two-layer block that doubles channels (e.g. blocks 2, 4 and 6 of semantic_segmentation/configuration_example.yaml)", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 75, 290, 185], text: "block input\nC channels", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[300, 130], [360, 130]]}
+      - {type: box, box: [370, 75, 690, 185], text: "layer a\nC → 2C channels", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[700, 130], [760, 130]]}
+      - {type: box, box: [770, 75, 1050, 185], text: "layer b\n2C channels", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[1060, 130], [1120, 130]]}
+      - {type: box, box: [1130, 75, 1380, 185], text: "MaxPool2d", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [1420, 75, 1720, 185], text: "no shortcut\nat all", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[165, 195], [165, 265], [1085, 265], [1085, 195]], colour: aqua, appear: 2, label: "meant to happen: pointwise Conv + BN projection shortcut", label_position: [625, 295], highlight: [2]}
+      - type: listing
+        box: [40, 345, 1720, 480]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/models/components/convolution_block.py, function: ConvolutionBlock.compute_layers, start: "if self.residual and layer_index % 2 == self.residual_parity:", end: "closes_pair = self.residual and layer_index % 2 == \\(1 - self.residual_parity\\) and layer_index != 0"}
+        highlights:
+          - {match: "self.residual_parity", sentences: [3]}
+        appear: 3
+      - {type: box, box: [40, 515, 1720, 710], text: "because residual_parity becomes odd whenever input_channels != output_channels, pairing skips the first layer:\nevery two-layer channel-changing block gets zero shortcuts, and larger even blocks leave both ends un-shortcutted", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "Faced with a deep backbone, you turn on residual nets so gradients can jump across pairs of convolutions instead of shrinking through every stage."
+      - "Yet look at a two-layer block that changes the channel count, such as blocks two, four and six of the semantic segmentation example file: it ends up with zero shortcuts."
+      - "Standard ResNets solve channel changes with a lightweight pointwise convolution and BatchNorm on the shortcut path, projecting the input to the new width."
+      - "Here, compute layers shifts pairing by one whenever input and output channels differ, so a two-layer channel-changing block never closes a pair, and longer even blocks still leave both their first and last layers outside any shortcut."
+
+  # L3, step 4 (first half): the test card behind projection shortcuts
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    # 1: top-1 accuracy and pointwise 1x1 projection shortcut
+    literal_numbers: ["1"]
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the real {{general.setup.layer_count}}-layer {{general.setup.block_count}}-block ResNet-v1 ImageClassifier, trained on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "synthetic {{general.setup.image_size}} pixel images of shapes, {{general.setup.class_count}} classes (synthetic_shapes)", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "{{general.setup.steps:,}} steps of {{general.setup.batch_size}} images, cosine learning rate, seed {{general.setup.first_seed}}", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "validation top-1 accuracy and cross-entropy at the end of training, plus parameter count", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "ResNet-v1 as today ({{general.l3.baseline_parameters:,}} params) against adding pointwise Conv+BN projections\non channel-changing blocks ({{general.l3.projection_parameters:,}} params, +{{general.l3.parameter_increase:percent}})", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the test behind projection shortcuts: the real {{general.setup.layer_count}}-layer ResNet-v1 ImageClassifier trained on the GB10 GPU."
+      - "The data: {{general.setup.image_size}} pixel synthetic shape images across {{general.setup.class_count}} classes."
+      - "The training: {{general.setup.steps:,}} steps of {{general.setup.batch_size}} images on a cosine learning rate, seed {{general.setup.first_seed}}."
+      - "The score: validation top-1 accuracy and cross-entropy at the end of training, alongside total parameter count."
+      - "And what was compared: ResNet-v1 as today against adding pointwise convolution and BatchNorm projection shortcuts on the channel-changing blocks, which added only {{general.l3.parameter_increase:percent}} more parameters."
+
+  # L3, steps 4 (second half) & 5: results and fix
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/general.md"
+    # 1: top-1 error and accuracy
+    literal_numbers: ["1"]
+    elements:
+      - {type: text, position: [40, 20], text: "validation top-1 error after {{general.setup.steps:,}} steps, seed {{general.setup.first_seed}}, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 65, 1140, 320]
+        orientation: horizontal
+        values: ["{{general.l3.baseline_error}}", "{{general.l3.projection_error}}"]
+        labels: ["ResNet-v1, as today", "with pointwise projections"]
+        value_labels: ["{{general.l3.baseline_error:percent}}", "{{general.l3.projection_error:percent}}"]
+        colours: [dim, aqua]
+        label_width: 340
+        highlight: [0]
+      - {type: box, box: [1200, 60, 1720, 320], text: "the test card:\n{{general.setup.class_count}} classes, {{general.setup.image_size}} px\n{{general.setup.steps:,}} steps of {{general.setup.batch_size}}, seed {{general.setup.first_seed}}\n+{{general.l3.added_parameters:,}} params (+{{general.l3.parameter_increase:percent}})", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 360, 860, 540], text: "accuracy jumped {{general.l3.baseline_accuracy:percent}} → {{general.l3.projection_accuracy:percent}}\n({{general.l3.gain:points}}); also contributed to\n{{general.l3.segmentation_gain:points}} fg-mIoU in {{general.l3.segmentation_classes}}-class segmentation", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 360, 1720, 540], text: "does not stack on residual_nets_v2:\nprojections on top of v2 scored {{general.l3.stacked_accuracy:percent}}\nagainst {{general.b5.v2_accuracy:percent}} for v2 alone", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 715], text: "fix: add an optional pointwise Conv+BN projection shortcut on the first layer of channel-changing ResNet-v1 blocks;\nfor new runs, compare ResNet-v1 with projections against residual_nets_v2 on your own data", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Adding those tiny projection shortcuts cut error sharply, lifting top-1 accuracy from {{general.l3.baseline_accuracy:percent}} to {{general.l3.projection_accuracy:percent}}, a gain of {{general.l3.gain:points}}."
+      - "It also contributed to a {{general.l3.segmentation_gain:points}} foreground mean intersection-over-union gain in a {{general.l3.segmentation_classes}}-class segmentation run, confirming the gain carries past classification."
+      - "Notice one boundary: stacking unnormalized pre-activation projections on top of residual nets v2 scored {{general.l3.stacked_accuracy:percent}}, slightly below residual nets v2 alone at {{general.b5.v2_accuracy:percent}}, so pick one rather than stacking both."
+      - "The fix makes pointwise projection shortcuts an option on ResNet-v1 so every stage transition carries a residual path; for new runs, compare ResNet-v1 with projections against residual nets v2 on your own data."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Global weight decay shrinks norms: split parameter groups", sentences: [0]}
+      - {text: "Biases before BatchNorm cancel out and waste updates", sentences: [1]}
+      - {text: "Pointwise projections lifted ResNet-v1 by {{general.l3.gain:points}}", sentences: [2]}
+    narration:
+      - "To recap: global weight decay shrinks normalization layers and biases, so split parameter groups before turning weight decay on."
+      - "Biases right before BatchNorm cancel mathematically across the backbone, neck, region proposer and heads."
+      - "And adding pointwise projection shortcuts closed the missing residual paths on channel-changing blocks, gaining {{general.l3.gain:points}} on ResNet-v1."
+      - "The next chapter turns to cropping, resizing, the moving average of the weights, and the smaller accuracy items."

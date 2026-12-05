@@ -1,6 +1,6 @@
 """
-Facts of the two image classification audit videos (audit_tutorials/storyboards/01_classification and
-02_classification_part_2), read from documentation/task_audit/classification.md by the shared reader audit_reader.py:
+Facts of the two image classification audit videos (audit_tutorials/storyboards/03_classification and
+04_classification_part_2), read from documentation/task_audit/classification.md by the shared reader audit_reader.py:
 the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the multi-label weighting ablation, the
 float32 softmax limits, the decorrelation spike, the head probe, the augmentation ablation, the squeeze and excitation

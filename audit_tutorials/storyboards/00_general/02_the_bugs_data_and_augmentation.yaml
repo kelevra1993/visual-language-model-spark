@@ -1,12 +1,13 @@
-# Shared pipeline audit, chapter 2: the bugs of documentation/task_audit/general.md that corrupt the data before the
-# model sees it: the bilinear fill of rotate_on_device weighting the border pixels by their coverage twice, the boxes
-# scaled by the unrounded factor while the image is resized to rounded sides, the leftover pool of GroupedBatchSampler
-# dropping whole small groups, and the COCO keypoints shifted by half a pixel and lost on the edge by the flips.
-# Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/general/figures.py. Colours of the categories: red for the bugs, aqua for accuracy, yellow for
-# metrics, violet for speed.
+# Shared pipeline audit, part 1, chapter 2: the bugs of documentation/task_audit/general.md that corrupt images,
+# targets or group sampling before the model sees them, each told as a five-step story: the bilinear fill of
+# rotate_on_device attenuating rotated border pixels twice, preprocess_boxes and restore_boxes_to_original_image scaling
+# by the unrounded factor while preprocess_image resizes to rounded sides, GroupedBatchSampler starving small groups
+# permanently when leftovers fit in less than one batch, and COCO integer keypoints lacking the half-pixel centre shift
+# while zero-edge keypoints vanish on flip or quarter turn. Coordinates of the html scenes are in pixels of the content
+# area (1760 x 740); the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
 series: general
-series_title: "Audit · The Shared Pipeline"
+series_title: "Audit · The Shared Pipeline · Bugs"
 chapter: 2
 title: "The bugs: data and augmentation"
 output_name: audit_general_02_the_bugs_data_and_augmentation
@@ -15,179 +16,279 @@ voice: {name: af_heart, language: en-us}
 figures: [general]
 references:
   - "documentation/task_audit/general.md"
+  - "vision_training/data/device_image_operations.py · rotate_on_device"
+  - "vision_training/data/augmentations.py · DataAugmenter.random_rotation"
   - "vision_training/data/preprocessing.py · compute_letterbox_region"
+  - "vision_training/data/preprocessing.py · preprocess_boxes"
   - "vision_training/data/preprocessing.py · restore_boxes_to_original_image"
-  - "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler"
+  - "vision_training/data/detection/coco_masks.py · rasterize_polygons"
+  - "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
   - "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_keypoints"
+  - "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
 scenes:
   - kind: title_card
     heading: "The bugs: data and augmentation"
     subheading: "Darkened borders, shifted boxes, starved groups, lost keypoints"
-    footnote: "Audit · The Shared Pipeline · the second chapter"
+    footnote: "Audit · The Shared Pipeline · Bugs · the second chapter"
     narration:
-      - "This chapter takes the bugs that corrupt the data before the model, all proven in the code."
+      - "This chapter walks through the bugs that corrupt images, targets or sampling before the model even sees a batch, each proven by reading the code."
 
-  - kind: code
-    title: "The bilinear fill of the rotation"
-    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
-    source:
-      file: vision_training/data/device_image_operations.py
-      function: rotate_on_device
-      start: "# Sampling of every image of the batch with a channel of ones"
-      end: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)"
-    highlights:
-      - {match: "sampled_images = torch_functional.grid_sample\\(input=torch.cat", sentences: [0]}
-      - {match: "padding_mode=\"zeros\"", sentences: [0]}
-      - {match: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)", sentences: [1]}
-    narration:
-      - "rotate on device samples the image and a channel of ones with zero padding, so border pixels come back already weighted by their coverage."
-      - "The bilinear branch then multiplies them by the coverage again."
-    literal_numbers: [zero]  # "zero padding", the padding_mode="zeros" of grid_sample, not a quantity
-
+  # B1, steps 1 & 2: the situation and what bilinear rotation fill is meant to do
   - kind: html
     page: diagram
-    title: "Rotated borders darkened twice"
+    title: "A rotated image at its border"
     code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
+    # Made-up border pixel of a white square rotated onto a black or coloured background, half covered by the image
+    example: true
     elements:
-      - {type: text, position: [40, 20], text: "a border pixel half covered, coverage {{general.b1.coverage}}", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 20], text: "made-up border pixel: half inside a bright square (255), half outside in the fill", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [150, 80, 470, 480], values: [[255, 0], [255, 0]], show_values: true, decimals: 0, column_labels: ["inside", "outside"], row_labels: ["top", "bottom"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 255, highlight: [0, 1]}
+      - {type: box, box: [500, 80, 1720, 210], text: "bilinear sampling averages the four neighbouring pixels:\nthe share of those four weights that land inside the image is the coverage C", font: diagram_text, outline: aqua, highlight: [1]}
+      - {type: box, box: [500, 240, 1720, 360], text: "at coverage C = 0.5, a bright border pixel (255) on black fill (0)\nshould blend to 0.5 × 255 + 0.5 × 0 = 127.5", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [500, 390, 1720, 510], text: "with fill matching the image (both 255), rotating a plain square\nshould stay 255 everywhere, with no visible border seam", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 550, 1720, 700], text: "why it matters: random_rotation calls rotate_on_device on every task that rotates images,\nand any dark seam along the border teaches the model an artificial edge that never exists at test time", font: diagram_text, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "Suppose you turn on random rotation in your data augmentation, tilting images of shapes or parcels by a few degrees during training."
+      - "Bilinear sampling computes each output pixel as a weighted blend of its four neighbours; along the rotated border, the share of weight landing inside the original image is called the coverage."
+      - "When a border pixel of brightness 255 is half covered on a black background, half of it comes from the image and half from the fill, so it should blend to 127.5."
+      - "And if the fill colour matches a plain image, rotating that image should leave every pixel at the exact same brightness, with no seam along the edge."
+      - "Getting that blend wrong draws a dark artificial rim around every rotated image during training, an edge the model never sees at test time."
+
+  # B1, steps 3 & 4: what rotate_on_device does instead, the offending line, and the exact numbers
+  - kind: html
+    page: diagram
+    title: "What rotate_on_device does instead"
+    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
+    # zero: padding_mode="zeros" of grid_sample and fill equal to zero; 1: (1 - C) uncovered share of the blend formula
+    literal_numbers: [zero, "1"]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 85]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/device_image_operations.py, start: "sampled_images = torch_functional.grid_sample\\(input=torch.cat", end: "mode=interpolation, padding_mode=\"zeros\", align_corners=False\\)"}
+        highlights:
+          - {match: "padding_mode=\"zeros\"", sentences: [0]}
+      - type: listing
+        box: [40, 105, 1720, 165]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/device_image_operations.py, start: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)", end: "sampled_images = sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)"}
+        highlights:
+          - {match: "sampled_images.sub_\\(fill\\).mul_\\(coverage\\).add_\\(fill\\)", sentences: [1]}
+      - {type: text, position: [40, 200], text: "border pixel of {{general.b1.pixel_value:.0f}}, coverage {{general.b1.coverage}}, black fill", font: diagram_small, colour: dim, anchor: la, appear: 1}
       - type: bars
-        box: [40, 60, 820, 290]
+        box: [40, 240, 820, 440]
         orientation: horizontal
         values: "{{general.b1.border_bars}}"
         maximum: "{{general.b1.pixel_value}}"
         labels: ["expected", "rotate_on_device"]
         value_labels: ["{{general.b1.correct_value}}", "{{general.b1.attenuated_value}}"]
         colours: [aqua, red]
-        label_width: 260
-        highlight: [0]
-      - {type: text, position: [40, 320], text: "the sample is already C × pixel, then × C again: C² × pixel", font: diagram_small, colour: red, anchor: la, highlight: [0]}
-      - {type: text, position: [900, 20], text: "a plain image of the fill colour, at its border", font: diagram_small, colour: dim, anchor: la}
+        label_width: 240
+        appear: 1
+        highlight: [1, 2]
+      - {type: text, position: [900, 200], text: "plain image equal to fill ({{general.b1.seam_correct_value:.0f}}), coverage {{general.b1.coverage}}", font: diagram_small, colour: dim, anchor: la, appear: 2}
       - type: bars
-        box: [900, 60, 1500, 290]
+        box: [900, 240, 1680, 440]
         orientation: horizontal
         values: "{{general.b1.seam_bars}}"
         maximum: "{{general.b1.pixel_value}}"
-        labels: ["expected", "a dark seam"]
-        value_labels: ["{{general.b1.seam_correct_value}}", "{{general.b1.seam_value}}"]
+        labels: ["expected", "dark seam"]
+        value_labels: ["{{general.b1.seam_correct_value:.0f}}", "{{general.b1.seam_value}}"]
         colours: [aqua, red]
         label_width: 220
-        appear: 1
-        highlight: [1]
-      - {type: text, position: [900, 320], text: "the same C² term darkens every border", font: diagram_small, colour: red, anchor: la, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 380, 1720, 560], text: "the docstring calls it a port of torchvision, whose grid transform blends the same way:\nthe fix departs from torchvision's values on purpose", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: sampled_images.add_(other=1.0 - coverage, alpha=fill), and no coverage channel when the fill is zero", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+        appear: 2
+        highlight: [2]
+      - {type: box, box: [40, 490, 1720, 690], text: "grid_sample with zero padding already multiplies inside pixels by coverage C;\nthe highlighted line multiplies by C a second time: C² × pixel + (1 − C) × fill\nproven by reading the code, no run needed · masks use nearest sampling, so masks are unaffected", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "A border pixel of {{general.b1.pixel_value:.0f}}, half covered, should give {{general.b1.correct_value}}, and gives {{general.b1.attenuated_value}}."
-      - "With a fill other than zero, a plain image of the fill colour gets a dark seam, {{general.b1.seam_value}} instead of {{general.b1.seam_correct_value:.0f}}."
-      - "The function ports torchvision, which blends the same way, so the fix departs from it on purpose."
-      - "The fix adds the fill times the uncovered share, and skips the coverage channel when the fill is zero."
-    literal_numbers: [zero]  # a fill of zero, the black fill value of random_rotation, a value of the method
+      - "Here is what rotate on device actually runs: grid sample samples the image alongside a mask of ones using zero padding, so outside neighbours contribute nothing and the sampled image already comes back multiplied by the coverage."
+      - "Then the bilinear branch subtracts the fill, multiplies by the coverage a second time, and adds the fill back: at coverage {{general.b1.coverage}}, a {{general.b1.pixel_value:.0f}} border pixel on black fill drops to {{general.b1.attenuated_value}} instead of {{general.b1.correct_value}}."
+      - "With a non-zero fill matching the image, the same double factor carves a dark seam of {{general.b1.seam_value}} instead of {{general.b1.seam_correct_value:.0f}} along every edge."
+      - "This is proven by reading the code, no run needed; segmentation and instance masks use nearest sampling, so only the RGB images hit this branch."
 
-  - kind: code
-    title: "Boxes scaled by the unrounded factor"
-    code_reference: "vision_training/data/preprocessing.py · preprocess_boxes"
-    source:
-      file: vision_training/data/preprocessing.py
-      function: preprocess_boxes
-      start: "if keep_ratio:"
-      end: "for coordinate_index, coordinate in enumerate\\(coordinates\\)\\] for coordinates in bounding_boxes\\]"
-    highlights:
-      - {match: "start_y, start_x, _, _ = compute_letterbox_region", sentences: [0]}
-      - {match: "scale = image_size / max\\(image_height, image_width\\)", sentences: [1]}
-    narration:
-      - "compute letterbox region rounds the resized sides, and the image is resized to exactly those sides, but preprocess boxes keeps only the offsets."
-      - "It scales boxes, polygons and keypoints by the unrounded factor, and so does its inverse."
-
+  # B1, step 5: the fix and what to do
   - kind: html
     page: diagram
-    title: "Where the rounding lands"
-    code_reference: "vision_training/data/preprocessing.py · compute_letterbox_region"
+    title: "The fix, and what to do"
+    code_reference: "vision_training/data/device_image_operations.py · rotate_on_device"
+    # zero: fill equal to zero, where no coverage channel is needed
+    literal_numbers: [zero]
     elements:
-      - {type: box, box: [40, 30, 560, 230], text: "COCO photo\n{{general.b2.image_width}} × {{general.b2.image_height}}\nto {{general.b2.image_size}} pixels", font: diagram_text, outline: border, highlight: [0]}
-      - {type: arrow, points: [[570, 90], [700, 70]]}
-      - {type: arrow, points: [[570, 170], [700, 190]]}
-      - {type: box, box: [710, 20, 1720, 120], text: "image: {{general.b2.image_height}} × {{general.b2.scale}} = {{general.b2.unrounded_height}}, resized to {{general.b2.rounded_height}} rows", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [710, 140, 1720, 240], text: "boxes, polygons, keypoints: × {{general.b2.scale}}, ending at {{general.b2.unrounded_height}}", font: diagram_text, outline: red, highlight: [0]}
-      - {type: box, box: [40, 280, 860, 470], text: "{{general.b2.mismatch}} network pixel at the far edge\nup to {{general.b2.maximum_mismatch}} on odd ratios\npolygon masks shifted against RLE masks", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 280, 1720, 470], text: "an image {{general.b2.extreme_short_side}} × {{general.b2.extreme_long_side}}: its row stays\n{{general.b2.extreme_short_side}} pixel high, boxes × {{general.b2.extreme_scale}}\nfull-height boxes lose {{general.b2.extreme_shrink:percent}}", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: scale_x = resized_width / image_width, scale_y = resized_height / image_height, in both functions", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 30, 1720, 180], text: "replace: sampled_images.sub_(fill).mul_(coverage).add_(fill)\nwith:    sampled_images.add_(other=1.0 - coverage, alpha=fill)", font: diagram_monospace_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 220, 1720, 370], text: "when fill is zero (every image rotated by random_rotation): skip allocating\nand concatenating the coverage channel completely, which is exact and faster", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 410, 1720, 550], text: "note: the docstring calls it a port of torchvision, which blends the same way,\nso the fix departs from torchvision's border values on purpose", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 710], text: "land the one-line fix before new runs\nand before any non-zero fill is used", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "On a COCO photo of {{general.b2.image_width}} by {{general.b2.image_height}} at {{general.b2.image_size}} pixels, the image gets {{general.b2.rounded_height}} rows, while the boxes end at {{general.b2.unrounded_height}}."
-      - "A gap of {{general.b2.mismatch}} pixel, up to {{general.b2.maximum_mismatch}} on odd ratios, and the polygon masks shift against the RLE masks."
-      - "Picture an image one pixel tall and {{general.b2.extreme_long_side:,}} wide: its full-height boxes lose {{general.b2.extreme_shrink:percent}} of their height."
-      - "The fix takes one scale per axis from the rounded sides."
+      - "The fix is one line: since the sampled image is already weighted by coverage, simply add the fill times the uncovered share."
+      - "Even better, when the fill is zero, which random rotation uses on every image, skip allocating the coverage channel altogether: that is exact and saves memory."
+      - "Because the function ported torchvision, which carries the same double blend, this fix intentionally departs from torchvision's border values."
+      - "Land the one-line fix before your next runs, and before any non-zero fill is used."
 
+  # B2, steps 1 & 2: the situation and what letterboxing is meant to do
   - kind: html
     page: diagram
-    title: "Small groups that are never sampled"
-    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
-    # Made-up groups of a split with grouped batches on, to show which images reach the leftover pool and when it
-    # gives no batch: blocks of 32 images, batches of 128 (4 blocks), four cameras
+    title: "Boxes and masks on a letterboxed photo"
+    code_reference: "vision_training/data/preprocessing.py · compute_letterbox_region"
+    # Made-up wide photo placed inside a square network input with keep_ratio enabled
     example: true
     elements:
-      - {type: text, position: [40, 20], text: "say blocks of 32 images, batches of 128", font: diagram_small, colour: dim, anchor: la}
-      - {type: box, box: [40, 70, 400, 140], text: "camera A · 160", font: diagram_small, outline: border}
-      - {type: box, box: [420, 70, 560, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [570, 70, 710, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [720, 70, 860, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [870, 70, 1010, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [1020, 70, 1160, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [40, 160, 400, 230], text: "camera B · 96", font: diagram_small, outline: border}
-      - {type: box, box: [420, 160, 560, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [570, 160, 710, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [720, 160, 860, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [40, 250, 400, 320], text: "camera C · 40", font: diagram_small, outline: border}
-      - {type: box, box: [420, 250, 560, 320], text: "block", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [570, 250, 860, 320], text: "8 left over", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 340, 400, 410], text: "camera D · 20", font: diagram_small, outline: border}
-      - {type: box, box: [420, 340, 860, 410], text: "20 left over", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
-      - {type: box, box: [1220, 60, 1720, 230], text: "9 blocks: 2 batches,\n1 block left over", font: diagram_small, outline: border, appear: 1}
-      - {type: box, box: [1220, 250, 1720, 480], text: "leftover pool: 60 images,\nless than a batch:\nno batch, dropped on\n{{general.b8.always_dropped:percent_label}} of the passes", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 440, 1160, 560], text: "with leftover batches, small groups still lose up to {{general.b8.maximum_drop:percent}} per pass, full groups none", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: carry the dropped indices over to the next pass, or pad mixed batches, so every image keeps the same chance", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+      - {type: text, position: [40, 20], text: "letterboxing (keep_ratio: True): shrink a rectangular photo to fit a square input, pad the leftover space", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 90, 560, 350], text: "original wide photo\n640 × 427 pixels\nwith a cat's box,\npolygon and keypoints", font: diagram_text, outline: border, highlight: [0]}
+      - {type: arrow, points: [[570, 220], [720, 220]], label: "shrink to 512", label_position: [645, 190]}
+      - {type: box, box: [730, 70, 1170, 510], text: "", fill: box, outline: border, highlight: [1]}
+      - {type: box, box: [730, 155, 1170, 425], text: "resized photo\n512 × 342 pixels\n(rounded to whole rows)", font: diagram_small, fill: card, outline: aqua, highlight: [1]}
+      - {type: box, box: [1220, 90, 1720, 500], text: "what is meant to happen:\nimage pixels, boxes,\npolygons, keypoints and\nRLE masks all scale by\nthe exact same factor:\nresized side / original side", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 550, 1720, 700], text: "why it matters: detection, instance segmentation and keypoint runs rely on targets lining up\nwith the resized image; when they drift, polygon masks and RLE masks disagree on the same object", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "With grouped batches on, the sampler cuts every group into blocks, then joins them into batches."
-      - "Say a camera has twenty images and blocks hold thirty-two: its images all go to the leftover pool."
-      - "When that pool holds less than a batch, it gives none: camera D is dropped on {{general.b8.always_dropped:percent_label}} of the passes."
-      - "Otherwise, small groups still absorb the remainder, up to {{general.b8.maximum_drop:percent}} per pass."
-      - "The fix carries the dropped indices over, so every image keeps the same chance."
+      - "Say you train a detector, an instance segmenter or a keypoint model on rectangular photos with keep ratio turned on."
+      - "Letterboxing shrinks the photo to fit inside a square network input while keeping its proportions, rounding the resized width and height to whole pixels and padding the leftover margins with black bars."
+      - "Every target that rides along with the photo, boxes, polygons, keypoints and run-length encoded masks, is meant to use the exact same axis scale as the resized image."
+      - "If targets scale differently from the pixels, boxes drift off object edges and polygon masks shift relative to run-length masks on the very same photo."
 
+  # B2, steps 3 & 4: what preprocess_boxes does instead and where the rounding lands
   - kind: html
     page: diagram
-    title: "Keypoints shifted, and lost on the edge"
-    code_reference: "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+    title: "What the code does instead"
+    code_reference: "vision_training/data/preprocessing.py · preprocess_boxes"
     elements:
-      - {type: box, box: [40, 20, 780, 180], text: "COCO manifests: integer pixel\nindices, the first centre at 0", font: diagram_text, outline: border, highlight: [0]}
-      - {type: arrow, points: [[790, 100], [900, 100]], label: "read as", label_position: [845, 70]}
-      - {type: box, box: [910, 20, 1720, 180], text: "heatmaps, cv2.resize: the first\npixel centre at {{general.b9.offset}}: up-left shift", font: diagram_text, outline: red, highlight: [0]}
       - type: listing
-        box: [40, 220, 1720, 280]
+        box: [40, 15, 1720, 145]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/preprocessing.py, start: "start_y, start_x, _, _ = compute_letterbox_region", end: "scale_x, scale_y, offset_x, offset_y = scale, scale, start_x, start_y"}
+        highlights:
+          - {match: "start_y, start_x, _, _ = compute_letterbox_region", sentences: [0]}
+          - {match: "scale = image_size / max\\(image_height, image_width\\)", sentences: [0]}
+      - {type: box, box: [40, 180, 860, 410], text: "COCO photo {{general.b2.image_width}} × {{general.b2.image_height}} at {{general.b2.image_size}} px:\nimage resized to {{general.b2.rounded_height}} rows (rounded)\nboxes × {{general.b2.scale}} end at {{general.b2.unrounded_height}}\ngap: {{general.b2.mismatch}} px (up to {{general.b2.maximum_mismatch}} px on odd ratios)", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 180, 1720, 410], text: "extreme aspect ratio, {{general.b2.extreme_short_side}} × {{general.b2.extreme_long_side:,}} at {{general.b2.image_size}} px:\nimage stays {{general.b2.extreme_short_side}} pixel tall (true scale 1)\nboxes multiply by {{general.b2.extreme_scale:.2f}}:\nfull-height boxes lose {{general.b2.extreme_shrink:percent}}", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 1720, 560], text: "in coco_masks.py, polygon masks call preprocess_boxes (unrounded) while RLE masks call preprocess_image (rounded),\nshifting both mask formats against each other · proven by reading the code, no run needed", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 590, 1720, 710], text: "fix: keep resized_height and resized_width from compute_letterbox_region, and use\nscale_x = resized_width / image_width, scale_y = resized_height / image_height in both functions", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    # 1: the true vertical scale of a one-pixel-tall image kept at one pixel
+    literal_numbers: ["1"]
+    narration:
+      - "Look at preprocess boxes: it calls compute letterbox region, discards the rounded height and width into underscores, and scales every coordinate by the unrounded ratio instead; restore boxes to original image does the exact same thing."
+      - "On a standard COCO photo of {{general.b2.image_width}} by {{general.b2.image_height}} at {{general.b2.image_size}} pixels, the image gets {{general.b2.rounded_height}} rows while boxes end at {{general.b2.unrounded_height}}, a {{general.b2.mismatch}} pixel drift, reaching {{general.b2.maximum_mismatch}} pixels on odd ratios."
+      - "On an extreme strip of {{general.b2.extreme_short_side:words}} by {{general.b2.extreme_long_side:,}} pixels, the resized image clamps to {{general.b2.extreme_short_side:words}} pixel tall while boxes still shrink by the unrounded factor, cutting full-height boxes by {{general.b2.extreme_shrink:percent}}."
+      - "In coco masks, polygons go through preprocess boxes while run-length masks go through preprocess image, shifting both mask formats apart; all proven by reading the code, no run needed."
+      - "The fix keeps the rounded dimensions from compute letterbox region and computes separate horizontal and vertical scales in both preprocess boxes and restore boxes to original image."
+
+  # B8, steps 1 & 2: the situation and what GroupedBatchSampler is meant to do
+  - kind: html
+    page: diagram
+    title: "Keeping related images together in a batch"
+    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
+    # Made-up data set of four cameras with blocks of 32 images and batches of 128 images
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "made-up example: grouped batches enabled, blocks of 32 images, batches of 128 (4 blocks per batch)", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 70, 380, 140], text: "camera A · 160 images", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: box, box: [400, 70, 540, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [550, 70, 690, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [700, 70, 840, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [850, 70, 990, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [1000, 70, 1140, 140], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [40, 160, 380, 230], text: "camera B · 96 images", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [400, 160, 540, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [550, 160, 690, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [700, 160, 840, 230], text: "block", font: diagram_small, fill: aqua, text_colour: card, highlight: [1]}
+      - {type: box, box: [40, 250, 380, 320], text: "camera C · 40 images", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [400, 250, 540, 320], text: "block", font: diagram_small, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [550, 250, 840, 320], text: "8 images left over", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 340, 380, 410], text: "camera D · 20 images", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [400, 340, 840, 410], text: "all 20 images left over", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 70, 1720, 410], text: "what is meant to happen:\ngrouping puts images from\nthe same camera together\n(harder negatives for\ncontrastive training),\nwhile every camera still\ngets seen fairly over time", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 470, 1720, 680], text: "here, cameras A, B and C form 9 full blocks (2 batches, leaving 1 block of 32 images),\nplus 28 stray images from C and D: 60 images in the leftover pool, less than one batch of 128", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "Faced with a self-supervised or multi-camera data set, you may turn on grouped batches so images from the same camera or parcel site land in the same batch as harder negatives."
+      - "The grouped batch sampler slices each group into fixed-size blocks, say 32 images per block, and packs four blocks into each batch of 128, while every camera is still meant to be seen fairly over training."
+      - "Any group smaller than one block, like camera D with only 20 images, cannot form a block at all, so all of its images fall into a leftover pool alongside the stray images of other cameras."
+      - "In this picture, cameras A, B and C make 9 full blocks, leaving 1 stray block of 32 plus 28 leftover images: 60 images in the leftover pool, smaller than one full batch of 128."
+
+  # B8, steps 3, 4 & 5: what GroupedBatchSampler does instead, proof, fix and workaround
+  - kind: html
+    page: diagram
+    title: "Small groups dropped on every pass"
+    code_reference: "vision_training/data/grouped_batch_sampler.py · GroupedBatchSampler.__iter__"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 150]
         font: diagram_monospace_small
-        source: {file: vision_training/data/augmentations.py, start: "inside_image = \\(\\(keypoints\\[\\.\\.\\., 0\\] >= 0.0\\)", end: "\\(keypoints\\[\\.\\.\\., 1\\] >= 0.0\\)"}
+        source: {file: vision_training/data/grouped_batch_sampler.py, function: GroupedBatchSampler.__iter__, start: "shuffled_leftover_indices = \\[leftover_indices\\[position\\]", end: "for batch_index in range\\(len\\(shuffled_leftover_indices\\) // self.batch_size\\)\\]"}
+        highlights:
+          - {match: "len\\(shuffled_leftover_indices\\) // self.batch_size", sentences: [0]}
+      - {type: box, box: [40, 190, 860, 420], text: "when leftover_indices < batch_size:\ninteger division gives zero batches\nevery small group is dropped on\n{{general.b8.always_dropped:percent_label}} of the epochs, never seen once", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 190, 1720, 420], text: "even when leftovers fill a batch:\nsmall groups absorb all the remainder\ndrop rate, up to {{general.b8.maximum_drop:percent}} per epoch,\nwhile large aligned groups lose none", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 450, 1720, 560], text: "proven by reading the code, no run needed · affects any run with Data.grouped_batches enabled", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 590, 1720, 710], text: "fix: carry dropped leftover indices into the next epoch, or pad leftover batches from full groups;\nuntil then, check how many samples sit in groups smaller than images_per_block", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    # zero: zero batches produced by integer division when leftovers are smaller than batch_size
+    literal_numbers: [zero]
+    narration:
+      - "Here is the line at the end of grouped batch sampler: it forms leftover batches by integer-dividing the leftover pool size by the batch size."
+      - "Whenever the entire leftover pool holds fewer images than one batch, integer division returns zero: every sample in every small group is dropped on {{general.b8.always_dropped:percent_label}} of the epochs and never trains the model even once."
+      - "Even when leftovers do make a batch, small groups absorb the entire remainder drop rate, up to {{general.b8.maximum_drop:percent}} every pass, while large aligned groups lose nothing."
+      - "This is proven by reading the code, no run needed, and hits any training using grouped batches."
+      - "The fix carries dropped leftover indices into the next pass or pads mixed batches from full groups; until it lands, check how many of your groups sit below images per block."
+
+  # B9, steps 1 & 2: the situation and pixel-centre vs pixel-edge coordinates
+  - kind: html
+    page: diagram
+    title: "Where a keypoint pixel sits"
+    code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_keypoints"
+    # Made-up pixel row showing integer COCO indices at 0, 1, 2 versus continuous pixel centres at 0.5, 1.5, 2.5
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "made-up row of four pixels: where is the centre of the first pixel?", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 80, 1000, 210], values: [[1, 0, 0, 0]], show_values: false, column_labels: ["pixel 0 (0 to 1)", "pixel 1 (1 to 2)", "pixel 2 (2 to 3)", "pixel 3 (3 to 4)"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: box, box: [1060, 70, 1720, 220], text: "raw COCO 2017 JSON:\nfirst pixel centre written 0\ncontinuous edge convention:\nfirst pixel centre sits at 0.5", font: diagram_text, outline: aqua, highlight: [1]}
+      - {type: box, box: [40, 270, 860, 480], text: "what is meant to happen on load:\nconvert integer pixel indices by adding 0.5\nso keypoints match cv2.resize and the\nGaussian heatmaps", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 270, 1720, 480], text: "what is meant to happen on a flip:\na keypoint on the left edge (x = 0)\nflips to the right edge and stays\na valid labelled keypoint", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 530, 1720, 690], text: "why it matters: every raw COCO keypoint shifts up-left across the whole data set,\nand keypoints sitting right on the left or top edge silently vanish when flipped or quarter-turned", font: diagram_text, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "Imagine you train a pose or keypoint detector on a raw COCO 2017 keypoint data set, where every joint is saved as an integer pixel index."
+      - "In COCO, the first pixel is numbered zero, whereas OpenCV resize and this repository's Gaussian heatmaps use continuous pixel edges, where the first pixel spans zero to one and its centre sits at zero point five."
+      - "Loading integer keypoints cleanly is meant to shift them by half a pixel so the heatmap peaks land on the true joint centres."
+      - "And flipping an image left to right is meant to mirror a keypoint sitting on the left edge onto the right edge without losing its label."
+      - "Getting either wrong shifts every keypoint up and to the left, and silently erases edge joints during augmentation."
+
+  # B9, steps 3, 4 & 5: what the code does instead, listing, proof and fix
+  - kind: html
+    page: diagram
+    title: "Shifted up-left, and erased on the edge"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+    # 0 and zero: COCO's zero-based first pixel index, a convention of the format
+    literal_numbers: ["0", zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 130], text: "CocoDetectionDataset.add_keypoints sends raw integer COCO coordinates straight to preprocess_boxes:\nno +{{general.b9.offset}} pixel-centre shift, moving every keypoint up-left by {{general.b9.offset}} × scale", font: diagram_text, outline: red, highlight: [0]}
+      - type: listing
+        box: [40, 160, 1720, 260]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/augmentations.py, start: "inside_image = \\(\\(keypoints\\[\\.\\.\\., 0\\] >= 0.0\\)", end: "keypoints = torch.where\\(labelled\\[\\.\\.\\., None\\]"}
         highlights:
           - {match: "keypoints\\[\\.\\.\\., 0\\] < image_width", sentences: [1]}
+          - {match: "torch.zeros_like", sentences: [2]}
         appear: 1
-      - {type: box, box: [40, 330, 860, 560], text: "a keypoint on the left edge\nflipped left-right lands\nexactly on the right edge", font: diagram_text, outline: border, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[870, 445], [960, 445]], appear: 2}
-      - {type: box, box: [970, 330, 1720, 560], text: "fails the strict test: silently\nunlabelled; vertical flips and\nquarter turns do the same", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: an optional half-pixel shift for integer manifests, and flipped edge points clamped inside the image", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-    literal_numbers: ["0"]  # the index of the first pixel in the COCO format, a convention of the format
+      - {type: box, box: [40, 300, 820, 480], text: "a keypoint at x = 0 flipped left-right\nlands at x = image_width\n(same for y = 0 on vertical flip\nand edges on quarter turns)", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[830, 390], [920, 390]], appear: 2}
+      - {type: box, box: [930, 300, 1720, 480], text: "fails the strict < image_width test:\nsilently reset to unlabelled (0, 0, 0)\nwithout the +{{general.b9.offset}} shift, pixel 0 sits at 0", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 510, 1720, 585], text: "proven by reading the code, no run needed", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 605, 1720, 720], text: "fix: optional +{{general.b9.offset}} offset for integer keypoint manifests, and clamp flipped edge points inside the image", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "COCO keypoints are integer pixel indices, while the heatmaps and cv2 resize put the first pixel centre at {{general.b9.offset}}, so every keypoint lands up and to the left."
-      - "clean bounding boxes keeps a keypoint only strictly before the right edge."
-      - "A left-right flip sends a keypoint on the left edge onto the right edge, where it silently becomes unlabelled."
-      - "The fix adds an optional half-pixel shift, and clamps flipped edge points inside the image."
+      - "In add keypoints, the code passes raw integer COCO coordinates straight to preprocess boxes with no plus {{general.b9.offset}} offset, shifting every keypoint up and to the left."
+      - "Then look at clean bounding boxes: it keeps a keypoint only when its x coordinate is strictly less than image width and its y coordinate strictly less than image height."
+      - "A left-right flip mirrors a valid point at zero straight onto image width, where it fails the strict inequality and is silently zeroed out as unlabelled; vertical flips and quarter turns do the same, and the missing half-pixel shift puts every first-pixel joint right on that edge."
+      - "This is proven by reading the code, no training run needed."
+      - "The fix adds an optional half-pixel shift for integer manifests and clamps flipped boundary keypoints inside the image; until then, keypoint runs already keep horizontal flips off for another reason covered in the second video."
 
   - kind: summary
     title: "Recap"
+    # zero: fill other than zero, the non-black fill case of rotate_on_device
+    literal_numbers: [zero]
     items:
-      - {text: "rotate_on_device weights the borders twice", sentences: [0]}
-      - {text: "Boxes scaled by the unrounded factor", sentences: [1]}
-      - {text: "GroupedBatchSampler drops small groups for good", sentences: [2]}
-      - {text: "COCO keypoints shifted, edge keypoints lost", sentences: [3]}
+      - {text: "rotate_on_device weights border pixels by coverage twice", sentences: [0]}
+      - {text: "Boxes scale unrounded while images resize rounded", sentences: [1]}
+      - {text: "GroupedBatchSampler drops small groups permanently", sentences: [2]}
+      - {text: "COCO keypoints shift half a pixel and drop on edges", sentences: [3]}
     narration:
-      - "To recap: the bilinear rotation weights border pixels by their coverage twice."
-      - "Boxes follow the unrounded factor, slightly off on photos, far off on elongated images."
-      - "The grouped sampler can drop small groups on every pass."
-      - "And COCO keypoints sit half a pixel off, while flips erase edge keypoints."
-      - "The next chapter turns to the training loop and the export."
+      - "To recap: bilinear rotation multiplies border pixels by their coverage twice, darkening edges and creating seams on non-zero fills."
+      - "Boxes and polygon masks use an unrounded scale while resized images and run-length masks use rounded sides."
+      - "The grouped batch sampler drops every small group on every epoch whenever the leftover pool is smaller than one batch."
+      - "And raw COCO keypoints miss the half-pixel centre shift while flips and quarter turns erase edge keypoints."
+      - "The next chapter turns to the bugs of the training loop, the backbone and the export."
