@@ -106,7 +106,7 @@ Before changing the synthetic configuration, this table shows the keys that chan
 | `ClassificationHead.global_pooling` | `"flatten"` | the [128, 16, 16] map becomes 32,768 features, so the head depends on the image size (`HFLAT`); `"average"` or `"max"` give 128 |
 | `ClassificationHead.fully_connected` | `[128]` | hidden layers; the first holds 4,194,432 of the 4,637,571 parameters of the 35-class model |
 | `ClassificationHead.fully_connected_normalization` | `"layer"` | LayerNorm in every hidden layer (`HLN`); `"batch"` (`HBN`) also makes the training loader drop its last incomplete batch |
-| `ClassificationHead.class_weighting` | `"balanced"` | class weights N / (K x N_k) in the cross entropy (`CWB`) |
+| `ClassificationHead.class_weighting` | `"balanced"` | class weights N / (K x N_k) in the cross entropy (`CWB`); in `multi_label`, (N - N_k) / N_k on the positive targets of each class |
 | `ClassificationHead.label_smoothing` | `0.0` | above 0 gives `LS<rate>`; with balanced weights it favours the rare classes (pitfall below) |
 | `ClassificationHead.decorrelation` | `activated: False` | adds the squared off-diagonal correlations of one hidden layer to the loss, no run name token |
 | `ExperimentConfiguration.evaluation.target_precision` | `0.99` | threshold of every class in `class_thresholds.json` and the `@ P99 %` columns; a list such as `[0.99, 0.95, 0.90]` adds the other precisions (Step 4.13) |
@@ -190,7 +190,7 @@ main()                                         entry point of every task: --conf
 │       │   │   ├── compute_pooled_features()  C, or C x H x W for flatten
 │       │   │   ├── build_global_pooling()     average, max or flatten
 │       │   │   └── ClassificationHead.__init__() -> build_fully_connected_block()
-│       │   └── compute_balanced_class_weights()   N / (K x N_k)
+│       │   └── compute_class_weights() -> compute_balanced_class_weights()   N / (K x N_k)
 │       ├── initialise_pretrained_components() loads and freezes transferred components
 │       ├── build_optimizer()                  Adam, AdamW or SGD; moving average of the weights
 │       ├── get_tracked_metrics() + MetricTracker.__init__()
@@ -201,7 +201,7 @@ main()                                         entry point of every task: --conf
 │       ├── benchmark_speed()                  only with benchmark_speed, then exits
 │       └── restore_last_model()               start_iteration: 1, or last checkpoint + 1
 │           ├── get_last_checkpoint_iteration()
-│           └── load_model() -> load_checkpoint()
+│           └── load_model() -> load_checkpoint(), compute_class_weights() again
 └── trainer.run_training_loop()  [STAGE 3]     closes MLflow as FINISHED, KILLED or FAILED
     └── run_training_iterations()              start_iteration to number_iterations (the run total)
         ├── save_input_samples()               Input_Samples/: first 10 images of every split
@@ -642,7 +642,9 @@ ClassificationHead(
 ```
 
 ### Step 2.18 — `compute_balanced_class_weights()`
-Only with `class_weighting: "balanced"`. Weight of a class = `total samples / (number of classes × samples of the class)`: rare classes weigh more, a balanced dataset gives 1 everywhere, a class without samples counts as one. Counts come from `ClassificationDataset.get_class_counts()`; the weights are copied into `model.class_weights`.
+Only with `class_weighting: "balanced"`, called by `compute_class_weights()`. Weight of a class = `total samples / (number of classes × samples of the class)`: rare classes weigh more, a balanced dataset gives 1 everywhere, a class without samples counts as one. Counts come from `ClassificationDataset.get_class_counts()`; the weights are copied into `model.class_weights`.
+
+In `multi_label`, every class is its own yes-or-no question, and its weight goes on its positive targets only: `(training images without the class) / (training images with it)`. A star in 2 of 64 images gets 62 / 2 = 31, so its 2 yes answers weigh as much as its 62 no answers. A class in no image or in every image keeps 1.
 
 The ImageNet-1k training split (1271167 images, 722 to 1290 per class) gives:
 ```text
@@ -783,7 +785,7 @@ get_last_checkpoint_iteration(weights_directory=...) -> 12
 ```
 
 ### Step 2.28 — `load_model()` → `load_checkpoint()`
-`load_checkpoint()` reads `Weights/Iteration_N/model_<N on 6 digits>.pt` with `torch.load`, mapped to the current device. `load_model()` puts `model_state` into the model and `optimizer_state` into the optimizer (weights and Adam moving averages). With the weight moving average on, `load_exponential_moving_average()` restores `exponential_moving_average_state`; a checkpoint without it restarts the average from the loaded weights, with a yellow message. The checkpoint also stores the task, run name, `label_dictionary` (keys as text), MLflow run and transfer sources, which tools such as the model transfer check.
+`load_checkpoint()` reads `Weights/Iteration_N/model_<N on 6 digits>.pt` with `torch.load`, mapped to the current device. `load_model()` puts `model_state` into the model and `optimizer_state` into the optimizer (weights and Adam moving averages), then sets the class weights of the current training split again (`compute_class_weights()`), since the data may change on resume. With the weight moving average on, `load_exponential_moving_average()` restores `exponential_moving_average_state`; a checkpoint without it restarts the average from the loaded weights, with a yellow message. The checkpoint also stores the task, run name, `label_dictionary` (keys as text), MLflow run and transfer sources, which tools such as the model transfer check.
 
 The keys of a Stage 3 checkpoint are below. Checkpoints written since a deeper backbone can start from a shorter one (Step 2.19) also hold `pretrained_backbone_blocks` (`None` here).
 ```text
@@ -1008,7 +1010,7 @@ class_logits.argmax(dim=-1)        = [2, 2, 2, 2, 2, 0, 2, 8]     <- predicted c
 
 ### Step 3.18 — `compute_classification_loss()`
 - `multi_class`: cross entropy against the class indices, weighted by `class_weights` (2.18), softened by `label_smoothing` (`torch.nn.functional.cross_entropy`, which also weights the smoothing term, see Pitfalls).
-- `multi_label`: binary cross entropy with logits against multi-hot labels smoothed towards 0.5, each class weighted by its class weight.
+- `multi_label`: binary cross entropy with logits against multi-hot labels smoothed towards 0.5, the positive targets of each class weighted by its class weight and its negative targets by 1 (the `pos_weight` of the binary cross entropy without smoothing).
 - A model giving every class the same probability scores ln K, the start of a training.
 - With `ClassificationHead.decorrelation` on (off here), the head runs `ClassificationHead.compute_logits(kept_hidden_layer=...)`, which also returns the features of the chosen hidden layer as its ReLU receives them. `compute_decorrelation_loss()` adds `decorrelation_loss` (weight × squared off-diagonal correlations over the batch) and `hidden_feature_correlation` (mean absolute correlation, tracked by 3.19).
 
