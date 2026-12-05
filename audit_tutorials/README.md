@@ -8,13 +8,15 @@
 
 ## Description
 If you would rather watch the task audit than read its reports, these videos explain it.
-One narrated video per report of `documentation/task_audit`: the shared pipeline (up to 25 minutes), then every task
-(up to 16 minutes each), except image classification, told in two videos of 18 to 22 minutes in the story format below:
-`classification` (the bugs and what holds accuracy back) and `classification_part_2` (the metrics, the speed and
-memory, what holds and what to fix first). Each video gives the bugs, the accuracy and convergence findings, the metric findings and the
-speed and memory findings of its report, with the evidence behind each one (a static code proof or a short GB10
-measurement), the fix, the measured gain, what already works, a suggested order for the fixes and the questions the
-report tends to raise.
+One narrated video per report of `documentation/task_audit` (up to 16 minutes each), except the shared pipeline and
+image classification, which follow the story format below in videos of 18 to 22 minutes each: the shared pipeline in
+three parts (`general` for how the audit was made and the bugs, `general_part_2` for accuracy and metrics, and
+`general_part_3` for speed, memory, what holds and what to fix first), and image classification in two parts
+(`classification` for the bugs and what holds accuracy back, and `classification_part_2` for the metrics, the speed and
+memory, what holds and what to fix first). Each video gives the bugs, the accuracy and convergence findings, the metric
+findings and the speed and memory findings of its report, with the evidence behind each one (a static code proof or a
+short GB10 measurement), the fix, the measured gain, what already works, a suggested order for the fixes and the
+questions the report tends to raise.
 
 This folder is a project of the private builder
 [tutorial-video-builder](https://github.com/kelevra1993/tutorial-video-builder), kept apart from `tutorials/`: its own
@@ -67,11 +69,11 @@ Should a new report be added, `sequence_comparison` is the series to copy: its f
 with `build_series_facts` of `audit_reader.py`, and its five chapters follow the order of the audit videos (how the
 audit was made, the bugs, accuracy and convergence, metrics speed and memory, what holds and what to fix first). The
 category colours are the same in every video: red for the bugs, aqua for accuracy and convergence, yellow for metrics
-and evaluation, violet for speed and memory. The shared pipeline video splits its bugs and its metrics chapters in two,
-which gives it seven chapters.
+and evaluation, violet for speed and memory, and blue for test cards. The shared pipeline splits into three
+story-format parts of three chapters each (`general`, `general_part_2`, `general_part_3`).
 
 So that the videos read as one set, every series also keeps:
-- The title-card footnote `Audit · <Task> (<CODE>) · the <ordinal> chapter`, without a code for the shared pipeline.
+- The title-card footnote `Audit · <Task> (<CODE>) · the <ordinal> chapter`, without a code for the shared pipeline, and naming the part (`· Bugs`, `· Accuracy and metrics`, `· Speed and memory`) for multi-part series.
 - The first sentence of the first chapter, "This video walks through the audit of the <task> task, …: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
 - The scene titles "How the evidence was gathered", "The scorecard", "Where the findings act", "What already works", "A suggested order for the fixes" and "Questions you may have".
 - The closing sentences of the chapters: "The next chapter opens the bugs.", "The next chapter turns to accuracy and convergence.", "The next chapter covers the metrics, the speed and the memory.", "The last chapter gathers what already works, an order for the fixes, and your questions." and, last of the video, "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
@@ -79,8 +81,9 @@ So that the videos read as one set, every series also keeps:
 - A finding of another report named by its video ("covered in the shared pipeline video").
 
 ### Story Format
-So that a viewer new to a finding can follow it, the two image classification videos tell every priority finding as a
-story; the other series are to follow once their format is approved. Each story:
+So that a viewer new to a finding can follow it, the three shared pipeline videos (`general`, `general_part_2`,
+`general_part_3`) and the two image classification videos (`classification`, `classification_part_2`) tell every
+priority finding as a story; the remaining task series are to follow. Each story:
 - Opens on the situation in which you would meet the finding in your own run ("Suppose you train a multi-label classifier…").
 - Shows what is meant to happen with a simple picture (made-up values in an `example: true` scene), then what the code does instead, with the line that causes it lit in a `listing`.
 - Says what you would see in your results and how the audit proved it. A measured result first gets a test card, the scene "The test behind it": one row per sentence for the model, the data, the training length (steps and batch size), the score (which metric, on which images) and what was compared; a size computed without a run gets "The calculation behind it" instead, and a result computed rather than run says so.

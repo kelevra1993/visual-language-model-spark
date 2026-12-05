@@ -1,0 +1,161 @@
+# Shared pipeline audit, part 3, chapter 3: what already works (the five verified non-issues of
+# documentation/task_audit/general.md plus three extra clean items confirmed by reading the current code:
+# expandable_segments in main.py and PyTorch 2.14 per-worker RNG seeding, with the bfloat16 custom losses left open),
+# what the GB10 measurements changed across all three videos, a suggested order for the fixes, questions a viewer may
+# have with plain answers, how to check existing runs and time your own model, and the closing recap of all three
+# shared-pipeline videos. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are
+# read from the report by audit_tutorials/figures/general/figures.py. Colours of the categories: red for the bugs, aqua
+# for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory, blue for test cards.
+series: general_part_3
+series_title: "Audit · The Shared Pipeline · Speed and memory"
+chapter: 3
+title: "What holds, what to fix first"
+output_name: audit_general_part_3_03_what_holds_and_what_next
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/models/components/input_normalization.py · InputNormalizer.forward"
+  - "vision_training/models/components/convolution_block.py · ChannelLayerNormalizer"
+  - "vision_training/data/loaders.py · uses_pinned_memory"
+  - "vision_training/main.py · parse_configuration_path"
+  - "scripts/evaluation/evaluate_checkpoint.py"
+scenes:
+  - kind: title_card
+    heading: "What holds, what to fix first"
+    subheading: "What already works, what the runs overturned, an order for the fixes, and your questions"
+    footnote: "Audit · The Shared Pipeline · Speed and memory · the third chapter"
+    narration:
+      - "This final chapter gathers what already works cleanly, summarizes what running the code overturned, suggests a practical order for the fixes across the shared pipeline, and answers the questions this audit is likely to raise."
+
+  - kind: html
+    page: diagram
+    title: "What already works"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: PyTorch's optimizer.zero_grad() method name; 2: PyTorch 2.x major series name
+    literal_numbers: [zero, "2"]
+    elements:
+      - {type: box, box: [40, 15, 840, 165], text: "optimizer.zero_grad() already defaults to\nset_to_none=True in PyTorch 2.x;\nfrozen parameters keep None gradients and\nescape weight decay automatically", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [900, 15, 1720, 165], text: "InputNormalizer runs on inputs without\ngradients (so std never makes NaN grads);\nChannelLayerNormalizer normalizes per pixel\nand freezes cleanly with the other norms", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 195, 1720, 355], text: "deliberate repository choices respected: NUMBER_LOADER_WORKERS = {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}}, no pinned memory on the GB10's\nunified memory (uses_pinned_memory() is False), FP32 test evaluation, and freeze_normalization_parameters\nkeeping BatchNorm statistics updating on new data", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 385, 840, 535], text: "enable_expandable_cuda_segments() is already\nactive at startup in main.py, protecting\nunified memory against allocator fragmentation", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 385, 1720, 535], text: "still open: custom losses run inside\nbfloat16 autocast, and the cross-entropy\nlosses have no explicit float32 cast", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 565, 1720, 710], text: "and on PyTorch {{general.audit.pytorch_version}}, DataLoader already seeds Python random and NumPy independently\nfor each worker, so missing worker_init_fn does not correlate worker draws", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "First, what you do not need to touch: the report checked {{general.scorecard.non_issues:words}} common PyTorch pitfalls and cleared all of them — zero grad already sets gradients to none, and frozen parameters stay untouched by weight decay."
+      - "Input normalizer cannot produce NaN gradients because inputs require no gradient, and channel layer normalizer normalizes per pixel and freezes properly alongside the other norms."
+      - "Deliberate choices of this repository also hold up: {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS:words}} loader worker, unpinned memory on the GB10's unified RAM, FP32 test evaluation, and frozen norm weights whose statistics still adapt."
+      - "Reading the current code confirmed that expandable CUDA segments are already on at startup in main; the bfloat16 custom losses stay open, though, since the cross-entropy losses have no explicit float32 cast."
+      - "And PyTorch {{general.audit.pytorch_version}} already seeds Python random and NumPy separately per worker, clearing the missing worker init hypothesis."
+
+  - kind: html
+    page: diagram
+    title: "What the measurements changed"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 20, 840, 320], text: "residual_nets_v2 double BN → ReLU:\nflagged High on paper, yet beat ResNet-v1\n({{general.b5.v2_gain:points}} and {{general.b5.v2_gain_second_seed:points}}), while both fixes lost\n({{general.b5.strip_leading_loss:points}}, {{general.b5.strip_trailing_loss:points}}) → keep both pairs", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [900, 20, 1720, 320], text: "EMA BatchNorm lag:\nobvious fix (copying live BN into EMA)\nlost {{general.l6.first_copied_loss:points}} at step {{general.l6.first_step:,}};\nonly update_bn gained ({{general.l6.first_update_gain:points}})", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 840, 680], text: "augmentation CUDA stalls:\n{{general.p3.syncing_image_ops}} of {{general.p3.image_op_count}} image-only ops stall on PyTorch {{general.audit.pytorch_version}};\nequalize and random_hue refuted,\nseverity Critical → High", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 360, 1720, 680], text: "weight decay & projection nuances:\nweight decay on norms mattered most at high\ncumulative decay; projection shortcuts did not\nstack on residual_nets_v2 ({{general.l3.stacked_accuracy:percent}} vs {{general.b5.v2_accuracy:percent}})", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Measuring the code on the GB10 prevented real regressions: the double BatchNorm and ReLU of residual nets v2 beat ResNet-v1 on both seeds while both proposed fixes lost, so both pairs stay."
+      - "Copying live BatchNorm statistics into averaged weights looked obvious on paper yet plunged by {{general.l6.first_copied_loss:points}}, replacing that fix with update bn."
+      - "Auditing every augmentation op cleared all {{general.p3.image_op_count}} image-only ops on PyTorch {{general.audit.pytorch_version}}, narrowing the stall fix to box transforms and cleaning, and frame shuffling."
+      - "And the ablations showed weight decay on norms matters most at high cumulative decay, while projection shortcuts should not be stacked on top of residual nets v2."
+
+  - kind: html
+    page: diagram
+    title: "A suggested order for the fixes"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 20, 360, 140], text: "one-liners", font: diagram_bold, fill: red, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 20, 1720, 140], text: "shuffle=False for test loaders, rotate_on_device fill, per-axis box scales,\nuse_averaged_weights forwarded to frame selector export, clear shared_manifests after startup", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 160, 1720, 280], text: "restore BatchNorm buffers on skipped batches, check gradient finiteness before step,\nisolate saves from errors, cap TensorRT tolerances, fix recall interval group fallback", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 300, 360, 420], text: "speed now", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 300, 1720, 420], text: "fused=True, cudnn.benchmark and TF32 on fixed shapes, torch.compile on NCHW for fixed-shape\nmodels, channels_last for eager modules, throttle .item() reads and TensorBoard logging", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 360, 560], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 440, 1720, 560], text: "exclude norms and biases from weight decay, area downsampling option, projection shortcuts,\nupdate_bn for EMA, crops inside image_window — each checked on your own data first", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 580, 360, 700], text: "larger work", font: diagram_bold, fill: border, text_colour: text, appear: 4, highlight: [4]}
+      - {type: box, box: [390, 580, 1720, 700], text: "batched GPU augmentation, GPU box cleaning and frame shuffle, single-pass sampler and zero-copy\nrecords, sequence padding skip, leftover groups carried over, single-pass dual EMA test", font: diagram_small, outline: border, appear: 4, highlight: [4]}
+    # zero: zero-copy SerializedRecords memoryview
+    literal_numbers: [zero]
+    narration:
+      - "Here is a suggested order across the shared pipeline: start with the quick one-line fixes — unshuffled test loaders, the rotation fill, per-axis box scales, averaged frame-selector thresholds, and freeing manifests right after startup."
+      - "Next, protect long runs and deployments: restore BatchNorm buffers on skipped batches, check gradient finiteness, decouple saves from errors, cap TensorRT tolerances, and fix the clustered recall interval."
+      - "Then turn on the low-effort speed wins: fused optimizers, benchmark and TF32, torch compile on fixed-shape NCHW models, and throttled metric reads."
+      - "When ready to benchmark accuracy on your own data, add weight-decay exclusions, area downsampling, projection shortcuts, update bn for EMA, and window-aware cropping."
+      - "Save the bigger refactors for last: batched GPU augmentation, GPU box cleaning, single-pass sampling, sequence padding, carried-over leftover groups, and single-pass dual evaluation."
+
+  - kind: html
+    page: diagram
+    title: "Questions you may have"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 10, 640, 175], text: "Should I switch new runs\nto residual_nets_v2?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 10, 1720, 175], text: "It beat ResNet-v1 on both seeds for a few percent\nextra step time: worth testing on your own data.", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 195, 640, 360], text: "My configs set weight_decay\nto zero: does norm decay matter?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 195, 1720, 360], text: "Not while decay stays off; split the optimizer\ngroups before turning weight_decay on.", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 380, 640, 545], text: "Are my past test scores wrong\nbecause test loaders shuffled?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 380, 1720, 545], text: "No: whole-split metrics ignore sample order;\nonly Errors/, predictions files and padding change.", font: diagram_text, outline: border, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 565, 640, 730], text: "Will torch.compile always give\nme {{general.p4.compile_gain:percent}} faster steps?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 565, 1720, 730], text: "Not guaranteed: only one classifier was timed,\nand compile is advised for fixed shapes only.", font: diagram_text, outline: border, appear: 7, highlight: [7]}
+    # zero: weight_decay set to zero in checked-in configs
+    literal_numbers: [zero]
+    narration:
+      - "Should you switch new runs to residual nets v2?"
+      - "It beat ResNet-v1 on both seeds for a few percent extra step time, so it is well worth a comparison on your own data."
+      - "Suppose your configuration files keep weight decay at zero: does the norm-decay finding affect you today?"
+      - "Not while decay stays off; just make sure the parameter groups are split before turning weight decay on."
+      - "Are your past test metrics invalid because test loaders shuffled?"
+      - "No: aggregate metrics over the whole test split ignore sample order; only error dumps, prediction file ordering and sequence padding were affected."
+      - "Will torch compile always give you {{general.p4.compile_gain:percent}} faster steps?"
+      - "No guarantee: only one classifier was timed, and the report advises compiling fixed-shape models only, so time your own run first."
+
+  - kind: html
+    page: diagram
+    title: "Checking the runs you already have"
+    code_reference: "scripts/evaluation/evaluate_checkpoint.py"
+    elements:
+      - {type: box, box: [40, 15, 520, 175], text: "retrain", font: diagram_bold, fill: red, text_colour: card, highlight: [0]}
+      - {type: box, box: [550, 15, 1720, 175], text: "only when a fix changes what the model learns: starved small groups,\nprojection shortcuts, area downsampling, window-aware crops,\nweight-decay splits, the rotation fill or per-axis box scales", font: diagram_text, outline: red, highlight: [0]}
+      - {type: box, box: [40, 195, 520, 355], text: "evaluate again", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [550, 195, 1720, 355], text: "deterministic test dumps, fixed recall intervals, per-axis box scales or EMA update_bn:\nrerun scripts/evaluation/evaluate_checkpoint.py on a trained checkpoint once fixed", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 375, 520, 535], text: "export again", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [550, 375, 1720, 535], text: "EMA frame-selector thresholds and capped TensorRT FP16 checks:\nrerun export_model.py with test-split parity checked", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 555, 1720, 715], text: "pure speed fixes (compiler flags, batched augmentation, freed manifests, single-pass dual test)\nneed no retraining; results may differ only by small numerical or random-draw differences", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Should you wonder which existing models need retraining: only fixes that change what the model sees or optimizes — starved groups, projection shortcuts, area downsampling, window crops, weight-decay splits, the rotation fill, or per-axis box scales."
+      - "Evaluation fixes such as unshuffled test outputs, clustered recall intervals, per-axis box scales, or update bn on an averaged checkpoint only need evaluate checkpoint rerun once they land."
+      - "Deployment fixes — averaged frame-selector thresholds and capped TensorRT checks — only need a fresh export with test-split parity verified."
+      - "And pure speed and memory fixes need no retraining: results may differ only by small numerical or random-draw differences."
+
+  - kind: terminal
+    title: "Timing your own model"
+    code_reference: "vision_training/main.py · parse_configuration_path"
+    lines:
+      - {role: comment, text: "# Set ExperimentConfiguration.diagnosis_modes.benchmark_speed: True in your configuration"}
+      - {role: command, text: ".venv/bin/python -m vision_training.main --configuration_path=vision_training/configurations/classification/configuration_synthetic_shapes.yaml"}
+      - {role: comment, text: "# Times training steps and inference on your exact model and exits without training"}
+    narration:
+      - "To benchmark speed on your own configuration before and after a change, set benchmark speed to true under diagnosis modes and launch main: it times training steps and inference on your model, then exits cleanly."
+
+  - kind: summary
+    title: "Recap of the shared pipeline audit"
+    items:
+      - {text: "Quick bugs first: test shuffle, rotation fill, box scales, EMA thresholds", sentences: [0]}
+      - {text: "Protect runs: BatchNorm buffers, gradients, saves, TensorRT caps", sentences: [1]}
+      - {text: "Accuracy: split weight decay, projections, area shrink, update_bn", sentences: [2]}
+      - {text: "Keep residual_nets_v2 intact: removing either pair hurt", sentences: [3]}
+      - {text: "Speed: throttle .item(), compile NCHW, batch augmentation, free manifests", sentences: [4]}
+      - {text: "Existing non-issues and expandable segments already hold", sentences: [5]}
+      - {text: "Short synthetic runs: confirm gains on your own data first", sentences: [6]}
+    narration:
+      - "To recap the shared pipeline audit: land the quick bugs first — unshuffled test loaders, the rotation fill, per-axis box scales and averaged frame-selector thresholds."
+      - "Protect long runs and exports with BatchNorm snapshots, gradient checks, isolated saves, and capped TensorRT tolerances."
+      - "For accuracy, split norms out of weight decay, consider pointwise projections and area downsampling, and use update bn rather than copying live statistics into EMA."
+      - "Leave residual nets v2's double BatchNorm and ReLU intact, since measurements proved both pairs help."
+      - "For speed and memory, throttle per-step metric syncs, enable compile on fixed-shape NCHW models, batch GPU augmentation, and free startup manifests early."
+      - "Keep the verified non-issues and expandable segments untouched."
+      - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

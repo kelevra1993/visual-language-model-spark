@@ -1,0 +1,157 @@
+# Shared pipeline audit, part 2, chapter 3: the metric and evaluation findings of documentation/task_audit/general.md,
+# each told as a five-step story: test DataLoaders defaulting to shuffle=True and every dataset pre-shuffling on load,
+# the Korn-Graubard bootstrap recall interval degenerating to pixel-level effective sample size when groups share
+# identical recall (with its calculation card matching recall_intervals.py), and the smaller reporting inconsistencies
+# in one plain box per sentence. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the
+# facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the categories: red for the
+# bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory, blue for
+# test cards.
+series: general_part_2
+series_title: "Audit · The Shared Pipeline · Accuracy and metrics"
+chapter: 3
+title: "Metrics and evaluation"
+output_name: audit_general_part_2_03_metrics_and_evaluation
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/data/loaders.py · build_native_loader"
+  - "vision_training/evaluation/recall_intervals.py · compute_bootstrap_recall_intervals"
+  - "vision_training/evaluation/recall_intervals.py · compute_clopper_pearson_intervals"
+  - "vision_training/data/split_description.py · count_split_samples"
+  - "vision_training/trainers/coco_split_trainer.py · CocoSplitTrainer.read_test_manifest"
+  - "vision_training/configurations/classification/configuration_medium_model.yaml · ExperimentConfiguration.evaluation.error_dumps.maximum_per_class_pair"
+scenes:
+  - kind: title_card
+    heading: "Metrics and evaluation"
+    subheading: "Shuffled test outputs, a falsely tight recall interval, and smaller reporting slips"
+    footnote: "Audit · The Shared Pipeline · Accuracy and metrics · the third chapter"
+    narration:
+      - "This last chapter of the second video covers the shared evaluation findings: why test dumps and prediction files change order between runs, why a clustered recall interval can look far too narrow, and the smaller reporting slips."
+
+  # M1, steps 1 to 5: test DataLoaders defaulting to shuffle=True
+  - kind: html
+    page: diagram
+    title: "Test loaders that shuffle by default"
+    code_reference: "vision_training/data/loaders.py · build_native_loader"
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "what is meant to happen: evaluating the same checkpoint twice writes the exact same error images\nand predictions in the same order, while keeping short and long test sequences apart", font: diagram_text, outline: aqua, highlight: [0]}
+      - type: listing
+        box: [40, 135, 1720, 265]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/loaders.py, start: "def build_native_loader\\(dataset: Dataset", end: "number_workers: int = NUMBER_LOADER_WORKERS\\) -> DataLoader:"}
+        highlights:
+          - {match: "shuffle: bool = True", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 295, 550, 520], text: "Errors folder:\ncapped at {{config:vision_training/configurations/classification/configuration_medium_model.yaml#ExperimentConfiguration.evaluation.error_dumps.maximum_per_class_pair}} images per pair,\ncaptures a different random\nsubset at every evaluation", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [590, 295, 1130, 520], text: "predictions.csv and\npredictions.jsonl:\nrows come out in a new\nrandom order on every run,\nbreaking side-by-side diffs", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1170, 295, 1720, 520], text: "variable-length sequences:\nshuffling mixes {{general.m1.short_sequence_frames}}-frame and\n{{general.m1.long_sequence_frames}}-frame sequences in one\nbatch, multiplying padding", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 555, 1720, 715], text: "proven by reading the code, no run needed (all five data sets also pre-shuffle in __init__)\nfix: shuffle=False on every test data set and loader, sort test sequences by length · keep shuffle on validation", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+    # five: the five shared dataset classes (COCO, classification, segmentation, sequence, sequence pair)
+    literal_numbers: [five]
+    narration:
+      - "Suppose you evaluate a checkpoint twice to compare its error images or diff its prediction files side by side: a test pass is meant to read the test split in a fixed, repeatable order from the first image to the last."
+      - "Look at build native loader instead: shuffle defaults to true, no task turns it off for the test loader, and all five shared data sets also pre-shuffle their records when loaded."
+      - "So the Errors folder, capped at {{config:vision_training/configurations/classification/configuration_medium_model.yaml#ExperimentConfiguration.evaluation.error_dumps.maximum_per_class_pair}} images per class pair, saves a different random subset every time, and predictions csv or jsonl rows permute across runs."
+      - "For sequence tasks, shuffling also mixes {{general.m1.short_sequence_frames}}-frame and {{general.m1.long_sequence_frames}}-frame sequences into the same batch, multiplying wasted padding compute and memory during test evaluation."
+      - "Proven by reading the code, no run needed; the fix sets shuffle to false on every test data set and loader and sorts test sequences by length, while keeping shuffle on validation because validation scores a single batch per step — and your past aggregate whole-split metrics remain valid."
+
+  # M2, steps 1 & 2: the situation and what a grouped recall interval is meant to measure
+  - kind: html
+    page: diagram
+    title: "Pixels inside an image are not independent"
+    code_reference: "vision_training/evaluation/recall_intervals.py · compute_bootstrap_recall_intervals"
+    # Made-up segmentation example with two images containing correlated pixels of the same shape
+    example: true
+    elements:
+      - {type: box, box: [40, 20, 820, 230], text: "image A: 10,000 pixels of one cat\nif the model misses that cat's lighting,\nall 10,000 pixels move together", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [900, 20, 1720, 230], text: "image B: 10,000 pixels of another cat\nagain, one lighting change shifts\nall 10,000 pixels at once", font: diagram_text, outline: border, highlight: [0]}
+      - {type: box, box: [40, 270, 1720, 470], text: "what a Korn-Graubard bootstrap interval is meant to do:\nresample whole images (groups) with replacement to measure how much recall varies from image to image,\nthen convert that variance into an effective sample size for a Clopper-Pearson confidence interval", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 510, 1720, 700], text: "why it matters: with only 2 test images holding a rare class, you barely know its true recall —\nthe interval is meant to stay very wide so you do not mistake luck on 2 images for precision", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "Say you inspect the recall confidence interval of a rare class in semantic segmentation, where a class appears in only two test images, with ten thousand pixels in each."
+      - "Pixels inside the same image are tightly correlated, so the Korn-Graubard bootstrap interval resamples whole images rather than pixels to estimate how noisy the recall is, turning that variance into an effective sample size."
+      - "With only two images of a rare class, the interval is meant to stay very wide, warning you that two images tell you very little about real-world recall."
+
+  # M2, step 3: what compute_bootstrap_recall_intervals does instead
+  - kind: html
+    page: diagram
+    title: "What the code does instead"
+    code_reference: "vision_training/evaluation/recall_intervals.py · compute_bootstrap_recall_intervals"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 80]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/evaluation/recall_intervals.py, start: "recall_variances = np.nanvar\\(resampled_recalls, axis=0\\)", end: "recall_variances = np.nanvar\\(resampled_recalls, axis=0\\)"}
+        highlights:
+          - {match: "np.nanvar\\(resampled_recalls, axis=0\\)", sentences: [2]}
+      - type: listing
+        box: [40, 100, 1720, 285]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/evaluation/recall_intervals.py, start: "sized_variances = np.where\\(has_variance\\[sized_classes\\]", end: "independent_sizes = np.minimum\\(variance_sizes, present_samples\\[sized_classes\\]\\)"}
+        highlights:
+          - {match: "independent_sizes = np.minimum\\(variance_sizes, present_samples\\[sized_classes\\]\\)", sentences: [1]}
+      - {type: box, box: [40, 325, 1720, 505], text: "when both images happen to have the exact same recall (say half of their pixels right),\nevery bootstrap resample gives that exact same recall: variance vanishes, has_variance is False,\nvariance_sizes becomes infinity, and independent_sizes falls back to present_samples (every pixel)", font: diagram_text, outline: red, appear: 0, highlight: [0, 1]}
+      - {type: box, box: [40, 540, 1720, 710], text: "on top of that, np.nanvar defaults to ddof=0 instead of ddof=1,\nslightly underestimating variance whenever few valid resamples exist", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    # 0, 1, zero: zero bootstrap variance and ddof=0 vs ddof=1 argument values of numpy.nanvar
+    literal_numbers: ["0", "1", zero]
+    narration:
+      - "Watch what happens when those few images happen to share the exact same recall: every bootstrap resample returns the identical number, so the variance across resamples is zero."
+      - "In the highlighted line, zero variance sets variance sizes to infinity, and taking the minimum against present samples drops the effective size straight back to the raw pixel count instead of the image count."
+      - "Separately, numpy nanvar is called without degrees-of-freedom correction, using zero instead of one, which slightly understates variance on small resample counts."
+
+  # M2, step 4: the calculation behind the falsely tight interval (computed from recall_intervals.py, no training run)
+  - kind: html
+    page: diagram
+    title: "The calculation behind it"
+    code_reference: "vision_training/evaluation/recall_intervals.py · compute_clopper_pearson_intervals"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "groups", font: diagram_bold, fill: yellow, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "{{general.m2.group_count}} segmentation images of {{general.m2.pixels_per_image:,}} pixels each, sharing the same recall (say half right)", font: diagram_text, outline: yellow, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "fallback", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "zero bootstrap variance → independent_sizes = {{general.m2.sample_count:,}} pixels instead of {{general.m2.group_count}} images", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "t-factor", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "multiplied by {{general.m2.degrees_of_freedom_factor}} for {{general.m2.group_count}} groups → effective sample size ~{{general.m2.effective_size}}", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "interval", font: diagram_bold, fill: yellow, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "Clopper-Pearson in recall_intervals.py gives ±{{general.m2.exact_half_width}} points (report notes ±{{general.m2.half_width:.2f}}),\ninstead of ±{{general.m2.group_half_width}} points from {{general.m2.group_count}} independent images", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "the fix", font: diagram_bold, fill: aqua, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "fall back to present_groups instead of present_samples when variance vanishes, add a small-group floor,\nand pass ddof=1 to np.nanvar · proven directly from the formula, no training run needed", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+    # zero: zero bootstrap variance; 1: ddof=1 argument of numpy.nanvar
+    literal_numbers: [zero, "1"]
+    narration:
+      - "Here is the calculation behind it, computed directly from the code with no training run: take {{general.m2.group_count:words}} segmentation images of {{general.m2.pixels_per_image:,}} pixels each, both with half their pixels right."
+      - "Zero variance sends the fallback to {{general.m2.sample_count:,}} pixels instead of {{general.m2.group_count:words}} images."
+      - "Even after the small-group correction factor, the effective sample size stays near {{general.m2.effective_size}}."
+      - "Running the repository's exact Clopper-Pearson interval on that size gives plus or minus {{general.m2.exact_half_width}} points — the report approximates that as {{general.m2.half_width:.2f}} — instead of plus or minus {{general.m2.group_half_width}} points for {{general.m2.group_count:words}} images."
+      - "The fix falls back to the group count when variance vanishes, adds a floor for tiny group counts, and switches nanvar to an unbiased denominator; until it lands, always check how many test images back a rare class's recall interval."
+
+  # M3: the smaller metric items, one plain box per sentence
+  - kind: html
+    page: diagram
+    title: "The smaller metric items"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 30, 1720, 210], text: "iterations_per_epoch and MLflow's number_training_samples count the unfiltered manifest\nbefore label_mapping.json drops unmapped classes, even though len(train_dataloader) is already known", font: diagram_text, outline: yellow, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 250, 1720, 450], text: "detection, instance segmentation and keypoint trainers read class_names from test/labels.json only,\nunlike classification, segmentation and sequence trainers (which read train, while self-supervised merges all splits):\na class missing from test turns into a raw integer string and breaks name-based class-layer transfer", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 490, 1720, 670], text: "EMA evaluation metrics stay slightly depressed by the BatchNorm lag seen in the previous chapter\nwhenever checkpoints are evaluated while weights are still moving rapidly", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "The smaller metric items, in a sentence each: iterations per epoch and MLflow's training sample count read unfiltered manifests before label mapping drops unused classes, even though the filtered loader length is already known."
+      - "Box, mask and keypoint trainers read class names solely from the test manifest, unlike other tasks that read training labels or merge splits, so a class absent from test degrades to an integer string and breaks name-based transfer."
+      - "And averaged-weight test metrics carry the BatchNorm lag from the previous chapter whenever weights are still moving quickly."
+
+  - kind: summary
+    title: "Recap of the second video"
+    items:
+      - {text: "Weight decay: split norms, biases and embeddings out", sentences: [0]}
+      - {text: "Biases before BatchNorm waste updates; projections gained {{general.l3.gain:points}}", sentences: [1]}
+      - {text: "Crops hit black bars; area interpolation gained {{general.l5.gain:points}}", sentences: [2]}
+      - {text: "EMA BatchNorm: use update_bn, never copy live stats", sentences: [3]}
+      - {text: "Test loaders shuffle; recall intervals can count pixels", sentences: [4]}
+    narration:
+      - "To recap the second video: split normalization layers, biases and embeddings out of weight decay before turning decay on."
+      - "Drop redundant biases before BatchNorm, and consider pointwise projection shortcuts on ResNet-v1, which gained {{general.l3.gain:points}}."
+      - "Constrain crops inside the active image window and prefer area interpolation when shrinking, which gained {{general.l5.gain:points}}."
+      - "Never copy live BatchNorm statistics into averaged weights; run update bn instead."
+      - "And turn test-loader shuffling off while fixing the pixel fallback in the clustered recall interval."
+      - "The third video turns to speed and memory, what already works, and what to fix first."

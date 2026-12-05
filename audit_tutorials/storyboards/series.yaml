@@ -7,8 +7,14 @@
 #   - description: what the series explains, shown on the index page
 series:
   - name: general
-    title: "Audit · The Shared Pipeline"
-    description: "The findings of the audit that touch every task: the configuration, the data loading, the training loop, the optimization, the evaluation and the export, what was measured on the GB10, what to fix first and what already works."
+    title: "Audit · The Shared Pipeline · Bugs"
+    description: "The first shared pipeline video: how the audit was made, the scores used, the scorecard and every shared bug across data, augmentation, training and export, each finding told from the situation of a run to its fix."
+  - name: general_part_2
+    title: "Audit · The Shared Pipeline · Accuracy and metrics"
+    description: "The second shared pipeline video: what holds accuracy and convergence back across every task and the shared metric and evaluation issues, each finding told from the situation of a run to its fix, with the test behind every measurement."
+  - name: general_part_3
+    title: "Audit · The Shared Pipeline · Speed and memory"
+    description: "The third shared pipeline video: where the training step, augmentation, data loading and evaluation lose time and memory, what already works, what the measurements changed, a suggested order for the fixes and your questions."
   - name: classification
     title: "Audit · Image Classification (CLS) · Bugs and accuracy"
     description: "The first image classification video: the bugs and what holds accuracy back, each finding told from the situation of a run to its fix, with the evidence behind it and the measured gains."

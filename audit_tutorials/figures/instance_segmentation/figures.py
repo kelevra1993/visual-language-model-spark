@@ -1,5 +1,5 @@
 """
-Facts of the instance segmentation audit video (audit_tutorials/storyboards/04_instance_segmentation), read from
+Facts of the instance segmentation audit video (audit_tutorials/storyboards/06_instance_segmentation), read from
 documentation/task_audit/instance_segmentation.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the paste leak, the GB10 ablation of the box
 drop of the image branch, the template defaults, the converged-checkpoint checks of the pasting and of the empty masks,

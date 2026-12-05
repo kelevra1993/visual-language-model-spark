@@ -1,0 +1,347 @@
+# Shared pipeline audit, part 3, chapter 1: the four GB10-measured speed findings of documentation/task_audit/general.md
+# in the training step and GPU augmentation, each told as a five-step story with its own test card: what a GPU stall
+# looks like on a CPU/GPU timeline, per-step .item() sync stalls and TensorBoard writes, the per-sample Python loop of
+# DataAugmenter.augment_batch and create_views, the per-op CUDA sync audit (refuting image-only ops while exposing box
+# cleaning and shuffle_frames), and missing GPU compiler, kernel and memory-format settings (cudnn.benchmark, TF32,
+# fused AdamW, channels_last, torch.compile). Coordinates of the html scenes are in pixels of the content area
+# (1760 x 740); the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed
+# and memory, blue for test cards.
+series: general_part_3
+series_title: "Audit · The Shared Pipeline · Speed and memory"
+chapter: 1
+title: "Training step and augmentation speed"
+output_name: audit_general_part_3_01_speed_training_and_augmentation
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+  - "vision_training/trainers/metric_tracking.py · MetricTracker.accumulate"
+  - "vision_training/trainers/metric_tracking.py · MetricTracker.log_to_tensorboard"
+  - "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
+  - "vision_training/data/augmentations.py · DataAugmenter.create_views"
+  - "vision_training/data/augmentations.py · DataAugmenter.shuffle_frames"
+  - "vision_training/data/augmentations.py · DataAugmenter.clean_bounding_boxes"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.create_optimizer"
+  - "vision_training/main.py · main"
+scenes:
+  - kind: title_card
+    heading: "The shared pipeline audit, final part"
+    subheading: "Speed, memory, what already works, and what to fix first"
+    footnote: "Audit · The Shared Pipeline · Speed and memory · the first chapter"
+    narration:
+      - "This is the third and final video of the shared pipeline audit: the first covered the shared bugs, the second covered accuracy and evaluation metrics, and this last one covers speed, memory, what already works, what the measurements changed, and an order for the fixes."
+      - "Every finding measured on the GB10 GPU starts with its blue test card naming the model, the data, the precision, the unit and what was compared, while static findings say plainly that reading the code proved them."
+
+  # Visual primer: what a CPU/GPU sync stall looks like, before P1 and P3
+  - kind: html
+    page: diagram
+    title: "What a GPU stall looks like"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+    # Made-up timeline of CPU queueing GPU kernels asynchronously versus stalling on a single GPU value read
+    example: true
+    elements:
+      - {type: text, position: [40, 15], text: "usually: the CPU queues work ahead and moves on at once, so the GPU stays busy continuously", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 85], text: "CPU", font: diagram_bold, anchor: la}
+      - {type: box, box: [200, 65, 560, 135], text: "queue step a", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [580, 65, 940, 135], text: "queue step b", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [960, 65, 1320, 135], text: "queue step c", font: diagram_small, fill: blue, text_colour: card, highlight: [0]}
+      - {type: text, position: [40, 175], text: "GPU", font: diagram_bold, anchor: la}
+      - {type: box, box: [380, 155, 760, 225], text: "run step a", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: box, box: [770, 155, 1150, 225], text: "run step b", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: box, box: [1160, 155, 1540, 225], text: "run step c", font: diagram_small, fill: violet, text_colour: card, highlight: [0]}
+      - {type: text, position: [40, 295], text: "with .item() or int(gpu_tensor): the CPU freezes until the GPU drains its queue, then the GPU sits idle", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: text, position: [40, 365], text: "CPU", font: diagram_bold, anchor: la, appear: 1}
+      - {type: box, box: [200, 345, 560, 415], text: "queue step a", font: diagram_small, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [570, 345, 950, 415], text: "stalled: reading .item()", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [960, 345, 1320, 415], text: "queue step b", font: diagram_small, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: text, position: [40, 455], text: "GPU", font: diagram_bold, anchor: la, appear: 1}
+      - {type: box, box: [570, 435, 950, 505], text: "run step a", font: diagram_small, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [960, 435, 1320, 505], text: "idle", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1330, 435, 1710, 505], text: "run step b", font: diagram_small, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 560, 1720, 710], text: "also remember the Spark GB10 layout: CPU and GPU share {{general.audit.unified_memory}} GiB of unified memory,\nso any extra gigabyte held by Python manifests or idle workers steals headroom from model init and the speed benchmark", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "Before the first speed finding, picture what a GPU synchronization stall is: normally the CPU queues work ahead and moves straight on, keeping the GPU continuously fed."
+      - "The moment Python calls dot item or reads a single GPU number, the CPU must stop until the GPU finishes every queued kernel, and the GPU then sits idle while Python runs again."
+      - "Remember also that on the GB10, the CPU and GPU share {{general.audit.unified_memory}} gibibytes of unified memory, so any extra memory held on the CPU side shrinks what model init and the speed benchmark can use."
+
+  # P1, steps 1 to 3: per-step .item() sync stalls and TensorBoard writes
+  - kind: html
+    page: diagram
+    title: "Stalling every single training step"
+    code_reference: "vision_training/trainers/metric_tracking.py · MetricTracker.accumulate"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 75]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/base_trainer.py, start: "if not torch.isfinite\\(total_loss\\).item\\(\\):", end: "if not torch.isfinite\\(total_loss\\).item\\(\\):"}
+        highlights:
+          - {match: "\\.item\\(\\)", sentences: [0]}
+      - type: listing
+        box: [40, 90, 1720, 155]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/metric_tracking.py, start: "tracker_dictionary\\[metric_key\\] \\+= metric_value.item\\(\\)", end: "tracker_dictionary\\[metric_key\\] \\+= metric_value.item\\(\\)"}
+        highlights:
+          - {match: "\\.item\\(\\)", sentences: [1]}
+        appear: 1
+      - type: listing
+        box: [40, 170, 1720, 235]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/metric_tracking.py, start: "writer.add_scalar\\(display_name, metric_dictionary\\[metric_key\\].item\\(\\), iteration\\)", end: "writer.add_scalar\\(display_name, metric_dictionary\\[metric_key\\].item\\(\\), iteration\\)"}
+        highlights:
+          - {match: "\\.item\\(\\)", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 275, 1720, 465], text: "what happens on every step between forward and backward:\n1) torch.isfinite(total_loss).item() drains the CUDA stream before backward even starts\n2) accumulate and log_to_tensorboard read .item() twice per tracked scalar and serialize TensorBoard files to disk", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 505, 1720, 700], text: "the code comment says the loss check costs nothing because the metric tracker syncs right after:\nthat is true, which is why removing just one read leaves the stall intact — every per-step read must go", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+    # 1) and 2): bullet markers numbering the two consecutive sync points in run_model_iteration
+    literal_numbers: ["1", "2"]
+    narration:
+      - "Suppose you profile a training run on the GB10 and see gaps between every forward and backward pass: the first culprit sits in run model iteration, where checking loss finiteness calls dot item before backward even begins."
+      - "Immediately after, metric tracker accumulate and log to tensorboard call dot item twice on every tracked scalar and write TensorBoard event files to disk on every single iteration."
+      - "An inline comment argues the loss check adds no stall because the tracker syncs right after anyway: true, which means every per-step GPU read has to be batched together to eliminate the stall."
+
+  # P1, step 4 (first half): the test card behind per-step .item() sync stalls
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the real ImageClassifier of the repository, timed on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "{{general.p1.image_size}} pixel images, at batch size {{general.p1.small_batch}} and batch size {{general.p1.large_batch}}", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "number format", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "BF16 mixed-precision training steps (measuring the sync cost alone, before TensorBoard disk writes)", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "milliseconds per training step, and percentage slowdown added", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "clean async steps against adding {{general.p1.sync_count}} .item() syncs per step, nothing else changed", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the test behind it: the real ImageClassifier timed on the GB10 GPU."
+      - "The data: {{general.p1.image_size}} pixel images at batch size {{general.p1.small_batch}} and batch size {{general.p1.large_batch}}."
+      - "It timed BF16 training steps, isolating the synchronization stall alone before any TensorBoard disk write overhead."
+      - "The score: milliseconds per training step and the percentage added."
+      - "And what was compared: asynchronous steps against adding just {{general.p1.sync_count}} dot item reads per step."
+
+  # P1, steps 4 (second half) & 5: results and fix
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 20], text: "BF16 step time (milliseconds per step), lower is better", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 75, 580, 380], text: "batch {{general.p1.small_batch}}\n\n{{general.p1.small_before:.2f}} → {{general.p1.small_after:.2f}} ms\n+{{general.p1.small_added}} ms per step\n(+{{general.p1.small_share:percent}})", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [620, 75, 1160, 380], text: "batch {{general.p1.large_batch}}\n\n{{general.p1.large_before:.2f}} → {{general.p1.large_after:.2f}} ms\n+{{general.p1.large_added}} ms per step\n(+{{general.p1.large_share:percent}})", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1200, 75, 1720, 380], text: "the test card:\nImageClassifier, {{general.p1.image_size}} px BF16\n{{general.p1.sync_count}} .item() syncs per step\nbefore TensorBoard\nprotobuf writes", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 425, 1720, 540], text: "smaller batches feel it hardest: at batch {{general.p1.small_batch}}, the syncs alone burn {{general.p1.small_share:percent}} of the entire step", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 570, 1720, 715], text: "fix: accumulate scalar metrics on the GPU as tensors, transfer and write TensorBoard every {{general.p1.throttle_low}} to {{general.p1.throttle_high}} steps\n(or at information_dump); at minimum, read each .item() once and throttle TensorBoard writes", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "At batch {{general.p1.small_batch}}, just {{general.p1.sync_count}} dot item reads added {{general.p1.small_added}} milliseconds per step, slowing training by {{general.p1.small_share:percent}}, before TensorBoard writes are even counted."
+      - "At batch {{general.p1.large_batch}}, they still added {{general.p1.large_added}} milliseconds per step, {{general.p1.large_share:percent}}."
+      - "The fix accumulates scalar metrics on the GPU and transfers and logs them every {{general.p1.throttle_low}} to {{general.p1.throttle_high}} steps, or at information dump, eliminating the per-step stall without changing training."
+
+  # P2, steps 1 to 3: per-sample Python loop in augment_batch and create_views
+  - kind: html
+    page: diagram
+    title: "Augmenting a whole batch one image at a time"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
+    elements:
+      - {type: box, box: [40, 15, 1720, 125], text: "what is meant to happen: a GPU runs fastest on one large batched kernel over all active images at once,\nrather than launching thousands of tiny single-image kernels from a Python loop", font: diagram_text, outline: aqua, highlight: [0]}
+      - type: listing
+        box: [40, 145, 1720, 210]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/augmentations.py, start: "for sample_index in range\\(images.shape\\[0\\]\\):", end: "for sample_index in range\\(images.shape\\[0\\]\\):"}
+        highlights:
+          - {match: "for sample_index in range\\(images.shape\\[0\\]\\):", sentences: [1]}
+        appear: 1
+      - type: listing
+        box: [40, 225, 1720, 320]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/augmentations.py, start: "sample_report\\) = self.augment_sample\\(image=sample_image", end: "instance_masks=sample_instance_masks, keypoints=sample_keypoints\\)"}
+        highlights:
+          - {match: "self.augment_sample", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 355, 860, 565], text: "create_views at batch {{general.p2.large_batch}}:\nloops over {{general.p2.sequential_passes}} single images sequentially,\nlaunching ~{{general.p2.kernels_low:,}} to {{general.p2.kernels_high:,}} tiny kernels\nplus full-batch torch.stack copies", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 355, 1720, 565], text: "extra per-sample copies inside the loop:\nphotometric ops flip BGR to RGB and back\njust for linear weights; random_black_out\nbit-packs CPU lists instead of GPU torch.rand", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 595, 1720, 710], text: "self-supervised training builds a pair of augmented views on every step, so this loop dominates step time", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "Say you train a self-supervised backbone or a large-batch classifier: GPUs are built to transform all active images in one batched call, not through a Python loop."
+      - "Look at augment batch: it loops over the batch one image at a time in Python, calling augment sample on a single image per turn and stacking the results at the end."
+      - "In self-supervised create views at batch {{general.p2.large_batch}}, that runs {{general.p2.sequential_passes}} sequential passes per step, firing {{general.p2.kernels_low:,}} to {{general.p2.kernels_high:,}} tiny GPU kernels."
+      - "Inside the loop, photometric ops also copy images back and forth between BGR and RGB just for colour weights, while random black out builds masks on the CPU instead of one GPU random kernel."
+
+  # P2, step 4 (first half): the test card behind the augmentation loop timings
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the real DataAugmenter.create_views and augment_batch\non the GB10 GPU (no backbone forward pass)", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "{{general.p2.image_size}} pixel image batches of size {{general.p2.small_batch}}, {{general.p2.middle_batch}}, and {{general.p2.large_batch}}", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "workload", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "GPU augmentation calls timed directly for create_views and for augment_batch", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "milliseconds per augmented batch, and slowdown factor", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "the repository's per-sample Python loop against a vectorized batched GPU baseline", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the test behind it: the real data augmenter create views and augment batch timed alone on the GB10 GPU."
+      - "The data: {{general.p2.image_size}} pixel batches of {{general.p2.small_batch}}, {{general.p2.middle_batch}}, and {{general.p2.large_batch}} images."
+      - "It timed the GPU augmentation calls directly, without a model behind them."
+      - "The score: milliseconds per batch and the slowdown factor."
+      - "And what was compared: the repository's per-sample loop against a vectorized batched GPU implementation of the same transforms."
+
+  # P2, steps 4 (second half) & 5: results and fix
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 15], text: "create_views time (milliseconds per batch at {{general.p2.image_size}} px), lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 55, 1080, 425]
+        orientation: horizontal
+        groups: ["batch {{general.p2.small_batch}}", "batch {{general.p2.middle_batch}}", "batch {{general.p2.large_batch}}"]
+        label_width: 190
+        series:
+          - {name: "per-sample loop, as today", colour: violet, values: "{{general.p2.loop_bars}}", value_labels: ["{{general.p2.views_small}} ms", "{{general.p2.views_middle}} ms", "{{general.p2.views_large}} ms"]}
+          - {name: "batched GPU baseline", colour: aqua, values: "{{general.p2.batched_bars}}", value_labels: ["{{general.p2.batched_small}} ms", "{{general.p2.batched_middle}} ms", "{{general.p2.batched_large}} ms"]}
+        highlight: [0]
+      - {type: box, box: [1240, 55, 1720, 250], text: "the test card:\ncreate_views, {{general.p2.image_size}} px\n{{general.p2.views_ratio_low}}× to {{general.p2.views_ratio_high}}× slower\nacross batch sizes", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [1240, 275, 1720, 425], text: "augment_batch (batch {{general.p2.large_batch}}):\n{{general.p2.augment_milliseconds}} ms vs {{general.p2.augment_batched}} ms\n({{general.p2.augment_ratio}}× slower)", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 455, 1720, 565], text: "at batch {{general.p2.large_batch}}, create_views alone burns {{general.p2.views_large}} milliseconds every step, versus {{general.p2.batched_large}} milliseconds batched", font: diagram_text, outline: violet, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 590, 1720, 715], text: "fix: update only active indices in place, batch photometric ops and batched-grid geometric ops across active samples,\nuse native BGR colour weights directly, and draw random_black_out masks directly on the GPU", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Across every batch size, create views ran {{general.p2.views_ratio_low}} to {{general.p2.views_ratio_high}} times slower than a batched baseline, spending {{general.p2.views_large}} milliseconds per batch at batch {{general.p2.large_batch}} versus {{general.p2.batched_large}} milliseconds batched."
+      - "Regular augment batch showed the same bottleneck, taking {{general.p2.augment_milliseconds}} milliseconds at batch {{general.p2.large_batch}} against {{general.p2.augment_batched}} batched — {{general.p2.augment_ratio}} times slower."
+      - "The fix transforms active samples together in batched photometric and grid-sample kernels, uses native BGR weights without flipping channels, and draws black-out masks directly on the GPU."
+
+  # P3, steps 1 to 3 + test card: per-op CUDA sync audit (partly refuted on GB10!)
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "every op of DataAugmenter audited one by one under torch.cuda.set_sync_debug_mode(\"warn\")\non PyTorch {{general.audit.pytorch_version}} (GB10 GPU)", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "image-only batches, box-mask-keypoint batches, and padded sequences on the GPU", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "coverage", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "all {{general.p3.image_op_count}} image-only augmentation ops (including equalize and random_hue),\nbox ops, clean_bounding_boxes, and shuffle_frames", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "blocking CUDA synchronizations triggered per sample (or per sequence)", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "static suspicion (critical stalls in equalize and random_hue)\nagainst actual PyTorch {{general.audit.pytorch_version}} sync warnings", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Faced with slow augmentation, the static audit initially suspected critical GPU stalls inside histogram equalization and hue shifts, so we audited every op under PyTorch's CUDA sync warning mode on the GB10."
+      - "The inputs covered image-only batches, box and keypoint batches, and padded sequences."
+      - "Every single one of the {{general.p3.image_op_count}} image-only ops, plus box transforms, clean bounding boxes and shuffle frames, ran individually."
+      - "The score counted every blocking CUDA synchronization warning triggered per sample or per sequence."
+      - "That tested the original suspicion directly against real hardware behaviour on PyTorch {{general.audit.pytorch_version}}."
+
+  # P3, steps 4 & 5: what the audit found (refuted for image ops, confirmed for box cleaning and shuffle_frames)
+  - kind: html
+    page: diagram
+    title: "What the audit found, and what changed"
+    code_reference: "vision_training/data/augmentations.py · DataAugmenter.shuffle_frames"
+    elements:
+      - {type: box, box: [40, 15, 550, 260], text: "image-only tasks\n{{general.p3.syncing_image_ops}} of {{general.p3.image_op_count}} ops stall\nequalize and random_hue\nrefuted on PyTorch {{general.audit.pytorch_version}}", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [590, 15, 1140, 260], text: "box tasks (DET, INS, KPT)\nclean_bounding_boxes: {{general.p3.clean_syncs:.0f}} stalls/sample\n+{{general.p3.geometric_extra:.0f}} with geometric ops ({{general.p3.geometric_total:.0f}} total;\n{{general.p3.translation_total:.0f}} on translation) + H2D copies", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 15, 1720, 260], text: "sequence tasks\nshuffle_frames:\n{{general.p3.shuffle_syncs:.0f}} blocking sync per\nsequence", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - type: listing
+        box: [40, 290, 1720, 395]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/data/augmentations.py, start: "number_real_frames = int\\(sequence_mask\\[sample_index, block_start:block_end\\].sum\\(\\)\\)", end: "number_real_frames = int\\(sequence_mask\\[sample_index, block_start:block_end\\].sum\\(\\)\\)"}
+        highlights:
+          - {match: "int\\(sequence_mask", sentences: [2]}
+        appear: 2
+      - {type: box, box: [40, 425, 1720, 540], text: "what changed for you: severity lowered from Critical to High · image-only runs (CLS, SEG, SSL) do not suffer\nper-op sync stalls here — only box tasks and sequence frame shuffling do", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 570, 1720, 715], text: "fix: vectorize shuffle_frames with masked_fill and argsort, replace per-image torch.tensor box copies with scalar\nslices, and remove boolean-index syncs in clean_bounding_boxes (leave equalize and random_hue alone unless batching)", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "The audit refuted the image-only suspicion completely: {{general.p3.syncing_image_ops}} of the {{general.p3.image_op_count}} image-only ops triggered a sync, histogram equalization and random hue included."
+      - "Instead, the box syncs came from box handling: clean bounding boxes accounts for {{general.p3.clean_syncs:.0f}} blocking stalls per image from boolean indexing on the GPU, and geometric box transforms add {{general.p3.geometric_extra:.0f}} more through per-image host-to-device tensor copies, {{general.p3.geometric_total:.0f}} in total."
+      - "And in sequence tasks, shuffle frames calls Python int on a GPU mask sum, stalling once per sequence."
+      - "That lowered the severity from critical to high: image-only tasks do not need sync rewrites on equalize or hue."
+      - "The fix vectorizes shuffle frames with masked fill and argsort, drops per-image tensor copies in box transforms, and removes boolean-index syncs in clean bounding boxes."
+
+  # P4, steps 1 to 3: missing GPU compiler, kernel and memory-format optimizations
+  - kind: html
+    page: diagram
+    title: "Built-in GPU speed left turned off"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.create_optimizer"
+    elements:
+      - {type: box, box: [40, 15, 840, 210], text: "cudnn.benchmark + TF32:\nlets cuDNN pick the fastest fixed-shape\nconvolution kernels and enables TensorFloat-32\nfor FP32 matrix multiplies (unset today)", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [900, 15, 1720, 210], text: "fused=True on AdamW:\ncombines all per-parameter optimizer kernels\ninto one fused CUDA pass (unset in\nBaseTrainer.create_optimizer)", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 240, 840, 440], text: "channels_last memory layout:\nstores image channels next to each other\nin memory so Tensor Core convolutions read\ncontiguously (unset on model and batches)", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 240, 1720, 440], text: "torch.compile(mode=\"default\"):\nfuses consecutive PyTorch ops into custom\nGPU kernels, cutting both kernel launches\nand intermediate activation memory", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 480, 1720, 700], text: "note from reading main.py: expandable_segments is already turned on at startup, and PyTorch {{general.audit.pytorch_version}}\nalready defaults cudnn TF32 on — while cudnn.benchmark, matmul TF32, fused optimizers, channels_last and\ntorch.compile on models are all off across training", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+    narration:
+      - "Imagine speeding up every fixed-shape training run without changing a single math formula: cuDNN benchmark picks the fastest convolution kernels, TF32 accelerates FP32 matrix multiplies, and fused AdamW merges parameter updates into one GPU pass."
+      - "Channels last stores pixel channels contiguously for Tensor Cores, and torch compile fuses consecutive layers into single GPU kernels that also save activation memory."
+      - "Checking main shows expandable memory segments are already enabled at startup, yet cuDNN benchmark, matrix-multiply TF32, fused optimizers, channels last, and model compilation are all left off."
+
+  # P4, step 4 (first half): the test card behind compiler & memory-format timings
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "model", font: diagram_bold, fill: blue, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "the real ImageClassifier of the repository, timed on the GB10 GPU", font: diagram_text, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "{{general.p4.image_size}} pixel images, batch size {{general.p4.batch_size}}", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "number format", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "BF16 training steps (baseline {{general.p4.baseline_milliseconds}} ms / {{general.p4.baseline_memory:.2f}} GiB),\nplus FP32 steps (baseline {{general.p4.fp32_milliseconds}} ms / {{general.p4.fp32_memory:.2f}} GiB) for benchmark and TF32", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "milliseconds per training step and peak GPU memory in gibibytes", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "baseline against benchmark+TF32, fused AdamW, eager channels_last, compiled channels_last, and compiled NCHW", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the test behind it: the real ImageClassifier timed on the GB10 GPU."
+      - "The data: {{general.p4.image_size}} pixel images at batch size {{general.p4.batch_size}}."
+      - "Steps were timed in BF16, starting from {{general.p4.baseline_milliseconds}} milliseconds and {{general.p4.baseline_memory:.2f}} gibibytes, and also in FP32 to isolate cuDNN benchmark and TF32."
+      - "The score: milliseconds per step and peak GPU memory in gibibytes."
+      - "And what was compared: baseline against enabling benchmark and TF32, fused AdamW, eager channels last, compiled channels last, and compiled default NCHW layout."
+
+  # P4, steps 4 (second half) & 5: results and fix
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: text, position: [40, 15], text: "BF16 step time (milliseconds per step, batch {{general.p4.batch_size}} at {{general.p4.image_size}} px), lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [40, 55, 1020, 495]
+        orientation: horizontal
+        values: "{{general.p4.step_bars}}"
+        labels: ["baseline, as today", "benchmark + TF32", "+ fused AdamW", "eager channels_last", "compile + channels_last", "compile + NCHW"]
+        value_labels: ["{{general.p4.baseline_milliseconds}} ms", "{{general.p4.benchmark_milliseconds}} ms", "{{general.p4.fused_milliseconds}} ms", "{{general.p4.channels_last_milliseconds}} ms", "{{general.p4.compile_channels_last_milliseconds}} ms", "{{general.p4.compile_milliseconds}} ms"]
+        colours: [dim, dim, dim, violet, violet, aqua]
+        label_width: 320
+        highlight: [0, 1, 2]
+      - {type: box, box: [1200, 55, 1720, 265], text: "the test card:\nImageClassifier, BF16\nbatch {{general.p4.batch_size}}, {{general.p4.image_size}} px\npeak VRAM:\n{{general.p4.baseline_memory:.2f}} → {{general.p4.compile_memory:.2f}} GiB\n(-{{general.p4.compile_memory_gain:percent}})", font: diagram_small, outline: aqua, highlight: [1]}
+      - {type: box, box: [1200, 290, 1720, 495], text: "in FP32:\nbenchmark + TF32 cut\n{{general.p4.fp32_milliseconds}} → {{general.p4.tf32_milliseconds}} ms\n(-{{general.p4.tf32_gain:percent}})", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 535, 1720, 715], text: "fix: enable fused=True on CUDA optimizers, cudnn.benchmark + TF32 on fixed shapes, torch.compile(mode=\"default\")\non NCHW for fixed-shape models, and channels_last for uncompiled eager modules · time your own model first", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "In BF16, eager channels last cut step time by {{general.p4.channels_last_gain:percent}}, down to {{general.p4.channels_last_milliseconds}} milliseconds, while benchmark, TF32 and fused AdamW moved BF16 only slightly."
+      - "Torch compile on the standard NCHW layout won outright: {{general.p4.compile_milliseconds}} milliseconds, {{general.p4.compile_gain:percent}} faster, and {{general.p4.compile_memory_gain:percent}} less peak memory — {{general.p4.compile_memory:.2f}} versus {{general.p4.baseline_memory:.2f}} gibibytes — beating compiled channels last at {{general.p4.compile_channels_last_milliseconds}} milliseconds."
+      - "In FP32, enabling benchmark and TF32 cut step time by {{general.p4.tf32_gain:percent}}."
+      - "The fix turns on fused optimizers, benchmark and TF32 for fixed shapes, torch compile on NCHW for fixed-shape models, and channels last for eager modules; time your own architecture first, since only one classifier was measured."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Per-step .item() syncs stalled BF16 up to {{general.p1.small_share:percent}}", sentences: [0]}
+      - {text: "Per-sample augmentation loop ran up to {{general.p2.views_ratio_high}}× slower", sentences: [1]}
+      - {text: "Augmentation stalls live in box transforms and cleaning, and shuffle_frames", sentences: [2]}
+      - {text: "torch.compile on NCHW cut {{general.p4.compile_gain:percent}} time, {{general.p4.compile_memory_gain:percent}} memory", sentences: [3]}
+    narration:
+      - "To recap: per-step dot item syncs added {{general.p1.small_added}} milliseconds at batch {{general.p1.small_batch}}, stalling BF16 by {{general.p1.small_share:percent}} before TensorBoard writes."
+      - "Looping over images one by one made create views up to {{general.p2.views_ratio_high}} times slower than batched augmentation."
+      - "Auditing every op cleared all {{general.p3.image_op_count}} image-only ops and isolated the sync stalls to box transforms and cleaning, and frame shuffling."
+      - "And torch compile on NCHW delivered {{general.p4.compile_gain:percent}} faster steps with {{general.p4.compile_memory_gain:percent}} less peak memory on the tested classifier."
+      - "The next chapter follows the data from disk through memory, loaders and test evaluation."

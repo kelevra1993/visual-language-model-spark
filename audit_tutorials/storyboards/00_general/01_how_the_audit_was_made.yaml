@@ -1,68 +1,104 @@
-# Shared pipeline audit, chapter 1: how documentation/task_audit/general.md was made (a static read of the code, then
-# short GB10 probes and ablations), what its statuses say about the strength of the evidence, the shared setup of its
-# measurements, its scorecard, and where every priority finding acts on the path of a batch through the shared code.
-# Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# Shared pipeline audit, part 1, chapter 1: how documentation/task_audit/general.md was made (a static read of the code,
+# then short GB10 probes and ablations on synthetic shapes), the five steps every priority finding follows (the
+# situation, what is meant to happen, what the code does, what you would see and how it was proven, the fix), the
+# scores used across all three parts, the scorecard, and where every finding acts along the path of a batch. Coordinates
+# of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
 # audit_tutorials/figures/general/figures.py. Colours of the categories in every audit video: red for the bugs, aqua for
 # accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
 series: general
-series_title: "Audit · The Shared Pipeline"
+series_title: "Audit · The Shared Pipeline · Bugs"
 chapter: 1
 title: "How the audit was made"
 output_name: audit_general_01_how_the_audit_was_made
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [general]
-literal_numbers: [top-1]  # the name of the metric, top-1 accuracy, not a quantity
 references:
   - "documentation/task_audit/general.md"
   - "audit_tutorials/figures/audit_reader.py · build_scorecard"
   - "audit_tutorials/figures/general/figures.py · count_numbered_bugs"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_step"
 scenes:
   - kind: title_card
     heading: "The shared pipeline audit"
-    subheading: "What was found, how it was proven, and what to change first"
-    footnote: "Audit · The Shared Pipeline · the first chapter"
+    subheading: "The first part: how it was made, and the shared bugs"
+    footnote: "Audit · The Shared Pipeline · Bugs · the first chapter"
     narration:
       - "This video walks through the audit of the shared pipeline, the data, training, evaluation and export code every task runs on: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
-      - "Each task has its own audit video; this one covers what they all share."
+      - "It is split in a first, a second and a third video: this first one covers how the audit was made and the shared bugs, the second covers accuracy and evaluation metrics, and the third covers speed, memory, what already works, and what to fix first."
+
+  - kind: html
+    page: diagram
+    title: "How each finding is told"
+    code_reference: "documentation/task_audit/general.md"
+    elements:
+      - {type: box, box: [20, 60, 330, 330], text: "the situation\nwhen you would\nmeet it in\nyour own run", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[334, 195], [372, 195]]}
+      - {type: box, box: [376, 60, 686, 330], text: "what is meant\nto happen\na simple picture\nof the idea", font: diagram_text, outline: aqua, highlight: [1]}
+      - {type: arrow, points: [[690, 195], [728, 195]]}
+      - {type: box, box: [732, 60, 1042, 330], text: "what the code\ndoes instead\nand the line\nthat causes it", font: diagram_text, outline: red, highlight: [2]}
+      - {type: arrow, points: [[1046, 195], [1084, 195]]}
+      - {type: box, box: [1088, 60, 1398, 330], text: "what you\nwould see,\nthe test behind it,\nthe proof", font: diagram_text, outline: yellow, highlight: [3]}
+      - {type: arrow, points: [[1402, 195], [1440, 195]]}
+      - {type: box, box: [1444, 60, 1740, 330], text: "the fix\nand what to do\nif your run\nis affected", font: diagram_text, outline: violet, highlight: [4]}
+      - {type: box, box: [20, 420, 1740, 640], text: "every term is explained the first time it appears,\nand on busy screens, the part being talked about is the one lit up", font: diagram_text, outline: border, appear: 5, highlight: [5]}
+    narration:
+      - "Every priority finding is told in the same order, starting with the situation in which you would meet it in your own run."
+      - "Then what the setting or the code is meant to do, drawn as a simple picture."
+      - "Then what the code does instead, with the line that causes it."
+      - "Then what you would see in your results and how the audit proved it; whenever a run measured a number, a blue test card first names the model, the data, the training length, the score, and what was compared."
+      - "And last, the fix, and what to do if one of your runs is affected."
+      - "Every term is explained the first time it appears, and on a busy screen, the part being talked about is the one lit up."
 
   - kind: html
     page: diagram
     title: "How the evidence was gathered"
     code_reference: "documentation/task_audit/general.md"
     elements:
-      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{general.audit.static_date}}\nread-only, every claim checked\nline by line in the code", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [20, 30, 540, 250], text: "a read of the code\n{{general.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
       - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
-      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes and ablations\n{{general.audit.first_measurement_date}} to {{general.audit.last_measurement_date}}\nPyTorch {{general.audit.pytorch_version}}, {{general.audit.cpu_count}} CPUs\n{{general.audit.unified_memory}} GiB unified memory", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [620, 30, 1140, 250], text: "short runs on the GB10 GPU\n{{general.audit.first_measurement_date}} to {{general.audit.last_measurement_date}}\nPyTorch {{general.audit.pytorch_version}}, {{general.audit.cpu_count}} CPUs\n{{general.audit.unified_memory}} GiB unified memory", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
       - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
-      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [20, 290, 420, 480], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
-      - {type: box, box: [460, 290, 860, 480], text: "a status naming GB10\nmeasured", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [900, 290, 1300, 480], text: "Hypothesis\nnot measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
-      - {type: box, box: [1340, 290, 1740, 480], text: "Refuted, Revised\na measurement\nchanged the claim", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [20, 530, 1740, 710], text: "ablations at {{general.audit.smallest_ablation_size}} to {{general.audit.largest_ablation_size}} pixels, {{general.setup.steps:,}} steps at most, synthetic data, mostly one run per variant\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nhow severe, how proven,\nwhich lines, which fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 295, 420, 480], text: "Confirmed\nproven by reading\nthe code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [460, 295, 860, 480], text: "a status naming GB10\nmeasured directly\nin a run", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 295, 1300, 480], text: "Hypothesis\nlikely, but\nnot measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [1340, 295, 1740, 480], text: "Revised, Refuted\na run changed\nwhat we expected", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 525, 1740, 710], text: "trainings at {{general.setup.image_size}} pixels and at most {{general.setup.steps:,}} steps on synthetic shapes, speed probes at {{general.p2.image_size}} pixels:\na measured gain shows the direction and the rough size, not the number your own data will give", font: diagram_text, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "The audit began as a read-only pass over the code, every claim checked line by line."
-      - "Claims a measurement could settle were then run on the idle GB10 GPU."
-      - "Each finding gets a severity, a status, its lines and a fix."
-      - "The status is the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, Hypothesis is not, and refuted or revised means a measurement changed the claim."
-      - "The measured runs are short synthetic runs: a direction, not the number of your data."
+      - "The audit started with a careful read of the code, writing down every claim with its file and lines: that proves what the code does, though not how much it costs you."
+      - "Where only a run could settle the question, the audit ran short probes and trainings on the idle GB10 GPU, which shares {{general.audit.unified_memory}} gibibytes of unified memory between its CPU and its GPU."
+      - "Each finding of the report carries a severity, a proof status, its code lines, and a fix."
+      - "Confirmed means proven by reading the code, a status naming the GB10 means measured in a run, Hypothesis means not measured, and revised or refuted means the run overturned the initial expectation."
+      - "Those trainings use {{general.setup.image_size}} pixel images and last at most {{general.setup.steps:,}} steps on synthetic shapes, and the speed probes use {{general.p2.image_size}} pixels, so read every measured gain as a direction and a rough size, not as the number your own data will give."
 
+  # The scores named across the shared pipeline audit, explained once before the findings
   - kind: html
     page: diagram
-    title: "How the measurements were run"
+    title: "The scores used in this video"
     code_reference: "documentation/task_audit/general.md"
+    # 1: the name of top-1 accuracy, the share of images whose highest-scored class is right
+    literal_numbers: ["1"]
     elements:
-      - {type: box, box: [20, 30, 1140, 290], text: "accuracy ablations: ImageClassifier\n{{general.setup.layer_count}}-layer ResNet of {{general.setup.block_count}} blocks, {{general.setup.class_count}}-class synthetic_shapes\n{{general.setup.image_size}} pixels, {{general.setup.steps:,}} steps, batch {{general.setup.batch_size}}\nseed {{general.setup.first_seed}}, some also seed {{general.setup.second_seed}}", font: diagram_text, outline: aqua, highlight: [0, 1]}
-      - {type: box, box: [1180, 30, 1740, 290], text: "one baseline run\n{{general.setup.baseline_accuracy:percent}} top-1\nreturns in several findings", font: diagram_text, outline: aqua, highlight: [1]}
-      - {type: box, box: [20, 330, 1140, 520], text: "speed probes: the same classifier in BF16\n{{general.p1.image_size}} pixels, batches of {{general.p1.small_batch}} to {{general.p2.large_batch}}\naugmentation ops audited one by one for CUDA stalls", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [1180, 330, 1740, 520], text: "the crop probe\ncreate_views, random_crop\n{{general.l4.view_count}} views per ratio", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [20, 560, 1740, 710], text: "one recipe, both seeds: {{general.l1.global_seed_spread}} points apart with global weight decay\nread a gap of a point as a hint, not as a result", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 15, 420, 120], text: "top-1 accuracy", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [450, 15, 1720, 120], text: "the share of images whose highest-scored class is the right one", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 135, 420, 240], text: "cross-entropy loss", font: diagram_bold, fill: aqua, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [450, 135, 1720, 240], text: "how confident and right the class probabilities are: lower is better", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 255, 420, 360], text: "recall interval", font: diagram_bold, fill: yellow, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [450, 255, 1720, 360], text: "the range around a measured recall where the true recall is likely to lie", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 375, 420, 480], text: "step time, memory", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [450, 375, 1720, 480], text: "milliseconds per training step, and peak gigabytes or gibibytes held in memory", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 495, 420, 600], text: "which images", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [450, 495, 1720, 600], text: "training images, validation images watched during training, test images kept for the end", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 615, 420, 720], text: "step and batch", font: diagram_bold, fill: border, text_colour: text, appear: 5, highlight: [5]}
+      - {type: box, box: [450, 615, 1720, 720], text: "one update of the weights on one batch of images, and the seed that fixes the randomness", font: diagram_text, outline: border, appear: 5, highlight: [5]}
     narration:
-      - "The accuracy ablations share one setup: an ImageClassifier with a {{general.setup.layer_count:words}}-layer ResNet, on {{general.setup.class_count:words}}-class synthetic shapes at {{general.setup.image_size}} pixels, {{general.setup.steps:,}} steps, batches of {{general.setup.batch_size:words}}."
-      - "Most use one seed, and one baseline run at {{general.setup.baseline_accuracy:percent}} returns in several findings."
-      - "The speed probes time the same classifier in BF16 at {{general.p1.image_size}} pixels."
-      - "Say you compare the seeds of one recipe: they moved {{general.l1.global_seed_spread}} points apart, so read a gap of a point as a hint."
+      - "Before the findings, the scores used across these videos: top-1 accuracy is the share of images whose highest-scored class is the right one."
+      - "Cross-entropy loss measures how confident and right the predicted probabilities are, so lower is better."
+      - "A recall interval gives the range around a measured recall where the true recall is likely to lie, wider when few images were tested."
+      - "Speed findings report milliseconds per step, and memory findings report peak gibibytes or mebibytes held in unified memory."
+      - "Each score is read on training images, validation images watched during training, or test images kept for the end."
+      - "And a step is one weight update on a batch of images; sharing the same random seed across compared runs keeps their starting weights and data order identical."
 
   - kind: html
     page: diagram
@@ -77,78 +113,84 @@ scenes:
         series:
           - {name: "priority findings, the overview table", colour: aqua, values: "{{general.scorecard.category_counts}}", value_labels: "{{general.scorecard.category_count_labels}}"}
           - {name: "smaller items", colour: dim, values: "{{general.scorecard.grouped_counts}}", value_labels: "{{general.scorecard.grouped_count_labels}}"}
-        highlight: [0]
-      - {type: box, box: [1160, 60, 1740, 300], text: "{{general.scorecard.measured}} priority findings\nmeasured on the GB10\n{{general.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [1160, 360, 1740, 680], text: "{{general.scorecard.refuted_or_revised}} claims refuted\nor revised\n{{general.scorecard.non_issues}} verified non-issues", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+        highlight: [0, 1]
+      - {type: box, box: [1160, 40, 1740, 260], text: "{{general.scorecard.measured}} priority findings\nmeasured on the GB10\n{{general.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1160, 285, 1740, 465], text: "{{general.scorecard.refuted_or_revised}} findings revised\nor partly refuted\n{{general.scorecard.non_issues}} verified non-issues", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1160, 490, 1740, 700], text: "this video: bugs\nnext video: accuracy, metrics\nlast video: speed, memory,\nwhat works, fix order", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "The report holds {{general.scorecard.total:words}} priority findings and {{general.scorecard.grouped_total:words}} smaller items: {{general.scorecard.bugs:words}} bugs, {{general.scorecard.accuracy:words}} on accuracy, {{general.scorecard.metrics:words}} on metrics and {{general.scorecard.speed:words}} on speed."
-      - "Of the priority findings, {{general.scorecard.measured:words}} were measured on the GB10 GPU and {{general.scorecard.static:words}} are proven in the code."
-      - "Measurements refuted or revised {{general.scorecard.refuted_or_revised:words}} claims, and {{general.scorecard.non_issues:words}} verified non-issues close the report."
+      - "The report opens with an overview table of {{general.scorecard.total}} priority findings: {{general.scorecard.bugs:words}} bugs, {{general.scorecard.accuracy:words}} on accuracy, {{general.scorecard.metrics:words}} on metrics, and {{general.scorecard.speed:words}} on speed and memory."
+      - "Each section then closes with smaller items, {{general.scorecard.grouped_total}} in all, which these videos give a plain sentence each."
+      - "Of the priority findings, {{general.scorecard.measured:words}} were measured on the GB10 GPU, {{general.scorecard.static}} are proven by reading the code, {{general.scorecard.refuted_or_revised:words}} were revised or partly refuted by running them, and {{general.scorecard.non_issues:words}} common suspicions turned out clean."
+      - "This first video covers the bugs; the second covers accuracy and metrics; and the third covers speed, memory, what already works, and what to fix first."
 
   - kind: html
     page: diagram
     title: "Where the findings act"
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_step"
     elements:
-      - {type: box, box: [15, 20, 245, 130], text: "launch,\nsampler", font: diagram_small, outline: border}
-      - {type: arrow, points: [[247, 75], [263, 75]]}
-      - {type: box, box: [265, 20, 495, 130], text: "decode,\nresize", font: diagram_small, outline: border}
-      - {type: arrow, points: [[497, 75], [513, 75]]}
-      - {type: box, box: [515, 20, 745, 130], text: "GPU\naugmentation", font: diagram_small, outline: border}
-      - {type: arrow, points: [[747, 75], [763, 75]]}
-      - {type: box, box: [765, 20, 995, 130], text: "model", font: diagram_small, outline: border}
-      - {type: arrow, points: [[997, 75], [1013, 75]]}
-      - {type: box, box: [1015, 20, 1245, 130], text: "training\nstep", font: diagram_small, outline: border}
-      - {type: arrow, points: [[1247, 75], [1263, 75]]}
-      - {type: box, box: [1265, 20, 1495, 130], text: "evaluation", font: diagram_small, outline: border}
-      - {type: arrow, points: [[1497, 75], [1513, 75]]}
-      - {type: box, box: [1515, 20, 1745, 130], text: "export", font: diagram_small, outline: border}
-      - {type: box, box: [15, 160, 245, 220], text: "manifests held", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [15, 232, 245, 292], text: "starved groups", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
-      - {type: box, box: [15, 304, 245, 364], text: "sampler scans", font: diagram_small, outline: violet, text_colour: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [265, 160, 495, 220], text: "box scale", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
-      - {type: box, box: [265, 232, 495, 292], text: "keypoint offset", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
-      - {type: box, box: [265, 304, 495, 364], text: "bilinear shrink", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [265, 376, 495, 436], text: "worker copies", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [515, 160, 745, 220], text: "rotation fill", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
-      - {type: box, box: [515, 232, 745, 292], text: "crop over bars", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [515, 304, 745, 364], text: "per-image loop", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [515, 376, 745, 436], text: "box syncs", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [515, 448, 745, 508], text: "padded frames", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [765, 160, 995, 220], text: "bias before BN", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [765, 232, 995, 292], text: "no projection", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [765, 304, 995, 364], text: "double BN-ReLU", font: diagram_small, outline: red, text_colour: red, appear: 3, highlight: [3]}
-      - {type: box, box: [1015, 160, 1245, 220], text: "BN poisoned", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
-      - {type: box, box: [1015, 232, 1245, 292], text: "skipped saves", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
-      - {type: box, box: [1015, 304, 1245, 364], text: "decay on norms", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
-      - {type: box, box: [1015, 376, 1245, 436], text: ".item() stalls", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
-      - {type: box, box: [1015, 448, 1245, 508], text: "no compile", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
-      - {type: box, box: [1265, 160, 1495, 220], text: "EMA BN lag", font: diagram_small, outline: aqua, text_colour: aqua, appear: 5, highlight: [5]}
-      - {type: box, box: [1265, 232, 1495, 292], text: "shuffled test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 5, highlight: [5]}
-      - {type: box, box: [1265, 304, 1495, 364], text: "recall interval", font: diagram_small, outline: yellow, text_colour: yellow, appear: 5, highlight: [5]}
-      - {type: box, box: [1265, 376, 1495, 436], text: "test read twice", font: diagram_small, outline: violet, text_colour: violet, appear: 5, highlight: [5]}
-      - {type: box, box: [1515, 160, 1745, 220], text: "EMA thresholds", font: diagram_small, outline: red, text_colour: red, appear: 5, highlight: [5]}
-      - {type: box, box: [1515, 232, 1745, 292], text: "TensorRT margin", font: diagram_small, outline: red, text_colour: red, appear: 5, highlight: [5]}
-      - {type: box, box: [20, 600, 425, 670], text: "bugs", font: diagram_small, fill: red, text_colour: card}
-      - {type: box, box: [455, 600, 860, 670], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
-      - {type: box, box: [890, 600, 1295, 670], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
-      - {type: box, box: [1325, 600, 1730, 670], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+      - {type: box, box: [15, 20, 245, 125], text: "launch,\nsampler", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[247, 72], [263, 72]]}
+      - {type: box, box: [265, 20, 495, 125], text: "decode,\nresize", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[497, 72], [513, 72]]}
+      - {type: box, box: [515, 20, 745, 125], text: "GPU\naugmentation", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[747, 72], [763, 72]]}
+      - {type: box, box: [765, 20, 995, 125], text: "model", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[997, 72], [1013, 72]]}
+      - {type: box, box: [1015, 20, 1245, 125], text: "training\nstep", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[1247, 72], [1263, 72]]}
+      - {type: box, box: [1265, 20, 1495, 125], text: "evaluation", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[1497, 72], [1513, 72]]}
+      - {type: box, box: [1515, 20, 1745, 125], text: "export", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [15, 155, 245, 215], text: "starved groups", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [265, 155, 495, 215], text: "box scale", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [265, 227, 495, 287], text: "keypoint offset", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [515, 155, 745, 215], text: "rotation fill", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [765, 155, 995, 215], text: "double BN-ReLU", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1015, 155, 1245, 215], text: "BN poisoned", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1015, 227, 1245, 287], text: "skipped saves", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1515, 155, 1745, 215], text: "EMA thresholds", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1515, 227, 1745, 287], text: "TensorRT cap", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
+      - {type: box, box: [265, 299, 495, 359], text: "bilinear shrink", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [515, 227, 745, 287], text: "crop over bars", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [765, 227, 995, 287], text: "bias before BN", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [765, 299, 995, 359], text: "no projection", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1015, 299, 1245, 359], text: "decay on norms", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1265, 155, 1495, 215], text: "EMA BN lag", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1265, 227, 1495, 287], text: "shuffled test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1265, 299, 1495, 359], text: "recall interval", font: diagram_small, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [15, 227, 245, 287], text: "manifests held", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [15, 299, 245, 359], text: "sampler scans", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [265, 371, 495, 431], text: "worker copies", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [515, 299, 745, 359], text: "per-image loop", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [515, 371, 745, 431], text: "box syncs", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [515, 443, 745, 503], text: "padded frames", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1015, 371, 1245, 431], text: ".item() stalls", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1015, 443, 1245, 503], text: "no compile", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1265, 371, 1495, 431], text: "test read twice", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 600, 425, 675], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 600, 860, 675], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 600, 1295, 675], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 600, 1730, 675], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
     narration:
-      - "Picture a batch going through the shared code: each priority finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
-      - "At launch, the manifests stay in memory too long, and the sampler starves small groups and rescans its records."
-      - "The decoding misplaces boxes and keypoints, shrinks without antialiasing and copies every image."
-      - "The augmentation darkens rotated borders, crops over bars and loops image by image; the model carries needless biases and blocks without shortcuts."
-      - "The training step can poison BatchNorm, skip a save, decay the norms and stall on every metric read."
-      - "The evaluation and the export hold the rest."
+      - "Follow one batch from left to right through the shared code: launch and sampling, decoding and resizing, GPU augmentation, the model, the training step, the evaluation, and the export."
+      - "In red, the bugs we cover in this first video sit everywhere along that line, from starved groups and shifted boxes to poisoned training statistics and lenient export checks."
+      - "In aqua and yellow, the accuracy and evaluation findings sit in the resizing, cropping, model blocks, optimizer and test loaders, for the second video."
+      - "And in violet, the speed and memory findings sit in the manifests, sampler, augmentation loops, training step and test passes, for the third video."
 
   - kind: summary
     title: "Recap"
+    # 1: the name of top-1 accuracy, the share of images whose highest-scored class is right
+    literal_numbers: ["1"]
     items:
-      - {text: "A static read first, then GB10 measurements", sentences: [0]}
-      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
-      - {text: "Every finding placed on the path of a batch", sentences: [2]}
+      - {text: "Each finding: situation, intent, code, proof, fix", sentences: [0]}
+      - {text: "Code reads prove; short GB10 runs measure", sentences: [1]}
+      - {text: "Short synthetic runs: a direction, not your number", sentences: [2]}
+      - {text: "Scores: top-1, cross-entropy, recall interval, ms, GiB", sentences: [3]}
+      - {text: "Split: bugs, accuracy and metrics, speed and memory", sentences: [4]}
     narration:
-      - "To recap: the audit read the code first, then measured what reading could not settle."
-      - "The status tells how strong a finding is, and short runs give a direction."
-      - "And the map shows where each finding acts."
+      - "To recap: every priority finding goes from the situation you would meet, to what is meant to happen, to what the code does, to the proof, to the fix."
+      - "Reading the code proves what it does, and a short run on the GB10 measures what it costs or gains."
+      - "Those runs are short and synthetic, so their gains show a direction rather than the exact number of your data."
+      - "Every result names its score: top-1 accuracy, cross-entropy, a recall interval, step milliseconds or peak memory."
+      - "This first part takes the bugs, the second accuracy and metrics, and the third speed and memory."
       - "The next chapter opens the bugs of the data and the augmentation."

@@ -1,5 +1,5 @@
 """
-Facts of the self-supervised learning audit video (audit_tutorials/storyboards/11_self_supervised), read from
+Facts of the self-supervised learning audit video (audit_tutorials/storyboards/13_self_supervised), read from
 documentation/task_audit/self_supervised.md by the shared reader audit_reader.py: the scorecard of the report, the
 severity and status of every finding, and every number the chapters quote (the black bars of the letterboxed crops and
 their ablation, the Barlow Twins weight and the projector width ablation, the counted shapes templates, the refuted

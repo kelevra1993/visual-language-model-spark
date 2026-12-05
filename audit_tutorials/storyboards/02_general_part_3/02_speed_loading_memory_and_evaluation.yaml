@@ -1,0 +1,235 @@
+# Shared pipeline audit, part 3, chapter 2: the five static-proof speed and memory findings of
+# documentation/task_audit/general.md on loading, memory, sequences and evaluation, plus the smaller speed items:
+# read_manifests_once retaining 11-15 GiB through model init and exiting diagnosis modes, build_grouped_batch_sampler
+# unpickling SerializedRecords up to 6 times alongside 2x construction RAM and per-fetch .tobytes() copies, sequence
+# augmentation running on discarded padding frames and 3-4 CPU collation copies, single-worker CPU preprocessing copies
+# (with its calculation card for the 120 MiB batch copy), dual-pass EMA test evaluation under torch.no_grad(), and the
+# smaller speed items in one plain box per sentence. Coordinates of the html scenes are in pixels of the content area
+# (1760 x 740); the facts are read from the report by audit_tutorials/figures/general/figures.py. Colours of the
+# categories: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed
+# and memory, blue for test cards.
+series: general_part_3
+series_title: "Audit · The Shared Pipeline · Speed and memory"
+chapter: 2
+title: "Loading, memory and evaluation"
+output_name: audit_general_part_3_02_speed_loading_memory_and_evaluation
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [general]
+references:
+  - "documentation/task_audit/general.md"
+  - "vision_training/main.py · main"
+  - "vision_training/data/manifest_cache.py · read_manifests_once"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.view_input_batches"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.benchmark_speed"
+  - "vision_training/data/grouped_batch_sampler.py · build_grouped_batch_sampler"
+  - "vision_training/data/serialized_records.py · SerializedRecords"
+  - "vision_training/trainers/sequence_classification_trainer.py · SequenceClassificationTrainer.augment_batch"
+  - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+  - "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.__getitem__"
+  - "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.add_original_instances"
+  - "vision_training/data/preprocessing.py · read_image"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.run_test_evaluation"
+  - "vision_training/models/components/sequence_normalization.py · SequenceBatchNormalization"
+scenes:
+  - kind: title_card
+    heading: "Loading, memory and evaluation"
+    subheading: "Manifests held too long, rescans, padded frames, CPU copies, and double test passes"
+    footnote: "Audit · The Shared Pipeline · Speed and memory · the second chapter"
+    narration:
+      - "This chapter follows data from disk to GPU memory and through test evaluation: the shared loading, memory and evaluation bottlenecks proven by reading the code, then the smaller speed items in a sentence each."
+
+  # P5, steps 1 to 5: read_manifests_once holding 11-15 GiB through init and exiting diagnosis modes
+  - kind: html
+    page: diagram
+    title: "Parsed manifests held through startup and diagnosis"
+    code_reference: "vision_training/main.py · main"
+    elements:
+      - {type: box, box: [40, 15, 1720, 105], text: "what is meant to happen: parse each huge labels.json once during data loading, then free the Python\ndictionaries right after print_experiment_information so unified RAM is free for the model and benchmarks", font: diagram_small, outline: aqua, highlight: [0]}
+      - type: listing
+        box: [40, 125, 1720, 290]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/main.py, function: main, start: "with read_manifests_once\\(\\):", end: "trainer = trainer_class\\(experiment_configuration=experiment_configuration,"}
+        highlights:
+          - {match: "with read_manifests_once\\(\\):", sentences: [1]}
+          - {match: "trainer = trainer_class", sentences: [1]}
+        appear: 1
+      - {type: box, box: [40, 330, 840, 530], text: "what happens instead:\nshared_manifests stays alive inside the whole\nconstructor, blocking CocoDetectionDataset's\nheap release through model and checkpoint init", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 330, 1720, 530], text: "inside exiting diagnosis modes:\nview_input_batches and benchmark_speed run\nbefore the with block exits — benchmark_speed\nunderestimates max batch by {{general.p5.low_gibibytes}} to {{general.p5.high_gibibytes}} GiB", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 555, 1720, 710], text: "proven by reading the code, no run needed (size is the parsed JSON footprint on large COCO/ImageNet splits)\nfix: clear shared_manifests and call release_freed_heap_memory() right after print_experiment_information()", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you launch benchmark speed or a large instance segmentation training: read manifests once is meant to parse giant label JSON files once during data set construction and free them as soon as startup finishes reading them."
+      - "Look at main instead: the context manager wraps the entire trainer constructor, so shared manifests keeps strong references to every parsed JSON dict through model building, checkpoint loading, and exiting diagnosis modes."
+      - "Because view input batches and benchmark speed exit from inside the constructor before the context manager closes, benchmark speed forks its loader worker and measures free unified memory while {{general.p5.low_gibibytes:words}} to {{general.p5.high_gibibytes:words}} gibibytes of parsed manifests are still resident."
+      - "Proven by reading the code, no run needed; the fix clears shared manifests and releases heap memory immediately after print experiment information."
+
+  # P6, steps 1 to 5: build_grouped_batch_sampler rescans + SerializedRecords 2x RAM & .tobytes() copies
+  - kind: html
+    page: diagram
+    title: "Records unpickled repeatedly and copied twice"
+    code_reference: "vision_training/data/serialized_records.py · SerializedRecords"
+    # million: unit of p6.unpickles_millions; zero: zero-copy memoryview slice
+    literal_numbers: [million, zero]
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 80]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/serialized_records.py, start: "self.buffer = np.frombuffer\\(buffer=stream.getvalue\\(\\), dtype=np.uint8\\)", end: "self.buffer = np.frombuffer\\(buffer=stream.getvalue\\(\\), dtype=np.uint8\\)"}
+        highlights:
+          - {match: "stream.getvalue\\(\\)", sentences: [2]}
+        appear: 2
+      - type: listing
+        box: [40, 95, 1720, 165]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/serialized_records.py, start: "return pickle.loads\\(self.buffer\\[record_start:int\\(self.record_ends\\[record_index\\]\\)\\].tobytes\\(\\)\\)", end: "return pickle.loads\\(self.buffer\\[record_start:int\\(self.record_ends\\[record_index\\]\\)\\].tobytes\\(\\)\\)"}
+        highlights:
+          - {match: "\\.tobytes\\(\\)", sentences: [2]}
+        appear: 2
+      - {type: box, box: [40, 195, 1720, 355], text: "build_grouped_batch_sampler: meant to inspect every sample once at startup;\ninstead iterates and unpickles SerializedRecords {{general.p6.minimum_scans}} to {{general.p6.maximum_scans}} separate times\n(up to {{general.p6.unpickles_millions}} million unpickles on ImageNet-22k)", font: diagram_text, outline: violet, appear: 0, highlight: [0, 1]}
+      - {type: box, box: [40, 385, 840, 545], text: "SerializedRecords.__init__:\nstream.getvalue() copies the full byte stream\nwhile stream is still alive, doubling peak RAM", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 385, 1720, 545], text: "SerializedRecords.__getitem__:\n.tobytes() allocates a fresh bytes copy on every\nsample fetch instead of a zero-copy memoryview", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 715], text: "proven by reading the code, no run needed · fix: collapse build_grouped_batch_sampler into one pass,\nuse stream.getbuffer() on init, and pass a zero-copy memoryview slice straight to pickle.loads", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Faced with a slow startup on a grouped-batch run, look at how records are packed and scanned: serialized records packs data set metadata into a flat byte buffer to keep loader workers lean."
+      - "Yet build grouped batch sampler walks and unpickles the entire container {{general.p6.minimum_scans:words}} to {{general.p6.maximum_scans:words}} separate times at launch — up to {{general.p6.unpickles_millions}} million unpickles on ImageNet-22k."
+      - "Inside serialized records itself, stream get value copies the entire byte stream while building, doubling peak memory, and every fetch calls to bytes instead of passing a zero-copy memory view to pickle loads."
+      - "All proven by reading the code, no run needed; the fix collapses the sampler into a single pass, uses stream get buffer, and unpickles directly from a memory view."
+
+  # P7, steps 1 to 5: sequence padding augmented and batches copied 3-4 times on CPU
+  - kind: html
+    page: diagram
+    title: "Augmenting empty sequence padding"
+    code_reference: "vision_training/trainers/sequence_classification_trainer.py · SequenceClassificationTrainer.augment_batch"
+    # Made-up padded batch of four sequences of different lengths showing real frames vs padding slots
+    example: true
+    elements:
+      - {type: text, position: [40, 15], text: "made-up padded sequence batch [B, T, 3, H, W]: real frames aqua, empty zero-padded frames dark", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [185, 60, 1000, 330], values: [[1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 0, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 0, 0, 0], [1, 1, 0, 0, 0, 0, 0, 0]], row_labels: ["seq a (8)", "seq b (2)", "seq c (3)", "seq d (2)"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0, 1]}
+      - {type: box, box: [1050, 60, 1720, 330], text: "what the code does:\nsequence trainers call DataAugmenter\nwithout sequence_mask — every dark\npadding slot is augmented on the GPU,\nthen encode_frames immediately drops it", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 840, 535], text: "up to {{general.p7.padding_waste:percent}} of GPU augmentation work\nwasted on discarded padding frames\nacross all four sequence tasks", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 370, 1720, 535], text: "on the CPU side: read_sequence_frames,\ncollate_padded_sequences (torch.cat) and\ndefault_collate (torch.stack) copy every\nbatch {{general.p7.minimum_copies}} to {{general.p7.maximum_copies}} times", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 570, 1720, 715], text: "proven by reading the code, no run needed · fix: augment only real frames indexed by sequence_mask,\nand pre-allocate one zero-filled batch tensor inside collate_padded_sequences", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Picture a sequence batch mixing short clips of two frames with an eight-frame clip: to stack them in one tensor, the short clips are padded with empty dark frames."
+      - "Sequence augmentation is meant to touch only the real frames; instead, all four sequence trainers pass the full padded tensor without sequence mask, wasting up to {{general.p7.padding_waste:percent}} of GPU augmentation on empty slots that encode frames immediately discards."
+      - "Before the batch even reaches the GPU, read sequence frames, collate padded sequences and default collate copy the entire batch {{general.p7.minimum_copies:words}} to {{general.p7.maximum_copies:words}} times on the CPU."
+      - "Proven by reading the code, no run needed; the fix augments only the real frames indexed by sequence mask and fills one pre-allocated zero-padded batch tensor during collation."
+
+  # P8, steps 1 to 3: single-worker CPU preprocessing bottlenecks
+  - kind: html
+    page: diagram
+    title: "Avoidable CPU work on a single loader worker"
+    code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.__getitem__"
+    elements:
+      - {type: text, position: [40, 15], text: "deliberate setting: NUMBER_LOADER_WORKERS = {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}}, OpenCV single-threaded — so every CPU copy directly limits throughput", font: diagram_small, colour: dim, anchor: la}
+      - type: listing
+        box: [40, 55, 1720, 125]
+        font: diagram_monospace_small
+        source: {file: vision_training/data/detection/coco_dataset.py, start: "image_tensor = torch.from_numpy\\(np.array\\(object=resized_image\\)\\).permute\\(2, 0, 1\\)", end: "image_tensor = torch.from_numpy\\(np.array\\(object=resized_image\\)\\).permute\\(2, 0, 1\\)"}
+        highlights:
+          - {match: "np.array\\(object=resized_image\\)", sentences: [0]}
+          - {match: "\\.permute\\(2, 0, 1\\)", sentences: [1]}
+      - {type: box, box: [40, 155, 840, 345], text: "1) redundant np.array(resized_image) copy\nin CocoDetectionDataset: copies every image\nagain on CPU right before wrapping it", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: box, box: [900, 155, 1720, 345], text: "2) non-contiguous .permute(2, 0, 1) views:\nforces CPU torch.stack to do a slow strided\nHWC-to-CHW transpose instead of GPU permute", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 375, 840, 555], text: "3) preprocess_boxes runs nested Python loops\nover every box, keypoint and polygon vertex\ninstead of vectorized NumPy slice scaling", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 375, 1720, 555], text: "4) add_original_instances decodes every RLE\nmask twice when original_resolution is on;\nread_image reads >8-bit files from disk twice", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 585, 1720, 715], text: "proven by reading the code, no run needed · fix: drop the np.array copy, collate contiguous uint8 HWC and\npermute on the GPU, vectorize preprocess_boxes in NumPy, and resize already-decoded masks", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # 1..4: numbered list markers; 2, 0, 1: HWC-to-CHW permute axes; 8: 8-bit image depth
+    literal_numbers: ["1", "2", "3", "4", "0", "8"]
+    narration:
+      - "Because the repository deliberately uses {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS:words}} loader worker with single-threaded OpenCV to keep unified memory low, every extra CPU copy slows the GPU down: look at the COCO data set calling numpy array on an already-resized image, copying every pixel again."
+      - "Every image data set also returns a non-contiguous permuted view, forcing CPU stacking to run a slow strided channel transpose instead of copying raw bytes and permuting on the GPU."
+      - "Meanwhile, preprocess boxes loops in Python over every box, keypoint and polygon vertex, add original instances decodes every run-length mask twice, and read image reads high-bit-depth files from disk twice."
+      - "All proven by reading the code, no run needed; the fix drops the redundant copy, collates contiguous HWC bytes to permute on the GPU, vectorizes box scaling in NumPy, and resizes masks already decoded."
+
+  # P8, step 4: calculation card for the 120 MiB redundant image copy (computed from shapes, no run)
+  - kind: html
+    page: diagram
+    title: "The calculation behind it"
+    code_reference: "vision_training/data/detection/coco_dataset.py · CocoDetectionDataset.__getitem__"
+    # 3 and three: the three BGR colour channels per pixel
+    literal_numbers: ["3", three]
+    elements:
+      - {type: box, box: [40, 15, 330, 143], text: "one image", font: diagram_bold, fill: violet, text_colour: card, appear: 0, highlight: [0]}
+      - {type: box, box: [360, 15, 1720, 143], text: "{{general.p8.copy_image_size:,}} × {{general.p8.copy_image_size:,}} × 3 uint8 BGR bytes = {{general.p8.mebibytes_per_image}} MiB per resized image", font: diagram_text, outline: violet, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 158, 330, 286], text: "one batch", font: diagram_bold, fill: violet, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 158, 1720, 286], text: "batch of {{general.p8.copy_batch_size}} images × {{general.p8.mebibytes_per_image}} MiB = {{general.p8.copy_megabytes}} MiB copied needlessly on every single batch", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 330, 429], text: "on one thread", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 301, 1720, 429], text: "runs sequentially inside the single CPU loader worker\nalongside OpenCV decoding and mask RLE work", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 330, 572], text: "proven how", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 444, 1720, 572], text: "computed directly from tensor dimensions — no training run measured the wall-clock savings", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 330, 715], text: "note", font: diagram_bold, fill: border, text_colour: text, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 587, 1720, 715], text: "sequence data sets transpose inside read_sequence_frames rather than returning a non-contiguous view to stack", font: diagram_small, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "Here is the calculation behind that copy size, since no run timed it: one {{general.p8.copy_image_size:,}}-pixel three-channel byte image takes {{general.p8.mebibytes_per_image:words}} mebibytes."
+      - "Across a batch of {{general.p8.copy_batch_size}} images, that single redundant numpy array call copies {{general.p8.copy_megabytes}} mebibytes on every batch."
+      - "Because it runs inside the single CPU worker alongside image decoding and mask decoding, it competes directly for CPU bandwidth."
+      - "That number comes strictly from image dimensions; how many milliseconds dropping it saves on your machine was not timed."
+      - "Note one detail from the code: sequence data sets do the same channel transpose inside read sequence frames rather than during stack."
+
+  # P9, steps 1 to 5: dual-pass EMA test evaluation and torch.no_grad()
+  - kind: html
+    page: diagram
+    title: "Decoding the whole test split twice"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_test_evaluation"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 225]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/base_trainer.py, function: BaseTrainer.run_test_evaluation, start: "results = self.evaluate_test_split\\(iteration=iteration\\)", end: "averaged_weights_results = self.evaluate_test_split\\(iteration=iteration\\)"}
+        highlights:
+          - {match: "self.evaluate_test_split\\(iteration=iteration\\)", sentences: [0, 1]}
+      - {type: box, box: [40, 265, 500, 460], text: "test_dataloader\n{{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}} CPU worker\nreads disk, decodes\nimages and masks", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[510, 325], [640, 310]], appear: 1}
+      - {type: arrow, points: [[510, 405], [640, 420]], appear: 1}
+      - {type: box, box: [650, 265, 1180, 350], text: "pass one: trained weights", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [650, 375, 1180, 460], text: "pass two: EMA weights", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1220, 265, 1720, 460], text: "doubles disk I/O,\ndecoding and collation;\nplus torch.no_grad()\ninstead of\ntorch.inference_mode()", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 495, 1720, 715], text: "proven by reading the code, no run needed · fix: run both weight sets on each batch in a single pass over\ntest_dataloader (falling back to two passes when CPU class accumulators are huge, as on {{general.p9.imagenet_classes:,}}-class ImageNet),\nand switch pure evaluation loops to torch.inference_mode()", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    # two: the two consecutive passes over test_dataloader when EMA is active
+    literal_numbers: [two]
+    narration:
+      - "Should you evaluate checkpoints with an exponential moving average active, look at run test evaluation: it calls evaluate test split once for the trained weights, then calls it all over again for the averaged weights."
+      - "With a single CPU loader worker, that reads every test photo from disk, decodes every image and mask, and collates every batch twice in a row."
+      - "Every evaluation loop across the trainer and speed benchmark also uses torch no grad instead of torch inference mode, which skips extra autograd bookkeeping cleanly."
+      - "Proven by reading the code, no run needed; the fix evaluates both weight copies in a single pass per batch — guarded when huge class tables like {{general.p9.imagenet_classes:,}}-class ImageNet would double CPU memory — and switches pure evaluation to inference mode."
+
+  # P10: smaller speed items, one plain box per sentence (6 boxes)
+  - kind: html
+    page: diagram
+    title: "The smaller speed items"
+    code_reference: "documentation/task_audit/general.md"
+    # zero: fill equal to zero in rotate_on_device
+    literal_numbers: [zero]
+    elements:
+      - {type: box, box: [40, 15, 1720, 118], text: "SequenceBatchNormalization was measured {{general.p10.sequence_normalization_slowdown}}× slower than BatchNorm2d in BF16 ({{general.p10.sequence_bf16_milliseconds}} vs {{general.p10.bn2d_bf16_milliseconds}} ms;\nunused whole-batch stats alone cost {{general.p10.unused_stats_milliseconds}} ms/layer; {{general.p10.sequence_fp32_slowdown}}× slower in FP32) — covered in the sequence classification video", font: diagram_small, outline: violet, appear: 0, highlight: [0]}
+      - {type: box, box: [40, 133, 1720, 236], text: "rotate_on_device allocates a coverage channel even when fill is zero, CLAHE rebuilds tile weights every call,\nand refine_plasma_map runs up to {{general.p10.plasma_calls}} filter2d calls instead of strided neighbour averages", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 251, 1720, 354], text: "test and reference loaders keep idle persistent workers holding unified RAM all run,\nwhile box, mask and keypoint prepare_batch loops issue {{general.p10.transfers_low}} to {{general.p10.transfers_high}} synchronous .to(device) calls per batch", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 369, 1720, 472], text: "on resume, check_resumed_data and save_data_record SHA-256 hash multi-gigabyte label files\nand parse data.json twice back to back", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 487, 1720, 590], text: "ExponentialMovingAverage.update rebuilds parameter and buffer lists and copies static buffers\nsuch as anchors and class weights on every training step", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 605, 1720, 715], text: "find_non_finite_tensors synchronizes on every floating tensor one by one,\nand torch.save writes checkpoints synchronously on the main training thread", font: diagram_small, outline: violet, appear: 5, highlight: [5]}
+    narration:
+      - "The smaller speed items, a sentence each: sequence batch normalization was measured on the GB10 at {{general.p10.sequence_normalization_slowdown}} times slower than BatchNorm2d in BF16 because it casts to FP32 and computes unused whole-batch statistics, covered in the sequence classification video."
+      - "Rotate on device allocates a coverage mask even when fill is zero, CLAHE rebuilds interpolation weights every call, and refine plasma map runs up to {{general.p10.plasma_calls}} filter passes instead of strided averages."
+      - "Test and reference loaders keep idle persistent workers holding unified memory throughout training, while detection, instance segmentation and keypoint trainers issue {{general.p10.transfers_low}} to {{general.p10.transfers_high}} synchronous device transfers per batch."
+      - "On resume, check resumed data and save data record hash multi-gigabyte label files and parse data json twice back to back."
+      - "Exponential moving average update rebuilds its parameter and buffer lists and copies immutable static buffers like anchors on every step."
+      - "And find non-finite tensors synchronizes one tensor at a time while torch save writes checkpoints synchronously on the main thread."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "read_manifests_once holds {{general.p5.low_gibibytes}}–{{general.p5.high_gibibytes}} GiB into init and benchmarks", sentences: [0]}
+      - {text: "Grouped sampler rescans records; SerializedRecords copies", sentences: [1]}
+      - {text: "Sequence padding augmented; CPU batches copied repeatedly", sentences: [2]}
+      - {text: "Single CPU worker pays extra copies and Python box loops", sentences: [3]}
+      - {text: "EMA evaluation decodes the test split twice under no_grad", sentences: [4]}
+      - {text: "Smaller items: sequence norm, idle workers, double hashing", sentences: [5]}
+    narration:
+      - "To recap: read manifests once keeps {{general.p5.low_gibibytes:words}} to {{general.p5.high_gibibytes:words}} gibibytes of parsed JSON alive through model init and speed benchmarks."
+      - "The grouped sampler rescans records up to {{general.p6.maximum_scans:words}} times while serialized records doubles init memory and copies bytes on every fetch."
+      - "Sequence augmentation wastes work on empty padding frames while CPU collation copies batches repeatedly."
+      - "The single loader worker copies resized images needlessly, transposes channels on CPU, loops over boxes in Python and double-decodes masks."
+      - "Averaged-weight evaluation decodes the whole test split twice under no grad."
+      - "And the smaller items touch sequence normalization, spare allocations, idle workers, resume hashing, moving-average lists and checkpoint saves."
+      - "The last chapter gathers what already works, what the measurements changed, an order for the fixes, and your questions."
