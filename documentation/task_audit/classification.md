@@ -21,7 +21,6 @@ Before reading the full breakdown, use this table to triage the highest-impact c
 | P1 | Performance / Memory | Critical | Confirmed | `classification_trainer.py:334,629-676`, `threshold_finder.py:37-73` | Large-$K$ eval runs $K \times |\text{targets}|$ strided CPU `argsort`s (21 841+ sorts) and allocates 3.3–9.8 GiB `[N, K]` tables |
 | P2 | Performance | Medium | Confirmed (GB10) | `image_classifier.py:103-110`, `inference_classifier.py:70-72`, `base_trainer.py:2986-3000` | Wasted `[B, K]` training softmax adds `+0.23 ms` BF16 / `+0.61 ms` FP32 at `B=256, K=21 841` (modest `<0.1 %` total share); double softmax in `InferenceClassifier` |
 | B3 | Bug | High | Confirmed | `evaluation/classification/score_curves.py:135-160` | `format_threshold_label` has binary-float floor drop, FP32 round-trip collision near `1.0`, and `OverflowError` on tiny float64 scores |
-| L3 | Learning / Perf | High | Confirmed | `configurations/classification/*.yaml:228,231`, `experiment_plan.md:286-311` | `squeeze_and_excite: True` (61 per-conv SE modules) remains on in all 6 CLS configs despite the settled benchmark favoring `False` (25–33 % faster) |
 | L4 | Learning | High | Confirmed / Hypothesis | `base_trainer.py:806-844`, `configurations/classification/*.yaml:64,81-92` | Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay allows unbounded logit growth; enabling WD decays BN/LN/biases |
 | L5 | Learning | High | Confirmed | `configurations/classification/configuration_example.yaml:15-18,30,97,261` | Example template sets `class_weighting: "balanced"` on long-tailed ImageNet-22k (~1 500× weight ratio), EMA off, and val equal to test |
 | M2 | Metric / Eval | High | Confirmed | `classification_trainer.py:276-281,659-660,768` | Multi-label batch `Accuracy` is element-wise (high for all-zero predictions) while test `headline_metric` is `Subset Accuracy` (near `0.00 %` early) |
@@ -52,12 +51,6 @@ In order to avoid silent gradient distortion, metric corruption, and deployment 
 ## Learning Hindrances
 
 Whenever ImageNet-22k or multi-label classifiers underfit, over-saturate logits, or train more slowly than expected, examine these configuration and head design issues.
-
-### L3. `squeeze_and_excite: True` stays enabled across all 6 CLS configs despite the settled benchmark
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`+44.5 %` step time on 4-block ResNet-v1) and repo benchmark (`experiment_plan.md:286-311`)
-- **Location:** `configurations/classification/configuration_{example,small,medium,large,synthetic_shapes}.yaml:228`; `configuration_synthetic_counted_shapes.yaml:231`; `convolution_block.py:228-230`
-- **Mechanism:** All 6 CLS configs attach 61 per-conv SE modules (`reduction_ratio=2`) even though the 6-launch repeat benchmark in `experiment_plan.md:286-311` showed `squeeze_and_excite: False` matched or edged out `True` (`98.44 %` vs `97.76 %` last-4 mean, 6× lower late variance) while running **25–33 % faster** and using **20–39 % less memory**.
-- **Fix:** Set `squeeze_and_excite: False` in new classification runs (or keep SE only per residual pair if re-benchmarked).
 
 ### L4. Constant Adam `2e-4` with zero warmup, zero weight decay, and zero cosine decay in all CLS configs
 - **Severity:** High · **Status:** Confirmed config & code / Hypothesis on top-1 gain
