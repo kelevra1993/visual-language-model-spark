@@ -21,7 +21,7 @@ scenes:
     subheading: "What was found, how it was proven, and what to change first"
     footnote: "Audit · Sequence Comparison (CMP) · the first chapter"
     narration:
-      - "This video walks through the audit of the sequence comparison task: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+      - "This video walks through the audit of the sequence comparison task, which gives one class to a pair of frame sequences: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
 
   - kind: html
     page: diagram
@@ -98,7 +98,7 @@ scenes:
       - "Here each finding sits where it acts on the path of a pair: red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
       - "The template carries a wrong test folder and a crop that can cut the change out."
       - "The data set pads every member to the longest one, drops the long pairs, and augments both members alike."
-      - "The frame encoder averages away where things changed, and makes the GPU wait for the CPU."
+      - "The frame encoder averages away where things changed, and stalls the GPU on the CPU."
       - "The fusion can build an attention of over a billion parameters, while the evaluation fits its thresholds on the test split and the benchmark times the formats on different frames."
 
   - kind: summary

@@ -101,12 +101,12 @@ scenes:
       - {text: "Re-read the benchmark rows and the thresholds", sentences: [1]}
       - {text: "Never flatten under a cross attention unchecked", sentences: [2]}
       - {text: "Spatial pool for fixed cameras: {{sequence_comparison.l1.swap_gain:points}}", sentences: [3]}
-      - {text: "Padding and waits: time and memory, not accuracy", sentences: [4]}
+      - {text: "Padding and stalls: time and memory, not accuracy", sentences: [4]}
       - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
     narration:
       - "To recap the whole audit: fix the template first, because every number of a run depends on its test folder."
       - "Re-read the export rows of the benchmark and the promised precision of the thresholds."
       - "Never combine flatten with the cross attention until its width is checked."
       - "For fixed cameras and localized changes, a spatial pool gained {{sequence_comparison.l1.swap_gain:points}}, worth adding as an option."
-      - "The padding and the CPU waits cost time and memory, not accuracy."
+      - "The padding and the CPU stalls cost time and memory, not accuracy."
       - "And every measured gain comes from short synthetic runs, so confirm it on your own data before changing a default."
