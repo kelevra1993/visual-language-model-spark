@@ -1,0 +1,145 @@
+# Sequence comparison audit, chapter 3: the accuracy and convergence findings of
+# documentation/task_audit/sequence_comparison.md: the global average pooling before the fusion and its GB10 ablation in
+# two regimes (counting with random viewpoints, a localized swap under a fixed camera), the augmentation drawn once for
+# both members and the random crop of the template, and the medium-severity hindrances. Coordinates of the html scenes
+# are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: sequence_comparison
+series_title: "Audit · Sequence Comparison (CMP)"
+chapter: 3
+title: "Accuracy and convergence"
+output_name: audit_sequence_comparison_03_accuracy_and_convergence
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_comparison]
+references:
+  - "documentation/task_audit/sequence_comparison.md"
+  - "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
+  - "vision_training/data/sequence/sequence_pair_dataset.py · SequencePairDataset"
+  - "vision_training/models/sequence/member_fusion.py · MemberFusion.attend_to_member"
+scenes:
+  - kind: title_card
+    heading: "Accuracy and convergence"
+    subheading: "What the comparator cannot see, and what a small change gained"
+    footnote: "Audit · Sequence Comparison (CMP) · the third chapter"
+    narration:
+      - "This chapter covers what limits what a comparison model can learn, including the finding the audit measured in both directions."
+
+  - kind: html
+    page: diagram
+    title: "Pooling before the members meet"
+    code_reference: "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
+    # Made-up maps of a swap: two blobs of a fixed camera trading places, to show what each pooling keeps
+    example: true
+    elements:
+      - {type: text, position: [170, 110], text: "before", font: diagram_bold, anchor: ma}
+      - {type: grid, box: [40, 150, 300, 410], values: [[0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0.4], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
+      - {type: text, position: [470, 110], text: "after", font: diagram_bold, anchor: ma}
+      - {type: grid, box: [340, 150, 600, 410], values: [[0, 0.4, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
+      - {type: text, position: [320, 450], text: "a fixed camera, two blobs swapped", font: diagram_small, colour: dim, anchor: ma}
+      - {type: arrow, points: [[620, 230], [780, 150]]}
+      - {type: box, box: [790, 40, 1720, 280], text: "global_pooling: average (the default)\none vector per frame\nthe swapped blobs give the same mean:\nthe fusion sees no difference", font: diagram_text, outline: red, highlight: [0]}
+      - {type: arrow, points: [[620, 330], [780, 450]], appear: 1}
+      - {type: box, box: [790, 330, 1720, 600], text: "pointwise convolution to {{sequence_comparison.l1.bottleneck_channels}} channels\naverage pool to {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}}\n{{sequence_comparison.l1.spatial_vector_features}} features per frame, positions kept\n{{sequence_comparison.l1.added_parameters:,}} more parameters", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+    narration:
+      - "By default, every frame map is averaged into one vector before the members meet: if a fixed camera sees two parcels swap places, both averages are nearly equal, and the change is gone."
+      - "The audit tried a pointwise convolution to {{sequence_comparison.l1.bottleneck_channels}} channels, then an average pool to a {{sequence_comparison.l1.pool_size}} by {{sequence_comparison.l1.pool_size}} grid: {{sequence_comparison.l1.spatial_vector_features}} features per frame that keep where things are."
+      - "It costs {{sequence_comparison.l1.added_parameters:,}} more parameters, where flattening the map cost over a billion."
+
+  - kind: html
+    page: diagram
+    title: "The ablation in both regimes"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: text, position: [40, 20], text: "test error after training, lower is better", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 110, 1120, 560]
+        orientation: horizontal
+        groups: ["counting, random viewpoints", "swap, fixed camera"]
+        label_width: 320
+        series:
+          - {name: "late average pool, the default", colour: dim, values: ["{{sequence_comparison.l1.counting_average_error}}", "{{sequence_comparison.l1.swap_average_error}}"], value_labels: ["{{sequence_comparison.l1.counting_average_error:percent}}", "{{sequence_comparison.l1.swap_average_error:percent}}"]}
+          - {name: "spatial pool", colour: aqua, values: ["{{sequence_comparison.l1.counting_spatial_error}}", "{{sequence_comparison.l1.swap_spatial_error}}"], value_labels: ["{{sequence_comparison.l1.counting_spatial_error:percent}}", "{{sequence_comparison.l1.swap_spatial_error:percent}}"]}
+        highlight: [2]
+      - {type: box, box: [1180, 40, 1740, 250], text: "counting: synthetic_object_loss_pairs\n{{sequence_comparison.l1.counting_image_size}} pixels, {{sequence_comparison.l1.counting_steps:,}} steps\naccuracy {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [1180, 280, 1740, 490], text: "swap: {{sequence_comparison.l1.swap_blob_count}} blobs, {{sequence_comparison.l1.swap_swapped_count}} swapped\n{{sequence_comparison.l1.swap_image_size}} pixels, {{sequence_comparison.l1.swap_steps}} steps\naccuracy {{sequence_comparison.l1.swap_average:percent}} against {{sequence_comparison.l1.swap_spatial:percent}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [1180, 520, 1740, 720], text: "the real SequenceComparator\n{{sequence_comparison.l1.average_parameters:,}} against\n{{sequence_comparison.l1.spatial_parameters:,}} parameters", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 600, 1120, 720], text: "the swap: {{sequence_comparison.l1.swap_gain:points}}, {{sequence_comparison.l1.swap_error_ratio}}× fewer errors · counting: {{sequence_comparison.l1.counting_gap:points}}", font: diagram_text, outline: aqua, appear: 2, highlight: [2, 3]}
+    narration:
+      - "Both variants ran inside the real SequenceComparator, and the chart shows their test error, so shorter is better."
+      - "On counting with random viewpoints, at {{sequence_comparison.l1.counting_image_size}} pixels for {{sequence_comparison.l1.counting_steps:,}} steps, the default scored {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}: averaging suits a task where position means nothing."
+      - "On a fixed-camera swap of {{sequence_comparison.l1.swap_blob_count:words}} blobs with {{sequence_comparison.l1.swap_swapped_count:words}} traded, at {{sequence_comparison.l1.swap_image_size}} pixels for {{sequence_comparison.l1.swap_steps}} steps, the default stalled at {{sequence_comparison.l1.swap_average:percent}} while the spatial pool reached {{sequence_comparison.l1.swap_spatial:percent}}: {{sequence_comparison.l1.swap_gain:points}}, {{sequence_comparison.l1.swap_error_ratio}} times fewer errors."
+      - "So the report proposes an option, not a new default: averaging for changing viewpoints, a spatial pre-pool for fixed cameras, flatten keeping positions only at the price of the oversized attention."
+
+  - kind: html
+    page: diagram
+    title: "One augmentation draw for both members"
+    code_reference: "vision_training/data/sequence/sequence_pair_dataset.py · SequencePairDataset"
+    elements:
+      - {type: stack, box: [40, 80, 200, 240], count: 5, offset: 8, fill: aqua, label: "before frames", highlight: [0]}
+      - {type: stack, box: [40, 360, 200, 520], count: 5, offset: 8, fill: magenta, label: "after frames", highlight: [0]}
+      - {type: arrow, points: [[250, 160], [380, 300]]}
+      - {type: arrow, points: [[250, 440], [380, 320]]}
+      - {type: box, box: [390, 230, 760, 390], text: "one sample:\nboth members along\nthe frame axis", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[770, 310], [880, 310]]}
+      - {type: box, box: [890, 230, 1280, 390], text: "DataAugmenter\none brightness, contrast,\nhaze and crop draw", font: diagram_small, outline: red, highlight: [0, 3]}
+      - {type: box, box: [1320, 40, 1740, 300], text: "in training:\nboth members always\nshare the lighting", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1320, 330, 1740, 590], text: "in production:\nthe after visit under\nanother light, another pose", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1740, 730], text: "random crop: down to {{sequence_comparison.l2.minimum_side_kept:percent_label}} of each side, up to {{sequence_comparison.l2.crop_area_removed:percent}} of the area removed\na change at the border can be cut while the label stays", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "The pair data set lays both members along one frame axis, so the augmentation draws a single brightness, contrast, haze and crop for both."
+      - "Say the after visit had a cloudier sky: training never shows such a lighting gap, so the model may read any photometric difference as a change."
+      - "The template also turns random crop on, removing up to {{sequence_comparison.l2.crop_area_removed:percent}} of the image, which can cut a change at the border while the label still says changed."
+      - "The proposed fix is one photometric draw per member, shared by its frames, with random crop off; the mechanism is confirmed, the gain is still a hypothesis."
+
+  - kind: yaml
+    title: "The augmentation of the template"
+    code_reference: "vision_training/configurations/sequence_comparison/configuration_example.yaml · Data.data_augmentation"
+    source:
+      file: vision_training/configurations/sequence_comparison/configuration_example.yaml
+      keys: [Data.data_augmentation.independent_frames, Data.data_augmentation.types.random_crop]
+    highlights:
+      - {key: Data.data_augmentation.independent_frames, sentences: [0]}
+      - {match: "# Geometric augmentations, shared by both members", sentences: [0]}
+      - {key: Data.data_augmentation.types.random_crop, sentences: [0]}
+    narration:
+      - "In the file, independent frames is off, and random crop is on, right under a comment asking to turn off the geometric types that can change the pair class."
+
+  - kind: text_panel
+    title: "Medium-severity hindrances"
+    font_size: 30
+    columns:
+      - heading: "the cross attention fusion"
+        lines:
+          - "LayerNorm(x + CrossAttn(x, y))"
+          - "  no positional encoding, no FFN"
+          - "  pulls before and after closer"
+          - "  before they are subtracted"
+          - "to try: [x, x - CrossAttn(x, y)]"
+          - "  or pre-norm with an FFN"
+      - heading: "shared sequence optimization"
+        lines:
+          - "recurrent backpropagation unclipped"
+          - "constant Adam: no warmup,"
+          - "  no weight decay, no EMA"
+          - "dropout on [a, b, b - a] separately"
+          - "weight decay, once set, on norms"
+          - "temporal convolution unnormalized"
+    narration:
+      - "The cross attention fusion adds and normalizes with no positions and no feed-forward layer, which may pull the members together before their difference; the report suggests alternatives, none measured."
+      - "The shared sequence hindrances, from unclipped recurrent gradients to a constant learning rate, are covered in the sequence classification video."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Average pooling erases where a change happened", sentences: [0]}
+      - {text: "Fixed-camera swap: {{sequence_comparison.l1.swap_gain:points}} with a spatial pool", sentences: [1]}
+      - {text: "Random viewpoints: averaging stays right", sentences: [2]}
+      - {text: "One augmentation draw, and a crop that can cut the change", sentences: [3]}
+    narration:
+      - "To recap: averaging every frame map before the members meet removes the position of a change."
+      - "On a fixed-camera swap, a small spatial pool gained {{sequence_comparison.l1.swap_gain:points}}."
+      - "On counting with random viewpoints, averaging stayed slightly ahead, so the fix is an option, not a new default."
+      - "And both members share one augmentation draw, while the template crop can remove the very region that changed."
+      - "The next chapter covers the metrics, the speed and the memory."

@@ -1,0 +1,179 @@
+# Sequence comparison audit, chapter 2: the bugs of documentation/task_audit/sequence_comparison.md: the test folder of
+# the template pointing to the validation manifests, the speed benchmark dividing padded exports by real frames, the
+# cross attention built on flattened maps without a size check, and the medium and low-severity bugs. Coordinates of the
+# html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
+# audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories: red for the bugs, aqua for
+# accuracy, yellow for metrics, violet for speed.
+series: sequence_comparison
+series_title: "Audit · Sequence Comparison (CMP)"
+chapter: 2
+title: "The bugs"
+output_name: audit_sequence_comparison_02_the_bugs
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_comparison]
+references:
+  - "documentation/task_audit/sequence_comparison.md"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.count_benchmark_frames"
+  - "vision_training/models/sequence/member_fusion.py · MemberFusion"
+  - "vision_training/models/model_transfer.py · compare_classification_heads"
+  - "vision_training/data/split_description.py · count_split_pairs"
+  - "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule"
+scenes:
+  - kind: title_card
+    heading: "The bugs"
+    subheading: "A leaking test split, a skewed benchmark, an attention without limits"
+    footnote: "Audit · Sequence Comparison (CMP) · the second chapter"
+    narration:
+      - "The report holds {{sequence_comparison.scorecard.bugs:words}} high-severity bugs for this task, all proven in the code, and {{sequence_comparison.scorecard.bugs_grouped:words}} smaller ones; each makes a number you read wrong."
+
+  - kind: yaml
+    title: "The template tests on the validation split"
+    code_reference: "vision_training/configurations/sequence_comparison/configuration_example.yaml · ExperimentConfiguration"
+    source:
+      file: vision_training/configurations/sequence_comparison/configuration_example.yaml
+      keys: [ExperimentConfiguration.train_data_folder, ExperimentConfiguration.validation_data_folder, ExperimentConfiguration.test_data_folder, ExperimentConfiguration.validation_iteration_ratio]
+    highlights:
+      - {key: ExperimentConfiguration.validation_data_folder, sentences: [0]}
+      - {key: ExperimentConfiguration.test_data_folder, sentences: [0]}
+      - {key: ExperimentConfiguration.validation_iteration_ratio, sentences: [1]}
+    narration:
+      - "Suppose you start a run from the template: its validation folder and its test folder point to the same manifests, those of the validation split."
+      - "With validation on, the run is tuned on the very pairs it is then tested on."
+
+  - kind: html
+    page: diagram
+    title: "What the shared folder feeds"
+    code_reference: "vision_training/configurations/sequence_comparison/configuration_example.yaml · ExperimentConfiguration.test_data_folder"
+    elements:
+      - {type: box, box: [40, 250, 520, 430], text: "manifests/validation\nvalidation_data_folder\ntest_data_folder", font: diagram_text, outline: red, highlight: [0]}
+      - {type: arrow, points: [[530, 340], [760, 90]]}
+      - {type: arrow, points: [[530, 340], [760, 230]]}
+      - {type: arrow, points: [[530, 340], [760, 370]]}
+      - {type: arrow, points: [[530, 340], [760, 510]]}
+      - {type: box, box: [770, 40, 1300, 140], text: "test metrics in Results.txt", font: diagram_text, outline: border}
+      - {type: box, box: [770, 180, 1300, 280], text: "the best_model checkpoint", font: diagram_text, outline: border}
+      - {type: box, box: [770, 320, 1300, 420], text: "class_thresholds.json", font: diagram_text, outline: border}
+      - {type: box, box: [770, 460, 1300, 560], text: "the parity check of the export", font: diagram_text, outline: border}
+      - {type: box, box: [1350, 40, 1740, 560], text: "all chosen or scored\non pairs the run\nwas selected on:\noptimistic numbers,\nno warning", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1740, 720], text: "fix: test_data_folder → manifests/test, and a warning when both folders are equal while validation is on", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "That folder feeds the test metrics, the choice of the best model, the class thresholds and the parity check of the export."
+      - "Picture a team quoting the test accuracy of such a run: it carries the optimism of the selection, and nothing warns about it."
+      - "The fix is a line of the template, plus a warning when both folders are equal while validation is on."
+
+  - kind: code
+    title: "The speed benchmark drops the masks"
+    code_reference: "vision_training/trainers/sequence_comparison_trainer.py · SequenceComparisonTrainer.build_inference_inputs"
+    source:
+      file: vision_training/trainers/sequence_comparison_trainer.py
+      function: SequenceComparisonTrainer.build_inference_inputs
+      docstring: true
+    highlights:
+      - {match: "member_inputs = self.split_pair_batch", sentences: [0]}
+      - {match: "return \\{\"before_images\": member_inputs", sentences: [0]}
+    narration:
+      - "For the speed benchmark, build inference inputs keeps the frames and drops both masks, so the exports run every padded slot while the eager evaluation skips the padding."
+
+  - kind: html
+    page: diagram
+    title: "Different frames, the same divisor"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.count_benchmark_frames"
+    elements:
+      - {type: text, position: [880, 20], text: "one member of each pair of the batch, padded to the longest member · real frames bright, padding dark", font: diagram_small, colour: dim, anchor: ma}
+      - {type: grid, box: [40, 60, 1720, 320], values: "{{sequence_comparison.p2.padding_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [40, 370, 580, 560], text: "eager evaluation\nruns the real frames\n{{sequence_comparison.p2.real_frames}} frames", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [610, 370, 1150, 560], text: "TorchScript, ONNX, TensorRT\nrun every slot\n{{sequence_comparison.p2.padded_batch_frames}} frames", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 370, 1720, 560], text: "both divided by\nthe {{sequence_comparison.p2.real_frames}} real frames\nexports read up to {{sequence_comparison.b2.example_underreport}}× slower", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: benchmark uniform unpadded batches in every format, or count every padded frame for the runtimes without masks", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "In the example of the report, a batch of {{sequence_comparison.p2.pair_count:words}} pairs holds one with members of {{sequence_comparison.p2.long_pair_frames:words}} frames, and others with members of {{sequence_comparison.b2.example_short_frames:words}}."
+      - "The eager model runs the {{sequence_comparison.p2.real_frames}} real frames, the exports run all {{sequence_comparison.p2.padded_batch_frames}} slots, and count benchmark frames divides both by the real frames."
+      - "The export rows then read up to {{sequence_comparison.b2.example_underreport}} times slower than they are."
+      - "The fix is to time uniform, unpadded batches; training is not affected, only the table of the benchmark."
+
+  - kind: code
+    title: "The head check of the cross attention"
+    code_reference: "vision_training/configuration_processing/sequence_checks.py · check_fusion_configuration"
+    source:
+      file: vision_training/configuration_processing/sequence_checks.py
+      function: check_fusion_configuration
+      start: "# The cross attention splits the frame vectors"
+      end: "return errors"
+    highlights:
+      - {match: "last_block = list\\(convolutions.values\\(\\)\\)\\[-1\\]", sentences: [0]}
+      - {match: "last_block\\[1\\] % number_heads != 0", sentences: [0]}
+    narration:
+      - "The fusion check makes the heads divide the channels of the last block, which stays safe for a flattened map, but it never looks at the width the attention is built with."
+
+  - kind: html
+    page: diagram
+    title: "An attention of over a billion parameters"
+    code_reference: "vision_training/models/sequence/member_fusion.py · MemberFusion"
+    elements:
+      - {type: text, position: [40, 30], text: "last map of a {{sequence_comparison.b3.image_size}} pixel frame", font: diagram_small, colour: dim, anchor: la}
+      - {type: cuboid, box: [60, 90, 230, 260], depth: 30, fill: blue, label: "{{sequence_comparison.b3.map_size}}×{{sequence_comparison.b3.map_size}}×{{sequence_comparison.b3.map_channels}}", highlight: [0]}
+      - {type: arrow, points: [[290, 175], [440, 175]], label: "flatten", label_position: [365, 150]}
+      - {type: box, box: [450, 120, 820, 230], text: "{{sequence_comparison.b3.frame_features:,}} features\nper frame", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[830, 175], [980, 175]]}
+      - {type: box, box: [990, 100, 1720, 250], text: "nn.MultiheadAttention(embed_dim={{sequence_comparison.b3.frame_features}})\nin MemberFusion, type cross_attention", font: diagram_monospace_small, outline: red, highlight: [0]}
+      - type: bars
+        box: [40, 320, 1080, 560]
+        orientation: horizontal
+        values: "{{sequence_comparison.b3.parameter_bars}}"
+        labels: ["backbone", "cross attention"]
+        value_labels: ["about {{sequence_comparison.b3.backbone_parameters:,}}", "{{sequence_comparison.b3.attention_parameters:,}}"]
+        colours: [blue, red]
+        label_width: 220
+        appear: 1
+        highlight: [1]
+      - {type: box, box: [1340, 320, 1720, 560], text: "{{sequence_comparison.b3.weights_gibibytes}} GiB of weights\n{{sequence_comparison.b3.adam_gibibytes}} GiB with Adam", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: check the real frame width, and project it to a configurable size before the attention", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "With the template backbone, a {{sequence_comparison.b3.image_size}} pixel frame ends as a {{sequence_comparison.b3.map_size}} by {{sequence_comparison.b3.map_size}} map of {{sequence_comparison.b3.map_channels}} channels; flatten it under a cross attention fusion, and the attention is {{sequence_comparison.b3.frame_features:,}} features wide."
+      - "It holds {{sequence_comparison.b3.attention_parameters:,}} parameters, about {{sequence_comparison.b3.parameter_ratio:,}} times the backbone: {{sequence_comparison.b3.weights_gibibytes}} gibibytes of weights, {{sequence_comparison.b3.adam_gibibytes}} with the Adam states, and no warning."
+      - "The fix is to check the real width, and to project it to a configurable size before the attention."
+
+  - kind: text_panel
+    title: "The smaller bugs"
+    font_size: 32
+    columns:
+      - heading: "model transfer"
+        lines:
+          - "compare_classification_heads"
+          - "  ignores Fusion.type and"
+          - "  the width of TemporalModel"
+          - "MemberFusion is not transferable:"
+          - "  left random, without warning"
+          - ""
+          - "count_split_pairs"
+          - "  counts the pairs that"
+          - "  label_mapping leaves out"
+      - heading: "export and deployment"
+        lines:
+          - "FP16 TorchScript of the attention:"
+          - "  LayerNorm kept in FP32,"
+          - "  a possible dtype mismatch"
+          - "  (Hypothesis, not measured)"
+          - ""
+          - "TransformerTemporalModule:"
+          - "  a longer sequence than"
+          - "  maximum_sequence_length fails"
+          - "  with an opaque shape error"
+    narration:
+      - "Among the smaller bugs, the model transfer ignores the fusion type and never transfers the member fusion, and count split pairs counts pairs that the label mapping drops."
+      - "An FP16 TorchScript export of the attention may fail, a hypothesis, and a deployed Transformer fed a sequence longer than its maximum fails with an opaque shape error."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "The template tests on the validation split", sentences: [0]}
+      - {text: "The benchmark divides padded exports by real frames", sentences: [1]}
+      - {text: "Flatten plus cross attention: over a billion parameters", sentences: [2]}
+      - {text: "Smaller: transfer, split counts, FP16, long sequences", sentences: [3]}
+    narration:
+      - "To recap: the template tests on the validation split, so its test numbers, thresholds and parity check are optimistic."
+      - "The benchmark divides padded exports by real frames, so the export rows look slower than they are."
+      - "Flattened maps under a cross attention build over a billion parameters, and no check warns you."
+      - "And the smaller bugs touch the transfer, the split counts, the FP16 export and long sequences."
+      - "The next chapter turns to accuracy."
