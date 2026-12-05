@@ -1,0 +1,117 @@
+# Semantic segmentation audit, chapter 1: how documentation/task_audit/semantic_segmentation.md was made (a static read
+# of the code, then GB10 timing probes and ablations on the 36-class synthetic shapes), what its statuses say about the
+# strength of the evidence, the setup of its short runs, its scorecard, and where every priority finding acts on the
+# path of an image through the task. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the
+# facts are read from the report by audit_tutorials/figures/semantic_segmentation/figures.py. Colours of the categories
+# in every audit video: red for the bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet
+# for speed and memory.
+series: semantic_segmentation
+series_title: "Audit · Semantic Segmentation (SEG)"
+chapter: 1
+title: "How the audit was made"
+output_name: audit_semantic_segmentation_01_how_the_audit_was_made
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [semantic_segmentation]
+references:
+  - "documentation/task_audit/semantic_segmentation.md"
+  - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+  - "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter"
+scenes:
+  - kind: title_card
+    heading: "The semantic segmentation audit"
+    subheading: "What was found, how it was proven, and what to change first"
+    footnote: "Audit · Semantic Segmentation (SEG) · the first chapter"
+    narration:
+      - "This video walks through the audit of the semantic segmentation task, which gives every pixel a class with a U-Net: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How the evidence was gathered"
+    code_reference: "documentation/task_audit/semantic_segmentation.md"
+    elements:
+      - {type: box, box: [20, 30, 540, 250], text: "static code audit\n{{semantic_segmentation.audit.static_date}}\nread-only, every claim cites\nits file and lines", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
+      - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes and ablations\n{{semantic_segmentation.audit.first_measurement_date}} to {{semantic_segmentation.audit.last_measurement_date}}\ntimings of single functions,\nthe real U-Net on synthetic shapes", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven by reading the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 530, 1740, 710], text: "ablations: {{semantic_segmentation.setup.small_image_size}} pixels for {{semantic_segmentation.setup.small_steps:,}} steps, {{semantic_segmentation.setup.large_image_size}} pixels for {{semantic_segmentation.setup.large_steps:,}} cosine steps, batch {{semantic_segmentation.setup.batch_size}}, AdamW {{semantic_segmentation.setup.learning_rate}}\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+    narration:
+      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
+      - "Claims a measurement could settle were then run on the GB10 GPU: timings of single functions, and ablations of the real U-Net on synthetic shapes."
+      - "The report gives every finding a severity, a status, its lines and a fix."
+      - "The status is the strength of the evidence: Confirmed is proven in the code, GB10 is measured, Hypothesis is not."
+      - "Should you weigh a gain, the ablations trained {{semantic_segmentation.setup.small_steps:,}} steps at {{semantic_segmentation.setup.small_image_size}} pixels and {{semantic_segmentation.setup.large_steps:,}} at {{semantic_segmentation.setup.large_image_size}}: short synthetic runs, a direction, not the number of your data."
+
+  - kind: html
+    page: diagram
+    title: "The scorecard"
+    code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
+    elements:
+      - type: grouped_bars
+        box: [40, 40, 1100, 700]
+        orientation: horizontal
+        groups: "{{semantic_segmentation.scorecard.category_names}}"
+        label_width: 330
+        series:
+          - {name: "priority findings, the overview table", colour: aqua, values: "{{semantic_segmentation.scorecard.category_counts}}", value_labels: "{{semantic_segmentation.scorecard.category_count_labels}}"}
+          - {name: "smaller items", colour: dim, values: "{{semantic_segmentation.scorecard.grouped_counts}}", value_labels: "{{semantic_segmentation.scorecard.grouped_count_labels}}"}
+        highlight: [0]
+      - {type: box, box: [1160, 60, 1740, 300], text: "{{semantic_segmentation.scorecard.measured}} priority findings\nmeasured on the GB10\n{{semantic_segmentation.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1160, 360, 1740, 680], text: "{{semantic_segmentation.scorecard.refuted_or_revised}} refuted by\nits measurement\n{{semantic_segmentation.scorecard.non_issues}} verified\nnon-issues", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "The report holds {{semantic_segmentation.scorecard.total:words}} priority findings and {{semantic_segmentation.scorecard.grouped_total:words}} smaller items: {{semantic_segmentation.scorecard.bugs:words}} bugs, {{semantic_segmentation.scorecard.accuracy:words}} on accuracy, {{semantic_segmentation.scorecard.metrics:words}} on metrics and {{semantic_segmentation.scorecard.speed:words}} on speed."
+      - "Of those, {{semantic_segmentation.scorecard.measured:words}} were measured on the GPU and {{semantic_segmentation.scorecard.static:words}} rest on the code."
+      - "Measurement refuted {{semantic_segmentation.scorecard.refuted_or_revised:words}}, and {{semantic_segmentation.scorecard.non_issues:words}} verified non-issues close the report."
+
+  - kind: html
+    page: diagram
+    title: "Where the findings act"
+    code_reference: "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter"
+    elements:
+      - {type: box, box: [20, 30, 340, 170], text: "recipe:\nthe configuration", font: diagram_small, outline: border}
+      - {type: arrow, points: [[344, 100], [366, 100]]}
+      - {type: box, box: [370, 30, 690, 170], text: "U-Net: backbone,\ndecoder, head", font: diagram_small, outline: border}
+      - {type: arrow, points: [[694, 100], [716, 100]]}
+      - {type: box, box: [720, 30, 1040, 170], text: "losses", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1044, 100], [1066, 100]]}
+      - {type: box, box: [1070, 30, 1390, 170], text: "training step:\nbatch metrics", font: diagram_small, outline: border}
+      - {type: arrow, points: [[1394, 100], [1416, 100]]}
+      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation:\nmetrics, tiles", font: diagram_small, outline: border}
+      - {type: box, box: [40, 200, 320, 270], text: "a bare recipe", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 200, 670, 270], text: "narrow last level", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 285, 670, 355], text: "no shortcuts", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [740, 200, 1020, 270], text: "background basin", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 285, 1020, 355], text: "smoothing denominator", font: diagram_small, outline: red, text_colour: red, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 370, 1020, 440], text: "one-hot Dice", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [740, 455, 1020, 525], text: "Lovász, softmaxes", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1090, 200, 1370, 270], text: "batch metric syncs", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1440, 200, 1720, 270], text: "background in Mean IoU", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [1440, 285, 1720, 355], text: "doubled tiles", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
+      - {type: box, box: [1440, 370, 1720, 440], text: "histogram contention", font: diagram_small, outline: violet, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1440, 455, 1720, 525], text: "boundary loop, refuted", font: diagram_small, outline: dim, text_colour: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [20, 600, 425, 680], text: "bugs", font: diagram_small, fill: red, text_colour: card}
+      - {type: box, box: [455, 600, 860, 680], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
+      - {type: box, box: [890, 600, 1295, 680], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
+      - {type: box, box: [1325, 600, 1730, 680], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
+    narration:
+      - "Picture an image crossing the task: each finding sits where it acts, red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
+      - "The recipe has no warmup or deep supervision, and the U-Net no shortcuts and a narrow last level."
+      - "The losses hold a background basin, a questioned denominator, a costly one-hot Dice and Lovász sorts."
+      - "Every training step waits on its batch metrics."
+      - "The evaluation counts background in its headline mean, doubles some tiles and queues its histograms; the boundary loop stays."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "A static read first, then GB10 measurements", sentences: [0]}
+      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
+      - {text: "Every priority finding placed on the path of an image", sentences: [2]}
+    narration:
+      - "To recap: the audit read the code first, then measured what reading could not settle."
+      - "The status tells how strong a finding is, and short runs give directions."
+      - "And the map places each finding from the recipe to the evaluation."
+      - "The next chapter opens the bugs."
