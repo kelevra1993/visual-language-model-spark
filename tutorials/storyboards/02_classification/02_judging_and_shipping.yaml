@@ -353,7 +353,7 @@ scenes:
       - "Exported from that page, every checkpoint, weights and temperature gets its own Triton repository in the Exports folder of the run, with the record and the console output of the export."
       - "Faced with several evaluated checkpoints, the export only accepts the thresholds saved on the evaluation of the exported iteration and weights, and takes those of the checkpoint evaluation folder when the evaluation folder of the training holds some too."
       - "Run by the export model script without its use saved temperature flag, the export keeps a temperature of one and copies no thresholds."
-      - "Long before any export, the launch of every training prints the Export Sizes panel after the Model Size panel: the estimated size of the PyTorch weights, the TorchScript and ONNX files, the TensorRT engines and the checkpoint."
+      - "Long before any export, the launch of every training prints the Export Sizes panel: the parameters of the model and the estimated size of the PyTorch weights, the TorchScript and ONNX files, the TensorRT engines and the checkpoint."
 
   - kind: summary
     title: "Recap"

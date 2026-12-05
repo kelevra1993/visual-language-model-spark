@@ -1,6 +1,6 @@
 """
 Size of every file a model of the training is turned into, printed in the Export Sizes panel at the launch of every
-training of a task Triton serves (BaseTrainer, after the Model Size panel of TaskModel.print_model_size_summary): the
+training of a task Triton serves (BaseTrainer, after the model summary panels), with the parameters of the model: the
 PyTorch weights in FP32 and FP16, the TorchScript file in FP32 and FP16, the ONNX graph and weights, the TensorRT
 engines in FP32 and FP16 built by Triton (deployment/export_model.py and triton_configuration.py) and the training
 checkpoint of every saved iteration (trainers/checkpointing.py). Each size is estimated from a formula when the formula
@@ -81,7 +81,7 @@ ONNX_MARGIN = 0.03
 # from 0.15 to 1.54 % below them, the casts autocast adds to the traced code being left out
 TORCHSCRIPT_HALF_PRECISION_MARGIN = 0.02
 
-# Megabytes of the panel, as in the Model Size panel, and the spaces indenting its table of formats
+# Megabytes of the panel and the spaces indenting its table of formats
 BYTES_PER_MEGABYTE = 1e6
 TABLE_INDENT = 3
 
@@ -574,7 +574,7 @@ def format_size(row: ExportSizeRow) -> str:
 
 def print_export_size_summary(export_sizes: ExportSizes) -> None:
     """
-    Prints the Export Sizes panel after the Model Size panel at the launch of a training: the parameters the exports
+    Prints the Export Sizes panel after the model summary panels at the launch of a training: the parameters the exports
     keep, then, indented under them, the size of every format with how it was obtained, the time taken in the subtitle
     and the errors of a failed trace or probe below the table.
 

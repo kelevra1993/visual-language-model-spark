@@ -135,7 +135,7 @@ class ImageClassifier(TaskModel):
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the backbone, the classification head and the whole classifier for the model size summary.
+        Lists the backbone, the classification head and the whole classifier.
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.

@@ -194,7 +194,7 @@ main()                                         entry point of every task: --conf
 │       ├── build_optimizer()                  Adam, AdamW or SGD; moving average of the weights
 │       ├── get_tracked_metrics() + MetricTracker.__init__()
 │       ├── print_experiment_information() -> describe_split() -> count_split_samples()
-│       ├── print_summary() / print_receptive_field_summary() / print_model_size_summary()
+│       ├── print_summary() / print_receptive_field_summary()
 │       ├── estimate_export_sizes() + print_export_size_summary()
 │       ├── view_input_batches()               only with view_input_images, then exits
 │       ├── benchmark_speed()                  only with benchmark_speed, then exits
@@ -597,14 +597,12 @@ The backbone panel of `print_summary()` (Step 2.24) for a 256×256 image is belo
 │ Normalization Strategy: Batch                                                │
 │                                                                              │
 │  - Convolution Block 1                                                       │
-│    - Modules      : Squeeze-and-Excitation                                   │
-│    - Input Shape  : [1, 3, 256, 256]                                         │
-│    - Output Shape : [1, 64, 128, 128]                                        │
+│    - Modules           : Squeeze-and-Excitation                              │
+│    - In and Out Shapes : [1, 3, 256, 256] → [1, 64, 128, 128]                │
 │  ...                                                                         │
 │  - Convolution Block 6                                                       │
-│    - Modules      : Residual Shortcuts, Squeeze-and-Excitation               │
-│    - Input Shape  : [1, 64, 8, 8]                                            │
-│    - Output Shape : [1, 64, 8, 8]          <- no pooling: last_max_pooling   │
+│    - Modules           : Residual Shortcuts, Squeeze-and-Excitation          │
+│    - In and Out Shapes : [1, 64, 8, 8] → [1, 64, 8, 8]   <- no pooling       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 Final Backbone output shape: [1, 64, 8, 8]
 ```
@@ -703,27 +701,11 @@ The panel below is the ImageNet-1k launch (folder and split names are links).
 ### Step 2.23 — `describe_split()` → `count_split_samples()`
 Called once per split. `count_split_samples()` reads the split's `labels.json` (`read_manifest()`, already parsed, Step 1.1) and returns its samples and categories, counted before the label mapping. The training size gives the iterations per epoch.
 
-### Step 2.24 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
+### Step 2.24 — `print_summary()` / `print_receptive_field_summary()`
 These panels describe the model before training.
 - `print_summary()` (always): every backbone block traced with a dummy image (Step 2.14), then the head panel (`print_classification_head_summary()`).
-- `print_receptive_field_summary()` (only with `diagnosis_modes.compute_receptive_field`): the receptive field of every layer.
-- `print_model_size_summary()` (always): parameters and size of backbone, head and model.
-- Then the Export Sizes panel (`print_export_size_summary()` on `estimate_export_sizes()`): the parameters `InferenceClassifier` reads and the size of every export format and of the checkpoint, with its method (a margin, `traced` for TorchScript written to a temporary `model.pt`, `range` for TensorRT). A failed probe prints `failed` in red with the error and training goes on.
-
-The size panel of the ImageNet-1k model is below.
-```text
-╭─────────────────────── Model Size ───────────────────────╮
-│ Backbone                                                 │
-│   - Parameters           : 746,752                       │
-│   - Trainable Parameters : 746,752                       │
-│   - Estimated Size       : 3.00 MB                       │
-│ ...                                                      │
-│ Total Model                                              │
-│   - Parameters           : 3,234,280                     │
-│   - Trainable Parameters : 3,234,280                     │
-│   - Estimated Size       : 12.95 MB                      │
-╰──────────────────────────────────────────────────────────╯
-```
+- `print_receptive_field_summary()` (only with `diagnosis_modes.compute_receptive_field`): the output size, stride and receptive field of every block, one line each (its max pooling, or its last convolution without one).
+- Then the Export Sizes panel (`print_export_size_summary()` on `estimate_export_sizes()`): the parameters of the model, those `InferenceClassifier` reads and the size of every export format and of the checkpoint, with its method (a margin, `traced` for TorchScript written to a temporary `model.pt`, `range` for TensorRT). A failed probe prints `failed` in red with the error and training goes on.
 
 The Export Sizes panel below is the 35-class `configuration_synthetic_shapes.yaml` model (Adam, no moving average, CPU, 2026-11-25); the classifier exports every parameter.
 ```text

@@ -74,7 +74,7 @@ REMOVED_SETTINGS = {
     "ExperimentConfiguration.resume_training": ("a run always resumes from the last checkpoint of its folder; to "
                                                 "train from scratch, set another 'run_name_suffix' or "
                                                 "'experiment_folder', or move the run folder away", []),
-    "ExperimentConfiguration.diagnosis_modes.compute_model_size": ("the model size is always printed at launch", []),
+    "ExperimentConfiguration.diagnosis_modes.compute_model_size": ("the parameters of the model are always printed at launch, in the Export Sizes panel", []),
     "ExperimentConfiguration.diagnosis_modes.verbose": ("the verbose mode no longer exists", []),
     "Optimization.mixed_precision": ("the training and validation forward passes always run in bfloat16 (mixed "
                                      "precision), the weights and the test evaluation staying in float32", []),

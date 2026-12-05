@@ -2,7 +2,7 @@
 Tests of ImageClassifier and of the classification head of vision_training/models/classification: output shapes and
 probabilities, the class weights buffer, the classification loss of the labelled images of a distillation batch, the
 decorrelation loss of the hidden features of the head, the global pooling shapes and the head sized by the flattened
-feature map.
+feature map, and the launch panels describing the backbone with one line per block.
 """
 
 import pytest
@@ -227,3 +227,38 @@ def test_unknown_global_pooling_is_refused() -> None:
         ImageClassifier(configuration=configuration, device=device, dtype=dtype)
     with pytest.raises(expected_exception=ValueError, match="The global pooling must be one of .* got 'avg'"):
         build_global_pooling(global_pooling="avg")
+
+
+def test_summary_panels_give_one_line_per_block(capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that the launch panels describe the backbone block by block: the architecture panel gives the input and
+    output shapes of every block on one line, and the receptive field panel gives one line per block, its max pooling
+    or, for the last block without pooling, its last convolution, whose receptive field is hand computed from 3 by 3
+    convolutions and 2 by 2 poolings (4, 10, 30, then 62 after the two convolutions of the last block).
+
+    Args:
+        capsys (pytest.CaptureFixture): The captured standard output of the printed panels.
+    """
+    configuration, device, dtype = get_classification_model_configuration(output_mode="multi_class")
+    configuration["Backbone"]["last_max_pooling"] = False
+    model = ImageClassifier(configuration=configuration, device=device, dtype=dtype)
+
+    # One shape line per block, the input and output shapes joined by an arrow
+    model.backbone.print_summary()
+    architecture_text = capsys.readouterr().out
+    shape_lines = [line for line in architecture_text.splitlines() if "In and Out Shapes" in line]
+    expected_shapes = ["[1, 3, 64, 64] → [1, 8, 32, 32]", "[1, 8, 32, 32] → [1, 16, 16, 16]",
+                       "[1, 16, 16, 16] → [1, 16, 8, 8]", "[1, 16, 8, 8] → [1, 32, 8, 8]"]
+    assert len(shape_lines) == len(expected_shapes)
+    assert all(expected_shape in line for expected_shape, line in zip(expected_shapes, shape_lines))
+    assert "Input Shape" not in architecture_text and "Output Shape" not in architecture_text
+
+    # One receptive field line per block, describing its last layer
+    model.print_receptive_field_summary()
+    block_lines = [line for line in capsys.readouterr().out.splitlines() if "Block " in line]
+    expected_lines = ["Block 1 - Max Pooling    : Output 32x32x8 | Stride 2 | Receptive Field 4 ",
+                      "Block 2 - Max Pooling    : Output 16x16x16 | Stride 4 | Receptive Field 10 ",
+                      "Block 3 - Max Pooling    : Output 8x8x16 | Stride 8 | Receptive Field 30 ",
+                      "Block 4 - Convolution 2  : Output 8x8x32 | Stride 8 | Receptive Field 62 "]
+    assert len(block_lines) == len(expected_lines)
+    assert all(expected_line in line for expected_line, line in zip(expected_lines, block_lines))

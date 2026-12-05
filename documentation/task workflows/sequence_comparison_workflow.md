@@ -374,13 +374,12 @@ Adam, base_learning_rates [0.001]     tracked: Total Loss, Classification Loss, 
 - Iterations Per Epoch    : 125
 ```
 
-### Step 2.21 — `print_summary()` / `print_model_size_summary()`
-The comparator adds the Member Fusion panel and a fusion line in the size panel. The Export Sizes panel follows: its forward pass is that of `InferenceSequenceComparator`, so backbone operators are counted once per member (once in all with the `pair` scope) and weights once.
+### Step 2.21 — `print_summary()`
+The comparator adds the Member Fusion panel. The Export Sizes panel follows: its forward pass is that of `InferenceSequenceComparator`, so backbone operators are counted once per member (once in all with the `pair` scope) and weights once.
 
 **Example output** (shortened)
 ```text
 Member Fusion: Type difference, Number Heads 4, Dropout Rate 0.0, Sequence Normalization Scope member, Output Features 192
-Model Size:  Member Fusion 0 parameters   Total Model 196,130 parameters, 0.79 MB
 ```
 
 ### Step 2.22 — `view_input_batches()` → `show_input_samples()`

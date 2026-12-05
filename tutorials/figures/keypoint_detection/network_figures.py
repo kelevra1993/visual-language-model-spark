@@ -133,7 +133,7 @@ def describe_network(inference_facts: Dict[str, Any], configuration: Dict[str, A
         normalization=network_configuration["normalization"], device=torch.device("cpu"), dtype=torch.float32)
     facts["branch_refinement_layers"] = higher_resolution_branch.refinement.number_layers
 
-    # Parameters of every component, as the model size panel of the trainer counts them
+    # Parameters of every component given by get_size_components of the model
     parameters = inference_facts["inference_parameters"]
     facts.update({"network_modules_per_stage": str(modules_per_stage),
                   "network_total_modules": sum(modules_per_stage),

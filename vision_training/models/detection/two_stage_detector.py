@@ -1198,7 +1198,7 @@ class TwoStageDetector(TaskModel):
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the components of the detector whose size is reported by the model size summary of TaskModel: the
+        Lists the components of the detector whose parameters are counted apart (TaskModel.get_size_components): the
         backbone, the neck when it has layers, the region proposal heads, the detection heads and the whole detector.
 
         Returns:

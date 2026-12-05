@@ -316,7 +316,6 @@ Every split line gives its sequences and frames, then the sequences kept and the
 ### Step 2.14 — `print_summary()` / `view_input_batches()` / `restore_last_model()`
 The panels of `sequence_classification_workflow.md`, Step 2.21, with 128 temporal features and 71 classes. Blocks 2 and 4 change the channel count, so they have no residual shortcut. With `view_input_images`, every frame is captioned with its class (`get_frame_captions()`, `none` if unmapped).
 ```text
-Model Size: Backbone 183,648, Temporal Module 74,496, Classification Head 12,871, Total Model 271,015 parameters (1.09 MB)
 get_sample_caption() -> 'Classes : no_change > disappearing_parallelogram > appearing_l_shape > no_change > ...'
 We Generate A New Model That Will Be Trained From Scratch.            -> start_iteration = 1
 ```

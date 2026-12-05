@@ -252,7 +252,7 @@ def predict_sequences(model: TaskModel, batch: Dict[str, Any]) -> Dict[str, torc
 
 def count_model_parameters(model: TaskModel) -> Dict[str, int]:
     """
-    Counts the parameters of every component of a sequence model as its model size summary does (get_size_components:
+    Counts the parameters of every component of a sequence model as listed by the model (get_size_components:
     backbone, temporal module, classification head, whole model).
 
     Args:

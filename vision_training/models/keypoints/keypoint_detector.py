@@ -432,7 +432,7 @@ class KeypointDetector(TaskModel):
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
         Lists the stem, the high resolution network, the heatmap and tag head, the higher resolution branch when it is
-        on and the whole detector for the model size summary.
+        on and the whole detector.
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.

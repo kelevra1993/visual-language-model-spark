@@ -365,15 +365,13 @@ Every split line gives its images and annotations, distractors included; an epoc
 - Weight Moving Average   : decay 0.999, evaluated next to the trained weights
 ```
 
-### Step 2.11 — `print_summary()` / `print_receptive_field_summary()` / `print_model_size_summary()`
+### Step 2.11 — `print_summary()` / `print_receptive_field_summary()`
 `KeypointDetector.print_summary()` prints the backbone summary, the branches of every HRNet stage and the heads. The stem divides the image by 4 (max pooling after blocks 1 and 2, none after block 3). Every stem block changes the channel count (3 → 16 → 32 → 64), so none adds a residual shortcut, despite `residual_nets: True` and the `RES` token (`ConvolutionBlock.count_residual_additions()`). The HRNet branches and the refinement keep their width, so their 4 layers add 2 shortcuts each. The HRNet stages are numbered from 1; they are stages 2 to 4 of the HRNet paper.
 
 **Example output** (the model rebuilt on CPU; shortened)
 ```text
 Final Backbone output shape: [1, 64, 128, 128]
 HRNet Stage 3 (4 branches): 1/4 [1, 16, 128, 128], 1/8 [1, 32, 64, 64], 1/16 [1, 64, 32, 32], 1/32 [1, 128, 16, 16]
-Model Size: Backbone 80,672 | High Resolution Network 2,631,456 | Keypoint Head 162,278 | Higher Resolution Branch 238,739
-            Total Model 3,113,145 parameters (12.50 MB)
 ```
 The keypoint head is 16 × 9 × 256 + 2 × 256 + 256 × 486 + 486 = 162,278 parameters; the branch is mostly its transposed convolution (128,512). The stem sees only 30 pixels; context comes from the lower HRNet branches.
 

@@ -227,15 +227,14 @@ class Backbone(nn.Module):
             # Show the convolution modules used by this block, only when it is not a plain convolution block
             active_module_names = block.get_active_module_names()
             if active_module_names:
-                architecture_text += f"   - Modules      : {', '.join(active_module_names)}\n"
+                architecture_text += f"   - Modules           : {', '.join(active_module_names)}\n"
 
-            architecture_text += f"   - Input Shape  : {list(dummy_tensor.shape)}\n"
-
-            # Pass the dummy tensor through the block to compute the progressively
-            # downsampled spatial and channel dimensions
+            # Pass the dummy tensor through the block to compute the progressively downsampled spatial and channel
+            # dimensions, then give its input and output shapes on one line
+            input_shape = list(dummy_tensor.shape)
             with torch.no_grad():
                 dummy_tensor = block(input_tensor=dummy_tensor)
-            architecture_text += f"   - Output Shape : {list(dummy_tensor.shape)}\n\n"
+            architecture_text += f"   - In and Out Shapes : {input_shape} → {list(dummy_tensor.shape)}\n\n"
         self.train(mode=was_training)
 
         # Construct the rich panel wrapping the comprehensive textual summary for an elegant terminal visualization

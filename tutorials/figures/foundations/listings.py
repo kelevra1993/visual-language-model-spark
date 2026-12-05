@@ -3,7 +3,7 @@ Text listings of the foundations tutorials, written by the figure series of tuto
 so that the videos show the repository as it is: the folder tree of the real classification run (its configuration
 copy, records, checkpoints, logs, report and evaluation folders, one checkpoint and one evaluation expanded, without
 the configuration backups left by the converter of saved runs), and the summary panels the trainer prints at launch
-for that run (backbone, receptive field, model size), captured from the code of the repository on the CPU from the
+for that run (backbone, receptive field), captured from the code of the repository on the CPU from the
 saved configuration of the run, without any training. The storyboards show them as text excerpts (source file
 figures:foundations/listings/...). A run read from the committed run snapshots, which hold no checkpoint nor large
 file, gives the same tree from the listing of the real run folder committed with it (RUN_FOLDER_LISTING_NAME). It also
@@ -489,8 +489,6 @@ def make_listings(output_folder: Path, run_folder: Path, data_configuration_path
         data=capture_printed_text(printing_function=model.backbone.print_summary), encoding="utf-8")
     (listings_folder / "receptive_field_summary.txt").write_text(
         data=capture_printed_text(printing_function=model.print_receptive_field_summary), encoding="utf-8")
-    (listings_folder / "model_size_summary.txt").write_text(
-        data=capture_printed_text(printing_function=model.print_model_size_summary), encoding="utf-8")
 
     # Facts of the backbone chapter, the third block being the one drawn layer by layer
     backbone_facts = describe_backbone_blocks(model=model, example_block_number=3)

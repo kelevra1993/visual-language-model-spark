@@ -327,9 +327,8 @@ Adam, 1 parameter group, base_learning_rates [0.001], weight decay 0.0
 ### Step 2.14 — `print_summary()` / `view_input_batches()` / `restore_last_model()`
 The panels of the sequence labelling (temporal module `Output Features : 256`, head `Number Of Classes : 4`). The Export Sizes panel estimates the network alone, the GRU as one weighted operator (`sequence_classification_workflow.md`, Step 2.21); the decoder and ensembles are not estimated. With `view_input_images`, frames of wanted classes are captioned with their number and class, unselected frames with their number only (`get_frame_captions()`), and the panel starts with the frame of every wanted class (`get_sample_caption()`).
 
-**Example: the model size and the captions of the first training sequence**
+**Example: the captions of the first training sequence**
 ```text
-Model Size: Backbone 183,648, Temporal Module 148,992, Classification Head 16,708, Total Model 349,348 parameters (1.40 MB)
 get_sample_caption = 'Selected : circle 9, triangle 3, star 5'
 get_frame_captions = ['', '', '', 'triangle', '', 'star', '', '', '', 'circle', '']
 ```

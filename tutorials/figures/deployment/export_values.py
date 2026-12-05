@@ -351,7 +351,7 @@ def build_run_optimizer(model: torch.nn.Module, optimizer_name: str) -> torch.op
 
 def describe_export_sizes(output_folder: Path, classification_run_folder: Path) -> Dict[str, Any]:
     """
-    Writes the Export Sizes panel the launch of the README classifier prints after its Model Size panel
+    Writes the Export Sizes panel the launch of the README classifier prints after its summary panels
     (estimate_export_sizes and print_export_size_summary of vision_training/deployment/export_size_estimates.py), so
     that the export chapter shows that the size of every exported file is known before the training. The model is
     built on the CPU from the saved configuration of the run, its random weights giving the same sizes as the trained
