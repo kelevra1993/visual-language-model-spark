@@ -39,7 +39,7 @@ scenes:
       - {type: box, box: [40, 510, 1720, 640], text: "the measured fixes held: pos_weight lifted the rare-class F1 {{classification.b1.rare_f1_ratio}}×, the smooth augmentation {{classification.l2.final_gain:points}}", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
       - "No verified non-issues are listed, so here is what measurements and code show to work."
-      - "Multi-class weighting does what balanced intends, and the code already guards large-K evaluations: float32 probabilities, a sparse confusion matrix, boolean positives, curves on demand."
+      - "Multi-class weights do what balanced intends, and the code already guards large-K evaluations: float32 probabilities, a sparse confusion matrix, boolean positives, curves on demand."
       - "The export checks saved thresholds against their evaluation, and the measured fixes held."
 
   - kind: html
@@ -87,8 +87,8 @@ scenes:
       - {type: box, box: [40, 565, 640, 730], text: "Remove the training\nsoftmax for speed?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
       - {type: box, box: [670, 565, 1720, 730], text: "Not for speed: under {{classification.p2.step_share:percent_label}} of a step.\nRemove it because nothing reads it.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
     narration:
-      - "Suppose your multi-label run used balanced weighting: is it broken?"
-      - "Check its F1; the measured run collapsed, so retrain with pos weight."
+      - "Suppose your multi-label run used balanced class weights: is it broken?"
+      - "Check its F1; the measured run collapsed, so retrain with a positive weight."
       - "Can you trust the precision your thresholds promise?"
       - "Expect less in production, most for classes with few positives."
       - "Should your ImageNet-22k run switch augmentation now?"
@@ -107,7 +107,7 @@ scenes:
       - {text: "Large-K evaluation: memory and time, not accuracy", sentences: [5]}
       - {text: "Short synthetic runs: confirm on your data", sentences: [6]}
     narration:
-      - "To recap the whole audit: multi-label runs with balanced weighting need pos weight."
+      - "To recap the whole audit: multi-label runs with balanced class weights need a positive weight."
       - "Rank and threshold on logits, since float32 probabilities saturate."
       - "Fit thresholds and temperature on a calibration split."
       - "The head and the augmentation gave the largest measured gaps."

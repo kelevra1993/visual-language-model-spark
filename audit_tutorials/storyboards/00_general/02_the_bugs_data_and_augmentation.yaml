@@ -25,7 +25,7 @@ scenes:
     subheading: "Darkened borders, shifted boxes, starved groups, lost keypoints"
     footnote: "Audit · The Shared Pipeline · the second chapter"
     narration:
-      - "This chapter takes the bugs that corrupt the data before the model sees it, all proven in the code."
+      - "This chapter takes the bugs that corrupt the data before the model, all proven in the code."
 
   - kind: code
     title: "The bilinear fill of the rotation"
@@ -79,7 +79,7 @@ scenes:
     narration:
       - "A border pixel of {{general.b1.pixel_value:.0f}}, half covered, should give {{general.b1.correct_value}}, and gives {{general.b1.attenuated_value}}."
       - "With a fill other than zero, a plain image of the fill colour gets a dark seam, {{general.b1.seam_value}} instead of {{general.b1.seam_correct_value:.0f}}."
-      - "The function ports torchvision, which blends the same way, so the fix departs from torchvision on purpose."
+      - "The function ports torchvision, which blends the same way, so the fix departs from it on purpose."
       - "The fix adds the fill times the uncovered share, and skips the coverage channel when the fill is zero."
     literal_numbers: [zero]  # a fill of zero, the black fill value of random_rotation, a value of the method
 
@@ -146,7 +146,7 @@ scenes:
       - {type: box, box: [40, 440, 1160, 560], text: "with leftover batches, small groups still lose up to {{general.b8.maximum_drop:percent}} per pass, full groups none", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
       - {type: box, box: [40, 600, 1720, 720], text: "fix: carry the dropped indices over to the next pass, or pad mixed batches, so every image keeps the same chance", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "With grouped batches on, the sampler cuts every group into blocks and joins the blocks into batches."
+      - "With grouped batches on, the sampler cuts every group into blocks, then joins them into batches."
       - "Say a camera has twenty images and blocks hold thirty-two: its images all go to the leftover pool."
       - "When that pool holds less than a batch, it gives none: camera D is dropped on {{general.b8.always_dropped:percent_label}} of the passes."
       - "Otherwise, small groups still absorb the remainder, up to {{general.b8.maximum_drop:percent}} per pass."
@@ -175,7 +175,7 @@ scenes:
     narration:
       - "COCO keypoints are integer pixel indices, while the heatmaps and cv2 resize put the first pixel centre at {{general.b9.offset}}, so every keypoint lands up and to the left."
       - "clean bounding boxes keeps a keypoint only strictly before the right edge."
-      - "A left-right flip sends a keypoint on the left edge exactly onto the right edge, where it silently becomes unlabelled."
+      - "A left-right flip sends a keypoint on the left edge onto the right edge, where it silently becomes unlabelled."
       - "The fix adds an optional half-pixel shift, and clamps flipped edge points inside the image."
 
   - kind: summary

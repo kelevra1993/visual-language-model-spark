@@ -102,7 +102,7 @@ scenes:
       - {match: "with read_manifests_once\\(\\):", sentences: [0]}
       - {match: "trainer = trainer_class\\(experiment_configuration=experiment_configuration", sentences: [0]}
     narration:
-      - "main builds the whole trainer inside read manifests once, so the parsed manifests stay in memory through the model, the checkpoint and the diagnosis modes."
+      - "main builds the whole trainer inside read manifests once, so the parsed manifests stay in memory through the model, checkpoint and diagnosis modes."
       - "Imagine benchmark speed sizing the largest batch: the report puts these manifests at {{general.p5.low_gibibytes:words}} to {{general.p5.high_gibibytes:words}} gibibytes it cannot use; the fix frees them right after the experiment information."
 
   - kind: html
@@ -117,7 +117,7 @@ scenes:
       - {type: box, box: [40, 420, 1720, 540], text: "fix: one pass in the sampler, stream.getbuffer(), pickle.loads on a memoryview slice", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
     narration:
       - "build grouped batch sampler unpickles every record {{general.p6.minimum_scans:words}} to {{general.p6.maximum_scans:words}} times at startup, up to {{general.p6.unpickles_millions}} million unpickles on ImageNet-22k."
-      - "Serialized records also doubles its peak memory on construction and copies each record at every fetch; the fix is one pass and copy-free views."
+      - "Serialized records also doubles its peak memory when built and copies each record at every fetch; the fix: one pass, copy-free views."
 
   - kind: html
     page: diagram

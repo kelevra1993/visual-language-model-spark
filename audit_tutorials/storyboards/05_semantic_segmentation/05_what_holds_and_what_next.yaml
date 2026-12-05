@@ -71,7 +71,7 @@ scenes:
     narration:
       - "Separable passes for the boundary dilation looked cheaper than a square window."
       - "At a tolerance of {{semantic_segmentation.p4.tolerance:words}}, they took {{semantic_segmentation.p4.separable_milliseconds}} milliseconds against {{semantic_segmentation.p4.current_milliseconds}}, with {{semantic_segmentation.p4.memory_ratio}} times the memory, so the simple loop stays."
-      - "And uncapped balanced weights, the obvious answer to the imbalance, did no better than no weights."
+      - "And uncapped balanced weights, the obvious answer to imbalance, did no better than none."
 
   - kind: html
     page: diagram
@@ -89,7 +89,7 @@ scenes:
       - {type: box, box: [40, 580, 360, 700], text: "guards", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
       - {type: box, box: [390, 580, 1720, 700], text: "the pixel count cache keyed by the masks, eval mode in InferenceSegmenter, drop_last", font: diagram_text, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "Should you start fixing today, this order is a suggestion from the cost and the effect of each fix: first the configuration lines, a wider last level, deep supervision, warmup and cosine decay."
+      - "Should you start fixing today, this order follows the cost and the effect of each fix: first the configuration lines, a wider last level, deep supervision, warmup and cosine decay."
       - "Then the numbers you trust: foreground means and evenly spread tiles."
       - "Then the code the ladder measured, dampened weights, projection shortcuts and the foreground Log-Dice, with the cheap speed fixes."
       - "The smaller guards close the list."

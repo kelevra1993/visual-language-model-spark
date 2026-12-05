@@ -38,7 +38,7 @@ scenes:
       - {match: "binary_cross_entropy_with_logits", sentences: [0]}
       - {match: "weight=class_weights\\)$", sentences: [0, 1]}
     narration:
-      - "Suppose a multi-label run turns on balanced weighting: compute classification loss passes the weights to binary cross entropy as weight."
+      - "Suppose a multi-label run turns on balanced class weights: compute classification loss passes them to binary cross entropy as weight."
       - "That scales the positive and the negative term alike, so a rare class, mostly negatives, never gets its positives rebalanced."
 
   - kind: html
@@ -62,7 +62,7 @@ scenes:
     narration:
       - "On the GB10 GPU, the ImageClassifier trained on {{classification.b1.image_size}} pixel images of {{classification.b1.class_count:words}} shape classes, {{classification.b1.rare_count:words}} rare, {{classification.b1.steps:,}} cosine steps at batch {{classification.b1.batch_size:words}}."
       - "Unweighted, it reached an F1 of {{classification.b1.unweighted_all_f1:percent}}; with the weights of the code, every class collapsed to {{classification.b1.repo_all_f1:percent}}."
-      - "The fix, a pos weight of negatives over positives, lifted it to {{classification.b1.fixed_all_f1:percent}}, and the rare-class F1 {{classification.b1.rare_f1_ratio}} times."
+      - "The fix, a positive weight of negatives over positives, lifted it to {{classification.b1.fixed_all_f1:percent}}, and the rare-class F1 {{classification.b1.rare_f1_ratio}} times."
       - "The counted shapes configuration ships this combination."
 
   - kind: html
@@ -173,7 +173,7 @@ scenes:
       - {text: "Trailing batches spike the decorrelation loss", sentences: [3]}
       - {text: "Smaller: stale weights, absent classes, infinite temperature", sentences: [4]}
     narration:
-      - "To recap: multi-label weights passed as weight collapse training, and pos weight fixes it."
+      - "To recap: multi-label weights passed as weight collapse training, and a positive weight fixes it."
       - "Float32 probabilities underflow and saturate, corrupting top-k and the thresholds."
       - "Threshold labels can admit an extra sample, or overflow."
       - "Trailing batches inflate the decorrelation loss."

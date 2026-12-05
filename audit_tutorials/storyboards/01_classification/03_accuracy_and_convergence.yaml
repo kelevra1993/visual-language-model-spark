@@ -151,7 +151,7 @@ scenes:
       - {key: ExperimentConfiguration.validation_iteration_ratio, sentences: [1]}
       - {key: ExperimentConfiguration.validation_data_folder, sentences: [1]}
     narration:
-      - "Should you start from configuration example, you get balanced weighting on long-tailed ImageNet-22k, a tail class weighing about {{classification.l5.weight_ratio:,}} times a head class."
+      - "Should you start from configuration example, you get balanced class weights on long-tailed ImageNet-22k, a tail class weighing about {{classification.l5.weight_ratio:,}} times a head class."
       - "It leaves the weight average off, and validates every {{config:vision_training/configurations/classification/configuration_example.yaml#ExperimentConfiguration.validation_iteration_ratio}} iterations on the test images, read again."
       - "The fix aligns it with the Small, Medium and Large files."
 

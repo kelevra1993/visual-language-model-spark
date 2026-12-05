@@ -118,10 +118,10 @@ scenes:
       - {type: box, box: [40, 600, 1720, 720], text: "fix: track the batch Selection Accuracy during training, and benchmark balanced class weighting with the log-odds loss", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
       - "Picture a sequence of {{frame_selection.l2.sequence_frames:words}} frames, {{frame_selection.l2.wanted_classes:words}} wanted classes and one frame each: {{frame_selection.l2.background_share:percent}} of its frames are unselected."
-      - "With class weighting at none, the per-frame loss pushes the wanted probabilities down, against the selection loss."
+      - "With the class weights off in the template, the per-frame loss pushes the wanted probabilities down, against the selection loss."
       - "The batch accuracy reads about {{frame_selection.l2.background_share:percent}} even for a model predicting unselected everywhere."
       - "In the ablation, the balanced loss with the log-odds led by {{frame_selection.f3.step400_gain:points}} at step {{frame_selection.f1.early_step}}, and beat the log-odds alone on fully right sequences."
-      - "The fix tracks the selection accuracy and benchmarks balanced weighting."
+      - "The fix tracks the selection accuracy and benchmarks balanced class weights."
 
   - kind: yaml
     title: "Flip and crop on by default"

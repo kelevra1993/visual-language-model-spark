@@ -27,7 +27,7 @@ scenes:
     subheading: "Why many classes collapse to background, and the ladder that lifted them"
     footnote: "Audit · Semantic Segmentation (SEG) · the third chapter"
     narration:
-      - "This chapter covers why the default recipe collapses to background on many classes, and the changes that lifted it."
+      - "This chapter covers why the default recipe collapses to background, and what lifted it."
 
   - kind: html
     page: diagram
@@ -50,9 +50,9 @@ scenes:
     narration:
       - "Faced with the {{semantic_segmentation.setup.class_count:words}}-class synthetic shapes, {{semantic_segmentation.setup.background_share:percent}} background, the default recipe paints almost everything background."
       - "At {{semantic_segmentation.setup.large_image_size}} pixels, the repository model reached {{semantic_segmentation.ladder.default_foreground:percent}} foreground mean IoU, with {{semantic_segmentation.ladder.default_active:words}} of the {{semantic_segmentation.setup.foreground_class_count:words}} shape classes active."
-      - "Changing the head width, the losses, the class weights and the supervision together lifted it to {{semantic_segmentation.ladder.stabilized_foreground:percent}}, every class active."
+      - "Changing the head width, losses, class weights and supervision together lifted it to {{semantic_segmentation.ladder.stabilized_foreground:percent}}, every class active."
       - "Shortcuts with normalized upsampling then added {{semantic_segmentation.ladder.shortcut_gain:points}}, and a foreground Log-Dice {{semantic_segmentation.ladder.logdice_gain:points}}, for {{semantic_segmentation.ladder.logdice_foreground:percent}}."
-      - "Every rung used AdamW with cosine decay, and the first changed many settings at once, so its gain cannot be split."
+      - "Every rung used AdamW with cosine decay, and the first changed many settings at once: its gain cannot be split."
 
   - kind: html
     page: diagram
@@ -85,11 +85,11 @@ scenes:
       - {type: box, box: [40, 430, 1720, 540], text: "from a uniform start, the background Dice gradient is {{semantic_segmentation.l1.background_dice_stronger}}× the foreground one: the logits are pushed into the basin", font: diagram_text, outline: red, appear: 3, highlight: [3]}
       - {type: box, box: [40, 580, 1720, 720], text: "fix: foreground-only Log-Dice or Focal-Tversky, background out of Dice, focal_gamma {{semantic_segmentation.l1.focal_gamma}}, dampened class weights\nmeasured on the stabilized U-Net: Log-Dice at {{semantic_segmentation.ladder.logdice_weight}}, {{semantic_segmentation.ladder.logdice_gain:points}} foreground, {{semantic_segmentation.ladder.logdice_binary_gain:points}} binary foreground IoU", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "The recipe adds soft Dice to an unweighted cross entropy; picture a model predicting the class shares everywhere: its argmax is background, a mean IoU of {{semantic_segmentation.l1.prior_mean_iou:percent}}."
-      - "The report proves that both losses have a zero gradient there for every class bias, so training can rest there."
+      - "The recipe adds soft Dice to unweighted cross entropy; picture a model predicting the class shares everywhere: all background, a mean IoU of {{semantic_segmentation.l1.prior_mean_iou:percent}}."
+      - "The report proves both losses have a zero gradient there for every class bias, so training can rest there."
       - "On a rare foreground pixel, the area boost of Dice cancels the softmax slope, leaving a gradient {{semantic_segmentation.l1.dice_weaker:words}} times weaker than cross entropy."
       - "From a uniform start, the background Dice gradient is {{semantic_segmentation.l1.background_dice_stronger:words}} times the foreground one, pushing the logits into that basin."
-      - "The fix keeps Dice on the foreground only, in log form, with a focal factor and dampened weights; that Log-Dice added {{semantic_segmentation.ladder.logdice_gain:points}}."
+      - "The fix keeps a foreground-only Dice in log form, with a focal factor and dampened weights; that Log-Dice added {{semantic_segmentation.ladder.logdice_gain:points}}."
 
   - kind: html
     page: diagram
@@ -143,7 +143,7 @@ scenes:
     narration:
       - "When a block changes its channel count, ConvolutionBlock starts its residual pairs after the first layer, so a block of a pair of layers gets none."
       - "That leaves {{semantic_segmentation.l3.backbone_blocks_without:words}} of the {{semantic_segmentation.l3.backbone_block_count:words}} backbone blocks without one, and every decoder level, since each widens at its concatenation."
-      - "The upsampled features also enter that concatenation with no normalization or activation, and squeeze and excitation pools over mostly background."
+      - "Upsampled features also enter it without normalization or activation, and squeeze and excitation pools over mostly background."
       - "Shortcuts plus normalized upsampling, measured together, added {{semantic_segmentation.ladder.shortcut_gain:points}}."
 
   - kind: yaml
@@ -161,7 +161,7 @@ scenes:
       - {key: SegmentationDecoder.deep_supervision_weights, sentences: [0, 2]}
       - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [1]}
     narration:
-      - "The recipe gives this deep network no help: constant Adam, no warmup, no weight averaging, no deep supervision."
+      - "This deep network gets no help: constant Adam, no warmup, no weight averaging, no deep supervision."
       - "Should you load a pre-trained backbone, it trains at the full learning rate from the first random gradients."
       - "The fix: deep supervision on the middle levels, {{semantic_segmentation.l4.warmup_iterations:words}} warmup iterations or more, AdamW with cosine decay, weight averaging, and a backbone multiplier of {{semantic_segmentation.l4.backbone_multiplier}}."
 
@@ -187,7 +187,7 @@ scenes:
       - "Class weights need care: the repository offers none or the uncapped inverse frequency, with ratios up to {{semantic_segmentation.l6.weight_ratio_high:,}}."
       - "At {{semantic_segmentation.setup.small_image_size}} pixels, uncapped weights over-predicted foreground: {{semantic_segmentation.l6.balanced_background:percent}} background where {{semantic_segmentation.l6.true_background:percent}} is true, a binary foreground IoU of {{semantic_segmentation.small.balanced_binary:percent}}."
       - "Square-root weights kept {{semantic_segmentation.l6.sqrt_binary:percent}}, and reached {{semantic_segmentation.small.sqrt_foreground:percent}} foreground mean IoU, {{semantic_segmentation.l6.sqrt_gain_ratio}} times either alternative."
-      - "Besides, the backbone sees {{semantic_segmentation.l6.receptive_field}} pixels for shapes up to {{semantic_segmentation.l6.largest_shape}}, and the shared optimizer issues are covered in the shared pipeline video."
+      - "Besides, the backbone sees {{semantic_segmentation.l6.receptive_field}} pixels for shapes up to {{semantic_segmentation.l6.largest_shape}}; the shared optimizer issues are in the shared pipeline video."
 
   - kind: summary
     title: "Recap"
