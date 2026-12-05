@@ -1,0 +1,21 @@
+# Sources of the audit tutorial videos. They read no training run: every number they quote is read by the figure
+# scripts (audit_tutorials/figures/<series>/figures.py, through audit_reader.py) from the task audit reports, and every
+# excerpt from the code of the repository at build time.
+runs: {}
+
+# Files of the repository read by the figure scripts: one audit report per series, in the experiments folder of the
+# build (documentation/task_audit, experiments_folder of tutorial_project.yaml). The reports hold the static code proofs
+# of 2026-11-29 and the short GB10 probes and ablations of 2026-12-03 and 2026-12-04 on synthetic data; the scripts that
+# made those measurements were not kept, so a report changed by a new measurement changes the videos at their next build.
+repository_files:
+  general: documentation/task_audit/general.md
+  classification: documentation/task_audit/classification.md
+  object_detection: documentation/task_audit/object_detection.md
+  instance_segmentation: documentation/task_audit/instance_segmentation.md
+  keypoint_detection: documentation/task_audit/keypoint_detection.md
+  semantic_segmentation: documentation/task_audit/semantic_segmentation.md
+  sequence_classification: documentation/task_audit/sequence_classification.md
+  sequence_labelling: documentation/task_audit/sequence_labelling.md
+  sequence_comparison: documentation/task_audit/sequence_comparison.md
+  frame_selection: documentation/task_audit/frame_selection.md
+  self_supervised: documentation/task_audit/self_supervised.md

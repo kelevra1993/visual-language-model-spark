@@ -27,6 +27,8 @@ wheels/
 !documentation/**/*.md
 # Keep the guide of the tutorial build under version control
 !tutorials/README.md
+# Keep the guide of the audit tutorial build under version control
+!audit_tutorials/README.md
 
 # Model data
 experiments_folder/

@@ -1,0 +1,41 @@
+# Series of the audit tutorial videos, one per task audit report of documentation/task_audit, in the order of the index
+# page and of a full build. Every series has its storyboards in storyboards/<number>_<name>/ (<number> its two-digit
+# position in this list, one YAML file per chapter), its video (the chapters joined) in <output folder>/<number>_<name>/,
+# and its figure script in figures/<name>/figures.py, reading the facts it quotes from documentation/task_audit/<name>.md.
+#   - name: name of the series, on the command line (--series) and in the facts, its folders being <number>_<name>
+#   - title: name of the series in the title bar of its videos and on the index page
+#   - description: what the series explains, shown on the index page
+series:
+  - name: general
+    title: "Audit · The Shared Pipeline"
+    description: "The findings of the audit that touch every task: the configuration, the data loading, the training loop, the optimization, the evaluation and the export, what was measured on the GB10, what to fix first and what already works."
+  - name: classification
+    title: "Audit · Image Classification (CLS)"
+    description: "The image classification findings: bugs, accuracy and convergence, metrics and speed, with the evidence behind each one and the measured gains."
+  - name: object_detection
+    title: "Audit · Object Detection (DET)"
+    description: "The object detection findings: anchors, proposals, heads, losses, postprocessing and box mAP, with the evidence behind each one and the measured gains."
+  - name: instance_segmentation
+    title: "Audit · Instance Segmentation (INS)"
+    description: "The instance segmentation findings: the mask heads, their targets and loss, the mask mAP and the speed, with the evidence behind each one."
+  - name: keypoint_detection
+    title: "Audit · Keypoint Detection (KPT)"
+    description: "The keypoint detection findings: heatmaps, tags, losses, grouping and evaluation, with the evidence behind each one and the measured gains."
+  - name: semantic_segmentation
+    title: "Audit · Semantic Segmentation (SEG)"
+    description: "The semantic segmentation findings: the decoder, the losses, the intersection over union and the speed, with the evidence behind each one."
+  - name: sequence_classification
+    title: "Audit · Sequence Classification (M2O)"
+    description: "The sequence classification findings: frame encoding, temporal modules, sequence normalization, evaluation and speed, with the evidence behind each one."
+  - name: sequence_labelling
+    title: "Audit · Sequence Labelling (M2M)"
+    description: "The sequence labelling findings: one class per frame, the temporal modules, the per-frame metrics and the speed, with the evidence behind each one."
+  - name: sequence_comparison
+    title: "Audit · Sequence Comparison (CMP)"
+    description: "The sequence comparison findings: the before and after pairs, the fusion, the pooling before the comparison, the thresholds and the speed, with the evidence behind each one and the measured gains."
+  - name: frame_selection
+    title: "Audit · Frame Selection (SEL)"
+    description: "The frame selection findings: the selection targets, the losses, the selection metrics and the speed, with the evidence behind each one."
+  - name: self_supervised
+    title: "Audit · Self-Supervised Learning (SSL)"
+    description: "The self-supervised findings: the views, the losses, the collapse checks, the k-NN evaluation and the speed, with the evidence behind each one."

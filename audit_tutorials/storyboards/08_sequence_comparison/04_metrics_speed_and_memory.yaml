@@ -1,0 +1,145 @@
+# Sequence comparison audit, chapter 4: the metric, speed and memory findings of
+# documentation/task_audit/sequence_comparison.md: the class thresholds fitted and scored on the test split with no
+# logit temperature for the comparator, the long pairs left out of the evaluation without a count in its files, the
+# GPU waiting for the CPU in every forward, the unbucketed padding and its memory on the GB10, and the unused
+# accumulator rows of the pair normalization. Coordinates of the html scenes are in pixels of the content area
+# (1760 x 740); the facts are read from the report by audit_tutorials/figures/sequence_comparison/figures.py. Colours of
+# the categories: red for the bugs, aqua for accuracy, yellow for metrics, violet for speed.
+series: sequence_comparison
+series_title: "Audit · Sequence Comparison (CMP)"
+chapter: 4
+title: "Metrics, speed and memory"
+output_name: audit_sequence_comparison_04_metrics_speed_and_memory
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [sequence_comparison]
+references:
+  - "documentation/task_audit/sequence_comparison.md"
+  - "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
+  - "vision_training/data/sequence/sequence_dataset.py · warn_long_sequence_total"
+  - "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+  - "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
+scenes:
+  - kind: title_card
+    heading: "Metrics, speed and memory"
+    subheading: "Thresholds that promise too much, a GPU that waits, padding that fills the memory"
+    footnote: "Audit · Sequence Comparison (CMP) · the fourth chapter"
+    narration:
+      - "This chapter covers what makes the evaluation less trustworthy than it looks, then where training loses time and memory, with the speed and memory measured on the GB10."
+
+  - kind: code
+    title: "Thresholds fitted on the test split"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_evaluation_results"
+    source:
+      file: vision_training/trainers/classification_trainer.py
+      function: ClassificationTrainer.compute_evaluation_results
+      start: "# Threshold of every class reaching every target precision"
+      end: "files\\[\"Class Thresholds\"\\] = thresholds_path"
+    highlights:
+      - {match: "class_thresholds = \\[find_class_thresholds\\(probabilities=probabilities", sentences: [0]}
+      - {match: "thresholds_path = evaluation_folder", sentences: [0]}
+      - {match: "logit_temperature=1.0", sentences: [1]}
+    narration:
+      - "At every test evaluation, the trainer finds the threshold of every class that reaches each target precision on the test probabilities, and saves them in class thresholds json."
+      - "Their promised precision is read on that same split, so it is optimistic, and they are found at a logit temperature of one."
+
+  - kind: html
+    page: diagram
+    title: "No temperature for the comparator"
+    code_reference: "vision_training/deployment/export_model.py · export_experiment"
+    elements:
+      - type: listing
+        box: [40, 30, 1720, 330]
+        font: diagram_monospace_small
+        source: {file: vision_training/deployment/export_model.py, start: "# Logit temperature of the classifier, from the thresholds saved", end: "if experiment_configuration\\[\"task\"\\] == \"classification\":"}
+        highlights:
+          - {match: "use_saved_temperature and experiment_configuration\\[\"task\"\\] != \"classification\"", sentences: [0]}
+          - {match: "if experiment_configuration\\[\"task\"\\] == \"classification\":", sentences: [0]}
+      - {type: box, box: [40, 380, 860, 560], text: "fitted and scored on the test split\nthe promised precision is optimistic", font: diagram_text, outline: yellow, highlight: [0]}
+      - {type: box, box: [900, 380, 1720, 560], text: "InferenceSequenceComparator\nshipped at a temperature of one", font: diagram_text, outline: yellow, highlight: [0]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: fit the thresholds on a held-out validation split, and support the temperature in the inference comparator", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+    narration:
+      - "The export reads a saved temperature for image classification only, so a comparator ships uncalibrated, with thresholds fitted on its test split."
+      - "The fix is to fit the thresholds on a held-out validation split, and to support the temperature in the inference comparator."
+
+  - kind: code
+    title: "Long pairs left out of the evaluation"
+    code_reference: "vision_training/data/sequence/sequence_pair_dataset.py · SequencePairDataset.__init__"
+    source:
+      file: vision_training/data/sequence/sequence_pair_dataset.py
+      function: SequencePairDataset.__init__
+      start: "# Keep the pairs of mapped categories"
+      end: "maximum_sequence_length=self.maximum_sequence_length\\)$"
+    highlights:
+      - {match: "if max\\(member_lengths\\) > self.maximum_sequence_length:", sentences: [0]}
+      - {match: "warn_long_sequence\\(sample_kind=", sentences: [0]}
+    narration:
+      - "A pair with a member longer than the maximum sequence length is dropped at load, with a console warning but no count in Results.txt or the evaluation summary."
+      - "Faced with runs of different maxima, you would compare scores on different test pairs without knowing it."
+
+  - kind: html
+    page: diagram
+    title: "The GPU waits for the CPU"
+    code_reference: "vision_training/models/sequence/frame_encoder.py · encode_frames"
+    elements:
+      - type: listing
+        box: [40, 10, 1720, 190]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/frame_encoder.py, start: "    final_feature_map, _ = backbone\\(input_tensor=input_tensor\\[sequence_mask\\]", end: "    frame_features\\[sequence_mask\\] = frame_vectors"}
+        highlights:
+          - {match: "input_tensor\\[sequence_mask\\]|frame_features\\[sequence_mask\\]", sentences: [1]}
+      - type: listing
+        box: [40, 205, 1720, 255]
+        font: diagram_monospace_small
+        source: {file: vision_training/models/sequence/temporal_modules.py, start: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)", end: "            sequence_lengths = sequence_mask.sum\\(dim=1\\).cpu\\(\\)"}
+        highlights:
+          - {match: "\\.cpu\\(\\)", sentences: [2]}
+      - {type: box, box: [40, 290, 560, 510], text: "boolean mask indexing\n{{sequence_comparison.p1.mask_synchronizations}} synchronizations per forward\n+{{sequence_comparison.p1.mask_milliseconds}} ms, +{{sequence_comparison.p1.mask_slowdown:percent}}", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [620, 290, 1140, 510], text: "lengths copied to the CPU\nbefore pack_padded_sequence\n+{{sequence_comparison.p1.recurrent_slowdown_low:percent}} to +{{sequence_comparison.p1.recurrent_slowdown_high:percent}}", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1200, 290, 1720, 510], text: "and more waits:\nshuffle_frames, when on\n.item() of the metric tracking", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 550, 1720, 720], text: "fix: collate_padded_sequences already knows every length on the CPU\npass the lengths and the indices of the real frames from there to encode_frames and the packing", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Every forward pass stops the GPU several times to wait for the CPU."
+      - "Boolean mask indexing in encode frames costs {{sequence_comparison.p1.mask_synchronizations:words}} synchronizations, measured at {{sequence_comparison.p1.mask_milliseconds}} milliseconds, {{sequence_comparison.p1.mask_slowdown:percent}} of a forward."
+      - "Copying the lengths to the CPU before packing slowed the recurrent module by {{sequence_comparison.p1.recurrent_slowdown_low:percent}} to {{sequence_comparison.p1.recurrent_slowdown_high:percent}}, and frame shuffling and the metric tracking add more waits."
+      - "Yet the collate function already knows every length on the CPU: passing them from there removes the waits."
+
+  - kind: html
+    page: diagram
+    title: "Padding fills the batch and the memory"
+    code_reference: "vision_training/data/sequence/sequence_dataset.py · collate_padded_sequences"
+    elements:
+      - {type: text, position: [40, 20], text: "the batch of the earlier example, one member per pair", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 60, 1000, 300], values: "{{sequence_comparison.p2.padding_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [40, 330, 1000, 450], text: "{{sequence_comparison.p2.padded_batch_frames}} frame slots, {{sequence_comparison.p2.real_frames}} real frames\n{{sequence_comparison.p2.padding_share:percent}} padding, all of it augmented", font: diagram_text, outline: violet, highlight: [0]}
+      - {type: text, position: [1080, 20], text: "GPU memory, {{sequence_comparison.p2.image_size}} pixel pairs", font: diagram_small, colour: dim, anchor: la}
+      - type: bars
+        box: [1080, 110, 1560, 430]
+        orientation: vertical
+        values: "{{sequence_comparison.p2.memory_bars}}"
+        labels: ["batch {{sequence_comparison.p2.batch_size}}", "micro-batch {{sequence_comparison.p2.micro_batch_size}}"]
+        value_labels: ["{{sequence_comparison.p2.unbucketed_gibibytes}} GiB", "{{sequence_comparison.p2.bucketed_gibibytes}} GiB"]
+        colours: [red, aqua]
+        appear: 1
+        highlight: [1, 2]
+      - {type: box, box: [1080, 470, 1720, 570], text: "{{sequence_comparison.p2.memory_ratio}}× less, with expandable segments", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 600, 1720, 720], text: "fix: batches bucketed by length, expandable segments,\nthe real frames augmented only, faster JPEG decoding in the worker", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Batches are not grouped by length: the earlier example holds {{sequence_comparison.p2.padded_batch_frames}} frame slots for {{sequence_comparison.p2.real_frames}} real frames, {{sequence_comparison.p2.padding_share:percent}} of padding, and the augmentation runs on all of it."
+      - "Every batch shape differs, which fragments the CUDA caching allocator: {{sequence_comparison.p2.image_size}} pixel pairs in batches of {{sequence_comparison.p2.batch_size:words}} reached {{sequence_comparison.p2.unbucketed_gibibytes}} gibibytes."
+      - "Micro-batches of {{sequence_comparison.p2.micro_batch_size:words}} with expandable segments held {{sequence_comparison.p2.bucketed_gibibytes}}, {{sequence_comparison.p2.memory_ratio}} times less, both changes made at once."
+      - "The fix adds length buckets, expandable segments and augmentation of the real frames only; besides, the pair normalization scope leaves half of its accumulator rows unused, a minor waste."
+
+  - kind: summary
+    title: "Recap"
+    items:
+      - {text: "Thresholds fitted and scored on the test split, no temperature", sentences: [0]}
+      - {text: "Long pairs dropped without a count in the files", sentences: [1]}
+      - {text: "The GPU waits for the CPU in every forward", sentences: [2]}
+      - {text: "Unbucketed padding: {{sequence_comparison.p2.unbucketed_gibibytes}} against {{sequence_comparison.p2.bucketed_gibibytes}} GiB", sentences: [3]}
+    narration:
+      - "To recap: the thresholds are fitted and read on the same test split, and the comparator cannot ship a temperature."
+      - "Long pairs are dropped with only a console warning, so runs with other maxima score different pairs."
+      - "Masks and length copies make the GPU wait, while the collate function already knows the lengths."
+      - "And unbucketed padding wastes frames and fragments memory, {{sequence_comparison.p2.unbucketed_gibibytes}} gibibytes against {{sequence_comparison.p2.bucketed_gibibytes}} once tamed."
+      - "The last chapter gathers what already works, an order for the fixes, and your questions."
