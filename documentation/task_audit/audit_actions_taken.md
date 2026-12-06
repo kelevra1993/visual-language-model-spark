@@ -17,6 +17,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B7 | Not implemented | No ceiling on the TensorRT tolerances nor real images in the overflow scans: the test split parity of the export checks TensorRT FP16. |
 | B8 | Implemented | The images left out of a grouped pass are drawn over the whole split, so small groups are no longer starved. |
 | B9 | Not implemented | COCO keypoints keep their integer pixel numbers: the half-pixel shift cancels when predictions are mapped back, and the edge drop needs flips the COCO configuration keeps off. |
+| B10, EMA and optimizer state on save | Not implemented | Only the trained weights are checked on save: a NaN in the averaged weights or the optimizer state comes with NaN trained weights, whose save is already refused. |
 | B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
 | B10, classes of unlabelled COCO splits | Not implemented | count_manifest_classes keeps reading the annotations of every split. |
 | B10, plasma borders and CLAHE padding guard | Not implemented | The plasma map keeps its border compensation and the CLAHE tiles keep their padding check. |
