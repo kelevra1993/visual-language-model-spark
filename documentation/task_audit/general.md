@@ -47,7 +47,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
 | B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
 | B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
-| B9 | Bug | High | Confirmed | `coco_dataset.py:449-451,475-480`, `augmentations.py:1143-1148` | Raw COCO integer keypoints miss `+0.5` pixel-center shift; boundary keypoints at `0.0` are silently dropped on flip or 90-degree rotation |
 | L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
 | L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
 | L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
@@ -108,14 +107,6 @@ In order to prevent silent numerical corruption, dropped samples, or broken expo
   2. `find_half_precision_overflows` and `check_tensorrt_engine` only feed uniform random `[0, 255]` noise (`export_model.py:585`), which produces very different activation magnitudes and detection counts than real images.
   3. `list_floating_node_outputs` (`tensorrt_check.py:95`) only inspects top-level `model_proto.graph.node` and misses floating outputs inside nested ONNX `If`/`Loop` subgraphs.
 - **Fix:** Add explicit hard ceilings to `derive_precision_tolerances` (for example max probability difference `0.02`, max box difference `2.0` pixels, minimum equal share `0.95`), recurse into ONNX subgraphs in `list_floating_node_outputs`, and optionally probe real validation images during overflow scans.
-
-### B9. COCO 2017 integer keypoints lack `+0.5` pixel-center offset, and `0.0` boundary keypoints drop on flip or 90-degree rotation
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/data/detection/coco_dataset.py:449-451,475-480`; `vision_training/data/augmentations.py:1143-1148,1482-1483,1505-1506,1586-1588`
-- **Mechanism:**
-  1. `heatmap_targets.py` and `cv2.resize` assume continuous pixel-edge coordinates (first pixel center at `0.5`), whereas raw COCO 2017 `person_keypoints_*.json` stores 0-indexed integer pixel centers `[0..W-1, 0..H-1]`. Passing them directly to `preprocess_boxes` shifts every COCO keypoint up-left by `0.5 * scale` pixels.
-  2. `clean_bounding_boxes` checks `0.0 <= x < image_width` and `0.0 <= y < image_height`. Under `random_left_right_flip`, a valid keypoint at `x = 0.0` maps to `x' = image_width`, failing `< image_width` and silently resetting to unlabelled `(0, 0, 0)`. The same happens for `y = 0.0` on vertical flip and `0.0` edges on 90-degree rotation.
-- **Fix:** Support optional `+0.5` pixel-center conversion for integer-indexed keypoint manifests (or clamp flipped boundary coordinates inside `[0, W - eps]` / use `<= image_width` before clamping).
 
 ### B10. Medium and low-severity shared bugs
 - **Location & Details:**

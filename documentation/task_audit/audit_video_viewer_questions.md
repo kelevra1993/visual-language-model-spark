@@ -25,6 +25,15 @@ Should a new question come up, add one entry under the series it belongs to, wit
   - **Answer**: no. The black corners left by a rotation are normal and stay. The bug is only the one-pixel edge where the rotated image meets the black. An edge pixel half inside the image should get half its brightness (255 becomes 127.5). The code applies that half twice (255 becomes 63.75), so the edge is darker than it should be. With the black fill used today, the effect is a thin, slightly darker outline. With a grey fill, it would draw a dark line between the image and a fill of the same grey. The fix applies the share once, and skips the computation when the fill is black.
   - **What the video should do**: show a zoom on a rotated edge: the expected pixel values, then the produced ones. Say that the black corners are intended and are not the bug.
 
+### COCO keypoint offset and edge drop (finding B9 of general.md)
+- **Scene**: `00_general/02_the_bugs_data_and_augmentation.yaml`, "Where a keypoint pixel sits" and the scenes after it.
+- **Question**: does it only hit keypoints at x = 0 or y = 0, and only when a flip moves them?
+  - **Answer**: no, these are two separate problems. The half-pixel shift hits every COCO keypoint, with or without augmentation: COCO writes the first pixel as 0, the repository puts its centre at 0.5, so every keypoint sits half a pixel up and left (about 0.4 pixel at 512). The edge drop is the only part tied to flips: a left-right flip sends x = 0 to x = width, which the inside-the-image check (x < width) refuses, so the keypoint becomes unlabelled. The same happens at y = 0 with a vertical flip or a 90-degree rotation.
+  - **What the video should do**: split the finding into its two problems, and say for each which keypoints it hits and whether it needs an augmentation.
+- **Question**: is it linked only to COCO 2017, and is it harmful now?
+  - **Answer**: yes, only datasets storing integer pixel numbers; the synthetic data already adds 0.5. Barely harmful: the training targets and the predictions mapped back to COCO pixel numbers carry the same shift, so it mostly cancels in the COCO score. The keypoint COCO configuration keeps the flips and 90-degree rotations off (left and right keypoint names are not swapped), so the edge drop never happens there.
+  - **What the video should do**: say whether the shipped configuration triggers each problem, and whether the shift cancels at evaluation.
+
 ## Image Classification
 
 ### Multi-label balanced weights (finding B1)
