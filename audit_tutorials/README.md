@@ -8,10 +8,9 @@
 
 ## Description
 If you would rather watch the task audit than read its reports, these videos explain it.
-One narrated video per report of `documentation/task_audit` (up to 16 minutes each), except the shared pipeline,
-image classification, object detection, instance segmentation, keypoint detection, semantic segmentation, sequence
-classification, sequence labelling, sequence comparison and frame selection, which follow the story format below (up to 30 minutes each for parts carrying the full navigation and
-smaller-item format): the shared pipeline in
+One narrated video per report of `documentation/task_audit`, all following the story format below (up to 30 minutes
+each for every series carrying the full navigation and smaller-item format; `classification` keeps its earlier story
+format): the shared pipeline in
 three parts (`general` for how the audit was made and the bugs, `general_part_2` for accuracy and metrics, and
 `general_part_3` for speed, memory, what holds and what to fix first), and image classification in two parts
 (`classification` for the bugs and what holds accuracy back, and `classification_part_2` for the metrics, the speed and
@@ -83,15 +82,12 @@ So that the videos read as one set, every series also keeps:
 - A finding of another report named by its video ("covered in the shared pipeline video").
 
 ### Story Format
-So that a viewer new to a finding can follow it, the three shared pipeline videos (`general`, `general_part_2`,
-`general_part_3`), the two image classification videos (`classification`, `classification_part_2`), `object_detection`,
-`instance_segmentation`, `keypoint_detection`, `semantic_segmentation`, `sequence_classification`,
-`sequence_labelling`, `sequence_comparison` and `frame_selection` tell every priority finding as a story; `self_supervised` is to follow. Each story:
+So that a viewer new to a finding can follow it, every series in `audit_tutorials/` tells every priority finding as a
+story. Each story:
 - Opens on the situation in which you would meet the finding in your own run ("Suppose you train a multi-label classifier…").
 - Shows what is meant to happen with a simple picture (made-up values in an `example: true` scene), then what the code does instead, with the line that causes it lit in a `listing`.
 - Says what you would see in your results and how the audit proved it. A measured result first gets a test card, the scene "The test behind it": one row per sentence for the model, the data, the training length (steps and batch size), the score (which metric, on which images) and what was compared; a size computed without a run gets "The calculation behind it" instead, and a result computed rather than run says so.
 - Ends on the fix and what to do if one of your runs is affected.
 - Explains every term the first time it is said (logits, F1, softmax, cache, sync), and lights the part of a busy screen being talked about (`highlight` on every element, never a `text_panel`).
-- Explains the smaller items in full too (situation, plain problem, why it matters and action) rather than one-line lists, opens each chapter with an agenda, announces and closes every finding, and marks every screen with the finding position and story step (as in `general`, `general_part_2`, `general_part_3`, `classification_part_2`, `object_detection`, `instance_segmentation`, `keypoint_detection`, `semantic_segmentation`, `sequence_classification`,
-`sequence_labelling`, `sequence_comparison` and `frame_selection`).
+- Explains the smaller items in full too (situation, plain problem, why it matters and action) rather than one-line lists, opens each chapter with an agenda, announces and closes every finding, and marks every screen with the finding position and story step (every series except `classification`).
 - Defines the scores it uses once, before the findings ("The scores used in this video").

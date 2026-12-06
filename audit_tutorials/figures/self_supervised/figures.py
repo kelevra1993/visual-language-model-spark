@@ -28,6 +28,18 @@ EXAMPLE_CONFIGURATION_NAME = "configuration_example.yaml"
 COUNTED_SHAPES_CONFIGURATION_NAMES = ["configuration_counted_shapes_simclr.yaml",
                                       "configuration_counted_shapes_barlow_twins.yaml"]
 
+# Structural navigation counts of the single-video self-supervised learning audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 1
+NAVIGATION_CHAPTER_2_SMALLER = 4
+NAVIGATION_CHAPTER_3_PRIORITY = 7
+NAVIGATION_CHAPTER_3_SMALLER = 1
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 2
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 2
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 4
+NAVIGATION_MAXIMUM_POSITION = 8
+
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>',
 # 'non_issues' or 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
 FACT_PATTERNS = {
@@ -51,10 +63,14 @@ FACT_PATTERNS = {
     "b1.shorter_blocks": ("B1", r"transferring into a ([0-9]+)-block or [0-9]+-block model succeeds", "integer"),
     "b1.deeper_blocks": ("B1", r"transferring into a [0-9]+-block or ([0-9]+)-block model succeeds", "integer"),
 
-    # The smaller bugs: dead biases and the export carrying the projection head
+    # The smaller bugs: dead biases, export carrying the projection head, and unclamped noise
     "b2.dead_weights": ("B2", r"\(([0-9 ]+) dead weights", "integer"),
+    "b2.redundant_biases": ("B2", r"holds ([0-9 ]+) redundant biases", "integer"),
     "b3.export_ratio_low": ("B3", r"\*\*([0-9]+)×–[0-9]+×\*\*", "integer"),
     "b3.export_ratio_high": ("B3", r"\*\*[0-9]+×–([0-9]+)×\*\*", "integer"),
+    "b3.export_megabytes_bloated": ("B3", r"\(`([0-9.]+) MB` vs", "number"),
+    "b3.export_megabytes_clean": ("B3", r"vs `([0-9.]+) MB` on Barlow Twins", "number"),
+    "b3.negative_noise": ("B3", r"Negative noise values \(`(-[0-9]+)` on black", "integer"),
 
     # The letterboxed canvas cropped across its black bars: the black share measured per aspect ratio
     "l1.views_per_ratio": ("L1", r"\(`([0-9]+)` views per aspect ratio", "integer"),
@@ -70,6 +86,7 @@ FACT_PATTERNS = {
     # The letterbox ablation: crop across the bars (the repository) against crop inside the image window
     "l1.repository_knn": ("L1", r"stalled at \*\*`([0-9.]+) %` k-NN", "percent"),
     "l1.repository_linear": ("L1", r"stalled at \*\*`[0-9.]+ %` k-NN / `([0-9.]+) %` linear probe\*\*", "percent"),
+    "l1.repository_erank": ("L1", r"\(`erank = ([0-9.]+)`, inflated", "number"),
     "l1.window_knn": ("L1", r"jumped to `([0-9.]+) %` k-NN", "percent"),
     "l1.window_knn_gain": ("L1", r"jumped to `[0-9.]+ %` k-NN \(`(\+[0-9.]+)` points\)", "points"),
     "l1.window_linear": ("L1", r"and `([0-9.]+) %` linear probe \(`\+[0-9.]+` points\)", "percent"),
@@ -95,10 +112,14 @@ FACT_PATTERNS = {
     "l2.narrow_dimension": ("L2", r"narrowed `C2` \(`D=([0-9]+), w=[0-9.]+`\)", "integer"),
     "l2.narrow_weight": ("L2", r"narrowed `C2` \(`D=[0-9]+, w=([0-9.]+)`\)", "number"),
     "l2.wide_knn": ("L2", r"at \*\*`([0-9.]+) %` \(`[0-9.]+ %` centered\) vs", "percent"),
+    "l2.wide_centered": ("L2", r"\*\*`[0-9.]+ %` \(`([0-9.]+) %` centered\) vs", "percent"),
     "l2.narrow_knn": ("L2", r"vs `([0-9.]+) %` \(`[0-9.]+ %` centered, `-", "percent"),
+    "l2.narrow_centered": ("L2", r"vs `[0-9.]+ %` \(`([0-9.]+) %` centered,", "percent"),
     "l2.narrow_gap": ("L2", r"centered, `(-[0-9.]+)` points\) k-NN", "points"),
     "l2.wide_linear": ("L2", r"and `([0-9.]+) %` vs `[0-9.]+ %` linear probe", "percent"),
     "l2.narrow_linear": ("L2", r"and `[0-9.]+ %` vs `([0-9.]+) %` linear probe", "percent"),
+    "l2.wide_erank": ("L2", r"\(`erank ([0-9.]+)` vs `[0-9.]+`\)", "number"),
+    "l2.narrow_erank": ("L2", r"\(`erank [0-9.]+` vs `([0-9.]+)`\)", "number"),
     "l2.simclr_knn": ("L2", r"SimCLR `C3` \(`([0-9.]+) %` k-NN", "percent"),
     "l2.simclr_linear": ("L2", r"SimCLR `C3` \(`[0-9.]+ %` k-NN / `([0-9.]+) %` linear\)", "percent"),
     "l2.simclr_batch_limit": ("L2", r"\(`B <= ([0-9]+)`\)", "integer"),
@@ -106,6 +127,8 @@ FACT_PATTERNS = {
     # The contradictions of the counted shapes templates
     "l3.flip_probability": ("L3", r"\(`p = ([0-9.]+)` each", "number"),
     "l3.flipped_pairs": ("L3", r"→ `([0-9.]+) %` of positive pairs are flipped", "percent"),
+    "l3.black_out_probability": ("L3", r"`random_black_out` \(`p = ([0-9.]+), grid_size", "number"),
+    "l3.black_out_grid": ("L3", r"grid_size = ([0-9]+)`, zeroing", "integer"),
     "l3.black_out_share": ("L3", r"zeroing `~([0-9.]+) %` of View 2", "percent"),
     "l3.simclr_head_millions": ("L3", r"holds `([0-9.]+)M` \(SimCLR\)", "number"),
     "l3.barlow_head_millions": ("L3", r"to `([0-9.]+)M` \(Barlow Twins\)", "number"),
@@ -119,6 +142,7 @@ FACT_PATTERNS = {
     "l4.class_count": ("L4", r"`Effective Rank <= [0-9]+` for ([0-9 ]+) ImageNet classes", "integer"),
     "l4.projector_width": ("L4", r"projecting `[0-9]+ -> \[([0-9]+), [0-9]+, [0-9]+\]`", "integer"),
     "l4.expansion": ("overview:L4", r"expanded ([0-9]+)× into", "integer"),
+    "l4.head_ratio": ("L4", r"feeding a ([0-9]+)× larger projector", "integer"),
     "l4.pyramid_top": ("L4", r"pyramid \(`[0-9]+ -> [0-9]+ -> [0-9]+ -> ([0-9]+)`\)", "integer"),
 
     # The optimization defaults of every self-supervised template
@@ -141,6 +165,11 @@ FACT_PATTERNS = {
     "l6.blur_kernel": ("L6", r"truncated `([0-9]+)×[0-9]+` kernel", "integer"),
     "l6.blur_half_width_sigmas": ("L6", r"\(`([0-9.]+)σ` half-width", "number"),
     "l6.blur_cut": ("L6", r"cutting the Gaussian at `([0-9.]+)`", "number"),
+    "l6.blur_recommended_low": ("L6", r"Uniform\(([0-9.]+), [0-9.]+\)", "number"),
+    "l6.blur_recommended_high": ("L6", r"Uniform\([0-9.]+, ([0-9.]+)\)", "number"),
+
+    # Grouped batch sampler normalization momentum
+    "l7.bn_momentum": ("L7", r"\(`momentum = ([0-9.]+)`\)", "number"),
 
     # The k-NN vote of the ImageNet-22k template
     "m1.neighbours": ("M1", r"`number_neighbours: ([0-9]+) > number_reference_images_per_class: [0-9]+`", "integer"),
@@ -184,6 +213,10 @@ FACT_PATTERNS = {
     "m2.large_after": ("M2", r"points; `k=[0-9]+`: `[0-9.]+ % -> ([0-9.]+) %`", "percent"),
     "m2.large_change": ("M2", r"points; `k=[0-9]+`: `[0-9.]+ % -> [0-9.]+ %`, `(-[0-9.]+)` points\)", "points"),
 
+    # Early unsettled batch normalization evaluations
+    "m3.early_iteration_low": ("M3", r"iterations ([0-9]+)–[0-9]+ can show", "integer"),
+    "m3.early_iteration_high": ("M3", r"iterations [0-9]+–([0-9]+) can show", "integer"),
+
     # The views drawn image by image, against a batched path
     "p1.small_batch": ("P1", r"\(`[0-9.]+ ms` at `B=([0-9]+)`, `[0-9.]+ ms` at", "integer"),
     "p1.medium_batch": ("P1", r"\(`[0-9.]+ ms` at `B=[0-9]+`, `[0-9.]+ ms` at `B=([0-9]+)`", "integer"),
@@ -198,6 +231,7 @@ FACT_PATTERNS = {
     "p1.slowdown_high": ("P1", r"`[0-9.]+–([0-9.]+)×` slower than batched GPU\)", "number"),
     "p1.kernels_low": ("P1", r"Launches ([0-9 ]+)–[0-9 ]+ tiny", "integer"),
     "p1.kernels_high": ("P1", r"Launches [0-9 ]+–([0-9 ]+) tiny", "integer"),
+    "p1.discarded_reports": ("P1", r"formats ([0-9]+) discarded report strings", "integer"),
     "p1.expected_low": ("P1", r"\(([0-9]+)–[0-9]+× expected view-generation speedup\)", "integer"),
     "p1.expected_high": ("P1", r"\([0-9]+–([0-9]+)× expected view-generation speedup\)", "integer"),
 
@@ -210,6 +244,8 @@ FACT_PATTERNS = {
     "p2.timed_batch_size": ("P2", r"over [0-9]+×([0-9]+) images", "integer"),
     "p2.head_millions_low": ("P2", r"Evaluation runs the ([0-9.]+)M–[0-9.]+M `projection_head`", "number"),
     "p2.head_millions_high": ("P2", r"Evaluation runs the [0-9.]+M–([0-9.]+)M `projection_head`", "number"),
+    "p2.barlow_param_share_low": ("P2", r"`([0-9]+)–[0-9]+ %` of Barlow Twins parameters", "integer"),
+    "p2.barlow_param_share_high": ("P2", r"`[0-9]+–([0-9]+) %` of Barlow Twins parameters", "integer"),
     "p2.images_per_checkpoint": ("P2", r"on up to ([0-9 ]+) images/checkpoint", "integer"),
 
     # The k-NN search and the effective rank on the CPU
@@ -520,6 +556,37 @@ def check_configurations(facts: Dict[str, Any], repository_root: Path) -> Dict[s
                                             references_per_class=evaluation["number_reference_images_per_class"])}
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the self-supervised learning audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+                          + NAVIGATION_CHAPTER_4_SPEED_PRIORITY),
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
     Reads the facts of the self-supervised learning audit video from its report and checks the configuration files it
@@ -537,4 +604,5 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
                                derive_facts=derive_facts)
     facts.update(check_configurations(facts=facts, repository_root=find_repository_root()))
+    facts.update(build_navigation_facts())
     return facts
