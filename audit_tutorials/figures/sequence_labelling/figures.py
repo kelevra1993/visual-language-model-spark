@@ -1,11 +1,12 @@
 """
 Facts of the sequence labelling audit video (audit_tutorials/storyboards/10_sequence_labelling), read from
 documentation/task_audit/sequence_labelling.md by the shared reader audit_reader.py: the scorecard of the report, the
-severity and status of every finding, and every number the chapters quote (the class weights of the loss, the FP16
-drift, the benchmark sweep, the unpickling of the predictions file, the synchronizations of the shared sequence code),
-each read from the section of its finding so that a changed report changes the video, or stops the build when a number
-is gone. The setups of the shared GB10 probes and the shared non-issues come from the sequence classification report.
-Started by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
+severity and status of every finding, the navigation counts for agendas and screen markers, and every number the
+chapters quote (the class weights of the loss, the FP16 drift, the benchmark sweep, the unpickling of the predictions
+file, the error dumps, and the synchronizations of the shared sequence code), each read from the section of its finding
+so that a changed report changes the video, or stops the build when a number is gone. The setups and detailed timings
+of the shared GB10 probes come from the sequence classification report. Started by
+audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
 """
 
 from pathlib import Path
@@ -15,6 +16,18 @@ from audit_tutorials.figures.audit_reader import build_series_facts, extract_fac
 
 # Report of the series, in the folder of the audit reports given as the experiments folder of the build
 REPORT_NAME = "sequence_labelling.md"
+
+# Structural navigation counts of the single-video sequence labelling audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 4
+NAVIGATION_CHAPTER_2_SMALLER = 0
+NAVIGATION_CHAPTER_3_PRIORITY = 1
+NAVIGATION_CHAPTER_3_SMALLER = 2
+NAVIGATION_CHAPTER_4_METRICS_TOTAL = 1
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 3
+NAVIGATION_CHAPTER_4_SPEED_SMALLER = 1
+NAVIGATION_MAXIMUM_POSITION = 5
 
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>',
 # 'non_issues' or 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
@@ -29,6 +42,9 @@ FACT_PATTERNS = {
     "b1.event_weight": ("B1", r"have `w\[c\] = ([0-9.]+)`", "number"),
     "b1.mean_weight": ("B1", r"`mean\(w\) ≈ ([0-9.]+)`", "number"),
     "b1.amplification": ("B1", r"\*\*`~([0-9]+)×`\*\*", "integer"),
+    "b1.batch_size": ("B1", r"at default `batch_size: ([0-9]+)`", "integer"),
+    "b1.majority_gradient_boost": ("B1", r"up to ([0-9]+)× higher gradient weight", "integer"),
+    "b1.tiny_float32": ("B1", r"`torch\.finfo\(torch\.float32\)\.tiny` \(`([0-9.e-]+)`\)", "text"),
     "b1.backward_multiplier": ("B1", r"creates an `([0-9.e]+)` backward multiplier", "number"),
     "b1.long_sequence_frames": ("B1", r"gives a ([0-9]+)-frame sequence", "integer"),
     "b1.short_sequence_frames": ("B1", r"than a ([0-9]+)-frame sequence", "integer"),
@@ -74,8 +90,11 @@ FACT_PATTERNS = {
     "p2.array_ratio_low": ("P2", r"and ([0-9]+)×–[0-9]+× larger", "integer"),
     "p2.array_ratio_high": ("P2", r"and [0-9]+×–([0-9]+)× larger", "integer"),
 
-    # The evaluation accumulator
+    # The evaluation accumulator and error dumps
     "p3.argmax_count": ("P3", r"recomputed ([0-9]+) separate times", "integer"),
+    "p4.syncs_per_sequence": ("P4", r"runs `([0-9]+) × B` GPU syncs", "integer"),
+    "p4.max_grid_frames": ("P4", r"\(up to ([0-9]+) frames tiled at", "integer"),
+    "p4.grid_frame_size": ("P4", r"tiled at ([0-9]+)×[0-9]+\)", "integer"),
 
     # The verified non-issues, read so that the chapter of what holds stops building if they are withdrawn
     "non_issue.encode_frames": ("non_issues", r"- `(encode_frames)` \(`frame_encoder\.py", "text"),
@@ -86,24 +105,45 @@ FACT_PATTERNS = {
 
 
 # Report of the sequence classification task, whose GB10 probes measured the sequence code the labeller shares; the
-# setups of those probes are quoted next to the numbers the labelling report repeats
+# setups and timings of those probes are quoted next to the numbers the labelling report repeats
 SHARED_CORE_REPORT_NAME = "sequence_classification.md"
 
-# The setups of the shared probes, and the numbers they measured, checked against those of the labelling report
+# The setups and timings of the shared probes, checked against those of the labelling report
 SHARED_CORE_PATTERNS = {
+    "shared_core.forget_bias_frames_low": ("L3", r"in the GB10 ([0-9]+)–[0-9]+-frame BiLSTM probe", "integer"),
+    "shared_core.forget_bias_frames_high": ("L3", r"in the GB10 [0-9]+–([0-9]+)-frame BiLSTM probe", "integer"),
+    "shared_core.forget_bias_step": ("L3", r"accelerated step-([0-9]+) accuracy", "integer"),
+    "shared_core.forget_bias_baseline": ("L3", r"accuracy from `([0-9.]+) %` to", "percent"),
+    "shared_core.forget_bias_improved": ("L3", r"to \*\*`([0-9.]+) %` \(`\+[0-9.]+` points\)\*\*", "percent"),
+    "shared_core.forget_bias_gain": ("L3", r"to \*\*`[0-9.]+ %` \(`\+([0-9.]+)` points\)\*\*", "points"),
     "shared_core.mask_batch_size": ("P1", r"On GB10 \(`B=([0-9]+), T=[0-9]+`\), passing", "integer"),
     "shared_core.mask_frames": ("P1", r"On GB10 \(`B=[0-9]+, T=([0-9]+)`\), passing", "integer"),
     "shared_core.mask_milliseconds": ("P1", r"adds `\+([0-9.]+) ms` \(`\+[0-9.]+ %`, `\+[0-9]+ MB`\)", "number"),
+    "shared_core.mask_overhead_percent": ("P1", r"adds `\+[0-9.]+ ms` \(`\+([0-9.]+) %`, `\+[0-9]+ MB`\)", "percent"),
+    "shared_core.mask_extra_megabytes": ("P1", r"adds `\+[0-9.]+ ms` \(`\+[0-9.]+ %`, `\+([0-9]+) MB`\)", "integer"),
+    "shared_core.mask_masked_ms": ("P1", r"maskless path \(`([0-9.]+) ms` vs `[0-9.]+ ms`\)", "number"),
+    "shared_core.mask_baseline_ms": ("P1", r"maskless path \(`[0-9.]+ ms` vs `([0-9.]+) ms`\)", "number"),
     "shared_core.recurrent_batch_size": ("P1", r"On GB10 \(`B=([0-9]+), T=[0-9]+, F=[0-9]+`", "integer"),
     "shared_core.recurrent_frames": ("P1", r"On GB10 \(`B=[0-9]+, T=([0-9]+), F=[0-9]+`", "integer"),
     "shared_core.recurrent_features": ("P1", r"On GB10 \(`B=[0-9]+, T=[0-9]+, F=([0-9]+)`", "integer"),
+    "shared_core.recurrent_baseline_ms": ("P1", r"slows the RNN from `([0-9.]+) ms` \(maskless\)", "number"),
+    "shared_core.recurrent_full_ms": ("P1", r"to \*\*`([0-9.]+) ms` \(`\+[0-9.]+ %`\)\*\* on full masks", "number"),
+    "shared_core.recurrent_variable_ms": ("P1", r"and \*\*`([0-9.]+) ms` \(`\+[0-9.]+ %`\)\*\* on variable masks",
+                                          "number"),
     "shared_core.recurrent_slowdown_low": ("P1", r"\*\*`[0-9.]+ ms` \(`\+([0-9.]+) %`\)\*\* on full masks", "percent"),
     "shared_core.recurrent_slowdown_high": ("P1", r"\*\*`[0-9.]+ ms` \(`\+([0-9.]+) %`\)\*\* on variable masks",
                                             "percent"),
     "shared_core.normalization_frames": ("P3", r"\(`N=([0-9]+), C=[0-9]+, [0-9]+×[0-9]+`\)", "integer"),
     "shared_core.normalization_channels": ("P3", r"\(`N=[0-9]+, C=([0-9]+), [0-9]+×[0-9]+`\)", "integer"),
     "shared_core.normalization_map_size": ("P3", r"\(`N=[0-9]+, C=[0-9]+, ([0-9]+)×[0-9]+`\)", "integer"),
+    "shared_core.normalization_fp32_seq_ms": ("P3", r"\*\*FP32:\*\* `([0-9.]+) ms` vs `[0-9.]+ ms`", "number"),
+    "shared_core.normalization_fp32_bn_ms": ("P3", r"\*\*FP32:\*\* `[0-9.]+ ms` vs `([0-9.]+) ms`", "number"),
+    "shared_core.normalization_fp32_slowdown": ("P3", r"\(\*\*`([0-9.]+)×` slower\*\*", "number"),
+    "shared_core.normalization_bf16_seq_ms": ("P3", r"\*\*BF16:\*\* \*\*`([0-9.]+) ms` vs `[0-9.]+ ms`", "number"),
+    "shared_core.normalization_bf16_bn_ms": ("P3", r"\*\*BF16:\*\* \*\*`[0-9.]+ ms` vs `([0-9.]+) ms`", "number"),
     "shared_core.normalization_slowdown": ("P3", r"\(`([0-9.]+)×` slower — BF16", "number"),
+    "shared_core.normalization_update_bf16_ms": ("P3", r"`update_running_statistics` alone costs `([0-9.]+) ms`/layer",
+                                                 "number"),
 }
 
 
@@ -133,6 +173,37 @@ def build_label_grid(sequence_lengths: List[int], unlabelled_sequence: int) -> L
         frame_value = 0.45 if sequence_index == unlabelled_sequence else 1.0
         rows.append([frame_value] * sequence_length + [0.0] * (frame_slots - sequence_length))
     return rows
+
+
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the sequence labelling audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_TOTAL,
+        "nav.ch4_speed_priority": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_speed_smaller": NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_TOTAL + NAVIGATION_CHAPTER_4_SPEED_PRIORITY
+                          + NAVIGATION_CHAPTER_4_SPEED_SMALLER),
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
 
 
 def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
@@ -193,6 +264,7 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("The share of the statistics of the report is not one sequence of its batch.")
 
     return {
+        "b1.total_classes": class_count,
         "b1.smoothing_bars": [1.0, float(facts["b1.amplification"])],
         "b1.smoothing_bar_labels": ["1×", f"about {facts['b1.amplification']}×"],
         "b2.label_grid": build_label_grid(sequence_lengths=EXAMPLE_SEQUENCE_LENGTHS,
@@ -206,13 +278,13 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
 def check_shared_core_facts(facts: Dict[str, Any]) -> None:
     """
     Checks that the numbers the labelling report repeats from the shared GB10 probes are those of the sequence
-    classification report, whose setups the video quotes next to them.
+    classification report, whose setups and timings the video quotes next to them, and verifies the forget-gate gain.
 
     Args:
         facts (Dict[str, Any]): The facts of both reports.
 
     Raises:
-        ValueError: If a repeated number differs between the two reports.
+        ValueError: If a repeated number differs between the two reports or a derived gain disagrees.
     """
     pairs = [("p2.mask_milliseconds", "shared_core.mask_milliseconds"),
              ("p2.recurrent_slowdown_low", "shared_core.recurrent_slowdown_low"),
@@ -223,12 +295,18 @@ def check_shared_core_facts(facts: Dict[str, Any]) -> None:
             raise ValueError(f"{labelling_name} = {facts[labelling_name]} in the labelling report, but the sequence "
                              f"classification probe gives {facts[shared_name]}.")
 
+    # Verify the forget-gate accuracy gain reported in the shared GB10 probe
+    forget_gain = facts["shared_core.forget_bias_improved"] - facts["shared_core.forget_bias_baseline"]
+    if abs(forget_gain - facts["shared_core.forget_bias_gain"]) > 2e-4:
+        raise ValueError(f"Forget-gate bias gain {forget_gain:.4f} disagrees with report value "
+                         f"{facts['shared_core.forget_bias_gain']:.4f}.")
+
 
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
-    Reads the facts of the sequence labelling audit video from its report, and the setups of the shared GB10 probes
-    from the sequence classification report; the video has no image figure, its charts being drawn by the diagram
-    elements of the storyboards from these facts.
+    Reads the facts of the sequence labelling audit video from its report, the setups and timings of the shared GB10
+    probes from the sequence classification report, and adds derived chart series and navigation counts; the video has
+    no image figure, its charts being drawn by the diagram elements of the storyboards from these facts.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
@@ -241,9 +319,19 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
                                derive_facts=derive_facts)
 
-    # Setups of the probes of the sequence code shared with the sequence classification task
+    # Setups and timings of the probes of the sequence code shared with the sequence classification task
     shared_core_report = read_report(report_path=experiments_folder / SHARED_CORE_REPORT_NAME)
-    for name, (place, pattern, kind) in SHARED_CORE_PATTERNS.items():
-        facts[name] = extract_fact(report=shared_core_report, place=place, pattern=pattern, kind=kind)
+    for fact_name, (place, pattern, kind) in SHARED_CORE_PATTERNS.items():
+        facts[fact_name] = extract_fact(report=shared_core_report, place=place, pattern=pattern, kind=kind)
     check_shared_core_facts(facts=facts)
+
+    # Derived bar charts using the shared GB10 probe timings and accuracy numbers
+    facts.update({
+        "l1.forget_bias_bars": [facts["shared_core.forget_bias_baseline"], facts["shared_core.forget_bias_improved"]],
+        "p2.recurrent_ms_bars": [facts["shared_core.recurrent_baseline_ms"], facts["shared_core.recurrent_full_ms"],
+                                 facts["shared_core.recurrent_variable_ms"]],
+        "p2.norm_bf16_bars": [facts["shared_core.normalization_bf16_bn_ms"],
+                              facts["shared_core.normalization_bf16_seq_ms"]],
+    })
+    facts.update(build_navigation_facts())
     return facts
