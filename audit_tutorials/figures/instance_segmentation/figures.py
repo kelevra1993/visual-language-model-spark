@@ -40,6 +40,19 @@ LEAK_IMAGE_SIZE = 1024
 # pixel box of 28 cells
 PROFILE_HALF_WIDTH = 14
 
+# Structural navigation counts of the single-video instance segmentation audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 3
+NAVIGATION_CHAPTER_2_SMALLER = 3
+NAVIGATION_CHAPTER_3_PRIORITY = 3
+NAVIGATION_CHAPTER_3_SMALLER = 3
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 2
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 2
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 6
+NAVIGATION_CHAPTER_4_SMALLER_PARTS = 2
+NAVIGATION_MAXIMUM_POSITION = 10
+
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>',
 # 'non_issues' or 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
 FACT_PATTERNS = {
@@ -132,8 +145,15 @@ FACT_PATTERNS = {
     "l2.first_level_stride": ("L2", r"starts `DetectionLevels` at stride-([0-9]+) block", "integer"),
     "l2.missing_level_stride": ("L2", r"missing stride-([0-9]+) block", "integer"),
 
-    # The smaller learning hindrances
+    # The smaller learning hindrances: binarization, under-scaled init, per-level BN starvation
     "l4.binarization_threshold": ("L4", r"Hard `>= ([0-9.]+)` binarization", "number"),
+    "l4.quantized_pixels": ("L4", r"\(~([0-9]+) px on [0-9]+ px objects\)", "integer"),
+    "l4.large_object_pixels": ("L4", r"on ([0-9]+) px objects\)", "integer"),
+    "l4.init_underscale": ("L4", r"\(([0-9]+)× under-scaled on unnormalized", "integer"),
+    "l4.bilinear_slow_start": ("L4", r"Stage 4 bilinear's `(-[0-9.]+)`-point slow start", "points"),
+    "l4.coarse_proposals_low": ("L4", r"receive only ([0-9.]+)–[0-9.]+ proposals/image", "number"),
+    "l4.coarse_proposals_high": ("L4", r"receive only [0-9.]+–([0-9.]+) proposals/image", "number"),
+    "l4.shared_large_gain": ("L4", r"Stage 5 `shared: True`'s `(\+[0-9.]+)` point gain on Large", "points"),
 
     # The border fall-off of the pasting, checked on a converged checkpoint
     "m1.edge_value": ("M1", r"decay down to `([0-9.]+)` on edges", "number"),
@@ -223,6 +243,8 @@ FACT_PATTERNS = {
     "p6.empty_share": ("P6", r"mask branch on ~`([0-9.]+) %` empty", "percent"),
     "p6.redundancy_low": ("P6", r"\(`([0-9])–[0-9]×` identical", "integer"),
     "p6.redundancy_high": ("P6", r"\(`[0-9]–([0-9])×` identical", "integer"),
+    "p6.int64_megabytes": ("P6", r"to `int64` \(`([0-9]+) MB`\) when", "integer"),
+    "p6.int16_megabytes": ("P6", r"when `int16` \(`([0-9]+) MB`, max", "integer"),
     "p6.mask_head_overhead": ("P6", r"Stage 3b-A's `\+([0-9.]+) %` step-time overhead", "percent"),
 
     # The verified non-issues
@@ -418,6 +440,38 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the instance segmentation audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+                          + NAVIGATION_CHAPTER_4_SPEED_PRIORITY),
+        "nav.smaller_parts": NAVIGATION_CHAPTER_4_SMALLER_PARTS,
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
     Reads the facts of the instance segmentation audit video from its report, measures the paste leak again with the
@@ -484,4 +538,5 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
                           {"value": 1.0, "label": "1.0"}],
         "p6.empty_slots": round(maximum_detections * facts["p6.empty_share"]),
     })
+    facts.update(build_navigation_facts())
     return facts

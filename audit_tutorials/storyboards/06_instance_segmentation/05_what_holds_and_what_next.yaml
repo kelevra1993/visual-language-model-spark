@@ -1,10 +1,6 @@
-# Instance segmentation audit, chapter 5: what already works (the verified non-issues of
-# documentation/task_audit/instance_segmentation.md), what the GB10 measurements changed (the hypotheses refuted,
-# revised, nuanced or found minor), a suggested order of the fixes from their cost and effect, the questions a viewer
-# may have with their answers, and the recap of the whole video. Coordinates of the html scenes are in pixels of the
-# content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/instance_segmentation/figures.py. Colours of the categories: red for the bugs, aqua for
-# accuracy, yellow for metrics, violet for speed.
+# Instance segmentation audit, chapter 5: agenda of closing topics, what already works (4 verified non-issues),
+# what the GB10 measurements refuted, revised, nuanced or calibrated minor (5 findings), a suggested order for the
+# fixes, common questions and answers, and the final recap of the whole instance segmentation audit video.
 series: instance_segmentation
 series_title: "Audit · Instance Segmentation (INS)"
 chapter: 5
@@ -13,8 +9,8 @@ output_name: audit_instance_segmentation_05_what_holds_and_what_next
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [instance_segmentation]
-# "zero" names the pasted probabilities set to nothing outside the boxes, the verb of the fix, not a count
-literal_numbers: [zero]
+# 0.5, 0.95: COCO IoU thresholds; 0, 0-pixel, zero, two: zero inference cost, empty masks, item counts
+literal_numbers: ["0.5", "0.95", "0", "0-pixel", zero, two]
 references:
   - "documentation/task_audit/instance_segmentation.md"
   - "vision_training/data/detection/coco_masks.py · fill_polygon_part"
@@ -23,106 +19,130 @@ references:
 scenes:
   - kind: title_card
     heading: "What holds, what to fix first"
-    subheading: "The parts that work, what the measurements changed, and your questions"
+    subheading: "Verified code, measurement changes, fix order, and your questions"
     footnote: "Audit · Instance Segmentation (INS) · the fifth chapter"
     narration:
-      - "This last chapter lists what already works and what the measurements changed, suggests an order for the fixes, and answers your questions."
+      - "This final chapter gathers what already works, what GB10 measurements changed, a suggested order for the fixes, and answers to common questions."
+
+  # Chapter 5 Agenda
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: what holds and what next"
+    code_reference: "documentation/task_audit/instance_segmentation.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 145], text: "Topic {{instance_segmentation.nav.pos_1}} of {{instance_segmentation.nav.pos_4}} · what already works ({{instance_segmentation.scorecard.non_issues}} verified non-issues in INS)", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 180, 1720, 290], text: "Topic {{instance_segmentation.nav.pos_2}} of {{instance_segmentation.nav.pos_4}} · what GB10 measurements changed ({{instance_segmentation.scorecard.refuted_or_revised}} findings refuted, revised or nuanced)", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 325, 1720, 435], text: "Topic {{instance_segmentation.nav.pos_3}} of {{instance_segmentation.nav.pos_4}} · a suggested order for the fixes, from minutes to speed work", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 470, 1720, 580], text: "Topic {{instance_segmentation.nav.pos_4}} of {{instance_segmentation.nav.pos_4}} · questions you may have about Design A, thresholds and checkpoints", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1720, 705], text: "followed by the final recap of the whole instance segmentation audit", font: diagram_small, outline: dim, appear: 4, highlight: [4]}
+    narration:
+      - "First, {{instance_segmentation.scorecard.non_issues:words}} verified non-issues."
+      - "Second, {{instance_segmentation.scorecard.refuted_or_revised:words}} findings changed by GB10 runs."
+      - "Third, a suggested order for the fixes."
+      - "Fourth, answers to common questions."
+      - "Then the final recap."
 
   - kind: html
     page: diagram
     title: "What already works"
     code_reference: "documentation/task_audit/instance_segmentation.md"
     elements:
-      - {type: box, box: [40, 30, 1720, 170], text: "fill_polygon_part, compressed RLE decoding and rotate_on_device: exact", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 200, 1720, 340], text: "roi_align(aligned=True) targets and paste_instance_masks: no half-pixel shift inside the box", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 370, 1720, 510], text: "float16 mask IoU on segments of {{constant:vision_training/models/instance_segmentation/mask_operations.py#MASK_PRODUCT_SEGMENT_PIXELS}} pixels, below {{instance_segmentation.non_issues.segment_limit}}: exact", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 540, 1720, 680], text: "loaders.py turns instance_index_maps off when the original instances are loaded", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{instance_segmentation.nav.pos_1}} of {{instance_segmentation.nav.pos_4}} · verified non-issues · leave these alone", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 62, 1720, 200], text: "fill_polygon_part, compressed COCO RLE decoding, overlap detection and rotate_on_device: all exact", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 222, 1720, 360], text: "roi_align(aligned=True) targets to paste_instance_masks: exact interior alignment, no half-pixel shift", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 382, 1720, 520], text: "segmented float16 mask IoU ({{constant:vision_training/models/instance_segmentation/mask_operations.py#MASK_PRODUCT_SEGMENT_PIXELS}} ≤ {{instance_segmentation.non_issues.segment_limit}}): mathematically exact on CUDA for boolean masks", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 542, 1720, 680], text: "loaders.py cleanly disables instance_index_maps whenever load_original_instances is active on test splits", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
     narration:
-      - "The verified non-issues cover the mask geometry: polygon filling, compressed RLE decoding and device rotation are exact, and targets and pasting share one pixel alignment."
-      - "The float16 overlaps are exact, a segment staying below {{instance_segmentation.non_issues.segment_limit:,}} pixels, and the loaders never mix index maps with original-resolution masks."
+      - "Core mask geometry holds up cleanly: polygon filling, compressed RLE decoding, device rotation, and interior region-pooling-to-paste alignment are all exact."
+      - "Segmented float16 mask overlap stays exact below {{instance_segmentation.non_issues.segment_limit:,}} pixels, and loaders never mix index maps with original-resolution masks."
 
   - kind: html
     page: diagram
     title: "What the measurements changed"
     code_reference: "documentation/task_audit/instance_segmentation.md"
     elements:
-      - {type: box, box: [40, 20, 760, 130], text: "a per-box loop for the overlaps", font: diagram_small, outline: dim, text_colour: dim, highlight: [1]}
-      - {type: box, box: [860, 20, 1720, 130], text: "refuted: {{instance_segmentation.p1.loop_slowdown}}× slower than batched", font: diagram_small, outline: violet, highlight: [1]}
-      - {type: box, box: [40, 160, 760, 270], text: "batch norm after upsampling, larger regression weight", font: diagram_small, outline: dim, text_colour: dim, highlight: [1]}
-      - {type: box, box: [860, 160, 1720, 270], text: "refuted: boxes and masks both drop", font: diagram_small, outline: aqua, highlight: [1]}
-      - {type: box, box: [40, 300, 760, 410], text: "empty batches into batch normalization", font: diagram_small, outline: dim, text_colour: dim, appear: 2, highlight: [2]}
-      - {type: box, box: [860, 300, 1720, 410], text: "refuted: safe on PyTorch {{instance_segmentation.b2.pytorch_version}}", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 440, 760, 550], text: "empty masks polluting Extra Small", font: diagram_small, outline: dim, text_colour: dim, appear: 2, highlight: [2]}
-      - {type: box, box: [860, 440, 1720, 550], text: "minor: {{instance_segmentation.m2.empty_masks}} of {{instance_segmentation.m2.detections:,}} detections", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 580, 760, 690], text: "border-clamped pasting", font: diagram_small, outline: dim, text_colour: dim, appear: 3, highlight: [3]}
-      - {type: box, box: [860, 580, 1720, 690], text: "nuanced: loses at threshold {{instance_segmentation.m1.default_threshold}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
-      - {type: arrow, points: [[770, 75], [850, 75]]}
-      - {type: arrow, points: [[770, 215], [850, 215]]}
-      - {type: arrow, points: [[770, 355], [850, 355]], appear: 2}
-      - {type: arrow, points: [[770, 495], [850, 495]], appear: 2}
-      - {type: arrow, points: [[770, 635], [850, 635]], appear: 3}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{instance_segmentation.nav.pos_2}} of {{instance_segmentation.nav.pos_4}} · how GB10 runs corrected static expectations", font: diagram_small, outline: yellow, text_colour: yellow}
+      - {type: box, box: [40, 60, 760, 165], text: "per-box Python ROI loop for eval mask IoU", font: diagram_small, outline: dim, text_colour: dim, highlight: [1]}
+      - {type: box, box: [860, 60, 1720, 165], text: "refuted: {{instance_segmentation.p1.loop_slowdown}}× SLOWER than batched pasting", font: diagram_small, outline: violet, highlight: [1]}
+      - {type: box, box: [40, 190, 760, 295], text: "upsampling BatchNorm & reg_w={{instance_segmentation.l1.h6_regression_weight}} for Design A", font: diagram_small, outline: dim, text_colour: dim, highlight: [1]}
+      - {type: box, box: [860, 190, 1720, 295], text: "refuted: both boxes and masks dropped sharply", font: diagram_small, outline: aqua, highlight: [1]}
+      - {type: box, box: [40, 320, 760, 425], text: "empty batches into MaskHead BatchNorm2d", font: diagram_small, outline: dim, text_colour: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [860, 320, 1720, 425], text: "refuted: safe no-op on PyTorch {{instance_segmentation.b2.pytorch_version}}", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 450, 760, 555], text: "empty 0-pixel masks polluting Extra Small AP", font: diagram_small, outline: dim, text_colour: dim, appear: 2, highlight: [2]}
+      - {type: box, box: [860, 450, 1720, 555], text: "minor on converged: {{instance_segmentation.m2.empty_masks}} / {{instance_segmentation.m2.detections:,}} ({{instance_segmentation.m2.share:percent}})", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 760, 685], text: "border-clamped pasting replacing zero-padding", font: diagram_small, outline: dim, text_colour: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [860, 580, 1720, 685], text: "nuanced: loses at default threshold {{instance_segmentation.m1.default_threshold}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: arrow, points: [[770, 112], [850, 112]]}
+      - {type: arrow, points: [[770, 242], [850, 242]]}
+      - {type: arrow, points: [[770, 372], [850, 372]], appear: 2}
+      - {type: arrow, points: [[770, 502], [850, 502]], appear: 2}
+      - {type: arrow, points: [[770, 632], [850, 632]], appear: 3}
     narration:
-      - "The measurements changed {{instance_segmentation.scorecard.refuted_or_revised:words}} priority findings, and each change is evidence too."
-      - "Fixes were refuted outright: the per-box overlap loop, and the normalized upsampling with a larger regression weight."
-      - "The worries shrank: empty batches are safe on this PyTorch, and empty masks are rare once converged."
-      - "And the border clamp became a threshold question, with the default winning."
+      - "GB10 measurements changed {{instance_segmentation.scorecard.refuted_or_revised:words}} priority findings."
+      - "Two proposed fixes were refuted outright: the per-box overlap loop, and upsampling batch normalization with higher regression weight."
+      - "Two worries shrank sharply: empty batches are safe on current PyTorch, and empty masks hit just {{instance_segmentation.m2.share:percent}} once converged."
+      - "And border-clamped pasting lost at the default {{instance_segmentation.m1.default_threshold}} threshold, so keep Detectron zero-padding."
 
   - kind: html
     page: diagram
     title: "A suggested order for the fixes"
     code_reference: "documentation/task_audit/instance_segmentation.md"
     elements:
-      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
-      - {type: box, box: [390, 20, 1720, 140], text: "the template: exponential_moving_average on, cosine with warmup · the paste zeroed outside its box", font: diagram_small, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 160, 1720, 280], text: "crowds ignored, empty masks dropped,\ncheckpoints selected on mask mAP@[0.5:0.95]/area", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 300, 360, 420], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 300, 1720, 420], text: "the auxiliary pyramid mask loss with the scaled regression,\nmeasured on your data before it becomes a default", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 440, 360, 560], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 440, 1720, 560], text: "ground truth cut once, targets without stalls, the class gathered before the predictor,\ncompact index maps, no masks in validation", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 580, 360, 700], text: "guards", font: diagram_bold, fill: red, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 580, 1720, 700], text: "mask_fine_inputs transferred with the mask heads, the skip channels compared", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{instance_segmentation.nav.pos_3}} of {{instance_segmentation.nav.pos_4}} · ordered by effort, risk and payoff", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 60, 360, 175], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 60, 1720, 175], text: "fix configuration_example.yaml (EMA on, multi-class COCO, stride {{instance_segmentation.l2.missing_level_stride}}, cosine warmup);\nzero pasted masks strictly outside their box", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 192, 360, 307], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 192, 1720, 307], text: "ignore COCO iscrowd blobs, drop empty masks, switch best-checkpoint selection\nto Mask mAP@[0.5:0.95]/area, separate validation from test", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 360, 439], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 324, 1720, 439], text: "benchmark training-only auxiliary FPN mask loss paired with scaled regression\n(beta={{instance_segmentation.l1.recommended_beta}}, reg_w={{instance_segmentation.l1.recommended_regression_weight}}) on your own data", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 456, 360, 571], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 456, 1720, 571], text: "hoist eval GT cutting, zero-sync mask targets, class-gathered mask_predictor,\ncompact index maps through augs, skip validation masks, trim export padding", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 588, 360, 703], text: "transfer", font: diagram_bold, fill: red, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [390, 588, 1720, 703], text: "include mask_fine_inputs in MaskHead transfer/freezing/LR groups\nand validate Design B skip-block channel widths", font: diagram_small, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "This order is a suggestion from the cost and the effect of each fix: first the template lines and the zeroed paste, minutes of work."
-      - "Then the numbers you trust: crowds ignored, empty masks dropped, checkpoints selected on the strict mask mAP."
-      - "The auxiliary loss comes next, measured on your data, then the speed work and the transfer guards."
+      - "Start with minutes of config and paste fixes: enable EMA and cosine warm-up in the template, and zero pasted probabilities outside boxes."
+      - "Next, metric trust: ignore crowd annotations, drop empty masks, select checkpoints on strict Mask mAP, and separate validation from test."
+      - "Third, benchmark the auxiliary feature-pyramid mask loss with scaled regression on your own data."
+      - "Fourth, land the speed and memory wins: hoist evaluation ground truth, cut target synchronizations, gather predictor weights, keep index maps compact, and skip validation masks."
+      - "Fifth, unlock Design A pre-trained transfer by including mask fine inputs and validating Design B skip widths."
 
   - kind: html
     page: diagram
     title: "Questions you may have"
     code_reference: "documentation/task_audit/instance_segmentation.md"
     elements:
-      - {type: box, box: [40, 10, 640, 175], text: "My boxes dropped with the\nimage branch: turn it off?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
-      - {type: box, box: [670, 10, 1720, 175], text: "No: masks gained {{instance_segmentation.l1.mask_jump:points}}.\nAdd the auxiliary pyramid loss, free at inference.", font: diagram_text, outline: border, highlight: [1]}
-      - {type: box, box: [40, 195, 640, 360], text: "Can I lower the mask\nthreshold to {{instance_segmentation.b3.example_threshold}}?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [670, 195, 1720, 360], text: "Not as is: masks leak outside their boxes,\nand it lost on the converged check.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
-      - {type: box, box: [40, 380, 640, 545], text: "Which checkpoint\nshould I keep?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
-      - {type: box, box: [670, 380, 1720, 545], text: "Compare on mask mAP@[0.5:0.95]/area:\nthe headline hides boundary gains.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
-      - {type: box, box: [40, 565, 640, 730], text: "Can Design A start from\na trained mask head?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
-      - {type: box, box: [670, 565, 1720, 730], text: "Not yet: the check refuses it.\nTurn the image branch off, or hold off until the fix.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{instance_segmentation.nav.pos_4}} of {{instance_segmentation.nav.pos_4}} · practical answers for your current models", font: diagram_small, outline: border, text_colour: text}
+      - {type: box, box: [40, 56, 640, 204], text: "My boxes dropped with\nDesign A: turn it off?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 56, 1720, 204], text: "No: masks gained {{instance_segmentation.l1.mask_jump:points}}.\nAdd the training-only auxiliary FPN mask loss (0 inference cost).", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [40, 224, 640, 372], text: "Can I lower mask_threshold\nto {{instance_segmentation.b3.example_threshold}} for fuller masks?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 224, 1720, 372], text: "Not as is: masks leak outside boxes into letterbox bars,\nand {{instance_segmentation.b3.example_threshold}} lost to {{instance_segmentation.m1.default_threshold}} on the converged check.", font: diagram_small, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 392, 640, 540], text: "Which saved checkpoint\nshould I keep?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 392, 1720, 540], text: "Compare on Mask mAP@[0.5:0.95]/area:\nthe loose Mask mAP@0.5 headline hides boundary gains.", font: diagram_small, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 560, 640, 708], text: "Can Design A start from a\npre-trained MaskHead today?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 560, 1720, 708], text: "Not yet: the check refuses it until mask_fine_inputs\nis wired into TRANSFERABLE_COMPONENTS.", font: diagram_small, outline: border, appear: 6, highlight: [7]}
     narration:
-      - "Suppose your boxes dropped with the image branch: should you turn it off?"
-      - "No: it gave {{instance_segmentation.l1.mask_jump:points}} of mask mAP; add the auxiliary pyramid loss, which costs nothing at inference."
-      - "Can you lower the mask threshold to {{instance_segmentation.b3.example_threshold}} for fuller masks?"
-      - "Not as is: masks leak outside their boxes, and that threshold lost on the converged check."
-      - "Faced with several checkpoints, which should you keep?"
-      - "Compare them on the strict mask mAP, since the headline hides boundary gains."
-      - "Can the template design start from a trained mask head?"
-      - "Not yet: turn the image branch off for the transfer, or hold off until the fix lands."
+      - "If your boxes dropped with Design A, should you turn it off?"
+      - "No: masks jumped {{instance_segmentation.l1.mask_jump:points}}; keep Design A and add the zero-inference-cost auxiliary feature-pyramid mask loss."
+      - "Can you lower mask threshold to {{instance_segmentation.b3.example_threshold}} for fuller masks?"
+      - "Not as is: masks leak outside their boxes, and {{instance_segmentation.b3.example_threshold}} lost on the converged check."
+      - "Which saved checkpoint should you pick?"
+      - "Compare on strict Mask mAP 0.5 to 0.95, since the loose 0.5 headline hides boundary quality."
+      - "Can Design A start from a pre-trained mask head today?"
+      - "Not yet: the check blocks it until mask fine inputs is added to transferable components."
 
   - kind: summary
     title: "Recap of the instance segmentation audit"
     items:
-      - {text: "Template first: weight average, schedule", sentences: [0]}
-      - {text: "Zero the paste outside the box, keep threshold {{instance_segmentation.m1.default_threshold}}", sentences: [1]}
-      - {text: "Keep the image branch, add the auxiliary pyramid loss", sentences: [2]}
-      - {text: "Select checkpoints on the strict mask mAP", sentences: [3]}
-      - {text: "Overlaps, targets, predictor, unused masks: time and memory", sentences: [4]}
-      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+      - {text: "Fix template defaults first: EMA on, multi-class COCO, schedule", sentences: [0]}
+      - {text: "Zero paste outside boxes, keep Detectron2 zero-padding at {{instance_segmentation.m1.default_threshold}}", sentences: [1]}
+      - {text: "Keep Design A; pair with auxiliary FPN mask loss & scaled regression", sentences: [2]}
+      - {text: "Select checkpoints on strict Mask mAP@[0.5:0.95]/area", sentences: [3]}
+      - {text: "Hoist eval GT, gather predictor class, compact index maps, skip val masks", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data first", sentences: [5]}
     narration:
-      - "To recap the whole audit: fix the template first; the weight average alone gained points at every stage."
-      - "Zero the pasted masks outside their boxes, and keep the default threshold."
-      - "Keep the image branch for its masks, and add the auxiliary pyramid loss for the boxes."
-      - "Select checkpoints on the strict mask mAP, which sees boundaries."
-      - "The overlaps, the targets, the predictor and the unused masks cost time and memory, not accuracy."
+      - "To recap the whole audit: fix template defaults first — EMA alone gained points at every stage."
+      - "Zero pasted masks outside their boxes, and keep Detectron zero-padding at {{instance_segmentation.m1.default_threshold}}."
+      - "Keep Design A for its sharp masks, paired with the auxiliary feature-pyramid mask loss and scaled regression."
+      - "Select checkpoints on strict Mask mAP, which actually sees mask boundaries."
+      - "Hoist evaluation ground truth, gather class weights in mask predictor, keep index maps compact, and skip validation masks."
       - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."
