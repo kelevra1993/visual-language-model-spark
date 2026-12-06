@@ -34,6 +34,12 @@ Should a new question come up, add one entry under the series it belongs to, wit
   - **Answer**: yes, only datasets storing integer pixel numbers; the synthetic data already adds 0.5. Barely harmful: the training targets and the predictions mapped back to COCO pixel numbers carry the same shift, so it mostly cancels in the COCO score. The keypoint COCO configuration keeps the flips and 90-degree rotations off (left and right keypoint names are not swapped), so the edge drop never happens there.
   - **What the video should do**: say whether the shipped configuration triggers each problem, and whether the shift cancels at evaluation.
 
+### BatchNorm statistics and gradients of a non-finite batch (finding B3 of general.md)
+- **Scene**: `00_general/03_the_bugs_training_and_export.yaml`, bug 1 of the chapter (BatchNorm statistics and NaN gradients).
+- **Question**: does the fix make the training longer, or is the loss already checked and only the bad iteration handled?
+  - **Answer**: the loss is already checked at every step, and a NaN or infinite loss skips its batch (no backward pass, no step). The fix keeps that and adds two things to every step: a copy of the BatchNorm running statistics before the forward pass (60 kB for the Medium classifier, 100 kB for the Medium detector), put back when the loss is not finite, and one norm over all the gradients before the optimizer step, with one more wait for the GPU. Only a bad iteration is handled differently, but both additions run at every step.
+  - **What the video should do**: say what is checked today and what the fix adds at every step, with its cost measured (memory and time per step), not called negligible without a measure.
+
 ## Image Classification
 
 ### Multi-label balanced weights (finding B1)
