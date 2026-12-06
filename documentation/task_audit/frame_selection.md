@@ -17,7 +17,6 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| B1 | Bug | Critical | Confirmed | `frame_selection_deployment.py:46-48,79-80`, `export_model.py:575-580` | `build_decoding_settings` hardcodes `use_averaged_weights=False`, silently deploying non-EMA thresholds (or `[0.0] * W`) for EMA exports |
 | L1 | Learning / Math | Critical | Confirmed (GB10) | `losses/sequence_losses.py:46-82`, `frame_selector.py:88-91` | Real `FrameSelector` (`256 px`, 1 200 steps): Hungarian log-odds `z_c - z_u` + balanced CE jumped **`93.33 % -> 96.83 %` H_acc (`+3.50` pts)** and **`84.50 % -> 92.50 %` exact seq (`+8.00` pts, error halved!)**; `log_softmax` refuted (`84.00 %` exact) |
 | M1 | Metric / Eval | Critical | Confirmed | `frame_selection_trainer.py:505-518,541-566`, `frame_selection_metrics.py:141-183` | Deployment confidence thresholds are fit on the test split, scored on the same test split, and exported directly to Triton (selection bias) |
 | B2 | Bug | High | Confirmed | `run_name.py:541-559`, `frame_selection_trainer.py:145-147`, `base_trainer.py:3348` | `unselected_category` is omitted from the run name, so resuming with a changed `unselected_category` silently overwrites `model.wanted_class_mask` with the old checkpoint's buffer |
@@ -34,12 +33,6 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 ## Bugs
 
 In order to prevent silent EMA threshold mismatches, resume buffer corruption, and Hungarian/Greedy decoding defects, fix these verified bugs first.
-
-### B1. `build_decoding_settings` hardcodes `use_averaged_weights=False`, deploying non-EMA thresholds for EMA exports
-- **Severity:** Critical · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/deployment/frame_selection_deployment.py:46-48,79-80`; `vision_training/deployment/export_model.py:575-580`
-- **Mechanism:** `export_experiment` passes `use_averaged_weights` for classification and detection threshold lookup, but omits it when calling `build_decoding_settings`. Line 80 hardcodes `use_averaged_weights=False`, bundling non-EMA thresholds with the exported EMA network — or dropping all thresholds to `[0.0] * W` (disabling low-confidence flagging) when only EMA was evaluated (cross-ref [general.md B6](general.md#b6-exporting-a-frame-selector-with---use_averaged_weights-silently-embeds-trained-weight-thresholds)).
-- **Fix:** Add `use_averaged_weights: bool` to `build_decoding_settings` and forward it from `export_model.py:577` into `find_evaluation_file`.
 
 ### B2. `Selection.unselected_category` is absent from the run name, silently corrupting `wanted_class_mask` on resume
 - **Severity:** High · **Status:** Confirmed by static code proof

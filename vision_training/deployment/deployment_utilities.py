@@ -166,7 +166,7 @@ def load_decoding_settings(experiment_folder: Path, iteration: Optional[int],
         experiment_configuration=experiment_configuration, model_configuration=model_configuration,
         unselected_class_index=inference_model.model.get_unselected_class_index(),
         checkpoint_path=get_checkpoint_path(experiment_folder=experiment_folder, iteration=iteration),
-        experiment_folder=experiment_folder)
+        experiment_folder=experiment_folder, use_averaged_weights=False)
 
 
 def get_served_model(specification: Dict[str, Any], export_format: str,

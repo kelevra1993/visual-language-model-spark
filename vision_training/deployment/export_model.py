@@ -570,14 +570,15 @@ def export_experiment(experiment_folder: Path, iteration: Optional[int], use_ave
                 inference_model=inference_model, experiment_folder=experiment_folder, checkpoint_path=checkpoint_path,
                 use_averaged_weights=use_averaged_weights)
 
-        # Decoding settings of a frame selector, with the thresholds of the evaluation of the exported checkpoint, read
-        # before any file is written so that a file the export cannot read leaves the served models untouched
+        # Decoding settings of a frame selector, with the thresholds of the evaluation of the exported checkpoint and
+        # weights, read before any file is written so that a file the export cannot read leaves the served models
+        # untouched
         decoding_settings = None
         if experiment_configuration["task"] == "frame_selection":
             decoding_settings = build_decoding_settings(
                 experiment_configuration=experiment_configuration, model_configuration=model_configuration,
                 unselected_class_index=model.get_unselected_class_index(), checkpoint_path=checkpoint_path,
-                experiment_folder=experiment_folder)
+                experiment_folder=experiment_folder, use_averaged_weights=use_averaged_weights)
 
         # Random example and check batches of different sizes, to confirm the batch dimension stays dynamic
         example_inputs = create_random_inputs(specification=specification, shape_name="example_shape",

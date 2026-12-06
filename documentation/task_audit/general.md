@@ -42,7 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
 | B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
 | L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
 | L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
@@ -64,12 +63,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B6. Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/deployment/export_model.py:576-580`; `vision_training/deployment/frame_selection_deployment.py:46-48,79-80`
-- **Mechanism:** `export_experiment` passes `use_averaged_weights` to threshold lookup for classification, detection, and instance segmentation, but omits it when calling `build_decoding_settings`. Inside `build_decoding_settings`, `find_evaluation_file(..., use_averaged_weights=False, ...)` is hardcoded to `False`, so an exported EMA frame selector is served with the non-EMA weights' `class_thresholds.json` (or fails to find thresholds when only EMA was evaluated).
-- **Fix:** Add `use_averaged_weights: bool` to `build_decoding_settings`, forward it from `export_model.py:577-580`, and pass it to `find_evaluation_file`.
 
 ### B7. TensorRT precision fallback has no upper tolerance ceiling, and FP16 overflow checks test only random noise
 - **Severity:** High · **Status:** Confirmed by static code proof

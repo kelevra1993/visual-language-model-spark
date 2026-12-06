@@ -18,7 +18,7 @@ from vision_training.evaluation.checkpoint_evaluation import (CHECKPOINT_EVALUAT
                                                               find_evaluation_file)
 from vision_training.models.sequence import frame_selection_decoding
 from vision_training.models.sequence.frame_selection_decoding import get_wanted_class_indices
-from vision_training.trainers.base_trainer import EVALUATION_FOLDER_NAME
+from vision_training.trainers.base_trainer import AVERAGED_WEIGHTS_FOLDER_NAME, EVALUATION_FOLDER_NAME
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
 # Suffixes of the Triton names of the decoder model, after the model name of the task, and of the ensembles, after the
@@ -44,16 +44,17 @@ DECODER_OUTPUT_TYPES = {"selected_frames": "TYPE_INT64", "selected_probabilities
 
 
 def build_decoding_settings(experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
-                            unselected_class_index: int, checkpoint_path: Path,
-                            experiment_folder: Path) -> Dict[str, Any]:
+                            unselected_class_index: int, checkpoint_path: Path, experiment_folder: Path,
+                            use_averaged_weights: bool) -> Dict[str, Any]:
     """
     Gathers the settings of the decoding of a frame selection run, written next to the Triton decoder and used by the
     local inference: the decoding and the frames per class of the 'Selection' section, the unselected class saved with
     the weights, the number of candidate frames of every class ('evaluation.top_k'), and the confidence thresholds and
-    class names of the evaluation of the checkpoint ('class_thresholds.json', find_evaluation_file, the one of the
-    standalone evaluation when both evaluation folders hold one). A checkpoint that was not evaluated has no
-    thresholds, and no chosen frame is then flagged as low confidence. Called by the export before any model is
-    installed, so that a file it cannot read stops the export with the served models untouched.
+    class names of the evaluation of the checkpoint and weights ('class_thresholds.json', find_evaluation_file, the
+    one of the standalone evaluation when both evaluation folders hold one, in the 'EMA' subfolder for the averaged
+    weights). A checkpoint or weights that were not evaluated have no thresholds, and no chosen frame is then flagged
+    as low confidence. Called by the export before any model is installed, so that a file it cannot read stops the
+    export with the served models untouched.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration of the run.
@@ -63,6 +64,8 @@ def build_decoding_settings(experiment_configuration: Dict[str, Any], model_conf
         checkpoint_path (Path): The checkpoint file, '<run>/Weights/Iteration_<n>/model_<n>.pt'.
         experiment_folder (Path): The run folder, holding the 'Evaluation' and 'Checkpoint_Evaluation' folders of the
             evaluated checkpoints.
+        use_averaged_weights (bool): True when the moving average of the weights is exported, whose thresholds are
+            those of the evaluation of the averaged weights, False for the trained weights.
 
     Returns:
         Dict[str, Any]: The 'decoding', 'frames_per_class', 'unselected_class_index', 'number_candidates', and for
@@ -74,10 +77,10 @@ def build_decoding_settings(experiment_configuration: Dict[str, Any], model_conf
     wanted_class_indices = get_wanted_class_indices(number_classes=number_classes,
                                                     unselected_class_index=unselected_class_index)
 
-    # Thresholds of the evaluation of the trained weights of the checkpoint, by the evaluation script
-    # (scripts/evaluation/evaluate_checkpoint.py) or by its training
+    # Thresholds of the evaluation of the exported weights of the checkpoint (trained or averaged), by the evaluation
+    # script (scripts/evaluation/evaluate_checkpoint.py) or by its training
     thresholds_path = find_evaluation_file(experiment_folder=experiment_folder, checkpoint_path=checkpoint_path,
-                                           use_averaged_weights=False, file_name=THRESHOLDS_FILE_NAME)
+                                           use_averaged_weights=use_averaged_weights, file_name=THRESHOLDS_FILE_NAME)
     if thresholds_path is not None:
         thresholds = json.loads(s=thresholds_path.read_text())
         class_names = list(thresholds["classes"])
@@ -89,10 +92,12 @@ def build_decoding_settings(experiment_configuration: Dict[str, Any], model_conf
                                                f"the run now uses the {selection_configuration['decoding']} decoding : "
                                                f"{format_path_link(path=thresholds_path)}")
     else:
+        # The averaged weights are evaluated in the 'EMA' subfolder of the iteration folder
+        weights_folder = f"/{AVERAGED_WEIGHTS_FOLDER_NAME}" if use_averaged_weights else ""
         print_color(color="yellow", output=f"The checkpoint was not evaluated, no chosen frame is flagged as low "
                                            f"confidence, no {THRESHOLDS_FILE_NAME} in [{EVALUATION_FOLDER_NAME} or "
-                                           f"{CHECKPOINT_EVALUATION_FOLDER_NAME}]/{checkpoint_path.parent.name} of "
-                                           f"{format_path_link(path=experiment_folder)}")
+                                           f"{CHECKPOINT_EVALUATION_FOLDER_NAME}]/{checkpoint_path.parent.name}"
+                                           f"{weights_folder} of {format_path_link(path=experiment_folder)}")
         # Without thresholds the classes are named by their index and no frame is flagged
         class_names = [str(class_index) for class_index in wanted_class_indices]
         class_thresholds = [0.0] * len(wanted_class_indices)

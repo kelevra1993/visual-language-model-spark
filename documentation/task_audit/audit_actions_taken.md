@@ -13,6 +13,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B3 | Not implemented | No copy of the BatchNorm statistics nor gradient check at every step; a non-finite loss still skips its batch. |
 | B4 | Not implemented | An error on a saving or evaluation iteration still skips that save or evaluation; the next scheduled one and the final save after the loop run. |
 | B5 | Not implemented | Not a bug: the double normalization and ReLU of residual nets v2 beat ResNet-v1 in the audit's own test, so it stays. |
+| B6 (B1 of frame_selection.md) | Implemented | The export of a frame selector with its averaged weights reads the thresholds of their evaluation (EMA folder). |
 | B8 | Implemented | The images left out of a grouped pass are drawn over the whole split, so small groups are no longer starved. |
 | B9 | Not implemented | COCO keypoints keep their integer pixel numbers: the half-pixel shift cancels when predictions are mapped back, and the edge drop needs flips the COCO configuration keeps off. |
 | B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
