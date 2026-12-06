@@ -1,7 +1,8 @@
 """
 Tests of vision_training/trainers/checkpointing.py: the checkpoint registry naming the last checkpoint and keeping the
 history, a registry that cannot be read replaced by the complete checkpoint folders, a failed save leaving no
-temporary file, and weights holding NaN or infinite values never saved.
+temporary file, weights holding NaN or infinite values never saved, and the iteration of a weight file read from
+its folder.
 """
 
 import errno
@@ -13,7 +14,8 @@ from torch import nn
 from unittest.mock import patch
 
 from vision_training.trainers import checkpointing
-from vision_training.trainers.checkpointing import (CHECKPOINT_REGISTRY_NAME, get_checkpoint_iterations,
+from vision_training.trainers.checkpointing import (CHECKPOINT_REGISTRY_NAME, get_checkpoint_file,
+                                                    get_checkpoint_iteration, get_checkpoint_iterations,
                                                     get_checkpoint_path, get_last_checkpoint_iteration,
                                                     save_checkpoint, update_checkpoint_registry)
 
@@ -167,3 +169,19 @@ def test_save_refuses_non_finite_weights(tmp_path: Path) -> None:
                         metadata={}, exponential_moving_average_state=None)
     assert not (weights_directory / "Iteration_4").exists()
     assert get_last_checkpoint_iteration(weights_directory=weights_directory) == 2
+
+
+def test_checkpoint_iteration_is_read_from_its_folder(tmp_path: Path) -> None:
+    """
+    Verifies that the iteration of a weight file is read from its 'Iteration_<iteration>' folder, the one the export
+    keeps for the checkpoint it loaded, and that a file outside such a folder stops with its path.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, used as the 'Weights' folder.
+    """
+    assert get_checkpoint_iteration(checkpoint_path=get_checkpoint_file(weights_directory=tmp_path,
+                                                                        iteration=2000)) == 2000
+    with pytest.raises(expected_exception=ValueError, match="not in an 'Iteration_<iteration>' folder"):
+        get_checkpoint_iteration(checkpoint_path=tmp_path / "Iteration_last" / "model_002000.pt")
+    with pytest.raises(expected_exception=ValueError, match="not in an 'Iteration_<iteration>' folder"):
+        get_checkpoint_iteration(checkpoint_path=tmp_path / "2000" / "model_002000.pt")

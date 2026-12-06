@@ -56,7 +56,7 @@ from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATI
 from vision_training.evaluation.classification.temperature_explorer import (SAVED_THRESHOLDS_FILE_NAME,
                                                                             check_saved_thresholds)
 from vision_training.trainers.base_trainer import AVERAGED_WEIGHTS_FOLDER_NAME, EVALUATION_FOLDER_NAME
-from vision_training.trainers.checkpointing import get_checkpoint_path, get_last_checkpoint_iteration
+from vision_training.trainers.checkpointing import get_checkpoint_iteration, get_checkpoint_path
 from vision_training.models.detection.inference_detector import InferenceDetector
 from vision_training.models.model_loading import load_trained_model
 from vision_training.utilities.os_utilities import format_path_link, print_color
@@ -455,7 +455,8 @@ def export_experiment(experiment_folder: Path, iteration: Optional[int], use_ave
 
     Args:
         experiment_folder (Path): The experiment folder holding 'Weights' and 'training_configuration.yaml'.
-        iteration (Optional[int]): The iteration to export, or None for the last saved one.
+        iteration (Optional[int]): The iteration to export, or None for the last saved one, read once at the start so
+            that a checkpoint saved by the training during the export never replaces it.
         use_averaged_weights (bool): True to export the moving average of the weights stored in the checkpoint
             instead of the trained weights.
         formats (List[str]): The export formats, distinct values among 'torchscript' and 'onnx'.
@@ -515,7 +516,10 @@ def export_experiment(experiment_folder: Path, iteration: Optional[int], use_ave
         configuration_path = experiment_folder / "training_configuration.yaml"
         experiment_configuration, model_configuration = load_experiment_configuration(
             configuration_path=configuration_path)
+        # Checkpoint of the export, the last one of the registry read once when no iteration is given, its iteration
+        # read from its folder so that every later step uses it even while the training saves newer ones
         checkpoint_path = get_checkpoint_path(experiment_folder=experiment_folder, iteration=iteration)
+        exported_iteration = get_checkpoint_iteration(checkpoint_path=checkpoint_path)
         model = load_trained_model(configuration_path=configuration_path, checkpoint_path=checkpoint_path,
                                    device=device, use_averaged_weights=use_averaged_weights)
         inference_model = build_inference_model(task=experiment_configuration["task"], model=model)
@@ -707,8 +711,7 @@ def export_experiment(experiment_folder: Path, iteration: Optional[int], use_ave
             if test_split_parity:
                 parity_summary, sample_records = run_test_split_parity(
                     experiment_folder=experiment_folder, checkpoint_path=checkpoint_path,
-                    iteration=iteration if iteration is not None else get_last_checkpoint_iteration(
-                        weights_directory=experiment_folder / "Weights"),
+                    iteration=exported_iteration,
                     use_averaged_weights=use_averaged_weights, inference_model=inference_model,
                     specification=specification, staged_repository=staging_folder / STAGED_MODELS_FOLDER_NAME,
                     engine_cache_folder=staging_folder / STAGED_ENGINE_CACHE_FOLDER_NAME, formats=formats,
