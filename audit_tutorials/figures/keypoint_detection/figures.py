@@ -30,6 +30,19 @@ FLOAT32_BYTES = 4
 GIBIBYTE_BYTES = 2 ** 30
 GIGABYTE_BYTES = 1e9
 
+# Structural navigation counts of the single-video keypoint detection audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 8
+NAVIGATION_CHAPTER_2_SMALLER = 5
+NAVIGATION_CHAPTER_3_PRIORITY = 4
+NAVIGATION_CHAPTER_3_SMALLER = 2
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 1
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 1
+NAVIGATION_CHAPTER_4_SPEED_TOTAL = 5
+NAVIGATION_CHAPTER_4_SMALLER_PARTS = 2
+NAVIGATION_MAXIMUM_POSITION = 13
+
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>' or
 # 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
 FACT_PATTERNS = {
@@ -37,6 +50,7 @@ FACT_PATTERNS = {
     "audit.static_date": ("report", r"read-only code audit \(`([0-9-]+)`\)", "text"),
     "audit.first_measurement_date": ("report", r"on NVIDIA GB10 \(`([0-9-]+)`–`[0-9-]+`\)", "text"),
     "audit.last_measurement_date": ("report", r"on NVIDIA GB10 \(`[0-9-]+`–`([0-9-]+)`\)", "text"),
+    "audit.checkpoint": ("B3", r"`(Iteration_[0-9]+)` EMA", "text"),
 
     # The ablation of the higher resolution branch input: its setup
     "b7.image_size": ("B7", r"GB10 Real `([0-9]+)×[0-9]+` `C=[0-9]+` `KeypointDetector` Ablation", "integer"),
@@ -68,6 +82,9 @@ FACT_PATTERNS = {
     "b7.fixed_inter": ("B7", r"`inter = ([0-9.]+)`, \*\*`inter / intra`", "number"),
     "b7.fixed_ratio": ("B7", r"`inter / intra` jumped `[0-9.]+×` \(`[0-9.]+ -> ([0-9.]+)`\)", "number"),
     "b7.ratio_gain": ("B7", r"`inter / intra` jumped `([0-9.]+)×`", "number"),
+    "b7.deconv_channels": ("B7", r"doubles deconv input channels \(`([0-9]+)` channels", "integer"),
+    "b7.ema_at_half_gain": ("B7", r"`EMA @0\.5 = [0-9.]+ %` `(\+[0-9.]+)` points", "points"),
+    "b7.fixed_threshold_gain": ("B7", r"`fix@0\.5 = [0-9.]+ %` \*\*`(\+[0-9.]+)` points EMA!\*\*", "points"),
 
     # The push and pull losses averaged over the whole batch, and the third run of the ablation
     "b2.zero_pair_share": ("B2", r"~`([0-9.]+) %` of images have zero same-class pairs", "percent"),
@@ -153,6 +170,15 @@ FACT_PATTERNS = {
     "b8.drop": ("B8", r"by \*\*`(-[0-9.]+)` points\*\*", "points"),
     "b8.repository_map": ("B8", r"\(`([0-9.]+) % -> [0-9.]+ %` at `thr = 1\.0`", "percent"),
     "b8.nearest_map": ("B8", r"\(`[0-9.]+ % -> ([0-9.]+) %` at `thr = 1\.0`", "percent"),
+    "b8.memory_reduction_factor": ("B8", r"slashing memory `([0-9 ]+)×`", "integer"),
+    "b8.peak_gigabytes": ("B8", r"-> ([0-9.]+) GiB`\)", "number"),
+
+    # Smaller keypoint bugs: unchecked flips and stem-only receptive field summary
+    "b9.flip_corrupted_share": ("B9", r"silently corrupting `([0-9.]+) %` of left/right labels", "percent"),
+    "b9.flip_degrees": ("B9", r"flips/([0-9]+)° rotation", "integer"),
+    "b9.stem_blocks": ("B9", r"Traces only the ([0-9]+)-block stem", "integer"),
+    "b9.stem_rf": ("B9", r"\(~([0-9]+) px RF\)", "integer"),
+    "b9.hrnet_branches": ("B9", r"omits all ([0-9]+) HRNet branches", "integer"),
 
     # The empty COCO images and the focal loss denominator
     "l1.empty_images": ("L1", r"`([0-9 ]+)` of `[0-9 ]+` \(`[0-9.]+ %`\) COCO", "integer"),
@@ -171,12 +197,15 @@ FACT_PATTERNS = {
     "l3.coco_output_channels": ("L3", r"`[0-9]+ -> ([0-9]+)` on COCO", "integer"),
     "l3.stage_input_channels": ("L3", r"`([0-9]+) -> [0-9]+` on Stage 0", "integer"),
     "l3.stage_output_channels": ("L3", r"`[0-9]+ -> ([0-9]+)` on Stage 0", "integer"),
+    "l3.split_branch_width": ("L3", r"\(e\.g\. `([0-9]+) -> [0-9]+` heatmaps", "integer"),
+    "l3.split_branch_outputs": ("L3", r"\(e\.g\. `[0-9]+ -> ([0-9]+)` heatmaps", "integer"),
 
-    # The flips and rotations, from the overview row and the section of the learning hindrances
+    # The flips, rotations and smaller learning hindrances
     "l4.rotation_degrees": ("overview:L4", r"hardcoded to `±([0-9]+)°`", "integer"),
     "l4.reference_rotation_degrees": ("overview:L4", r"HigherHRNet's `±([0-9]+)°`", "integer"),
     "l4.flip_gain_low": ("L4", r"\(\+([0-9]+)–[0-9]+ AP on COCO\)", "integer"),
     "l4.flip_gain_high": ("L4", r"\(\+[0-9]+–([0-9]+) AP on COCO\)", "integer"),
+    "l4.prior_bias": ("L4", r"`(-[0-9.]+)` focal prior bias", "number"),
 
     # Time and memory of the heatmap loss at stride 2, eager and compiled
     "p1.report_tensor_gigabytes": ("P1", r"`\[64, 243, 256, 256\]` tensor is `([0-9.]+) GiB`", "number"),
@@ -204,6 +233,10 @@ FACT_PATTERNS = {
     "p1.compiled_gibibytes": ("P1", r"peak VRAM from \*\*`[0-9.]+ GiB -> ([0-9.]+) GiB`", "number"),
     "p1.memory_ratio": ("P1", r"\(`([0-9.]+)×` less VRAM", "number"),
     "p1.saving_gibibytes": ("P1", r"saving ~`([0-9]+) GiB` at `B=64`", "integer"),
+    "p1.stride4_side": ("P1", r"Stride-4 \(`([0-9]+)×[0-9]+`\)", "integer"),
+    "p1.stride4_b64_milliseconds": ("P1", r"\*\*`B=64 -> ([0-9.]+) ms / [0-9.]+ GiB`\*\*", "number"),
+    "p1.stride4_b64_gibibytes": ("P1", r"\*\*`B=64 -> [0-9.]+ ms / ([0-9.]+) GiB`\*\*", "number"),
+    "p1.unified_memory_gibibytes": ("report", r"Spark's ([0-9]+) GiB unified memory", "integer"),
 
     # The sigmoid heatmaps of every training step, and the synchronizations of the targets
     "p2.report_low_gigabytes": ("P2", r"\(`([0-9.]+)–[0-9.]+ GiB` wasted per launch\)", "number"),
@@ -218,10 +251,18 @@ FACT_PATTERNS = {
     "p4.empty_share_low": ("P4", r"channels \(~([0-9]+)–[0-9]+ % of", "percent"),
     "p4.empty_share_high": ("P4", r"channels \(~[0-9]+–([0-9]+) % of", "percent"),
     "p4.trivial_share": ("P4", r"`1×M` channels \(~([0-9]+) % of active", "percent"),
+    "p4.checkpoint_images": ("P4", r"across ([0-9 ]+) images/checkpoint", "integer"),
 
-    # The squeeze and excitation blocks and the hidden convolution of the high resolution network
+    # The squeeze and excitation blocks, hidden convolution, and loader CPU bottlenecks
     "p5.squeeze_blocks": ("P5", r"([0-9]+) per-conv SE blocks", "integer"),
     "p5.hidden_gigaflops": ("P5", r"\(~([0-9]+) GFLOPs", "integer"),
+    "p5.hidden_width": ("P5", r"`hidden_width=([0-9]+)` at", "integer"),
+    "p5.hidden_side": ("P5", r"at `([0-9]+)×[0-9]+` stride 2", "integer"),
+    "p5.hidden_gibibytes": ("P5", r"GFLOPs \+ ([0-9]+) GiB activations", "integer"),
+    "p5.eager_kernels": ("P5", r"~([0-9]+)\+ eager NCHW kernels", "integer"),
+    "p5.ignored_regions_thousands": ("P5", r"rasterizes ~([0-9]+)k COCO", "integer"),
+    "p5.cv2_speedup_low": ("P5", r"is ~([0-9]+)–[0-9]+× faster", "integer"),
+    "p5.cv2_speedup_high": ("P5", r"is ~[0-9]+–([0-9]+)× faster", "integer"),
 }
 
 
@@ -599,6 +640,38 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     return derived
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the keypoint detection audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_TOTAL,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+                          + NAVIGATION_CHAPTER_4_SPEED_TOTAL),
+        "nav.smaller_parts": NAVIGATION_CHAPTER_4_SMALLER_PARTS,
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
     Reads the facts of the keypoint detection audit video from its report and derives those of its charts; the video
@@ -612,5 +685,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     Returns:
         Dict[str, Any]: The facts of the series.
     """
-    return build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
-                              derive_facts=derive_facts)
+    facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
+                               derive_facts=derive_facts)
+    facts.update(build_navigation_facts())
+    return facts
