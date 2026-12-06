@@ -24,6 +24,19 @@ FLOAT32_BYTES = 4
 # Bytes of one gibibyte, the unit of the memory numbers of the report
 GIBIBYTE_BYTES = 2 ** 30
 
+# Structural navigation counts of the single-video object detection audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 5
+NAVIGATION_CHAPTER_2_SMALLER = 5
+NAVIGATION_CHAPTER_3_PRIORITY = 5
+NAVIGATION_CHAPTER_3_SMALLER = 2
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 2
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 2
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 5
+NAVIGATION_CHAPTER_4_SPEED_SMALLER = 1
+NAVIGATION_MAXIMUM_POSITION = 10
+
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>',
 # 'non_issues' or 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
 FACT_PATTERNS = {
@@ -61,6 +74,10 @@ FACT_PATTERNS = {
     "b2.precision_step": ("B2", r"float32 ULP is `([0-9.]+) px`", "number"),
     "b2.top_k_low": ("B2", r"top `M = ([0-9]+)`–`[0-9]+`", "integer"),
     "b2.top_k_high": ("B2", r"top `M = [0-9]+`–`([0-9]+)`", "integer"),
+
+    # The empty-proposal BatchNorm check, refuted on PyTorch 2.14, and its single-RoI caveat
+    "b3.empty_shape": ("B3", r"passing `(\(0, [0-9]+, [0-9]+, [0-9]+\))` into standalone", "text"),
+    "b3.single_roi_momentum": ("B3", r"running statistics \(`momentum = ([0-9.]+)`\)", "number"),
 
     # The DIoU-NMS epsilon in pixels in the eager path and in fractions of the image in the export
     "b5.epsilon": ("B5", r"`ENCLOSING_DIAGONAL_EPSILON = ([0-9e.-]+)`", "number"),
@@ -163,6 +180,13 @@ FACT_PATTERNS = {
     "l5.scaled_gain50": ("L5", r"`H4` \([^\n]*?@0\.5 \(`(\+[0-9.]+)` points!\)", "points"),
     "l5.scaled_gain": ("L5", r"`H4` \([^\n]*?@\[0\.5:0\.95\] \(`(\+[0-9.]+)` points LIVE", "points"),
 
+    # Medium-severity learning hindrances: FeatureNeck variance and shipped defaults
+    "l6.variance_final": ("L6", r"grow variance `1 -> ([0-9]+)` from Level", "integer"),
+    "l6.ema_gain": ("L6", r"despite its (\+[0-9.]+)-point benchmark gain", "points"),
+    "l6.blackout_size": ("L6", r"random_black_out` \(([0-9]+)×[0-9]+ black squares", "integer"),
+    "l6.rotation_degrees": ("L6", r"random_rotation` \(±([0-9]+)° inflates", "integer"),
+    "l6.rotation_inflation": ("L6", r"GT boxes by ~([0-9]+) %\)", "percent"),
+
     # The evaluation score threshold and detections per image on the converged shapes run
     "m1.checkpoint": ("M1", r"Measured on converged `(Iteration_[0-9]+)`", "text"),
     "m1.class_count": ("overview:M1", r"on ([0-9]+)-class shapes", "integer"),
@@ -181,6 +205,9 @@ FACT_PATTERNS = {
     "m1.wide_detections": ("M1", r"; `max=[0-9]+` `[0-9.]+ %`, `([0-9 ]+)` dets", "integer"),
     "m1.gain50": ("M1", r"@0\.5 \(`(\+[0-9.]+)` points\) / `[0-9.]+ %` @\[0\.5:0\.95\]", "points"),
     "m1.gain": ("M1", r"@\[0\.5:0\.95\] \(`(\+[0-9.]+)` points, `", "points"),
+
+    # Letterbox padding area shift in network-resolution size binning
+    "m4.side_share_shift": ("M4", r"downward by ~`([0-9.]+) %` in `side_share`", "percent"),
 
     # Synchronizations of every training step under the profiler
     "p1.synchronizations": ("P1", r"`([0-9.]+)` `cudaStreamSynchronize` /", "integer"),
@@ -204,11 +231,14 @@ FACT_PATTERNS = {
     "p2.decoded_boxes": ("P2", r"\(`([0-9 ]+)` boxes, ~[0-9]+ MB per step", "integer"),
     "p2.decoded_batch": ("P2", r"MB per step at `B=([0-9]+), C=", "integer"),
 
-    # The ground truth level scan, already compiled
+    # The ground truth level scan, already compiled, and its closed-form nearest-grid alternative
     "p3.milliseconds": ("P3", r"anchors to `([0-9.]+) ms/step`", "number"),
     "p3.gibibytes": ("P3", r"ms/step` and `([0-9.]+) GiB` after warmup", "number"),
     "p3.batch": ("P3", r"reduces `B=([0-9]+), [0-9 ]+` anchors", "integer"),
     "p3.anchors": ("P3", r"reduces `B=[0-9]+, ([0-9 ]+)` anchors", "integer"),
+    "p3.nearest_comparisons": ("P3", r"nearest grid cell \(`([0-9]+)` comparisons", "integer"),
+    "p3.reduction_low": ("P3", r"— a `([0-9 ]+)×`–`[0-9 ]+×` reduction\)", "integer"),
+    "p3.reduction_high": ("P3", r"— a `[0-9 ]+×`–`([0-9 ]+)×` reduction\)", "integer"),
 
     # The sort of every anchor to sample the training anchors
     "p4.current_milliseconds": ("P4", r"\(`([0-9.]+) ms / [0-9.]+ GiB` current", "number"),
@@ -226,6 +256,14 @@ FACT_PATTERNS = {
     "p5.synchronizations_high": ("P5", r"\(`[0-9]+–([0-9]+)` syncs/batch\)", "integer"),
     "p5.buckets": ("P5", r"loops over `([0-9 ]+)` `\(threshold, size, class\)` buckets", "integer"),
     "p5.head_waste": ("P5", r"\(`([0-9]+)×` wasted Stage-2 compute\)", "integer"),
+
+    # Smaller speed item: unfused Large backbone and Python box preprocessing across Open Images
+    "p6.fused_kernels": ("P6", r"fuses ([0-9]+)\+ SE/BN/ReLU/Add kernels", "integer"),
+    "p6.large_layers": ("P6", r"on the ([0-9]+)-layer Large detector", "integer"),
+    "p6.open_images_millions": ("P6", r"across ([0-9.]+)M Open Images training images", "number"),
+    "p6.open_images_boxes_millions": ("P6", r"\(~([0-9]+)M boxes\)", "integer"),
+    "p6.vectorize_speedup_low": ("P6", r"by ~([0-9]+)–[0-9]+×", "integer"),
+    "p6.vectorize_speedup_high": ("P6", r"by ~[0-9]+–([0-9]+)×", "integer"),
 
     # The verified non-issues, read so that the chapter of what already works stops building if one is withdrawn
     "non_issues.chunking": ("non_issues", r"- `(batch_assign_targets_to_anchors)` chunking", "text"),
@@ -369,10 +407,43 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the object detection audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_speed_priority": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_speed_smaller": NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+                          + NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER),
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
-    Reads the facts of the object detection audit video from its report; the video has no image figure, its charts
-    being drawn by the diagram elements of the storyboards from these facts.
+    Reads the facts of the object detection audit video from its report and appends the chapter navigation counters;
+    the video has no image figure, its charts being drawn by the diagram elements of the storyboards from these facts.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
@@ -382,5 +453,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     Returns:
         Dict[str, Any]: The facts of the series.
     """
-    return build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
-                              derive_facts=derive_facts)
+    facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
+                               derive_facts=derive_facts)
+    facts.update(build_navigation_facts())
+    return facts

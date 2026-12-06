@@ -1,10 +1,8 @@
-# Object detection audit, chapter 2: the bugs of documentation/task_audit/object_detection.md: the proposal padding
-# that gathers index -1 when an image keeps no proposal, the export postprocessing at the 601 classes of Open Images,
-# the boxes flattened on the letterbox edges that NMS never removes, the DIoU-NMS epsilon of the eager and export paths,
-# and the medium and low-severity bugs (the refuted empty-level bug is left to the last chapter). Coordinates of the
-# html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/object_detection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
-# yellow for metrics, violet for speed.
+# Object detection audit, chapter 2: all ten bugs of documentation/task_audit/object_detection.md told with chapter
+# agenda, agenda transitions, top per-screen markers, explicit closings, five-step stories + test cards for the five
+# priority bugs (proposal padding index -1 crash, export NMS blow-up/crash/ULP at 601 classes, refuted empty-level BN
+# check with single-RoI caveat, zero-area letterbox boxes surviving NMS, eager vs export DIoU-NMS epsilon mismatch),
+# and full screens for every one of the five smaller bugs (no text_panel lists). Coordinates in pixels (1760 x 740).
 series: object_detection
 series_title: "Audit · Object Detection (DET)"
 chapter: 2
@@ -13,6 +11,8 @@ output_name: audit_object_detection_02_the_bugs
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [object_detection]
+# 0, -1, zero, 1, 2, 3, three: tensor indices, empty/zero-area boxes, single-RoI K_l == 1, item labels
+literal_numbers: ["0", "-1", zero, "1", "2", "3", three]
 references:
   - "documentation/task_audit/object_detection.md"
   - "vision_training/models/detection/region_proposer.py · find_nonempty_proposals"
@@ -22,14 +22,42 @@ references:
   - "vision_training/models/detection/box_operations.py · clamp_boxes_to_image_windows"
   - "vision_training/deployment/detection_deployment.py"
   - "vision_training/models/detection/anchors.py · Anchors"
+  - "vision_training/models/detection/detection_head.py · DetectionHead"
+  - "vision_training/configuration_processing/detection_checks.py"
 scenes:
   - kind: title_card
     heading: "The bugs"
-    subheading: "A crash on empty images, an export that breaks at scale, boxes NMS cannot remove"
+    subheading: "Empty-image crash, export NMS at scale, letterbox boxes, DIoU parity, smaller items"
     footnote: "Audit · Object Detection (DET) · the second chapter"
     narration:
-      - "The report holds {{object_detection.scorecard.bugs:words}} priority bugs and {{object_detection.scorecard.bugs_grouped:words}} smaller ones; the refuted one, on empty levels, comes back in the last chapter."
+      - "Chapter {{object_detection.nav.pos_2:words}} covers all {{object_detection.nav.ch2_total:words}} bugs: {{object_detection.nav.ch2_priority:words}} priority, then {{object_detection.nav.ch2_smaller:words}} smaller."
 
+  # Chapter 2 Agenda: 5 priority + 5 smaller = 10 bugs
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: the bugs"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority bugs (full {{object_detection.nav.story_steps}}-step stories)", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} · empty image index -1 CUDA assert", font: diagram_small, outline: red, highlight: [0, 2]}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (refuted) · empty level into BatchNorm2d.train()", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: red, highlight: [0]}
+      - {type: text, position: [900, 12], text: "Smaller bugs (explained in full)", font: diagram_bold, colour: border, anchor: la, appear: 1}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} · unregistered Anchors & stale device/dtype", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} · positional class_thresholds & check bugs", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "Left: {{object_detection.nav.ch2_priority:words}} priority bugs — empty-image crash, export NMS, empty batch normalization levels, zero-area boxes, and distance IoU epsilon."
+      - "Right: {{object_detection.nav.ch2_smaller:words}} smaller bugs in full — anchors, labels, odd sizes, thresholds, and numerics."
+      - "First up, bug {{object_detection.nav.pos_1:words}}: an empty image causing a GPU assertion."
+
+  # ============================================================================
+  # BUG 1 OF 10 (B1): _pad_proposals_to_target_size index -1 CUDA assert
+  # ============================================================================
   - kind: html
     page: diagram
     title: "An image without proposals crashes the run"
@@ -37,145 +65,450 @@ scenes:
     # Made-up valid masks of a batch of four images, the third one left without any valid proposal
     example: true
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} · empty-image proposal gather · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 300]
-        font: diagram_monospace_small
+        box: [40, 54, 1720, 295]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/detection/region_proposer.py, start: "        # Random valid slot of every image", end: "        boxes = torch.gather\\(input=boxes, dim=1, index=source_slots"}
         highlights:
           - {match: "number_valid = valid_mask.sum", sentences: [1]}
           - {match: "torch.minimum\\(input=random_valid_slots, other=number_valid - 1\\)", sentences: [1]}
           - {match: "boxes = torch.gather\\(input=boxes, dim=1, index=source_slots", sentences: [1]}
-      - {type: text, position: [40, 335], text: "valid_mask of a batch: bright for a valid proposal", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [160, 375, 620, 575], values: [[1, 1, 1, 1, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1, 1, 0], [0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 0, 0, 0]], row_labels: ["image 1", "image 2", "image 3", "image 4"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, marks: [{row: 2, column: 0, sentences: [0, 1]}], highlight: [0]}
-      - {type: arrow, points: [[640, 475], [720, 475]], appear: 1}
-      - {type: box, box: [730, 345, 1720, 575], text: "image 3: number_valid = 0, random slot = -1\ntorch.gather at index -1: CUDA device-side assert\nthe CUDA context is lost, the recovery of\nnon-finite losses bypassed; reproduced on the GB10", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 605, 1720, 720], text: "fix: other=(number_valid - 1).clamp(min=0), so the slot of an empty image never goes negative", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: text, position: [40, 315], text: "made-up batch valid_mask (aqua = valid proposal, dark = dropped): image 3 has 0 valid proposals", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [160, 355, 620, 565], values: [[1, 1, 1, 1, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1, 1, 0], [0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 0, 0, 0]], row_labels: ["image 1", "image 2", "image 3", "image 4"], low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, marks: [{row: 2, column: 0, sentences: [0, 1]}], highlight: [0]}
+      - {type: arrow, points: [[640, 460], [710, 460]], appear: 1}
+      - {type: box, box: [720, 355, 1720, 565], text: "meant to happen: duplicate valid proposals cleanly to pad a fixed-size tensor\nwhat happens on image 3 (reproduced on GB10): number_valid = 0 → slot = -1\n→ torch.gather triggers CUDA device-side assert, poisoning the CUDA context\nand bypassing BaseTrainer's non-finite loss recovery", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 595, 1720, 715], text: "fix (code change): clamp other=(number_valid - 1).clamp(min=0) at region_proposer.py · keeps gather in bounds\naction: apply before high-LR or early scratch runs; no effect on checkpoints already trained without crashing", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Suppose every proposal of an image leaves the frame early in training: the per-level selection, default in all {{object_detection.b1.config_count:words}} configurations, drops them all."
-      - "Number valid is then zero, the slot minus one, and the gather a device-side assert, reproduced on the GB10, that kills the CUDA context past any recovery."
-      - "The fix clamps the slot at zero."
+      - "If high early learning rates push every proposal of an image outside the frame, per-level filtering — default in all {{object_detection.b1.config_count:words}} configs — drops row 3."
+      - "Number valid becomes zero, slot becomes -1, and torch gather triggers an unrecoverable GPU assertion, reproduced on GB10, bypassing loss recovery."
+      - "Fix: clamp number valid minus 1 at zero; completed runs need no retraining."
+      - "That closes bug {{object_detection.nav.pos_1:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 2 OF 10 (B2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (next) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_2:words}}: export NMS crashing, blowing up memory, and losing float32 precision at Open Images scale."
+
+  # ============================================================================
+  # BUG 2 OF 10 (B2): Export NMS blow-up / crash / float32 ULP at 601 classes
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} · export NMS at {{object_detection.b2.foreground_classes}} classes · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_4}} of {{object_detection.nav.story_steps}}: situation and test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "module", font: diagram_bold, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "real InferenceDetector postprocessing (suppress_candidates_only=False) on GB10 GPU\nunder both distance_iou (all {{object_detection.b1.config_count}} configs) and greedy iou criteria", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "scale", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "single image (B = 1), {{object_detection.b2.foreground_classes}} foreground Open Images classes,\ntested at {{object_detection.b2.small_proposals}} proposals and {{object_detection.b2.large_proposals:,}} proposals", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "why it grows", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "export avoids dynamic masking by running NMS over ALL (proposal, class) pairs:\n{{object_detection.b2.foreground_classes}} × {{object_detection.b2.large_proposals:,}} × {{object_detection.b2.large_proposals:,}} = {{object_detection.b2.matrix_entries:,}} DIoU entries ({{object_detection.b2.matrix_gibibytes}} GiB/copy) + ~{{object_detection.b2.graph_nodes:,}} unrolled nodes", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "latency per image (milliseconds), peak VRAM (gibibytes), crash check, and float32 coordinate precision (ULP)", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "export postprocessing against eager suppress_candidates_only=True ({{object_detection.b2.eager_low_milliseconds}}–{{object_detection.b2.eager_high_milliseconds:.2f}} ms, ≤ {{object_detection.b2.eager_high_gibibytes}} GiB)", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "To keep static shapes, the exported inference detector runs NMS over every proposal and class."
+      - "We timed it on GB10 for 1 image and {{object_detection.b2.foreground_classes}} classes, at {{object_detection.b2.small_proposals}} and {{object_detection.b2.large_proposals:,}} proposals."
+      - "At {{object_detection.b2.large_proposals:,}} proposals, pairwise distance IoU builds {{object_detection.b2.matrix_entries:,}} entries — {{object_detection.b2.matrix_gibibytes}} gibibytes per copy — and roughly {{object_detection.b2.graph_nodes:,}} unrolled nodes."
+      - "The probe measured latency, GPU memory, runtime crashes, and float32 precision step — the smallest step float32 can still distinguish."
+      - "Everything compared against eager NMS at {{object_detection.b2.eager_low_milliseconds}} to {{object_detection.b2.eager_high_milliseconds:.2f}} milliseconds."
 
   - kind: html
     page: diagram
-    title: "The export NMS at Open Images scale"
+    title: "What you would see, and the fix"
     code_reference: "vision_training/models/detection/postprocessing.py · suppress_every_pair_by_distance"
     elements:
-      - {type: text, position: [40, 15], text: "InferenceDetector export, one image, {{object_detection.b2.foreground_classes}} foreground classes, measured on the GB10", font: diagram_small, colour: dim, anchor: la}
-      - {type: cuboid, box: [70, 90, 230, 250], depth: 30, fill: red, label: "{{object_detection.b2.foreground_classes}} × {{object_detection.b2.large_proposals:,}} × {{object_detection.b2.large_proposals:,}}", highlight: [1]}
-      - {type: arrow, points: [[290, 170], [340, 170]]}
-      - {type: box, box: [350, 60, 1060, 280], text: "DIoU criterion of every pair of proposals,\nevery class: {{object_detection.b2.matrix_entries:,}} values,\n{{object_detection.b2.matrix_gibibytes}} GiB per float32 copy, then a scan\nof {{object_detection.b2.large_proposals:,}} steps, ~{{object_detection.b2.graph_nodes:,}} graph nodes", font: diagram_small, outline: red, highlight: [1]}
-      - {type: box, box: [1100, 60, 1720, 280], text: "and: float32 group offsets,\na step of {{object_detection.b2.precision_step}} pixel\nat class {{object_detection.b2.precision_class}}; no score threshold\nin the ONNX NonMaxSuppression", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} · export NMS at {{object_detection.b2.foreground_classes}} classes · steps {{object_detection.nav.pos_4}} and {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: results and fix", font: diagram_small, outline: red, text_colour: red}
+      - {type: text, position: [40, 54], text: "latency per single image (ms, lower is better) · aqua = eager baseline, yellow/red = export NMS on GB10", font: diagram_small, colour: dim, anchor: la}
       - type: bars
-        box: [40, 320, 1440, 580]
+        box: [40, 94, 1200, 405]
         orientation: horizontal
         values: "{{object_detection.b2.time_bars}}"
         labels: ["eager, candidates only", "export DIoU, {{object_detection.b2.small_proposals}} proposals", "export DIoU, {{object_detection.b2.large_proposals:,}} proposals", "export IoU, {{object_detection.b2.small_proposals}} proposals", "export IoU, {{object_detection.b2.large_proposals:,}} proposals"]
-        value_labels: ["≤ {{object_detection.b2.eager_high_milliseconds:.2f}} ms", "{{object_detection.b2.distance_small_milliseconds}} ms, {{object_detection.b2.distance_small_gibibytes}} GiB", "{{object_detection.b2.distance_large_milliseconds}} ms, {{object_detection.b2.distance_large_gibibytes}} GiB", "{{object_detection.b2.iou_small_milliseconds:,}} ms", "crash: cudaErrorInvalidValue"]
+        value_labels: ["≤ {{object_detection.b2.eager_high_milliseconds:.2f}} ms", "{{object_detection.b2.distance_small_milliseconds}} ms ({{object_detection.b2.distance_small_gibibytes}} GiB)", "{{object_detection.b2.distance_large_milliseconds}} ms ({{object_detection.b2.distance_large_gibibytes}} GiB)", "{{object_detection.b2.iou_small_milliseconds:,}} ms", "CRASH: cudaErrorInvalidValue"]
         colours: [aqua, yellow, red, red, red]
-        label_width: 380
-        appear: 2
-        highlight: [2, 3]
-      - {type: box, box: [40, 610, 1720, 720], text: "fix: a static top-K pre-filter of {{object_detection.b2.top_k_low}} to {{object_detection.b2.top_k_high}} (proposal, class) pairs per image before the export NMS,\nand the score threshold passed to the ONNX NonMaxSuppression", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+        label_width: 390
+        highlight: [0, 1]
+      - {type: box, box: [1375, 94, 1720, 405], text: "extra export flaws:\n• class {{object_detection.b2.precision_class}} offset\n  {{object_detection.b2.precision_offset:,.0f}} → float32\n  step {{object_detection.b2.precision_step}} px\n• ONNX NMS omits\n  score_threshold\n• score 0 padding\n  enters IoU NMS", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 430, 1720, 555], text: "why it matters: shipped configs stay at {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.inference.post_nms_proposals}} proposals (slow, ~{{object_detection.b2.distance_small_milliseconds}} ms), but raising proposals\nto {{object_detection.b2.large_proposals:,}} or switching to greedy IoU blows up VRAM to {{object_detection.b2.distance_large_gibibytes:.2f}} GiB or hard-crashes CUDA on {{object_detection.b2.crash_boxes:,}} boxes", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 580, 1720, 710], text: "fix (code change): add a static top-K pre-filter of {{object_detection.b2.top_k_low}} to {{object_detection.b2.top_k_high}} (proposal, class) pairs per image before export NMS,\npass score_threshold to ONNX NonMaxSuppression, and offset groups in float64 or per-image slices", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    exact_facts: [object_detection.b2.precision_step]
     narration:
-      - "To keep static shapes, the exported InferenceDetector runs its NMS on every proposal and class pair."
-      - "Picture {{object_detection.b2.foreground_classes}} classes and {{object_detection.b2.large_proposals:,}} proposals: DIoU-NMS fills a matrix of {{object_detection.b2.matrix_entries:,}} values, scanned in {{object_detection.b2.large_proposals:,}} unrolled steps."
-      - "On the GB10, for one image, that took {{object_detection.b2.distance_large_milliseconds}} milliseconds and {{object_detection.b2.distance_large_gibibytes:.2f}} gibibytes, against {{object_detection.b2.eager_high_milliseconds:.2f}} milliseconds at most for the eager path."
-      - "The greedy IoU export took {{object_detection.b2.iou_small_milliseconds:,}} milliseconds at {{object_detection.b2.small_proposals}} proposals, and at {{object_detection.b2.large_proposals:,}} its {{object_detection.b2.crash_boxes:,}} boxes crash the NMS kernel."
-      - "The fix is a static top-K pre-filter of {{object_detection.b2.top_k_low}} to {{object_detection.b2.top_k_high}} pairs per image before the export NMS."
+      - "Still on bug {{object_detection.nav.pos_2:words}}: red export bars dwarf aqua eager time — distance IoU took {{object_detection.b2.distance_small_milliseconds}} milliseconds at {{object_detection.b2.small_proposals}} proposals, and {{object_detection.b2.distance_large_milliseconds}} milliseconds with {{object_detection.b2.distance_large_gibibytes:.2f}} gibibytes at {{object_detection.b2.large_proposals:,}}."
+      - "Greedy IoU took {{object_detection.b2.iou_small_milliseconds:,}} milliseconds at {{object_detection.b2.small_proposals}}, and at {{object_detection.b2.large_proposals:,}} its {{object_detection.b2.crash_boxes:,}} boxes crashed the GPU."
+      - "Class {{object_detection.b2.precision_class}} offsets reach {{object_detection.b2.precision_offset:,.0f}}, shrinking float32 precision to {{object_detection.b2.precision_step}} pixel, while exported suppression omits score threshold."
+      - "Fix: pre-filter top {{object_detection.b2.top_k_low}} to {{object_detection.b2.top_k_high}} pairs before export NMS, pass score threshold into export, and protect offsets."
+      - "That closes bug {{object_detection.nav.pos_2:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 3 OF 10 (B3, REFUTED ON PYTORCH 2.14)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (refuted · next) · empty level into BatchNorm2d.train()", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_3:words}}: empty proposal levels into batch normalization — refuted as a crash on GB10."
+
+  # BUG 3 OF 10 (B3): Empty level into BatchNorm2d.train() (REFUTED ON PYTORCH 2.14)
+  - kind: html
+    page: diagram
+    title: "Empty levels in BatchNorm: refuted, one caveat"
+    code_reference: "vision_training/models/detection/detection_head.py · DetectionHead"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (refuted on GB10) · empty level into BatchNorm2d · full story and test result", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation (Detector.shared: False with BatchNorm): when a coarse FPN level receives zero proposals in a batch,\nTwoStageDetector still feeds an empty {{object_detection.b3.empty_shape}} tensor into DetectionHead's BatchNorm2d.train()", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "GB10 test card (PyTorch {{object_detection.audit.pytorch_version}}):\n• tested standalone BatchNorm2d.train() AND full\n  roi_align → Conv → BN → ReLU → Linear + backward\n• FP32, BF16, FP16 on {{object_detection.b3.empty_shape}}\n• result: 0 crashes, 0 NaNs, untouched running stats", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "what STILL applies (1-RoI noise):\nwith per-level heads on Open Images, a coarse\nlevel receiving exactly 1 proposal still updates\nBN running stats (momentum = {{object_detection.b3.single_roi_momentum}}) from a single\nRoI, destabilizing eval statistics on coarse levels", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "verdict (downgraded to {{object_detection.B3.severity}}): empty levels are a safe no-op on PyTorch {{object_detection.audit.pytorch_version}}, so no emergency crash patch\nfix: switch to Detector.shared: True (Chapter {{object_detection.nav.pos_3}}) or GroupNorm/LayerNorm so coarse levels never update BN from 1 RoI", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "With per-level heads and batch normalization, empty coarse levels pass an empty tensor into batch normalization."
+      - "GB10 testing on the current PyTorch release in FP32, BF16, and FP16 refuted any crash or not-a-number value: running statistics stayed untouched."
+      - "One caveat stays: a level with 1 proposal updates batch normalization statistics at momentum {{object_detection.b3.single_roi_momentum}} from that single box, adding evaluation noise."
+      - "Downgraded to low: switching to a shared head or group normalization removes single-region noise."
+      - "That closes bug {{object_detection.nav.pos_3:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 4 OF 10 (B4)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (next) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_4:words}}: zero-area boxes on letterbox edges surviving NMS."
+
+  # BUG 4 OF 10 (B4): Zero-area boxes collapsed on letterbox edges survive NMS
   - kind: html
     page: diagram
     title: "Empty boxes on the letterbox edges"
     code_reference: "vision_training/models/detection/postprocessing.py · postprocess_detections"
     elements:
-      - {type: box, box: [60, 40, 440, 420], text: "", fill: box, outline: border}
-      - {type: box, box: [60, 140, 440, 320], text: "image window", font: diagram_small, outline: aqua, text_colour: aqua}
-      - {type: text, position: [140, 90], text: "letterbox bar", font: diagram_small, colour: dim, anchor: mm}
-      - {type: text, position: [250, 370], text: "letterbox bar", font: diagram_small, colour: dim, anchor: mm}
-      - {type: box, box: [260, 55, 420, 120], text: "", fill: null, outline: red, highlight: [0]}
-      - {type: arrow, points: [[340, 123], [340, 135]], colour: red, appear: 1}
-      - {type: box, box: [260, 137, 420, 143], text: "", fill: red, outline: red, appear: 1, highlight: [1, 2]}
-      - {type: box, box: [500, 40, 1720, 160], text: "RegionProposalFilter clamps the proposals to the square input:\none can lie entirely in a letterbox bar", font: diagram_text, outline: border, highlight: [0]}
-      - {type: box, box: [500, 180, 1720, 300], text: "postprocess_detections clamps it to the image window:\nx1 == x2 or y1 == y2, a box of no area", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [500, 320, 1720, 440], text: "IoU of empty boxes is null: duplicates survive NMS, take detection\nslots, become extra-small false positives, reach the mask head", font: diagram_text, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} · zero-area letterbox boxes · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [60, 60, 440, 430], text: "", fill: box, outline: border}
+      - {type: box, box: [60, 155, 440, 335], text: "image window", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [145, 108], text: "letterbox bar", font: diagram_small, colour: dim, anchor: mm}
+      - {type: text, position: [250, 382], text: "letterbox bar", font: diagram_small, colour: dim, anchor: mm}
+      - {type: box, box: [260, 75, 420, 138], text: "", fill: null, outline: red, highlight: [0]}
+      - {type: arrow, points: [[340, 140], [340, 151]], colour: red, appear: 1}
+      - {type: box, box: [260, 153, 420, 159], text: "", fill: red, outline: red, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [500, 60, 1720, 172], text: "situation & intent (keep_ratio: True): RegionProposalFilter clamps proposals to the square input,\nletting a proposal sit entirely inside a black letterbox bar; postprocessing should discard collapsed boxes", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [500, 190, 1720, 302], text: "what happens instead (proven in code): postprocess_detections clamps boxes to image_windows,\nflattening out-of-window boxes into zero-area lines (x1 == x2 or y1 == y2) without filtering positive area", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [500, 320, 1720, 432], text: "why it hurts: IoU of zero-area boxes is 0, so even exact duplicates survive NMS, consume detection slots,\ninject Extra Small false positives, and waste MaskHead compute in instance segmentation", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
       - type: listing
-        box: [40, 475, 1720, 555]
-        font: diagram_monospace_small
+        box: [40, 455, 1720, 560]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/detection/postprocessing.py, start: "    candidate_mask = \\(threshold_mask & valid_candidate_mask\\)", end: "    candidate_mask = \\(threshold_mask & valid_candidate_mask\\)"}
         highlights:
           - {match: "candidate_mask = \\(threshold_mask & valid_candidate_mask\\)", sentences: [1]}
-      - {type: box, box: [40, 590, 1720, 720], text: "fix: add (x2 > x1) & (y2 > y1) to candidate_mask, and clamp the proposals\nto the image windows when they are known; proven in the code, not measured", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 585, 1720, 710], text: "fix (code change): add (x2 > x1) & (y2 > y1) to candidate_mask and clamp proposals to image_windows\nwhen available · no retraining needed; re-evaluating existing checkpoints removes these false positives", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "With keep ratio on, the proposal filter clamps proposals to the square input, so one can lie entirely in a letterbox bar."
-      - "Postprocess detections then clamps it to the image window, a box of no area that the candidate mask never drops."
-      - "Their IoU is null, so even duplicates survive NMS as extra-small false positives; the fix adds a positive width and height to the candidate mask."
+      - "With keep ratio on, proposals clamp to the full square, letting a red box sit inside a letterbox bar."
+      - "Box post-processing then clamps it onto the aqua image window, flattening it to zero area without filtering candidate mask."
+      - "Because zero-area overlap is zero, even duplicates survive NMS, take slots, and inject Extra Small false positives."
+      - "Proven in code: require positive width and height in candidate mask — re-evaluating fixes scores with no retraining."
+      - "That closes bug {{object_detection.nav.pos_4:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 5 OF 10 (B5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (next) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_5:words}}: eager and exported distance IoU suppression using mismatched epsilon scales."
+
+  # BUG 5 OF 10 (B5): Eager vs Export DIoU-NMS epsilon 1,048,576x mismatch
   - kind: html
     page: diagram
     title: "One epsilon, in pixels and in fractions"
     code_reference: "vision_training/models/detection/box_operations.py · get_normalized_centre_distance"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} · DIoU-NMS epsilon mismatch · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 15, 1720, 75]
-        font: diagram_monospace_small
+        box: [40, 54, 1720, 130]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/detection/box_operations.py, start: "^ENCLOSING_DIAGONAL_EPSILON = ", end: "^ENCLOSING_DIAGONAL_EPSILON = "}
         highlights:
           - {match: "ENCLOSING_DIAGONAL_EPSILON = ", sentences: [0]}
       - type: listing
-        box: [40, 95, 1720, 155]
-        font: diagram_monospace_small
+        box: [40, 145, 1720, 225]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/detection/postprocessing.py, start: "            boxes=\\(boxes / input_image_size\\)", end: "            boxes=\\(boxes / input_image_size\\)"}
         highlights:
           - {match: "boxes / input_image_size", sentences: [1]}
-      - {type: box, box: [40, 200, 840, 420], text: "eager: batched_distance_nms\non boxes in pixels\nε = {{object_detection.b5.epsilon:g}} square pixel", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [920, 200, 1720, 420], text: "export: boxes divided by {{object_detection.b5.image_size}}\nthe same ε weighs {{object_detection.b5.epsilon_ratio:,}}× more:\n{{object_detection.b5.export_epsilon}} square pixel", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 460, 1720, 560], text: "borderline DIoU-NMS decisions on tiny objects differ between eager and exported detections", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: normalize the boxes by input_image_size in both paths, or scale ε with the boxes; proven in the code", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 250, 840, 455], text: "eager path (batched_distance_nms):\npasses boxes in raw pixels [0, {{object_detection.b5.image_size}}]\nε = {{object_detection.b5.epsilon:g}} square pixel (tiny guard)", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 250, 1720, 455], text: "export path (suppress_every_pair_by_distance):\ndivides boxes by {{object_detection.b5.image_size}} into [0, 1]\nsame ε equals {{object_detection.b5.export_epsilon}} sq px ({{object_detection.b5.epsilon_ratio:,}}× larger!)", font: diagram_text, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 480, 1720, 575], text: "why it matters (proven in code): borderline DIoU-NMS decisions on tiny objects disagree between PyTorch and exported models", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 595, 1720, 710], text: "fix (code change): normalize boxes by input_image_size in BOTH eager and export paths (or scale ε consistently)\naction: re-export models after fixing to restore exact eager-versus-export parity", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    exact_facts: [object_detection.b5.epsilon, object_detection.b5.export_epsilon]
     narration:
-      - "DIoU-NMS adds a fixed epsilon to the squared enclosing diagonal, in the unit of its boxes."
-      - "The eager path gives pixels, the export divides by the input size, so at {{object_detection.b5.image_size}} pixels the epsilon weighs {{object_detection.b5.epsilon_ratio:,}} times more."
-      - "That moves borderline decisions on tiny objects, breaking the parity of eager and export; the fix uses one unit in both paths."
+      - "Distance IoU suppression adds a fixed epsilon to the squared enclosing diagonal to guard division."
+      - "Eager passes pixels so epsilon stays tiny, while export divides by {{object_detection.b5.image_size}}, making it {{object_detection.b5.epsilon_ratio:,}} times larger at {{object_detection.b5.export_epsilon}} square pixel."
+      - "Proven in code: that shifts borderline suppression on tiny objects, breaking eager-export parity."
+      - "Fix: use one box scale in both paths, then export again."
+      - "That closes bug {{object_detection.nav.pos_5:words}}."
 
-  - kind: text_panel
-    title: "The smaller bugs"
-    font_size: 30
-    columns:
-      - heading: "model, labels, losses"
-        lines:
-          - "Anchors: not registered buffers,"
-          - "  left behind by .to(device)"
-          - "detection labels: no positive-size"
-          - "  filter, iscrowd never ignored,"
-          - "  a NaN proposal loss when every"
-          - "  box of a batch is empty"
-          - "stride and spatial_scale drift"
-          - "  when the maps do not divide S"
-      - heading: "deployment, checks, numerics"
-        lines:
-          - "class_thresholds.json read"
-          - "  by position, not class name"
-          - "detection_checks: per_level"
-          - "  proposal counts misjudged"
-          - "dw, dh clamped above only"
-          - "CIoU on re-decoded targets"
-          - "unrounded box scale: the"
-          - "  shared pipeline video"
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 6 OF 10 (B6.1)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (done) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (smaller · next) · unregistered Anchors & stale device/dtype", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (smaller) · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (smaller) · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (smaller) · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller) · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
     narration:
-      - "Smaller bugs: the anchors are no registered buffers, the loader keeps empty and crowd boxes, and class thresholds json is read by position."
-      - "The unrounded box scale is covered in the shared pipeline video."
+      - "Now the {{object_detection.nav.ch2_smaller:words}} smaller bugs in full. First, bug {{object_detection.nav.pos_6:words}}: unregistered anchors and stale device attributes."
+
+  # BUG 6 OF 10 (B6.1): Unregistered anchors & stale self.device/self.dtype
+  - kind: html
+    page: diagram
+    title: "Anchors left behind on device moves"
+    code_reference: "vision_training/models/detection/anchors.py · Anchors"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (smaller) · unregistered Anchors and stale device/dtype · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: moving a TwoStageDetector between GPU and CPU with .to() or .cpu() — for export checks,\nunit tests, or multi-GPU scripts (standard single-GPU training initializes once on its target device)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\n• Anchors stores anchor tensors as plain Python\n  attributes, NOT register_buffer(...)\n• TwoStageDetector caches self.device and\n  RegionProposal output convs omit device/dtype", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\ncalling model.cpu() or model.to(other_gpu) leaves\nanchors and _prepare_detector_inputs batch indices\non the old device, raising a device-mismatch error", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix & action (code change): register anchor tensors as non-persistent PyTorch buffers, derive device/dtype from\ninput tensors instead of cached self.device, and pass device/dtype to RegionProposal output convs", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you move a detector to CPU or another GPU during export or tests."
+      - "Proven in code: Anchors skips register buffer, the detector caches self device, and proposal convolutions omit device."
+      - "Moving the model strands anchors and batch indices on the old device, crashing with device mismatch."
+      - "Fix: register anchors as buffers and copy device from inputs; single-device training is unaffected."
+      - "That closes bug {{object_detection.nav.pos_6:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 7 OF 10 (B6.2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (done) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (done) · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (smaller · next) · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (smaller) · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (smaller) · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller) · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_7:words}}: zero-area labels, unfiltered crowd boxes, and not-a-number proposal loss."
+
+  # BUG 7 OF 10 (B6.2): Missing positive-size box filter, iscrowd, NaN RPN BCE
+  - kind: html
+    page: diagram
+    title: "Zero-area labels, crowds and NaN RPN loss"
+    code_reference: "vision_training/data/detection/coco_dataset.py · select_image_objects"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (smaller) · zero-area labels, iscrowd and NaN RPN BCE · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: training a box-only detector on real COCO manifests containing crowd annotations\n(iscrowd: 1) or dirty annotations with zero width or height", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\n• select_image_objects filters w <= 0 or h <= 0\n  only when load_masks=True (skipped in DET)\n• COCO iscrowd annotations are never ignored\n• a batch with only zero-area boxes yields 0/0 NaN\n  in RPN binary cross-entropy when bg min > 0", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\ncrowd regions spanning dozens of people are trained\nand scored as single objects, while an all-empty\nbatch triggers NaN loss and wastes a training step", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix & action (code change): always drop non-positive boxes regardless of load_masks, flag COCO iscrowd\nannotations as ignored, and guard empty-sample RPN BCE with safe reduction · clean manifests avoid the NaN", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose a detection manifest holds crowd boxes or a zero-width annotation."
+      - "Proven in code: positive-size filtering runs only when load masks is true, crowd flags are ignored nowhere, and all-empty batches yield zero-over-zero not-a-number proposal loss."
+      - "Crowd blobs then train as single objects, and empty batches waste steps with not-a-number loss."
+      - "Fix: always drop non-positive boxes, ignore crowd annotations, and guard empty proposal reductions."
+      - "That closes bug {{object_detection.nav.pos_7:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 8 OF 10 (B6.3)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (done) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (done) · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (done) · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (smaller · next) · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (smaller) · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller) · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_8:words}}: stride and spatial scale drifting on odd input sizes."
+
+  # BUG 8 OF 10 (B6.3): Coordinate drift on non-divisible input sizes
+  - kind: html
+    page: diagram
+    title: "Stride and spatial scale drift on odd sizes"
+    code_reference: "vision_training/models/detection/anchors.py · Anchors"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (smaller) · stride vs spatial_scale on non-divisible sizes · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: choosing an input_image_size not divisible by the coarsest FPN stride\n(standard power-of-2 sizes like {{object_detection.audit.image_size}} or {{object_detection.b5.image_size}} divide cleanly and are unaffected)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "what goes wrong (proven in code):\n• anchors.py computes integer floor division:\n  stride = input_image_size // feature_map_size\n• detection_head.py computes float ratio:\n  spatial_scale = feature_map_size / input_image_size", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\nwhen feature_map_size does not divide S evenly,\nanchors and RoIAlign map the same image pixels to\ndifferent feature cells, shifting boxes off targets", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix & action (code change): use exact floating-point stride = S / F (or require S divisible by max stride in\ndetection_checks.py) · safe today on power-of-2 sizes such as {{object_detection.audit.image_size}} or {{object_detection.b5.image_size}}", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "If input size is not divisible by the coarsest stride — unlike {{object_detection.audit.image_size}} or {{object_detection.b5.image_size}} — coordinates drift."
+      - "Proven in code: Anchors uses integer floor stride, whereas the detection head uses exact floating-point spatial scale."
+      - "Anchors and region-of-interest pooling then map the same pixels to different feature cells."
+      - "Fix: use floating-point stride or enforce divisibility in detection checks."
+      - "That closes bug {{object_detection.nav.pos_8:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 9 OF 10 (B6.4)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (done) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (done) · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (done) · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (done) · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (smaller · next) · positional class_thresholds & check bugs", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller) · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{object_detection.nav.pos_9:words}}: positional class thresholds and config validation checks."
+
+  # BUG 9 OF 10 (B6.4): Positional class_thresholds.json & detection_checks.py bugs
+  - kind: html
+    page: diagram
+    title: "Thresholds by position and config check bugs"
+    code_reference: "vision_training/configuration_processing/detection_checks.py"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (smaller) · positional thresholds and config checks · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: exporting with a hand-edited or reordered class_thresholds.json, or tuning\nper_level proposal counts in a detection YAML file", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 445], text: "class_thresholds.json (detection_deployment.py):\nreads values by dictionary insertion order instead\nof looking up each class by name — if keys are\nreordered, thresholds silently bind to wrong classes", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "detection_checks.py (3 validation bugs):\n• rejects post_nms > pre_nms even under per_level\n• forgets total_training_samples <= post_nms\n• validates unused foreground_iou_threshold.max", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "proven in code · fix (code change): look up thresholds by explicit class name (failing on missing keys),\nand update detection_checks.py to compare per_level totals and check training samples against post_nms", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you edit class thresholds json or tune per-level proposal counts."
+      - "Proven in code: thresholds load by dictionary order instead of class name, silently misbinding reordered keys."
+      - "Detection checks also block valid per-level post-NMS counts, skip checking training samples against post-NMS, and validate an unused foreground max."
+      - "Fix: look up thresholds by class name and align checks with per-level totals."
+      - "That closes bug {{object_detection.nav.pos_9:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 10 OF 10 (B6.5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 170], text: "Bug {{object_detection.nav.pos_1}} of {{object_detection.nav.ch2_total}} (done) · empty image index -1 CUDA assert", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 186, 860, 300], text: "Bug {{object_detection.nav.pos_2}} of {{object_detection.nav.ch2_total}} (done) · export NMS crash, OOM and ULP at {{object_detection.b2.foreground_classes}} classes", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 316, 860, 430], text: "Bug {{object_detection.nav.pos_3}} of {{object_detection.nav.ch2_total}} (done) · empty level into BatchNorm2d.train()", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 446, 860, 560], text: "Bug {{object_detection.nav.pos_4}} of {{object_detection.nav.ch2_total}} (done) · zero-area letterbox boxes surviving NMS", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 576, 860, 690], text: "Bug {{object_detection.nav.pos_5}} of {{object_detection.nav.ch2_total}} (done) · eager vs export DIoU-NMS epsilon mismatch", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 170], text: "Bug {{object_detection.nav.pos_6}} of {{object_detection.nav.ch2_total}} (done) · unregistered Anchors & stale device/dtype", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 186, 1720, 300], text: "Bug {{object_detection.nav.pos_7}} of {{object_detection.nav.ch2_total}} (done) · zero-area labels, iscrowd and NaN RPN BCE", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 316, 1720, 430], text: "Bug {{object_detection.nav.pos_8}} of {{object_detection.nav.ch2_total}} (done) · stride vs spatial_scale drift on odd sizes", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 446, 1720, 560], text: "Bug {{object_detection.nav.pos_9}} of {{object_detection.nav.ch2_total}} (done) · positional class_thresholds & check bugs", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 576, 1720, 690], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller · next) · lower dw/dh clamp, CIoU targets, plots", font: diagram_small, outline: red, highlight: [0]}
+    narration:
+      - "Finally, bug {{object_detection.nav.pos_10:words}}: three low-severity numeric and plotting cleanups."
+
+  # BUG 10 OF 10 (B6.5): Minor numerical & diagnostic issues
+  - kind: html
+    page: diagram
+    title: "Box decode underflow, CIoU targets and plots"
+    code_reference: "vision_training/models/detection/box_operations.py · apply_regression_predictions"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{object_detection.nav.pos_10}} of {{object_detection.nav.ch2_total}} (smaller) · minor numerical and diagnostic bugs · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 560, 425], text: "1) dw, dh lower clamp\n(box_operations.py):\nclamps only the upper bound,\nnever the lower bound — large\nnegative dw/dh underflows\nexp() to 0 and kills CIoU grad", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [590, 56, 1140, 425], text: "2) CIoU re-decodes targets\n(detection_losses.py):\nCIoU decodes clamped targets\ninstead of comparing against\ntrue ground-truth boxes,\nadding minor distortion", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [1170, 56, 1720, 425], text: "3) target plot counts\n(detection_trainer.py):\nhierarchical Open Images\nboxes sharing identical coords\n(Vehicle + Car) get double-\ncounted in target previews", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 460, 1720, 705], text: "proven in code (low severity) · fix: clamp dw/dh symmetrically above and below, pass raw ground-truth\nboxes into CIoU loss, and deduplicate coordinates in target plots · safe to bundle as cleanups", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Box decoding clamps log-scale deltas above only, risking exponential underflow to zero and dead complete IoU gradients."
+      - "Complete IoU loss also decodes clamped targets instead of using true ground-truth boxes."
+      - "And target previews double-count identical hierarchical boxes such as Car and Vehicle."
+      - "Fix all three as cleanups: clamp symmetrically, pass raw ground truth to complete IoU, and deduplicate preview counts."
+      - "That closes bug {{object_detection.nav.pos_10:words}} and finishes the bugs."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "An image without proposals: an unrecoverable CUDA assert", sentences: [0]}
-      - {text: "Export NMS at {{object_detection.b2.foreground_classes}} classes: slow, huge, or a crash", sentences: [1]}
-      - {text: "Empty boxes on the letterbox edges survive NMS", sentences: [2]}
-      - {text: "Eager and export DIoU epsilons differ", sentences: [3]}
-      - {text: "Smaller: anchors, labels, thresholds by position", sentences: [4]}
+      - {text: "Clamp proposal padding slot at 0: stops unrecoverable CUDA assert", sentences: [0]}
+      - {text: "Add top-K pre-filter before {{object_detection.b2.foreground_classes}}-class export NMS", sentences: [1]}
+      - {text: "Empty levels safe on PyTorch {{object_detection.audit.pytorch_version}}; 1-RoI BN noise stays", sentences: [2]}
+      - {text: "Drop zero-area letterbox boxes and unify DIoU epsilon scale", sentences: [3]}
+      - {text: "Smaller bugs: buffers, crowds, odd sizes, thresholds, numerics", sentences: [4]}
     narration:
-      - "To recap: one image without proposals kills the run, so clamp its slot first."
-      - "The export NMS grows with classes and proposals squared, until it crashes at scale."
-      - "Boxes flattened on the letterbox edges survive NMS and add false positives."
-      - "The DIoU epsilon differs between eager and export, breaking their parity on tiny objects."
-      - "And the smaller bugs touch the anchors, the labels and the thresholds file."
+      - "To recap: clamp proposal padding at zero first so empty images never crash the GPU."
+      - "Put a top-K cap before export NMS at Open Images scale."
+      - "Empty batch normalization levels are safe on current PyTorch, though single-region noise favors shared heads."
+      - "Filter zero-area letterbox boxes and unify distance IoU epsilon scale."
+      - "And clean up anchor buffers, crowd annotations, odd sizes, positional thresholds, and box numerics."
       - "The next chapter turns to accuracy and convergence."

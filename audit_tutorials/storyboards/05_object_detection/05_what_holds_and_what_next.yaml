@@ -1,9 +1,6 @@
-# Object detection audit, chapter 5: what already works (the verified non-issues of
-# documentation/task_audit/object_detection.md), the claims its GB10 measurements refuted, revised or recalibrated, a
-# suggested order of the fixes from their cost and effect, the questions a viewer may have with their answers, and the
-# recap of the whole video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are
-# read from the report by audit_tutorials/figures/object_detection/figures.py. Colours of the categories: red for the
-# bugs, aqua for accuracy, yellow for metrics, violet for speed.
+# Object detection audit, chapter 5: agenda of closing topics, what already works (3 verified non-issues), what the
+# GB10 measurements refuted, revised or recalibrated, a suggested order for the fixes, common questions and answers,
+# and the final recap of the whole object detection audit video. Coordinates in pixels (1760 x 740).
 series: object_detection
 series_title: "Audit · Object Detection (DET)"
 chapter: 5
@@ -12,9 +9,8 @@ output_name: audit_object_detection_05_what_holds_and_what_next
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [object_detection]
-# The intersection over union thresholds of the mAP names (mAP@0.5, mAP@[0.5:0.95]), said as "at 0.5" like the object
-# detection tutorials (fixed by the COCO metric, not by a run)
-literal_numbers: ["0.5", "0.95"]
+# 0.5, 0.95: COCO IoU thresholds; 0, zero, Stage-2: slot clamp bound, zero background min, second detector stage
+literal_numbers: ["0.5", "0.95", "0", zero, "Stage-2"]
 references:
   - "documentation/task_audit/object_detection.md"
   - "vision_training/models/detection/target_assignment.py · batch_assign_targets_to_anchors"
@@ -25,96 +21,123 @@ references:
 scenes:
   - kind: title_card
     heading: "What holds, what to fix first"
-    subheading: "The parts that work, an order for the fixes, and your questions"
+    subheading: "Verified code, measurement changes, fix order, and your questions"
     footnote: "Audit · Object Detection (DET) · the fifth chapter"
     narration:
-      - "This last chapter lists what holds and what the measurements changed, suggests an order for the fixes, and answers your questions."
+      - "This final chapter gathers what already works, what GB10 measurements changed, a suggested order for the fixes, and answers to common questions."
+
+  # Chapter 5 Agenda
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: what holds and what next"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 145], text: "Topic {{object_detection.nav.pos_1}} of {{object_detection.nav.pos_4}} · what already works ({{object_detection.scorecard.non_issues}} verified non-issues in detection)", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 180, 1720, 290], text: "Topic {{object_detection.nav.pos_2}} of {{object_detection.nav.pos_4}} · what the GB10 measurements changed ({{object_detection.scorecard.refuted_or_revised}} claims refuted, revised or calibrated)", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 325, 1720, 435], text: "Topic {{object_detection.nav.pos_3}} of {{object_detection.nav.pos_4}} · a suggested order for the fixes, from minutes to benchmarked changes", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 470, 1720, 580], text: "Topic {{object_detection.nav.pos_4}} of {{object_detection.nav.pos_4}} · questions you may have about your current runs and exports", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1720, 705], text: "followed by the final recap of the whole object detection audit", font: diagram_small, outline: dim, appear: 4, highlight: [4]}
+    narration:
+      - "First, {{object_detection.scorecard.non_issues:words}} verified non-issues."
+      - "Second, {{object_detection.scorecard.refuted_or_revised:words}} claims changed by GB10 runs."
+      - "Third, a suggested order for the fixes."
+      - "Fourth, answers to common questions."
+      - "Then the final recap."
 
   - kind: html
     page: diagram
     title: "What already works"
     code_reference: "documentation/task_audit/object_detection.md"
     elements:
-      - {type: box, box: [40, 40, 1720, 220], text: "{{object_detection.non_issues.chunking}}: the chunked assignment matches\nthe unchunked one exactly, ties and forced anchors included", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 260, 1720, 440], text: "{{object_detection.non_issues.onnx_axes}}: x before y in ONNX\nNonMaxSuppression, an isometry that leaves every IoU unchanged", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 480, 1720, 660], text: "DataAugmenter.{{object_detection.non_issues.rotation}} and {{object_detection.non_issues.zoom_out}}:\nthe box transforms are exact", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{object_detection.nav.pos_1}} of {{object_detection.nav.pos_4}} · verified non-issues · leave these alone", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 65, 1720, 240], text: "{{object_detection.non_issues.chunking}} (target_assignment.py):\nthe chunked anchor assignment matches unchunked assignment identically,\nincluding tie-breaking and resurrected_anchors OR-reduction", font: diagram_text, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 275, 1720, 450], text: "{{object_detection.non_issues.onnx_axes}} (export_formats.py):\npassing [x1, y1, x2, y2] vs [y1, x1, y2, x2] to ONNX NonMaxSuppression\nis an exact axis-swap isometry that leaves every IoU unchanged", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 485, 1720, 660], text: "DataAugmenter.{{object_detection.non_issues.rotation}} and {{object_detection.non_issues.zoom_out}}:\nbox coordinate transforms were checked and verified exact", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "The chunked anchor assignment matches the unchunked one exactly, ties and forced anchors included."
-      - "The ONNX suppression gets x before y, but swapping both axes leaves every IoU unchanged."
-      - "And the box transforms of the right-angle rotation and of the zoom-out are exact."
+      - "First, chunked anchor target assignment matches full assignment identically, tie-breaking and forced anchors included."
+      - "Second, passing x before y into the exported suppression operator is an exact axis swap that leaves every overlap unchanged."
+      - "Third, right-angle rotation and zoom-out box transforms are exact — no work needed on any of these."
 
   - kind: html
     page: diagram
     title: "What the measurements changed"
     code_reference: "vision_training/models/detection/target_assignment.py · add_ground_truth_proposals"
     elements:
-      - {type: box, box: [40, 30, 420, 230], text: "refuted\nnow {{object_detection.B3.severity}}", font: diagram_bold, outline: red, text_colour: red, highlight: [0, 1]}
-      - {type: box, box: [460, 30, 1720, 230], text: "an empty level into BatchNorm2d in train mode: a safe no-op on\nPyTorch {{object_detection.audit.pytorch_version}}, in FP32, BF16 and FP16, gradients clean;\na level with a single RoI still updates the running statistics alone", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 260, 420, 460], text: "revised\nnow {{object_detection.P3.severity}}", font: diagram_bold, outline: violet, text_colour: violet, highlight: [0, 2]}
-      - {type: box, box: [460, 260, 1720, 460], text: "add_ground_truth_proposals scans every anchor, but compile_for_gpu\nalready fuses it: {{object_detection.p3.milliseconds:.2f}} ms and {{object_detection.p3.gibibytes}} GiB per step\nat batch {{object_detection.p3.batch}}, {{object_detection.p3.anchors:,}} anchors", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 490, 420, 690], text: "fix calibrated", font: diagram_bold, outline: aqua, text_colour: aqua, highlight: [0, 3]}
-      - {type: box, box: [460, 490, 1720, 690], text: "the box loss: beta {{object_detection.l5.naive_beta}} alone {{object_detection.l5.naive_drop:points}},\nbeta {{object_detection.l5.scaled_beta}} with weight {{object_detection.l5.scaled_weight}} {{object_detection.l5.scaled_gain:points}} at mAP@[0.5:0.95]", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{object_detection.nav.pos_2}} of {{object_detection.nav.pos_4}} · how GB10 runs corrected static expectations", font: diagram_small, outline: yellow, text_colour: yellow}
+      - {type: box, box: [40, 60, 420, 250], text: "refuted\nnow {{object_detection.B3.severity}}", font: diagram_bold, outline: red, text_colour: red, highlight: [0, 1]}
+      - {type: box, box: [460, 60, 1720, 250], text: "empty level into BatchNorm2d.train(): safe no-op on PyTorch {{object_detection.audit.pytorch_version}}\nin FP32, BF16 and FP16 with clean backward;\nsingle-RoI coarse levels still add running-stat noise", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 280, 420, 470], text: "revised\nnow {{object_detection.P3.severity}}", font: diagram_bold, outline: violet, text_colour: violet, highlight: [0, 2]}
+      - {type: box, box: [460, 280, 1720, 470], text: "add_ground_truth_proposals scans every anchor, but compile_for_gpu\nalready fuses it: {{object_detection.p3.milliseconds:.2f}} ms and {{object_detection.p3.gibibytes}} GiB per step\nat batch {{object_detection.p3.batch}}, {{object_detection.p3.anchors:,}} anchors", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 500, 420, 690], text: "fix calibrated", font: diagram_bold, outline: aqua, text_colour: aqua, highlight: [0, 3]}
+      - {type: box, box: [460, 500, 1720, 690], text: "Stage-2 smooth L1 loss: beta {{object_detection.l5.naive_beta}} alone hurt {{object_detection.l5.naive_drop:points}};\nbeta {{object_detection.l5.scaled_beta}} paired with regression weight {{object_detection.l5.scaled_weight}} gained {{object_detection.l5.scaled_gain:points}} @[0.5:0.95]", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "The measurements changed {{object_detection.scorecard.refuted_or_revised:words}} claims."
-      - "An empty level in batch normalization proved a safe no-op on the GB10, so that bug dropped to low."
-      - "The level scan of the ground truth boxes was already compiled, {{object_detection.p3.milliseconds:.2f}} milliseconds per step, and dropped to low too."
-      - "And the box loss fix was calibrated: beta alone lost mAP, beta with a lower weight gained."
+      - "GB10 measurements overturned or recalibrated {{object_detection.scorecard.refuted_or_revised:words}} static claims."
+      - "Empty batch normalization levels proved a safe no-op on current PyTorch, dropping to low severity."
+      - "The ground-truth level scan was already compiled down to {{object_detection.p3.milliseconds:.2f}} milliseconds, dropping to low severity too."
+      - "And the smooth L1 fix was calibrated: lowering beta alone hurt, while pairing it with regression weight {{object_detection.l5.scaled_weight}} gained clearly."
 
   - kind: html
     page: diagram
     title: "A suggested order for the fixes"
     code_reference: "documentation/task_audit/object_detection.md"
     elements:
-      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: red, text_colour: card, highlight: [0]}
-      - {type: box, box: [390, 20, 1720, 140], text: "the slot clamp in _pad_proposals_to_target_size, a positive area in candidate_mask,\none box unit for DIoU-NMS, the decode and postprocessing gates", font: diagram_small, outline: red, highlight: [0]}
-      - {type: box, box: [40, 160, 360, 280], text: "no retraining", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 160, 1720, 280], text: "evaluation at score {{object_detection.m1.low_threshold}}, up to {{object_detection.m1.wide_maximum}} detections;\nclass thresholds from a held-out split", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 300, 360, 420], text: "export", font: diagram_bold, fill: red, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 300, 1720, 420], text: "a top-K pre-filter before the export NMS, the score threshold in ONNX", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 440, 360, 560], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 440, 1720, 560], text: "a shared, wider head; beta with weight {{object_detection.l5.scaled_weight}}; background minimum {{object_detection.l2.fixed_minimum}};\ninitialization and warm-up; the canonical level: each measured on your data first", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 580, 360, 700], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 580, 1720, 700], text: "random top-k sampling, fewer synchronizations, a vectorized evaluation", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{object_detection.nav.pos_3}} of {{object_detection.nav.pos_4}} · ordered by effort, risk and payoff", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 60, 360, 175], text: "minutes", font: diagram_bold, fill: red, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 60, 1720, 175], text: "clamp proposal padding slot at 0, filter positive area in candidate_mask,\nunify DIoU-NMS box scale, gate unused training decode and validation-loss NMS", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 192, 360, 307], text: "no retraining", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 192, 1720, 307], text: "evaluate at score {{object_detection.m1.low_threshold}} and {{object_detection.m1.wide_maximum}} boxes; separate validation from test for\nclass_thresholds.json; align mAP and confusion matching to COCO", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 360, 439], text: "export", font: diagram_bold, fill: red, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 324, 1720, 439], text: "add static top-K pre-filter ({{object_detection.b2.top_k_low}}–{{object_detection.b2.top_k_high}} pairs) before export NMS,\npass score_threshold to ONNX NonMaxSuppression, protect float32 offsets", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 456, 360, 571], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 456, 1720, 571], text: "benchmark Detector.shared: True with wider MLP, beta {{object_detection.l5.scaled_beta}} + reg_w {{object_detection.l5.scaled_weight}},\nbackground min {{object_detection.l2.fixed_minimum}}, warmup/init/Large LR, and canonical FPN level", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 588, 360, 703], text: "speed", font: diagram_bold, fill: violet, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [390, 588, 1720, 703], text: "random top-k anchor sampling, skip dead rearrange, vectorize eval loops and\npreprocess_boxes, compile static backbone + neck + RPN", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
     narration:
-      - "This order is a suggestion from the cost and the effect of each fix: should you have an afternoon, start with the guards."
-      - "Then the evaluation and the export, needing no retraining, then accuracy, measured on your data first, and speed."
+      - "Start with quick guards: clamp proposal padding, filter empty boxes, unify distance IoU scale, and gate unused box decoding and validation suppression."
+      - "Next, free evaluation wins: lower the score threshold, move thresholds off test, and unify free-target matching."
+      - "Third, add top-K pre-filtering and the exported score threshold before Open Images export."
+      - "Fourth, benchmark accuracy changes on your data: shared wider heads, calibrated beta-weight, zero background minimum, warm-up, and canonical pooling."
+      - "Fifth, speed up with top-k sampling, skipping dead rearrangement, vectorized evaluation, and compiled front-ends."
 
   - kind: html
     page: diagram
     title: "Questions you may have"
     code_reference: "documentation/task_audit/object_detection.md"
     elements:
-      - {type: box, box: [40, 10, 640, 175], text: "Should my Open Images\nruns share their heads now?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
-      - {type: box, box: [670, 10, 1720, 175], text: "Benchmark it first: the gain comes from synthetic\nshapes; {{object_detection.b2.foreground_classes}} classes call for even wider layers.", font: diagram_text, outline: border, highlight: [1]}
-      - {type: box, box: [40, 195, 640, 360], text: "Can I lower beta alone?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [670, 195, 1720, 360], text: "No: alone {{object_detection.l5.naive_drop:points}};\nwith weight {{object_detection.l5.scaled_weight}}, {{object_detection.l5.scaled_gain:points}}.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
-      - {type: box, box: [40, 380, 640, 545], text: "Do my exported Open Images\nmodels crash?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
-      - {type: box, box: [670, 380, 1720, 545], text: "Not at the {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.inference.post_nms_proposals}} proposals of the shipped files;\nexpect ~{{object_detection.b2.distance_small_milliseconds}} ms, as measured at {{object_detection.b2.small_proposals}}.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
-      - {type: box, box: [40, 565, 640, 730], text: "Is my reported mAP wrong?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
-      - {type: box, box: [670, 565, 1720, 730], text: "Slightly low: {{object_detection.m1.gain50:points}} at mAP@0.5 on the shapes,\nlikely more on Open Images; re-evaluate.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{object_detection.nav.pos_4}} of {{object_detection.nav.pos_4}} · practical answers for your current models", font: diagram_small, outline: border, text_colour: text}
+      - {type: box, box: [40, 56, 640, 204], text: "Should Open Images runs\nshare their heads right now?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 56, 1720, 204], text: "Benchmark it first: the gain came from {{object_detection.l1.class_count}}-class shapes;\n{{object_detection.b2.foreground_classes}} classes call for wider layers than {{object_detection.l1.wide_layers}}.", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [40, 224, 640, 372], text: "Can I lower smooth L1\nbeta to {{object_detection.l5.scaled_beta}} by itself?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 224, 1720, 372], text: "No: alone it lost {{object_detection.l5.naive_drop:points}} COCO mAP;\npair it strictly with regression weight {{object_detection.l5.scaled_weight}} ({{object_detection.l5.scaled_gain:points}}).", font: diagram_small, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 392, 640, 540], text: "Do my exported Open Images\nmodels crash today?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 392, 1720, 540], text: "Not at the {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.inference.post_nms_proposals}} proposals of shipped configs —\nexpect ~{{object_detection.b2.distance_small_milliseconds}} ms DIoU-NMS; raising proposals or greedy IoU crashes.", font: diagram_small, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 560, 640, 708], text: "Are my reported mAP\nnumbers invalid?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 560, 1720, 708], text: "Slightly understated ({{object_detection.m1.gain50:points}} @0.5 on shapes, likely more on\nOpen Images); re-evaluating existing checkpoints fixes mAP without retraining.", font: diagram_small, outline: border, appear: 6, highlight: [7]}
+    exact_facts: [object_detection.m1.low_threshold]
     narration:
-      - "Suppose you train on Open Images: should the heads be shared now?"
-      - "Benchmark it first: the gain comes from synthetic shapes, and {{object_detection.b2.foreground_classes}} classes call for even wider layers."
-      - "Can you lower beta alone?"
-      - "No: alone it cost {{object_detection.l5.naive_drop:points}}; pair it with a regression weight of {{object_detection.l5.scaled_weight}}."
-      - "Do the exported Open Images models crash?"
-      - "Not at the {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.inference.post_nms_proposals:words}} proposals of the shipped files, but expect an export NMS near {{object_detection.b2.distance_small_milliseconds}} milliseconds."
-      - "Is your reported mAP wrong?"
-      - "Slightly low: {{object_detection.m1.gain50:points}} at 0.5 on the shapes, likely more on Open Images; a new evaluation fixes it."
+      - "Suppose you train on Open Images: should you switch to shared heads immediately?"
+      - "Benchmark it first: the gain came from {{object_detection.l1.class_count:words}}-class shapes, and {{object_detection.b2.foreground_classes}} classes call for wider layers."
+      - "Can you lower smooth L1 beta to {{object_detection.l5.scaled_beta}} alone?"
+      - "No: alone it lost {{object_detection.l5.naive_drop:points}}; always pair it with regression weight {{object_detection.l5.scaled_weight}}."
+      - "Do exported Open Images models crash today?"
+      - "Not at the {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.inference.post_nms_proposals:words}} proposals in shipped configs, though distance suppression runs around {{object_detection.b2.distance_small_milliseconds}} milliseconds — raising proposals or using greedy overlap hits the crash."
+      - "Are your reported mAP scores invalid?"
+      - "Only slightly understated; evaluating existing checkpoints at score {{object_detection.m1.low_threshold}} fixes mAP without retraining."
 
   - kind: summary
     title: "Recap of the object detection audit"
     items:
-      - {text: "Clamp the proposal slot first: an empty image ends the run", sentences: [0]}
-      - {text: "Cap the export NMS before Open Images scale", sentences: [1]}
-      - {text: "Shared, wider heads: {{object_detection.l1.gain:points}}, to benchmark", sentences: [2]}
-      - {text: "Lower beta only with a lower weight", sentences: [3]}
-      - {text: "A lower evaluation score, thresholds off the test split", sentences: [4]}
-      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+      - {text: "Clamp proposal padding slot at 0; cap export NMS with top-K", sentences: [0]}
+      - {text: "Shared wider heads gained {{object_detection.l1.gain:points}} COCO mAP ({{object_detection.l1.gain50:points}} @0.5)", sentences: [1]}
+      - {text: "Lower beta only with regression weight {{object_detection.l5.scaled_weight}} ({{object_detection.l5.scaled_gain:points}})", sentences: [2]}
+      - {text: "Re-evaluate at {{object_detection.m1.low_threshold}}, keep thresholds off the test split", sentences: [3]}
+      - {text: "Cut step stalls, wasted decode, and {{object_detection.p4.sorted_elements:,}}-anchor argsort", sentences: [4]}
+      - {text: "Short synthetic runs: confirm on your data first", sentences: [5]}
+    exact_facts: [object_detection.m1.low_threshold]
     narration:
-      - "To recap the whole audit: clamp the proposal slot first, since one empty image ends the run."
-      - "Cap the export NMS before deploying at Open Images scale."
-      - "Benchmark a shared, wider head, the largest gain of the audit at {{object_detection.l1.gain:points}}."
-      - "Lower beta only with a lower regression weight."
-      - "Evaluate at a lower score, and fit the class thresholds away from the test split."
+      - "To recap the whole audit: clamp the proposal padding slot first, and put a top-K cap in front of export NMS."
+      - "Benchmark a shared, wider detection head, the largest gain of the audit at {{object_detection.l1.gain:points}} of overall mAP."
+      - "Lower smooth L1 beta only together with regression weight {{object_detection.l5.scaled_weight}}."
+      - "Score checkpoints at {{object_detection.m1.low_threshold}}, and calibrate class thresholds away from the test split."
+      - "Remove dead rearrangement, wasted decoding, validation NMS, and full anchor sorting."
       - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

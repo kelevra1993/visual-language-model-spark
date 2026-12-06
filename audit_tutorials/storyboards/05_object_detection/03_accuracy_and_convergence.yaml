@@ -1,10 +1,9 @@
-# Object detection audit, chapter 3: the accuracy and convergence findings of
-# documentation/task_audit/object_detection.md: the narrow per-level detection heads and their factorial ablation on
-# the GB10, the background minimum that leaves the extreme levels without negatives, the pooling level of the refined
-# proposals, the initialization and learning rates, the box loss and its calibrated fix, and the medium-severity
-# hindrances. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the
-# report by audit_tutorials/figures/object_detection/figures.py. Colours of the categories: red for the bugs, aqua for
-# accuracy, yellow for metrics, violet for speed.
+# Object detection audit, chapter 3: all seven accuracy and convergence findings of
+# documentation/task_audit/object_detection.md told with chapter agenda, agenda transitions, top per-screen markers,
+# explicit closings, five-step stories + blue test cards for the five priority findings (narrow per-level heads and
+# 2x2 factorial ablation, background_iou_threshold.min starving Level 3 and 7 negatives, proposals pooling from
+# spawning RPN level, hot start / init / Large LR, smooth L1 beta=1/9 basin and calibrated reg_w=0.25 fix), and full
+# screens for both smaller findings (FeatureNeck 4:1 variance + PANet asymmetry; shipped EMA / augmentation defaults).
 series: object_detection
 series_title: "Audit · Object Detection (DET)"
 chapter: 3
@@ -13,25 +12,46 @@ output_name: audit_object_detection_03_accuracy_and_convergence
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [object_detection]
-# The intersection over union thresholds of the mAP names, said as "mAP at 0.5" and "averaged from 0.5 to 0.95" like
-# the object detection tutorials (fixed by the COCO metric, not by a run)
-literal_numbers: ["0.5", "0.95"]
+# 0.5, 0.75, 0.95: COCO IoU thresholds; 0, 0.0, 1, 1.0, 2, 3, 4, 5, 6, 7, two, four, five: FPN level/stage labels & counts; 2x2: factorial design
+literal_numbers: ["0.5", "0.75", "0.95", "0", "0.0", "1", "1.0", "2", "3", "4", "5", "6", "7", "2x2", zero, two, four, five]
 references:
   - "documentation/task_audit/object_detection.md"
   - "vision_training/models/detection/detection_head.py · DetectionHead"
   - "vision_training/models/detection/target_assignment.py · batch_assign_targets_to_anchors"
   - "vision_training/models/detection/inference_detector.py · InferenceDetector.detect"
   - "vision_training/models/detection/feature_neck.py"
+  - "vision_training/losses/detection_losses.py · compute_detection_losses"
 scenes:
   - kind: title_card
     heading: "Accuracy and convergence"
-    subheading: "Heads too narrow, missing negatives, a box loss that stalls"
+    subheading: "Narrow split heads, missing negatives, pooling level, hot start, box loss, smaller items"
     footnote: "Audit · Object Detection (DET) · the third chapter"
     narration:
-      - "This chapter covers what limits learning, including the largest gains the audit measured."
+      - "Chapter {{object_detection.nav.pos_3:words}} covers all {{object_detection.nav.ch3_total:words}} accuracy findings, including the audit's largest measured gains."
 
+  # Chapter 3 Agenda: 5 priority + 2 smaller = 7 findings
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: accuracy and convergence"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (priority) · narrow per-level heads vs shared wide head ({{object_detection.l1.gain50:points}} @0.5 / {{object_detection.l1.gain:points}} @[0.5:0.95])", font: diagram_small, outline: aqua, highlight: [0, 2]}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (priority) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (priority) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} (priority) · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} (priority) · smooth L1 beta={{object_detection.l5.repository_beta}} basin (why naive L1 hurt and beta=0, reg_w={{object_detection.l5.scaled_weight}} won)", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "{{object_detection.nav.ch3_priority:words}} priority findings: narrow split heads, missing negatives, pooling level, hot start, and box loss."
+      - "Then {{object_detection.nav.ch3_smaller:words}} smaller findings in full: neck variance with path aggregation asymmetry, and shipped defaults."
+      - "First up, accuracy {{object_detection.nav.pos_1:words}}: narrow per-level heads."
+
+  # ============================================================================
+  # ACCURACY 1 OF 7 (L1): Narrow per-level heads vs shared wide head
+  # ============================================================================
   - kind: yaml
-    title: "Narrow heads, one per level"
+    title: "Narrow heads, split across five levels"
     code_reference: "vision_training/configurations/object_detection/configuration_small_model.yaml · DetectionLevels"
     source:
       file: vision_training/configurations/object_detection/configuration_small_model.yaml
@@ -39,19 +59,43 @@ scenes:
     highlights:
       - {key: DetectionLevels.3.detector, sentences: [0]}
       - {key: DetectionLevels.7.detector, sentences: [0]}
-      - {key: Detector.shared, sentences: [0, 1]}
+      - {key: Detector.shared, sentences: [1]}
     narration:
-      - "In the Open Images files every level has its own head, its last layer {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#DetectionLevels.3.detector.fully_connected[1]}} units on Small for {{object_detection.l1.classes_with_background}} classes."
-      - "With {{object_detection.l1.finest_share:percent}} of the proposals on the finest level, the coarsest heads barely train."
+      - "On Open Images, each level builds its own head, squeezing {{object_detection.l1.classes_with_background}} classes and {{object_detection.l1.regression_outputs:,}} box outputs through {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#DetectionLevels.3.detector.fully_connected[1]}} units on Small."
+      - "Five split heads never share class features, while {{object_detection.l1.finest_share:percent}} of proposals come from Level 3 — leaving Levels 6 and 7 just {{object_detection.l1.coarse_proposals_low}} to {{object_detection.l1.coarse_proposals_high}} per image."
 
   - kind: html
     page: diagram
-    title: "Shared and wide: the head ablation"
+    title: "The test behind it"
     code_reference: "documentation/task_audit/object_detection.md"
     elements:
-      - {type: text, position: [40, 15], text: "real TwoStageDetector, {{object_detection.l1.class_count}} synthetic classes, {{object_detection.audit.image_size}} pixels, {{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, seed {{object_detection.l1.seed}}", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} · narrow per-level vs shared wide heads · step {{object_detection.nav.pos_4}} of {{object_detection.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "the real TwoStageDetector on the GB10 GPU, tested in a 2x2 factorial:\nDetector.shared (False vs True) × head width ({{object_detection.l1.narrow_layers}} vs {{object_detection.l1.wide_layers}})", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "{{object_detection.l1.class_count}}-class synthetic_shapes at {{object_detection.audit.image_size}}×{{object_detection.audit.image_size}} pixels", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, identical seed {{object_detection.l1.seed}} and identical batch order", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "validation mAP@0.5, mAP@0.75, mAP@[0.5:0.95] (live and EMA), and total parameter count", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "all four combinations against the shipped default: per_level {{object_detection.l1.narrow_layers}} ({{object_detection.l1.default_parameters:,}} parameters)", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Still on accuracy {{object_detection.nav.pos_1:words}}, the test card: the real two-stage detector in a two-by-two factorial crossing sharing with width."
+      - "Data: {{object_detection.l1.class_count:words}}-class synthetic shapes at {{object_detection.audit.image_size}} pixels."
+      - "Training: {{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, identical seed {{object_detection.l1.seed}}."
+      - "Score: validation mAP at 0.5, 0.75, and 0.5 to 0.95, plus parameter count."
+      - "Compared against the shipped per-level {{object_detection.l1.narrow_layers}} baseline."
+
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} · narrow per-level vs shared wide heads · steps {{object_detection.nav.pos_4}} and {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: results and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 54], text: "validation mAP (higher is better) · grey = mAP@0.5, aqua = mAP@[0.5:0.95] · parameters listed on right", font: diagram_small, colour: dim, anchor: la}
       - type: grouped_bars
-        box: [40, 60, 1230, 570]
+        box: [40, 92, 1230, 560]
         orientation: horizontal
         groups: ["per_level {{object_detection.l1.narrow_layers}}, default", "shared {{object_detection.l1.narrow_layers}}", "per_level {{object_detection.l1.wide_layers}}", "shared {{object_detection.l1.wide_layers}}"]
         label_width: 400
@@ -59,166 +103,337 @@ scenes:
           - {name: "mAP@0.5", colour: dim, values: "{{object_detection.l1.map50_bars}}", value_labels: ["{{object_detection.l1.default_map50:percent}}", "{{object_detection.l1.shared_narrow_map50:percent}}", "{{object_detection.l1.wide_map50:percent}}", "{{object_detection.l1.shared_wide_map50:percent}}"]}
           - {name: "mAP@[0.5:0.95]", colour: aqua, values: "{{object_detection.l1.map_bars}}", value_labels: ["{{object_detection.l1.default_map:percent}}", "{{object_detection.l1.shared_narrow_map:percent}}", "{{object_detection.l1.wide_map:percent}}", "{{object_detection.l1.shared_wide_map:percent}}"]}
         highlight: [0, 1]
-      - {type: box, box: [1290, 60, 1740, 570], text: "parameters\n\nper_level, narrow:\n{{object_detection.l1.default_parameters:,}}\nshared, narrow:\n{{object_detection.l1.shared_narrow_parameters:,}}\nper_level, wide:\n{{object_detection.l1.wide_parameters:,}}\nshared, wide:\n{{object_detection.l1.shared_wide_parameters:,}}", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 600, 1740, 720], text: "shared and wide: {{object_detection.l1.gain50:points}} at mAP@0.5, {{object_detection.l1.gain:points}} at mAP@[0.5:0.95], for {{object_detection.l1.parameter_change:percent_label}} more parameters\nfix: benchmark Detector.shared True with wider layers on Open Images", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [1290, 92, 1720, 560], text: "parameter count:\n\nper_level narrow:\n{{object_detection.l1.default_parameters:,}}\n\nshared narrow:\n{{object_detection.l1.shared_narrow_parameters:,}}\n\nper_level wide:\n{{object_detection.l1.wide_parameters:,}}\n\nshared wide:\n{{object_detection.l1.shared_wide_parameters:,}}", font: diagram_small, outline: border, highlight: [0, 1]}
+      - {type: box, box: [40, 590, 1720, 715], text: "fix (config change, benchmark on your data): set Detector.shared: True with a single wider MLP\n({{object_detection.l1.wide_layers}} on shapes; wider still on Open Images) · lifts rank cap, stabilizes BN, cuts export head work {{object_detection.p5.head_waste}}×", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "On the GB10, sharing alone lifted the COCO mAP, averaged from 0.5 to 0.95, from {{object_detection.l1.default_map:percent}} to {{object_detection.l1.shared_narrow_map:percent}}, and widening alone reached {{object_detection.l1.wide_map:percent}}."
-      - "Both together reached {{object_detection.l1.shared_wide_map:percent}}, {{object_detection.l1.gain:points}} over the default and {{object_detection.l1.gain50:points}} at 0.5, for {{object_detection.l1.parameter_change:percent_label}} more parameters."
-      - "The fix is to benchmark a shared, wider head on Open Images, which also runs the export heads once."
+      - "Still on accuracy {{object_detection.nav.pos_1:words}}: the aqua mAP jumped from {{object_detection.l1.default_map:percent}} to {{object_detection.l1.shared_narrow_map:percent}} from sharing alone — cutting parameters in half — and {{object_detection.l1.wide_map:percent}} from widening alone."
+      - "Shared and wide hit {{object_detection.l1.shared_wide_map:percent}} overall mAP and {{object_detection.l1.shared_wide_map50:percent}} at 0.5 — {{object_detection.l1.gain:points}} and {{object_detection.l1.gain50:points}} for {{object_detection.l1.parameter_change:percent_label}} more parameters."
+      - "Benchmark Detector shared true with wider layers on Open Images: it stabilizes coarse batch normalization and cuts export head work five times."
+      - "That closes accuracy {{object_detection.nav.pos_1:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 2 OF 7 (L2)
+  # ============================================================================
   - kind: html
     page: diagram
-    title: "Levels without negatives"
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (next) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: dim}
+    narration:
+      - "Next, accuracy {{object_detection.nav.pos_2:words}}: background IoU minimum {{object_detection.l2.report_threshold}} starving Level 3, Level 7, and pure background."
+
+  # ============================================================================
+  # ACCURACY 2 OF 7 (L2): background_iou_threshold.min: 0.1
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Levels and pure background without negatives"
     code_reference: "vision_training/models/detection/target_assignment.py · batch_assign_targets_to_anchors"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} · missing RPN negatives · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story and probe", font: diagram_small, outline: aqua, text_colour: aqua}
       - type: listing
-        box: [40, 10, 1720, 230]
-        font: diagram_monospace_small
+        box: [40, 54, 1720, 210]
+        font: diagram_monospace_tiny
         source: {file: vision_training/configurations/object_detection/configuration_small_model.yaml, keys: [RegionProposal.background_iou_threshold]}
         highlights:
           - {key: RegionProposal.background_iou_threshold.min, sentences: [0]}
-          - {match: "above 0.0 the anchors overlapping no object are ignored", sentences: [0]}
-      - {type: box, box: [70, 270, 270, 470], text: "", fill: null, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [145, 345, 195, 395], text: "", fill: red, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [290, 270, 590, 470], text: "finest anchor\nat most {{object_detection.l2.finest_anchor_high}} pixels in a\n{{object_detection.l2.large_object_side}} pixel object:\nIoU {{object_detection.l2.finest_overlap}}", font: diagram_small, outline: card, appear: 1, highlight: [1]}
-      - {type: box, box: [640, 270, 840, 470], text: "", fill: null, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [709, 339, 771, 401], text: "", fill: aqua, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [860, 270, 1160, 470], text: "coarsest anchor\nfrom {{object_detection.l2.coarsest_anchor_low}} pixels, a\n{{object_detection.l2.small_object_side}} pixel object:\nIoU {{object_detection.l2.small_object_overlap}}", font: diagram_small, outline: card, appear: 1, highlight: [1]}
-      - {type: box, box: [1210, 270, 1720, 470], text: "sky, walls, letterbox bars:\nno object overlapped,\nignored, never trained\nas background", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 500, 1720, 580], text: "GB10 probe: pure background a false positive {{object_detection.l2.repository_rate:percent}} of the time, against {{object_detection.l2.fixed_rate:percent}} without the minimum", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 610, 1720, 720], text: "fix: test background_iou_threshold.min {{object_detection.l2.fixed_minimum}} on Open Images and COCO; the mAP gain is a hypothesis", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [70, 232, 250, 412], text: "", fill: null, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [135, 297, 185, 347], text: "", fill: red, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [270, 232, 595, 412], text: "Level 3 anchor (≤ {{object_detection.l2.finest_anchor_high}} px)\ninside {{object_detection.l2.large_object_side}} px object:\nIoU ≤ {{object_detection.l2.finest_overlap}} < {{object_detection.l2.report_threshold}}\n→ 0 negatives on image", font: diagram_small, outline: card, appear: 1, highlight: [1]}
+      - {type: box, box: [625, 232, 805, 412], text: "", fill: null, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [684, 291, 746, 353], text: "", fill: aqua, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [825, 232, 1150, 412], text: "Level 7 anchor (≥ {{object_detection.l2.coarsest_anchor_low}} px)\non < {{object_detection.l2.small_object_side}} px object:\nIoU {{object_detection.l2.small_object_overlap}} < {{object_detection.l2.report_threshold}}\n→ 0 negatives on image", font: diagram_small, outline: card, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 232, 1720, 412], text: "pure background & letterbox bars:\nIoU == 0.0 is ignored on EVERY\nnon-empty image, so unsupervised\ncells flood per-level proposals", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 435, 1720, 560], text: "GB10 controlled probe (test card: RPN target/prediction check on pure background regions):\nwith min = {{object_detection.l2.report_threshold}}, pure background became a false positive {{object_detection.l2.repository_rate:percent}} of the time vs {{object_detection.l2.fixed_rate:percent}} at min = {{object_detection.l2.fixed_minimum}}", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 585, 1720, 710], text: "fix (config test): test background_iou_threshold.min: {{object_detection.l2.fixed_minimum}} on Open Images and COCO (or enforce a minimum\nshare of IoU=0 negatives per level) · Open Images mAP magnitude remains a hypothesis until benchmarked", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     exact_facts: [object_detection.l2.finest_overlap]
     narration:
-      - "Anchors under the background minimum of {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.background_iou_threshold.min}} are ignored, not trained as negatives."
-      - "Say an image holds only large objects: a finest anchor in a {{object_detection.l2.large_object_side}} pixel object reaches an IoU of {{object_detection.l2.finest_overlap}} at most, and a coarsest anchor misses every object below {{object_detection.l2.small_object_side}} pixels."
-      - "Those levels and plain background get no negatives: a GB10 probe found pure background a false positive {{object_detection.l2.repository_rate:percent}} of the time, {{object_detection.l2.fixed_rate:percent}} without the minimum."
+      - "With background IoU minimum at {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#RegionProposal.background_iou_threshold.min}}, any anchor below that overlap is ignored rather than trained negative."
+      - "A red Level 3 anchor inside any {{object_detection.l2.large_object_side}}-pixel object hits at most {{object_detection.l2.finest_overlap}} IoU, and Level 7 misses objects below {{object_detection.l2.small_object_side}} pixels — starving both levels."
+      - "Sky, walls, and letterbox bars have zero overlap: a GB10 probe hit {{object_detection.l2.repository_rate:percent}} pure-background false positives versus {{object_detection.l2.fixed_rate:percent}} at zero minimum."
+      - "Test background minimum {{object_detection.l2.fixed_minimum}} on Open Images and COCO; exact mAP gain stays a hypothesis."
+      - "That closes accuracy {{object_detection.nav.pos_2:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 3 OF 7 (L3)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (done) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (next) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: dim}
+    narration:
+      - "Next, accuracy {{object_detection.nav.pos_3:words}}: proposals pooling from their anchor level instead of refined size."
+
+  # ACCURACY 3 OF 7 (L3): Proposals pool from spawning RPN level
   - kind: html
     page: diagram
     title: "Proposals pool from their anchor level"
     code_reference: "vision_training/models/detection/inference_detector.py · InferenceDetector.detect"
     elements:
-      - {type: box, box: [60, 120, 110, 170], text: "", fill: null, outline: blue, highlight: [0]}
-      - {type: arrow, points: [[115, 145], [255, 145]], label: "regression", label_position: [185, 115], highlight: [0]}
-      - {type: box, box: [265, 40, 465, 250], text: "refined,\nlarge", font: diagram_small, outline: aqua, highlight: [0]}
-      - {type: arrow, points: [[475, 145], [585, 145]], highlight: [0]}
-      - {type: box, box: [595, 60, 1720, 230], text: "keeps the finest level of its anchor (proposal_levels, filtered_origins):\nRoIAlign on a fine, texture-level map, not one that fits the object", font: diagram_text, outline: red, highlight: [0]}
-      - {type: box, box: [60, 300, 260, 500], text: "anchor of the\ncoarsest level", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[270, 400], [355, 400]], appear: 1}
-      - {type: box, box: [365, 375, 415, 425], text: "", fill: null, outline: aqua, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[425, 400], [585, 400]], appear: 1}
-      - {type: box, box: [595, 315, 1720, 485], text: "refined small, still pooled from a stride-{{object_detection.l3.coarse_stride}} map\ncoarser than the object itself", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 560, 1720, 720], text: "fix: reassign every refined proposal to the level floor(k0 + log2(√(wh) / {{object_detection.l3.canonical_size}})) of the feature pyramid\nproven in the code; the mAP gain is a hypothesis", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} · canonical FPN level assignment · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [60, 130, 110, 180], text: "", fill: null, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[115, 155], [255, 155]], label: "regression", label_position: [185, 125], highlight: [0]}
+      - {type: box, box: [265, 65, 465, 250], text: "refined,\nlarge", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: arrow, points: [[475, 155], [585, 155]], highlight: [0]}
+      - {type: box, box: [595, 70, 1720, 240], text: "keeps its spawning anchor's level (filtered_origins in two_stage_detector.py & inference_detector.py):\na small anchor regressed large still pools from a fine texture-level map instead of a semantic level", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [60, 295, 260, 480], text: "coarse-level\nanchor", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[270, 388], [355, 388]], appear: 1}
+      - {type: box, box: [365, 363, 415, 413], text: "", fill: null, outline: aqua, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[425, 388], [585, 388]], appear: 1}
+      - {type: box, box: [595, 300, 1720, 470], text: "likewise, a coarse anchor regressed small still pools from a stride-{{object_detection.l3.coarse_stride}} map\ncoarser than the object itself — erasing spatial detail before Stage 2 classifies or refines it", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 520, 1720, 710], text: "confirmed in code · mAP gain is a hypothesis · fix (code change): reassign refined proposals by canonical FPN scale\nfloor(k0 + log2(√(wh) / {{object_detection.l3.canonical_size}})) — pairs cleanly with Detector.shared: True from Accuracy {{object_detection.nav.pos_1}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Every proposal keeps the level of its anchor, even after regression to another size."
-      - "Imagine a small anchor grown large pooling fine texture, or a large one shrunk small pooling a stride-{{object_detection.l3.coarse_stride}} map; the fix reassigns them by size, its gain a hypothesis."
+      - "After RPN regression resizes a box, filtered origins still locks it to its spawning anchor level."
+      - "A small anchor grown large pools fine texture, while a coarse anchor shrunk small pools stride-{{object_detection.l3.coarse_stride}} maps coarser than the object."
+      - "Confirmed in code, mAP gain a hypothesis: assign proposals by canonical logarithmic scale alongside a shared head."
+      - "That closes accuracy {{object_detection.nav.pos_3:words}}."
 
-  - kind: yaml
-    title: "A hot start"
-    code_reference: "vision_training/configurations/object_detection/configuration_large_model.yaml · Optimization.warmup_iterations"
-    source:
-      file: vision_training/configurations/object_detection/configuration_large_model.yaml
-      keys: [ExperimentConfiguration.learning_rate, Optimization.warmup_iterations, Backbone.pretrained.learning_rate_multiplier]
-    highlights:
-      - {key: Optimization.warmup_iterations, sentences: [1]}
-      - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [1]}
-      - {key: ExperimentConfiguration.learning_rate, sentences: [1]}
-    exact_facts: ["config:vision_training/configurations/object_detection/configuration_large_model.yaml#ExperimentConfiguration.learning_rate", "config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.learning_rate"]
-    narration:
-      - "The box regressors keep the PyTorch default initialization, {{object_detection.l4.deviation_ratio:words}} times wider than in Faster R-CNN, and the classifiers get no background prior."
-      - "No warm-up, no clipping, the full rate on the pre-trained backbone, and Large still at {{config:vision_training/configurations/object_detection/configuration_large_model.yaml#ExperimentConfiguration.learning_rate}} where Small moved to {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.learning_rate}}."
-      - "The fix, not measured: a small initialization, a warm-up and a backbone multiplier of {{object_detection.l4.multiplier_fix}}."
-
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 4 OF 7 (L4)
+  # ============================================================================
   - kind: html
     page: diagram
-    title: "A box loss that stalls at loose boxes"
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (done) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (done) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} (next) · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: dim}
+    narration:
+      - "Next, accuracy {{object_detection.nav.pos_4:words}}: oversized initialization, zero warm-up, full backbone rate, and the Large learning rate."
+
+  # ACCURACY 4 OF 7 (L4): Uncalibrated init, zero warmup, full backbone LR, Large LR
+  - kind: html
+    page: diagram
+    title: "A hot start on step one"
+    code_reference: "vision_training/configurations/object_detection/configuration_large_model.yaml · Optimization.warmup_iterations"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} · hot start and initialization · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: full story", font: diagram_small, outline: aqua, text_colour: aqua}
+      - type: listing
+        box: [40, 52, 1720, 300]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/configurations/object_detection/configuration_large_model.yaml, keys: [ExperimentConfiguration.learning_rate, Optimization.warmup_iterations, Backbone.pretrained.learning_rate_multiplier], comments: false}
+        highlights:
+          - {key: ExperimentConfiguration.learning_rate, sentences: [1]}
+          - {key: Optimization.warmup_iterations, sentences: [1]}
+          - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [1]}
+      - {type: box, box: [40, 320, 840, 550], text: "uncalibrated heads (proven in code):\n• box regressors keep PyTorch default init\n  (std ~{{object_detection.l4.default_deviation}}, {{object_detection.l4.deviation_ratio}}× Faster R-CNN's {{object_detection.l4.second_stage_deviation}} Stage-2 /\n  {{object_detection.l4.proposal_deviation}} RPN) → huge initial dw/dh spikes\n• no background prior bias: P(bg) = {{object_detection.l4.background_probability:percent}},\n  initial cross-entropy ~{{object_detection.l4.initial_loss}} on background RoIs", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 320, 1720, 550], text: "unprotected schedule (proven in configs):\n• all {{object_detection.b1.config_count}} configs set warmup_iterations: 0,\n  no gradient clipping, and backbone\n  learning_rate_multiplier: 1.0\n• Large still runs at {{config:vision_training/configurations/object_detection/configuration_large_model.yaml#ExperimentConfiguration.learning_rate}} while Small and\n  Medium were lowered to {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.learning_rate}}", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 568, 1720, 715], text: "fix (code + config, not yet measured): initialize box regressors to std {{object_detection.l4.second_stage_deviation}} (RPN {{object_detection.l4.proposal_deviation}}), add {{object_detection.l4.warmup_low}}–{{object_detection.l4.warmup_high:,}}-step\nlinear warmup + optional grad-norm clip + backbone multiplier {{object_detection.l4.multiplier_fix}}, and align Large's learning rate", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+    exact_facts: ["config:vision_training/configurations/object_detection/configuration_large_model.yaml#ExperimentConfiguration.learning_rate", "config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.learning_rate", object_detection.l4.second_stage_deviation]
+    narration:
+      - "Proven in code: box regressors use standard deviation {{object_detection.l4.default_deviation}} — {{object_detection.l4.deviation_ratio:words}} times Faster R-CNN {{object_detection.l4.second_stage_deviation}} — and classifiers have no background prior, starting at loss {{object_detection.l4.initial_loss}}."
+      - "All {{object_detection.b1.config_count:words}} configs use zero warm-up, no gradient clipping, full backbone rate, and Large at {{config:vision_training/configurations/object_detection/configuration_large_model.yaml#ExperimentConfiguration.learning_rate}} versus the Small rate {{config:vision_training/configurations/object_detection/configuration_small_model.yaml#ExperimentConfiguration.learning_rate}}."
+      - "Unmeasured fix: shrink regressor initialization, add {{object_detection.l4.warmup_low}} to {{object_detection.l4.warmup_high:,}} warm-up steps with {{object_detection.l4.multiplier_fix}} backbone multiplier, and align the Large rate."
+      - "That closes accuracy {{object_detection.nav.pos_4:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 5 OF 7 (L5)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (done) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (done) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} (done) · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} (next) · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: dim}
+    narration:
+      - "Next, accuracy {{object_detection.nav.pos_5:words}}: the smooth L1 box loss basin and its calibrated fix."
+
+  # ============================================================================
+  # ACCURACY 5 OF 7 (L5): Smooth L1 beta=1/9 basin & calibrated beta=0, reg_w=0.25 fix
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "A box loss that stalls on tight boxes"
     code_reference: "vision_training/losses/detection_losses.py · compute_detection_losses"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta={{object_detection.l5.repository_beta}} basin · steps {{object_detection.nav.pos_1}} to {{object_detection.nav.pos_3}} of {{object_detection.nav.story_steps}}: problem and isolated probe", font: diagram_small, outline: aqua, text_colour: aqua}
       - type: listing
-        box: [40, 10, 1720, 110]
-        font: diagram_monospace_small
+        box: [40, 54, 1720, 145]
+        font: diagram_monospace_tiny
         source: {file: vision_training/losses/detection_losses.py, start: "^# Transition point of the smooth L1", end: "^LOCALISATION_LOSS_BETA = "}
         highlights:
           - {match: "^LOCALISATION_LOSS_BETA = ", sentences: [0]}
       - type: listing
-        box: [40, 125, 1720, 175]
-        font: diagram_monospace_small
+        box: [40, 155, 1720, 210]
+        font: diagram_monospace_tiny
         source: {file: vision_training/losses/detection_losses.py, start: "    \\) / max\\(1, sampled_positive_indices.numel\\(\\)\\)", end: "    \\) / max\\(1, sampled_positive_indices.numel\\(\\)\\)"}
         highlights:
           - {match: "sampled_positive_indices.numel", sentences: [0]}
-      - {type: text, position: [40, 215], text: "isolated probe on the GB10: share of the boxes reaching an IoU of {{object_detection.l5.probe_overlap}}", font: diagram_small, colour: dim, anchor: la}
+      - {type: text, position: [40, 232], text: "isolated GB10 regression probe: share of boxes reaching IoU ≥ {{object_detection.l5.probe_overlap}} (grey = repo unscaled, aqua = torchvision scaled)", font: diagram_small, colour: dim, anchor: la}
       - type: grouped_bars
-        box: [40, 250, 1150, 560]
+        box: [40, 268, 1140, 550]
         orientation: horizontal
         groups: ["after {{object_detection.l5.probe_early_step}} steps", "after {{object_detection.l5.probe_late_step}} steps"]
-        label_width: 260
+        label_width: 240
         series:
-          - {name: "unscaled offsets, the repository", colour: dim, values: ["{{object_detection.l5.unit_early}}", "{{object_detection.l5.unit_late}}"], value_labels: ["{{object_detection.l5.unit_early:percent}}", "{{object_detection.l5.unit_late:percent}}"]}
-          - {name: "offsets scaled as torchvision", colour: aqua, values: ["{{object_detection.l5.scaled_early}}", "{{object_detection.l5.scaled_late}}"], value_labels: ["{{object_detection.l5.scaled_early:percent}}", "{{object_detection.l5.scaled_late:percent}}"]}
+          - {name: "unscaled (1, 1, 1, 1), repo", colour: dim, values: ["{{object_detection.l5.unit_early}}", "{{object_detection.l5.unit_late}}"], value_labels: ["{{object_detection.l5.unit_early:percent}}", "{{object_detection.l5.unit_late:percent}}"]}
+          - {name: "scaled {{object_detection.l5.scaled_offset_weights}}", colour: aqua, values: ["{{object_detection.l5.scaled_early}}", "{{object_detection.l5.scaled_late}}"], value_labels: ["{{object_detection.l5.scaled_early:percent}}", "{{object_detection.l5.scaled_late:percent}}"]}
         appear: 1
         highlight: [1]
-      - {type: box, box: [1200, 230, 1740, 560], text: "near IoU {{object_detection.l5.basin_overlap}}:\nloss ≈ {{object_detection.l5.basin_loss}},\n~{{object_detection.l5.basin_ratio}}× below the\nclassification loss\nconverged shapes run:\nmAP@0.75 {{object_detection.l5.converged_map75:percent}}\nmAP@0.95 {{object_detection.l5.converged_map95:percent}}", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 590, 1740, 720], text: "BOX_REGRESSION_WEIGHTS = {{constant:vision_training/models/detection/box_operations.py#BOX_REGRESSION_WEIGHTS}}: its comment records\n{{object_detection.l5.scaled_offset_weights}} losing mAP in the full detector, so the ablation changed beta and the loss weight", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1190, 268, 1720, 550], text: "near IoU {{object_detection.l5.basin_overlap}}:\nloss ≈ {{object_detection.l5.basin_loss}}, ~{{object_detection.l5.basin_ratio}}× below\nclassification loss (grad → 0)\n\nconverged shapes run:\nmAP@0.75: {{object_detection.l5.converged_map75:percent}}\nmAP@0.95: {{object_detection.l5.converged_map95:percent}}", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [40, 580, 1720, 710], text: "BOX_REGRESSION_WEIGHTS = {{constant:vision_training/models/detection/box_operations.py#BOX_REGRESSION_WEIGHTS}}: code comments note {{object_detection.l5.scaled_offset_weights}} hurt full-detector mAP,\nso the full-detector ablation tuned beta and detection_regression_loss weight instead", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
     narration:
-      - "The smooth L1 box loss, with a beta of one ninth, sits in its quadratic basin near an IoU of {{object_detection.l5.basin_overlap}}, {{object_detection.l5.basin_ratio:words}} times below the classification loss."
-      - "An isolated probe brought {{object_detection.l5.unit_late:percent}} of the boxes past an IoU of 0.95 after {{object_detection.l5.probe_late_step:words}} steps, against {{object_detection.l5.scaled_late:percent}} with offsets scaled as in torchvision."
-      - "Yet a code comment records that scaling as losing mAP in the full detector."
+      - "With beta at one ninth, smooth L1 turns quadratic near IoU {{object_detection.l5.basin_overlap}} — {{object_detection.l5.basin_ratio:words}} times below classification — explaining {{object_detection.l5.converged_map75:percent}} at 0.75 yet {{object_detection.l5.converged_map95:percent}} at 0.95."
+      - "An isolated GB10 probe brought {{object_detection.l5.unit_late:percent}} of boxes past 0.95 IoU after {{object_detection.l5.probe_late_step:words}} steps versus {{object_detection.l5.scaled_late:percent}} with torchvision scaling."
+      - "Because comments noted offset scaling lowered full-detector mAP, we ablated beta and regression weight directly."
 
   - kind: html
     page: diagram
-    title: "Beta and loss weight: the calibrated fix"
+    title: "The test behind it"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta and loss weight · step {{object_detection.nav.pos_4}} of {{object_detection.nav.story_steps}}: the test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "real TwoStageDetector with shared {{object_detection.l1.wide_layers}} head ({{object_detection.l1.shared_wide_parameters:,}} parameters, 0 extra parameters)\ntesting Stage-2 smooth L1 beta and regression loss weight on the GB10", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "{{object_detection.l1.class_count}}-class synthetic_shapes at {{object_detection.audit.image_size}}×{{object_detection.audit.image_size}} pixels", font: diagram_text, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, identical seed {{object_detection.l1.seed}} and batch order", font: diagram_text, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "validation mAP@0.5, mAP@0.75, mAP@[0.5:0.95], and Stage-2 regression vs classification losses", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "repo beta {{object_detection.l5.repository_beta}} weight {{object_detection.l5.repository_weight}} vs naive pure L1 (beta {{object_detection.l5.naive_beta}}, weight {{object_detection.l5.naive_weight}}) vs scaled pairs ({{object_detection.l5.intermediate_beta}}/{{object_detection.l5.intermediate_weight}} and {{object_detection.l5.scaled_beta}}/{{object_detection.l5.scaled_weight}})", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
+    narration:
+      - "Still on accuracy {{object_detection.nav.pos_5:words}}, the test card: the shared-head two-stage detector on GB10, zero extra parameters."
+      - "Data: {{object_detection.l1.class_count:words}}-class synthetic shapes at {{object_detection.audit.image_size}} pixels."
+      - "Training: {{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, seed {{object_detection.l1.seed}}."
+      - "Score: validation mAP plus Stage-2 regression and classification losses."
+      - "Compared repo beta one ninth against naive pure L1 and two Detectron-scaled pairs."
+
+  - kind: html
+    page: diagram
+    title: "What you would see, and the fix"
     code_reference: "vision_training/losses/detection_losses.py · compute_localisation_loss"
     elements:
-      - {type: text, position: [40, 15], text: "real TwoStageDetector, shared {{object_detection.l1.wide_layers}} head, {{object_detection.l1.shared_wide_parameters:,}} parameters, {{object_detection.l1.steps:,}} cosine steps, batch {{object_detection.l1.batch_size}}, seed {{object_detection.l1.seed}}", font: diagram_small, colour: dim, anchor: la}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} · smooth L1 beta and loss weight · steps {{object_detection.nav.pos_4}} and {{object_detection.nav.pos_5}} of {{object_detection.nav.story_steps}}: results and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 54], text: "validation mAP (higher is better) · grey = mAP@0.5, aqua = mAP@[0.5:0.95] · naive pure L1 dropped, scaled L1 won", font: diagram_small, colour: dim, anchor: la}
       - type: grouped_bars
-        box: [40, 60, 1230, 570]
+        box: [40, 92, 1230, 560]
         orientation: horizontal
-        groups: ["beta {{object_detection.l5.naive_beta}}, weight {{object_detection.l5.naive_weight}}", "beta {{object_detection.l5.repository_beta}}, weight {{object_detection.l5.repository_weight}}, default", "beta {{object_detection.l5.intermediate_beta}}, weight {{object_detection.l5.intermediate_weight}}", "beta {{object_detection.l5.scaled_beta}}, weight {{object_detection.l5.scaled_weight}}"]
+        groups: ["beta {{object_detection.l5.naive_beta}}, weight {{object_detection.l5.naive_weight}} (naive)", "beta {{object_detection.l5.repository_beta}}, weight {{object_detection.l5.repository_weight}} (default)", "beta {{object_detection.l5.intermediate_beta}}, weight {{object_detection.l5.intermediate_weight}}", "beta {{object_detection.l5.scaled_beta}}, weight {{object_detection.l5.scaled_weight}} (Detectron2)"]
         label_width: 400
         series:
           - {name: "mAP@0.5", colour: dim, values: "{{object_detection.l5.map50_bars}}", value_labels: ["{{object_detection.l5.naive_map50:percent}}", "{{object_detection.l5.repository_map50:percent}}", "{{object_detection.l5.intermediate_map50:percent}}", "{{object_detection.l5.scaled_map50:percent}}"]}
           - {name: "mAP@[0.5:0.95]", colour: aqua, values: "{{object_detection.l5.map_bars}}", value_labels: ["{{object_detection.l5.naive_map:percent}}", "{{object_detection.l5.repository_map:percent}}", "{{object_detection.l5.intermediate_map:percent}}", "{{object_detection.l5.scaled_map:percent}}"]}
         highlight: [0, 1]
-      - {type: box, box: [1290, 60, 1740, 570], text: "pure L1 alone:\ndet_reg {{object_detection.l5.naive_regression_loss}}\nagainst {{object_detection.l5.repository_regression_loss}}\n\ndivided by the positives,\nnot by the {{object_detection.l5.total_samples}}\nsamples as Detectron2:\nthe box term dominates", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 600, 1740, 720], text: "beta {{object_detection.l5.scaled_beta}} and weight {{object_detection.l5.scaled_weight}}: {{object_detection.l5.scaled_gain50:points}} at mAP@0.5, {{object_detection.l5.scaled_gain:points}} at mAP@[0.5:0.95], no extra parameter\nfix: a lower beta only with a lower detection_regression_loss weight", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [1290, 92, 1720, 560], text: "why naive pure L1 hurt:\ndet_reg doubled ({{object_detection.l5.naive_regression_loss}}\nvs {{object_detection.l5.repository_regression_loss}}) because\ncompute_detection_losses\ndivides by N_pos only —\nnot N_total={{object_detection.l5.total_samples}} as\nDetectron2 does —\nstarving classification\nin the shared FC head", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 590, 1720, 715], text: "fix (calibrated, 0 extra params): lower Stage-2 beta to {{object_detection.l5.scaled_beta}} ONLY paired with detection_regression_loss weight {{object_detection.l5.scaled_weight}}\n(give Stage 2 its own beta separate from RPN) · jumped {{object_detection.l5.scaled_gain50:points}} @0.5 and {{object_detection.l5.scaled_gain:points}} @[0.5:0.95]", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "In the full detector, pure L1 alone changed the COCO mAP by {{object_detection.l5.naive_drop:points}}: divided by the positives only, its regression term doubled."
-      - "With the regression weight also lowered to {{object_detection.l5.scaled_weight}}, as Detectron2 effectively scales it, it reached {{object_detection.l5.scaled_map:percent}}, {{object_detection.l5.scaled_gain:points}}, and {{object_detection.l5.scaled_gain50:points}} at 0.5."
-      - "LOCALISATION_LOSS_BETA is shared with the proposal network, so the head needs a beta of its own."
+      - "Still on accuracy {{object_detection.nav.pos_5:words}}: beta zero alone at weight {{object_detection.l5.naive_weight}} dropped overall mAP by {{object_detection.l5.naive_drop:points}}, because dividing by positives doubled regression and starved classification."
+      - "Pairing beta zero with regression weight {{object_detection.l5.scaled_weight}} jumped to {{object_detection.l5.scaled_map:percent}} overall mAP and {{object_detection.l5.scaled_map50:percent}} at 0.5: {{object_detection.l5.scaled_gain:points}} and {{object_detection.l5.scaled_gain50:points}} for zero parameters."
+      - "Always pair lower beta with lower regression weight, keeping Stage-2 beta separate from RPN."
+      - "That closes accuracy {{object_detection.nav.pos_5:words}}."
 
-  - kind: text_panel
-    title: "Medium-severity hindrances"
-    font_size: 30
-    columns:
-      - heading: "the neck"
-        lines:
-          - "feature pyramid: unscaled sums,"
-          - "  the variance grows towards"
-          - "  the finest level"
-          - "path_aggregation: the finest"
-          - "  level signed, the others"
-          - "  after a ReLU"
-      - heading: "the templates"
-        lines:
-          - "configuration_example.yaml:"
-          - "  moving average off"
-          - "Open Images: random_black_out"
-          - "  erases small boxed objects,"
-          - "  random_rotation inflates boxes"
-          - "a new nn.ReLU() every forward"
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 6 OF 7 (L6.1)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (done) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (done) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} (done) · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} (done) · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller · next) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: dim}
     narration:
-      - "Smaller hindrances: the neck sums its levels unscaled, the COCO template leaves the moving average off, and some Open Images augmentations erase or inflate boxes."
+      - "Now the {{object_detection.nav.ch3_smaller:words}} smaller findings. First, accuracy {{object_detection.nav.pos_6:words}}: feature neck variance growth and path aggregation asymmetry."
+
+  # ACCURACY 6 OF 7 (L6.1): FeatureNeck 4:1 variance & PANet ReLU asymmetry
+  - kind: html
+    page: diagram
+    title: "Neck variance growth and PANet ReLU asymmetry"
+    code_reference: "vision_training/models/detection/feature_neck.py"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (smaller) · FeatureNeck variance and PANet asymmetry · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: any 5-level FPN or path_aggregation (PANet) detector (all 3 Open Images configs enable\npath_aggregation) — especially important when sharing one detection head across levels", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 840, 450], text: "top-down variance growth (proven in code):\nunscaled sums lateral[l] + interpolate(pyramid[l+1])\ngrow variance from 1 at Level 7 to {{object_detection.l6.variance_final}} at Level 3 —\ndrowning Level 3's fresh lateral features 4 to 1\nunder coarse top-down features", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 450], text: "PANet ReLU asymmetry (proven in code):\nin path_aggregation, Level 3 leaves the neck\nsigned (pre-ReLU) while Levels 4 through 7\npass through a bottom-up ReLU (non-negative) —\ngiving a shared head mismatched distributions", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 485, 1720, 705], text: "hypothesis on mAP impact · fix (code change): normalize or scale top-down fusions (or apply GroupNorm/BN on\noutput maps) and apply the same output activation to Level 3 as Levels 4–7 before benchmarking shared heads", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "In the 5-level feature neck and Open Images path aggregation, two neck issues are proven in code."
+      - "Unscaled top-down sums grow signal spread from 1 to {{object_detection.l6.variance_final:words}}, drowning Level 3 lateral features 4 to 1."
+      - "And path aggregation leaves Level 3 before activation while Levels 4 to 7 pass through activation, mismatching shared-head inputs."
+      - "Hypothesis on mAP: scale fusions and match the Level 3 activation."
+      - "That closes accuracy {{object_detection.nav.pos_6:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 7 OF 7 (L6.2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/object_detection.md"
+    elements:
+      - {type: box, box: [40, 12, 1720, 96], text: "Accuracy {{object_detection.nav.pos_1}} of {{object_detection.nav.ch3_total}} (done) · narrow per-level heads vs shared wide head", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 114, 1720, 198], text: "Accuracy {{object_detection.nav.pos_2}} of {{object_detection.nav.ch3_total}} (done) · background_iou_threshold.min: {{object_detection.l2.report_threshold}} starving Level 3 and Level 7 negatives", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 216, 1720, 300], text: "Accuracy {{object_detection.nav.pos_3}} of {{object_detection.nav.ch3_total}} (done) · proposals pooling from their spawning RPN level instead of canonical scale", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 318, 1720, 402], text: "Accuracy {{object_detection.nav.pos_4}} of {{object_detection.nav.ch3_total}} (done) · hot start: {{object_detection.l4.deviation_ratio}}× box init, no bg prior, zero warmup, full backbone LR, Large LR", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 420, 1720, 504], text: "Accuracy {{object_detection.nav.pos_5}} of {{object_detection.nav.ch3_total}} (done) · smooth L1 beta={{object_detection.l5.repository_beta}} basin and calibrated reg_w={{object_detection.l5.scaled_weight}} fix", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 530, 1720, 614], text: "Accuracy {{object_detection.nav.pos_6}} of {{object_detection.nav.ch3_total}} (done) · FeatureNeck 4:1 variance accumulation and PANet Level 3 pre-ReLU asymmetry", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 632, 1720, 716], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller · next) · shipped defaults: EMA off on COCO, Open Images blackout/rotation, fresh nn.ReLU()", font: diagram_small, outline: aqua, highlight: [0]}
+    narration:
+      - "Finally, accuracy {{object_detection.nav.pos_7:words}}: suboptimal defaults shipped in detection templates."
+
+  # ACCURACY 7 OF 7 (L6.2): Suboptimal shipped defaults
+  - kind: html
+    page: diagram
+    title: "Shipped defaults that hurt detection"
+    code_reference: "vision_training/models/detection/region_proposer.py · RegionProposal.forward"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{object_detection.nav.pos_7}} of {{object_detection.nav.ch3_total}} (smaller) · suboptimal shipped defaults · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 56, 560, 430], text: "COCO template (example.yaml):\nleaves exponential_moving_average\nturned off despite its\n{{object_detection.l6.ema_gain:points}} gain in the\ndetection benchmark", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [590, 56, 1140, 430], text: "Open Images augmentations:\n• random_black_out paints {{object_detection.l6.blackout_size}}×{{object_detection.l6.blackout_size}}\n  black squares erasing small objects\n  while keeping their GT boxes\n• random_aspect_crop + keep_ratio\n• random_rotation (±{{object_detection.l6.rotation_degrees}}°) inflates\n  axis-aligned GT boxes by ~{{object_detection.l6.rotation_inflation:percent_label}}", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [1170, 56, 1720, 430], text: "RegionProposal.forward:\nconstructs a brand-new nn.ReLU()\nmodule on every forward call\ninstead of reusing one attribute\n(minor overhead + graph clutter)", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 465, 1720, 705], text: "proven in configs & code · fix: enable EMA in configuration_example.yaml, turn off random_black_out and\nrandom_rotation on tight box runs (or clip/drop occluded boxes), and store nn.ReLU() in RegionProposal.__init__", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Configuration example leaves EMA off despite its {{object_detection.l6.ema_gain:points}} benchmark gain."
+      - "Open Images configs enable {{object_detection.l6.blackout_size}}-pixel blackouts over kept boxes, aspect crops on bars, and {{object_detection.l6.rotation_degrees}}-degree rotations inflating boxes roughly {{object_detection.l6.rotation_inflation:percent_label}}."
+      - "And the region proposer forward pass creates a fresh activation module every call."
+      - "Fix: turn EMA on, review blackout and rotation, and move the activation module to initialization."
+      - "That closes accuracy {{object_detection.nav.pos_7:words}} and finishes accuracy."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "Shared, wide head: {{object_detection.l1.gain:points}} COCO mAP", sentences: [0]}
-      - {text: "Background minimum: no negatives on the extreme levels", sentences: [1]}
-      - {text: "Anchor level kept, hot start: proven, not measured", sentences: [2]}
-      - {text: "Beta with weight {{object_detection.l5.scaled_weight}}: {{object_detection.l5.scaled_gain:points}}; beta alone hurts", sentences: [3]}
+      - {text: "Shared wide head jumped {{object_detection.l1.gain:points}} COCO mAP ({{object_detection.l1.gain50:points}} @0.5)", sentences: [0]}
+      - {text: "Background min {{object_detection.l2.report_threshold}} starves Level 3, Level 7 and plain background", sentences: [1]}
+      - {text: "Canonical pooling level & hot-start fixes: proven, unmeasured", sentences: [2]}
+      - {text: "Beta {{object_detection.l5.scaled_beta}} + weight {{object_detection.l5.scaled_weight}} gained {{object_detection.l5.scaled_gain:points}}; beta alone lost {{object_detection.l5.naive_drop:points}}", sentences: [3]}
+      - {text: "Smaller: neck 4:1 variance, PANet Level 3, EMA and aug defaults", sentences: [4]}
     narration:
-      - "To recap: one shared, wider head gained {{object_detection.l1.gain:points}} of COCO mAP for almost no parameters."
-      - "The background minimum leaves the extreme levels and plain background without negatives."
-      - "The kept anchor level and the hot start are proven in the code, not yet measured."
-      - "And a lower beta helps only with a lower regression weight, while beta alone lost mAP."
+      - "To recap: shared wider heads delivered {{object_detection.l1.gain:points}} overall mAP."
+      - "Background minimum {{object_detection.l2.report_threshold}} starves Level 3, Level 7, and pure background."
+      - "Canonical pooling and hot-start fixes are proven in code, ready to test."
+      - "Beta {{object_detection.l5.scaled_beta}} works only with regression weight {{object_detection.l5.scaled_weight}}; beta alone lost {{object_detection.l5.naive_drop:points}}."
+      - "Smaller items cover neck growth, path aggregation Level 3, EMA, and box augmentations."
       - "The next chapter covers the metrics, the speed and the memory."
