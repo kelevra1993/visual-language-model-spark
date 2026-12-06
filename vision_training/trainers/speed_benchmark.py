@@ -615,7 +615,7 @@ def create_onnx_runtime_session(model_path: Path, provider: str, half_precision:
     """
     Creates the ONNX Runtime session of an exported ONNX file on the GPU, with the CUDA provider capped at the memory
     left to the benchmark, preceded for the TensorRT formats by the TensorRT provider in FP32 or FP16 with its engine
-    cache in the temporary folder of the exports.
+    cache in the temporary folder of the exports, one subfolder per precision ('TensorRT_FP32', 'TensorRT_FP16').
 
     Args:
         model_path (Path): The exported 'model.onnx'.
@@ -632,10 +632,14 @@ def create_onnx_runtime_session(model_path: Path, provider: str, half_precision:
                     "arena_extend_strategy": "kSameAsRequested"}
     providers = [(CUDA_PROVIDER, cuda_options)]
     if provider == TENSORRT_PROVIDER:
+        # One engine cache per precision, since the name of a cached engine does not hold its precision and the FP16
+        # session would otherwise load the FP32 engine built before it
+        engine_cache_folder = cache_folder / f"TensorRT_{'FP16' if half_precision else 'FP32'}"
+        engine_cache_folder.mkdir(parents=True, exist_ok=True)
         providers.insert(0, (TENSORRT_PROVIDER, {"device_id": device_index, "trt_fp16_enable": half_precision,
                                                  "trt_max_workspace_size": memory_limit_bytes,
                                                  "trt_engine_cache_enable": True,
-                                                 "trt_engine_cache_path": str(cache_folder)}))
+                                                 "trt_engine_cache_path": str(engine_cache_folder)}))
 
     # Errors only, the providers otherwise warning about every node they leave to the CPU for the shapes
     session_options = onnxruntime.SessionOptions()

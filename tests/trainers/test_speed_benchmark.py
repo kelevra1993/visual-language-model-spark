@@ -559,3 +559,40 @@ def test_native_error_output_is_dropped_only_for_a_lack_of_memory(capfd: pytest.
     captured_error = capfd.readouterr().err
     assert "stack trace of an out of memory error" not in captured_error
     assert "warning of another library" in captured_error
+
+
+def return_session_providers(model_path: str, sess_options: onnxruntime.SessionOptions,
+                             providers: List[Any]) -> List[Any]:
+    """
+    Stand-in for onnxruntime.InferenceSession in the test of the TensorRT engine caches, returning the providers the
+    benchmark gave to the session instead of opening the ONNX file.
+
+    Args:
+        model_path (str): The ONNX file, ignored.
+        sess_options (onnxruntime.SessionOptions): The session options, ignored.
+        providers (List[Any]): The providers of the session, with their options.
+
+    Returns:
+        List[Any]: The providers of the session.
+    """
+    return providers
+
+
+def test_tensorrt_sessions_keep_one_engine_cache_per_precision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the TensorRT sessions of the benchmark cache their engines in one folder per precision, so that the
+    FP16 session never loads the FP32 engine built before it, the name of a cached engine not holding its precision.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, standing for the folder of the exports.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture standing in for the ONNX Runtime session.
+    """
+    monkeypatch.setattr(speed_benchmark.onnxruntime, "InferenceSession", return_session_providers)
+    engine_cache_paths = []
+    for half_precision in [False, True]:
+        providers = speed_benchmark.create_onnx_runtime_session(
+            model_path=tmp_path / "model.onnx", provider=speed_benchmark.TENSORRT_PROVIDER,
+            half_precision=half_precision, memory_limit_bytes=1, cache_folder=tmp_path, device_index=0)
+        engine_cache_paths.append(providers[0][1]["trt_engine_cache_path"])
+    assert engine_cache_paths == [str(tmp_path / "TensorRT_FP32"), str(tmp_path / "TensorRT_FP16")]
+    assert all(Path(engine_cache_path).is_dir() for engine_cache_path in engine_cache_paths)
