@@ -37,6 +37,8 @@ from vision_training.deployment.export_specifications import (compare_detections
                                                               compare_representations)
 from vision_training.deployment.triton_server import (build_triton_server, check_triton_available, find_free_ports,
                                                       start_triton_server)
+from vision_training.trainers.checkpointing import (get_checkpoint_file,
+                                                  update_checkpoint_registry)
 from vision_training.trainers.self_supervised_trainer import SelfSupervisedTrainer
 
 # Device of the stand-in trainers, the conversion being the same on the GPU
@@ -354,6 +356,32 @@ def build_test_summary(experiment_folder: Path, checkpoint_path: Path, formats: 
             "difference_description": "largest difference of a class probability",
             "reference": {"source": "stored.csv", "scalars": {"Accuracy": 0.9}, "comparable": True, "notes": []},
             "rows": rows, "created_at": "2026-11-24T12:00:00", "parity_folder": str(parity_folder)}
+
+
+def save_newer_checkpoint_then_get_specification(experiment_folder: Path, newer_iteration: int, task: str,
+                                                  inference_model: torch.nn.Module) -> Dict[str, Any]:
+    """
+    Stand-in for get_export_specification, called by the export right after it loaded its checkpoint, which first saves
+    a newer checkpoint in the run and records it in the registry, as a training still running would do during the
+    export.
+
+    Args:
+        experiment_folder (Path): The exported run folder.
+        newer_iteration (int): The iteration of the newer checkpoint.
+        task (str): The task of the exported run.
+        inference_model (torch.nn.Module): The inference model of the run.
+
+    Returns:
+        Dict[str, Any]: The export specification of the task.
+    """
+    weights_directory = experiment_folder / "Weights"
+    exported_checkpoint = get_checkpoint_file(weights_directory=weights_directory,
+                                              iteration=test_input_contract.EXPORTED_ITERATION)
+    newer_checkpoint = get_checkpoint_file(weights_directory=weights_directory, iteration=newer_iteration)
+    newer_checkpoint.parent.mkdir(parents=True)
+    newer_checkpoint.write_bytes(data=exported_checkpoint.read_bytes())
+    update_checkpoint_registry(weights_directory=weights_directory, iteration=newer_iteration)
+    return ORIGINAL_GET_EXPORT_SPECIFICATION(task=task, inference_model=inference_model)
 
 
 class ParityRecorder:
@@ -861,3 +889,40 @@ def test_export_with_parity_writes_its_summary_whatever_the_random_batch_check(t
     assert b"Installation: installed into" in repository_files[f"image_classifier_onnx/1/{SUMMARY_MARKDOWN_NAME}"]
     assert not list(tmp_path.glob(pattern=f"{STAGING_FOLDER_PREFIX}*"))
 
+
+@pytest.mark.skipif(condition=not torch.cuda.is_available(), reason="The export runs the model on the GPU.")
+def test_export_of_the_last_checkpoint_keeps_its_iteration_while_the_training_saves(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that an export of the last checkpoint of a run (no iteration given) gives its test split parity the
+    iteration of the checkpoint it loaded, even when the training of the run saves a newer checkpoint during the
+    export, instead of the iteration the registry names by then.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture standing in for the Triton parts of the parity.
+    """
+    experiment_folder, repository = tmp_path / "CLS_TEST_MC3", tmp_path / "served_models"
+    test_input_contract.write_trained_model(experiment_folder=experiment_folder, task="classification",
+                                            keep_ratio=True, tiling_configuration=None)
+    update_checkpoint_registry(weights_directory=experiment_folder / "Weights",
+                               iteration=test_input_contract.EXPORTED_ITERATION)
+    newer_iteration = test_input_contract.EXPORTED_ITERATION + 500
+    parity_recorder = ParityRecorder()
+    monkeypatch.setattr(target=export_model, name="check_triton_available", value=lambda purpose, remedy: None)
+    monkeypatch.setattr(target=export_model, name="run_test_split_parity", value=parity_recorder)
+    monkeypatch.setattr(target=export_model, name="get_export_specification",
+                        value=functools.partial(save_newer_checkpoint_then_get_specification,
+                                                experiment_folder=experiment_folder, newer_iteration=newer_iteration))
+    export_experiment(experiment_folder=experiment_folder, iteration=None, use_averaged_weights=False,
+                      formats=["onnx"], repository=repository, model_version=1,
+                      maximum_batch_size=test_input_contract.TEST_MAXIMUM_BATCH_SIZE, tensorrt_precision="FP16",
+                      torchscript_precision="FP32", use_saved_temperature=False, saved_thresholds_path=None,
+                      test_split_parity=True, skip_tensorrt_check=True)
+
+    # The training saved its newer checkpoint, the parity still describes the exported one
+    assert (experiment_folder / "Weights" / "full-checkpoint").read_text().startswith(
+        f'model_checkpoint_path: "Iteration_{newer_iteration}"')
+    assert parity_recorder.calls[0]["iteration"] == test_input_contract.EXPORTED_ITERATION
+    assert parity_recorder.calls[0]["checkpoint_path"] == get_checkpoint_file(
+        weights_directory=experiment_folder / "Weights", iteration=test_input_contract.EXPORTED_ITERATION)

@@ -65,8 +65,7 @@ In order to prevent silent numerical corruption, dropped samples, or broken expo
 
 ### B10. Medium and low-severity shared bugs
 - **Location & Details:**
-  1. **`export_model.py` race condition when `iteration=None` (`export_model.py:518,709-710`, Medium, Confirmed):** Re-queries `get_last_checkpoint_iteration` after export instead of parsing the iteration from the resolved `checkpoint_path`, risking mismatch against a concurrently advancing training run.
-  2. **`speed_benchmark.py` shared TensorRT cache directory & uncaught `NonFiniteLossError` (`base_trainer.py:1879-1910,1980-2007`, `speed_benchmark.py:603-638`, Medium, Confirmed / Hypothesis):** Shares one `trt_engine_cache_path` without precision prefix between FP32 and FP16 probes (Hypothesis: FP16 may load FP32's cached engine), and training probes mutate live weights on one repeated batch without catching `NonFiniteLossError`.
+  1. **`speed_benchmark.py` uncaught `NonFiniteLossError` (`base_trainer.py:1879-1910,1980-2007`, Medium, Confirmed):** Training probes mutate live weights on one repeated batch without catching `NonFiniteLossError`.
 
 ---
 

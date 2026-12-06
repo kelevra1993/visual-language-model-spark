@@ -40,6 +40,28 @@ def get_checkpoint_file(weights_directory: Path, iteration: int) -> Path:
     return weights_directory / f"Iteration_{iteration}" / f"model_{iteration:06}.pt"
 
 
+def get_checkpoint_iteration(checkpoint_path: Path) -> int:
+    """
+    Reads the training iteration of a weight file from its 'Iteration_<iteration>' folder (get_checkpoint_file), so that
+    a tool which found the last checkpoint once (the export) keeps its iteration, the registry naming a newer one as
+    soon as the training of the run saves it.
+
+    Args:
+        checkpoint_path (Path): The weight file, '<run>/Weights/Iteration_<iteration>/model_<iteration>.pt'.
+
+    Returns:
+        int: The training iteration of the checkpoint.
+
+    Raises:
+        ValueError: If the folder of the weight file is not named 'Iteration_<iteration>'.
+    """
+    iteration_text = checkpoint_path.parent.name.removeprefix("Iteration_")
+    if checkpoint_path.parent.name == iteration_text or not iteration_text.isdigit():
+        raise ValueError(f"The checkpoint is not in an 'Iteration_<iteration>' folder of the trainers : "
+                         f"{format_path_link(path=checkpoint_path)}")
+    return int(iteration_text)
+
+
 def find_saved_checkpoint_iterations(weights_directory: Path) -> List[int]:
     """
     Lists the iterations whose checkpoint folder holds its complete weight file, the 'Iteration_<k>/model_<k>.pt'

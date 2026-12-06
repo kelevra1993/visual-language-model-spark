@@ -20,6 +20,8 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B10, EMA and optimizer state on save | Not implemented | Only the trained weights are checked on save: a NaN in the averaged weights or the optimizer state comes with NaN trained weights, whose save is already refused. |
 | B10, dropout of frozen components | Not implemented | Freezing a pretrained component leaves its dropout layers in training mode. |
 | B10, export parity workers and Triton restart | Not implemented | export_parity.py keeps its loader workers and its Triton restart after the last format as they are. |
+| B10, export of the last checkpoint during a training | Implemented | The export reads the iteration from the checkpoint it loaded, not from the registry again after the export. |
+| B10, speed benchmark TensorRT engine cache | Implemented | The FP32 and FP16 TensorRT sessions of the speed benchmark cache their engines in separate folders. |
 | B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
 | B10, classes of unlabelled COCO splits | Not implemented | count_manifest_classes keeps reading the annotations of every split. |
 | B10, plasma borders and CLAHE padding guard | Not implemented | The plasma map keeps its border compensation and the CLAHE tiles keep their padding check. |
