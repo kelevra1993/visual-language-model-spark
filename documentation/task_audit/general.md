@@ -42,7 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
 | L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
 | L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
 | L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
@@ -63,15 +62,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B7. TensorRT precision fallback has no upper tolerance ceiling, and FP16 overflow checks test only random noise
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/deployment/tensorrt_check.py:55,66,95-162,271-290,361-383,490-500`; `vision_training/deployment/export_model.py:583-586`
-- **Mechanism:**
-  1. `derive_precision_tolerances` multiplies base tolerances by `4 * precision_scale` (up to `PRECISION_SEARCH_RANGE = 1e4`) with no hard upper bound. If eager FP16 drifts by `0.25` on a `1e-4` probability tolerance, the derived tolerance becomes `1.0` (accepting any output in `[0, 1]`) and `minimum_equal_share` can drop to `0.0`.
-  2. `find_half_precision_overflows` and `check_tensorrt_engine` only feed uniform random `[0, 255]` noise (`export_model.py:585`), which produces very different activation magnitudes and detection counts than real images.
-  3. `list_floating_node_outputs` (`tensorrt_check.py:95`) only inspects top-level `model_proto.graph.node` and misses floating outputs inside nested ONNX `If`/`Loop` subgraphs.
-- **Fix:** Add explicit hard ceilings to `derive_precision_tolerances` (for example max probability difference `0.02`, max box difference `2.0` pixels, minimum equal share `0.95`), recurse into ONNX subgraphs in `list_floating_node_outputs`, and optionally probe real validation images during overflow scans.
 
 ### B10. Medium and low-severity shared bugs
 - **Location & Details:**
