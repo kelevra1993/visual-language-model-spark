@@ -14,6 +14,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B9 | Not implemented | COCO keypoints keep their integer pixel numbers: the half-pixel shift cancels when predictions are mapped back, and the edge drop needs flips the COCO configuration keeps off. |
 | B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
 | B10, classes of unlabelled COCO splits | Not implemented | count_manifest_classes keeps reading the annotations of every split. |
+| B10, plasma borders and CLAHE padding guard | Not implemented | The plasma map keeps its border compensation and the CLAHE tiles keep their padding check. |
 
 ## Classification
 
