@@ -12,6 +12,8 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B2 | Implemented | Boxes, polygons and keypoints use the per-axis scale of the rounded resized image, like the image and its masks. |
 | B8 | Implemented | The images left out of a grouped pass are drawn over the whole split, so small groups are no longer starved. |
 | B9 | Not implemented | COCO keypoints keep their integer pixel numbers: the half-pixel shift cancels when predictions are mapped back, and the edge drop needs flips the COCO configuration keeps off. |
+| B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
+| B10, classes of unlabelled COCO splits | Not implemented | count_manifest_classes keeps reading the annotations of every split. |
 
 ## Classification
 
