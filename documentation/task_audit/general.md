@@ -42,7 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B4 | Bug | High | Confirmed | `base_trainer.py:2598-2707` | Transient `NonFiniteLossError` on a checkpoint or dump iteration silently skips checkpoint saving, summary, and test evaluation |
 | B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
 | B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
 | B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
@@ -66,12 +65,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B4. Transient errors on scheduled iterations silently skip checkpoint saves, summaries, and test evaluations
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/trainers/base_trainer.py:2598-2707`; `vision_training/trainers/metric_tracking.py:474`
-- **Mechanism:** Inside the main `for training_iteration in range(...)` loop, `except Exception:` (`line 2684`) executes `continue` (`lines 2700, 2707`). If `NonFiniteLossError` or a transient error occurs on a `weight_saving_iterations` or `information_dump` step, the checkpoint save, console summary, MLflow logging, and test evaluation are permanently skipped while `training_iteration` still advances. Similarly, a `NonFiniteLossError` during the validation batch (`line 2635`) skips both the summary and `run_test_evaluation` even though `save_model` already ran.
-- **Fix:** Isolate the training step and validation step in separate `try/except` blocks from scheduled save/summary/evaluation triggers, or trigger scheduled actions against `last_saved_iteration` / `last_evaluated_iteration` thresholds on the next healthy step.
 
 ### B5. Pre-activation residual networks (`residual_nets_v2: True`) run double `BN -> ReLU` at every block boundary
 - **Severity:** Low (downgraded from High after `384×384` GB10 training ablations) · **Status:** Structural overhead confirmed (`+4.8 %`–`6.4 %` step time), **learning-hindrance hypothesis refuted on GB10**
