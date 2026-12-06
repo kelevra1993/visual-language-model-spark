@@ -15,6 +15,8 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B10, keypoint-less objects and zero-area boxes | Not implemented | clean_bounding_boxes keeps an object while its box or one of its keypoints stays in the image. |
 | B10, classes of unlabelled COCO splits | Not implemented | count_manifest_classes keeps reading the annotations of every split. |
 | B10, plasma borders and CLAHE padding guard | Not implemented | The plasma map keeps its border compensation and the CLAHE tiles keep their padding check. |
+| B10, worker_init_fn | Not implemented | The loader workers keep their default seeding; each loader runs one worker. |
+| B10, minor edge cases | Not implemented | Manifest reentrancy, negative record indices, the forked random state and duplicate sample identifiers stay as they are. |
 
 ## Classification
 
