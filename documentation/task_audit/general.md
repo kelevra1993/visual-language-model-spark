@@ -42,7 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B3 | Bug | High | Confirmed | `base_trainer.py:2926-2991,961-965` | BatchNorm running stats are poisoned with NaN before `NonFiniteLossError` rejects the batch; NaN/Inf gradients are never checked before `optimizer.step()` |
 | B4 | Bug | High | Confirmed | `base_trainer.py:2598-2707` | Transient `NonFiniteLossError` on a checkpoint or dump iteration silently skips checkpoint saving, summary, and test evaluation |
 | B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
 | B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
@@ -67,14 +66,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B3. BatchNorm running stats are poisoned before `NonFiniteLossError` rejects a batch, and NaN/Inf gradients are never checked
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/trainers/base_trainer.py:961-965,2926-2936,2974-2991`; `vision_training/trainers/checkpointing.py:249-256`
-- **Mechanism:**
-  1. `run_training_step` puts BatchNorm layers in `train()` mode (`line 2926`) and runs `forward_pass` (`line 2975`), which mutates `running_mean` and `running_var` in place before `torch.isfinite(total_loss).item()` (`line 2986`) rejects the batch. A single corrupted batch poisons BN running statistics with `NaN` permanently: training keeps running on batch statistics while every validation pass returns `NaN`, and the next `save_checkpoint` aborts the run.
-  2. If `total_loss` is finite but `backward()` produces `NaN` or `Inf` gradients (for example `d/dx sqrt(0)`), `step_optimizer` runs `optimizer.step()` and `exponential_moving_average.update()` without checking gradient finiteness, corrupting model weights, optimizer moments, and EMA weights in one step.
-- **Fix:** Snapshot BN running buffers before forward (or restore them inside `except NonFiniteLossError`), and check gradient finiteness via `torch._foreach_norm` before `optimizer.step()`.
 
 ### B4. Transient errors on scheduled iterations silently skip checkpoint saves, summaries, and test evaluations
 - **Severity:** High · **Status:** Confirmed by static code proof
