@@ -1,10 +1,9 @@
-# Sequence classification audit, chapter 2: the bugs of documentation/task_audit/sequence_classification.md: the
-# inference model that takes no sequence mask, the speed benchmark dividing padded exports by real frames, the long
-# sequences left out of the test split with split counts that disagree, the served model blind to padding and the two
-# length settings that crash, and the medium-severity bug of the last training batch. Coordinates of the html scenes are
-# in pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/sequence_classification/figures.py. Colours of the categories: red for the bugs, aqua for
-# accuracy, yellow for metrics, violet for speed.
+# Sequence classification audit, chapter 2: all four bugs of documentation/task_audit/sequence_classification.md told
+# with chapter agenda, agenda transitions, top per-screen markers, explicit closings, five-step stories for the three
+# priority bugs (B1 benchmark_speed comparing real frames vs padded exports, B2 silent dropping of long test sequences
+# and desynchronized split counts, B3 InferenceSequenceModel padding gap in Triton plus unchecked T > max_len and
+# maximum_sequence_length == 1 ONNX crash), and a full diagram screen for the smaller bug (B4 drops_last_training_batch
+# missing single-sequence single-frame 1x1 BatchNorm2d crash). ZERO text_panel scenes.
 series: sequence_classification
 series_title: "Audit · Sequence Classification (M2O)"
 chapter: 2
@@ -13,153 +12,261 @@ output_name: audit_sequence_classification_02_the_bugs
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [sequence_classification]
+# 1, 1x1, zero, two: 1-sequence x 1-frame x 1x1 trailing batch in B4, zero-padded Triton batches, two length crashes
+literal_numbers: ["1", "1x1", zero, two]
 references:
   - "documentation/task_audit/sequence_classification.md"
+  - "vision_training/models/sequence/inference_sequence_model.py · InferenceSequenceModel.forward"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.count_benchmark_frames"
+  - "vision_training/data/sequence/sequence_dataset.py · SequenceDataset.__init__"
   - "vision_training/data/split_description.py · count_split_sequences"
-  - "vision_training/data/data_record.py"
-  - "vision_training/deployment/triton_configuration.py"
-  - "vision_training/deployment/export_formats.py"
+  - "vision_training/data/data_record.py · count_manifest_classes"
+  - "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule.forward"
   - "vision_training/configuration_processing/sequence_checks.py · check_sequence_settings"
   - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.drops_last_training_batch"
 scenes:
   - kind: title_card
     heading: "The bugs"
-    subheading: "A skewed benchmark, uncounted test sequences, a served model blind to padding"
+    subheading: "A skewed benchmark, uncounted test sequences, serving gaps, and a trailing-batch crash"
     footnote: "Audit · Sequence Classification (M2O) · the second chapter"
     narration:
-      - "The report holds {{sequence_classification.scorecard.bugs:words}} high-severity bugs, all proven in the code, and {{sequence_classification.scorecard.bugs_grouped:words}} smaller one; each makes a number or a prediction wrong."
+      - "Chapter {{sequence_classification.nav.pos_2:words}} covers all {{sequence_classification.nav.ch2_total:words}} sequence classification bugs: {{sequence_classification.nav.ch2_priority:words}} priority, then {{sequence_classification.nav.ch2_smaller:words}} smaller."
 
-  - kind: code
-    title: "The inference model takes no mask"
-    code_reference: "vision_training/models/sequence/inference_sequence_model.py · InferenceSequenceModel.forward"
-    source:
-      file: vision_training/models/sequence/inference_sequence_model.py
-      function: InferenceSequenceModel.forward
-      docstring: true
-    highlights:
-      - {match: "def forward\\(self, images: torch.Tensor\\)", sentences: [0]}
-      - {match: "every frame being real", sentences: [0]}
-      - {match: "return self.model\\(input_tensor=images\\)", sentences: [1]}
+  # Chapter 2 Agenda: 3 priority + 1 smaller = 4 bugs
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: the bugs"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} (priority) · benchmark_speed runs PyTorch Evaluation on real frames only,\nwhile ONNX and TensorRT run all padded frames under the same divisor", font: diagram_small, outline: red, highlight: [0, 2]}
+      - {type: box, box: [40, 200, 1720, 340], text: "Bug {{sequence_classification.nav.pos_2}} of {{sequence_classification.nav.ch2_total}} (priority) · long test sequences dropped from metrics without an evaluation count,\nwhile count_split_sequences and data.json disagree with SequenceDataset", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 365, 1720, 505], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} (priority) · InferenceSequenceModel lacks sequence_mask for padded Triton batches,\nunchecked T > max_len crashes Transformer, and max_len == {{sequence_classification.b3.accepted_length}} breaks ONNX export", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 540, 1720, 680], text: "Bug {{sequence_classification.nav.pos_4}} of {{sequence_classification.nav.ch2_total}} (smaller) · drops_last_training_batch misses a trailing 1-sequence, 1-frame, 1x1 BatchNorm2d crash", font: diagram_small, outline: border, appear: 1, highlight: [1]}
     narration:
-      - "Every export wraps the classifier in InferenceSequenceModel, whose forward takes the frames and no mask: every frame is assumed real."
-      - "A bug in the benchmark and one in serving follow from it."
+      - "First, {{sequence_classification.nav.ch2_priority:words}} priority bugs: mismatched benchmark workloads, dropped test sequences with count drift, and serving mask plus length crashes."
+      - "Then {{sequence_classification.nav.ch2_smaller:words}} smaller bug in full: a trailing batch that can crash batch normalization."
+      - "First up, bug {{sequence_classification.nav.pos_1:words}}: mismatched workloads in the speed benchmark."
+
+  # ============================================================================
+  # BUG 1 OF 4 (B1): benchmark_speed compares mismatched workloads
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "The inference wrapper takes no mask"
+    code_reference: "vision_training/models/sequence/inference_sequence_model.py · InferenceSequenceModel.forward"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} · mismatched benchmark workloads · steps {{sequence_classification.nav.pos_1}} to {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.story_steps}}: mechanism", font: diagram_small, outline: red, text_colour: red}
+      - type: listing
+        box: [40, 52, 1720, 224]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/models/sequence/inference_sequence_model.py, start: "    def forward\\(self, images: torch.Tensor\\)", end: "network input size, every frame being real."}
+        highlights:
+          - {match: "def forward\\(self, images: torch.Tensor\\)", sentences: [1]}
+          - {match: "every frame being real", sentences: [1]}
+      - type: listing
+        box: [40, 234, 1720, 294]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/models/sequence/inference_sequence_model.py, start: "        return self.model\\(input_tensor=images\\)", end: "        return self.model\\(input_tensor=images\\)"}
+        highlights:
+          - {match: "return self.model\\(input_tensor=images\\)", sentences: [1]}
+      - type: listing
+        box: [40, 304, 1720, 364]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/base_trainer.py, start: "return int\\(batch\\[\"sequence_mask\"\\].sum\\(\\)\\) if self.COUNTS_FRAMES", end: "return int\\(batch\\[\"sequence_mask\"\\].sum\\(\\)\\) if self.COUNTS_FRAMES"}
+        highlights:
+          - {match: "sequence_mask", sentences: [2]}
+      - {type: box, box: [40, 386, 840, 695], text: "what is meant to happen (step {{sequence_classification.nav.pos_2}}):\nbenchmark_speed times PyTorch Evaluation,\nTorchScript, ONNX Runtime and TensorRT\non the exact same frame workload so every\nframes-per-second row is directly comparable", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [900, 386, 1720, 695], text: "what the code does instead (step {{sequence_classification.nav.pos_3}}):\n• benchmark_speed captures one padded training batch\n• PyTorch Evaluation passes sequence_mask → skips padding\n• exported formats wrap InferenceSequenceModel (no mask)\n  → execute ALL B × T_max frames, padding included\n• count_benchmark_frames divides BOTH by N_real only", font: diagram_small, outline: red, appear: 1, highlight: [1, 2]}
+    narration:
+      - "Suppose you benchmark eager PyTorch against TorchScript, ONNX Runtime, and TensorRT: every row should time identical frame work."
+      - "Instead, every export wraps the classifier in the inference sequence model, taking no mask and treating every frame as real."
+      - "On a padded training batch, PyTorch evaluation skips padding while exports run every slot, yet both divide by real frames."
 
   - kind: html
     page: diagram
     title: "Different frames, the same divisor"
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.count_benchmark_frames"
     elements:
-      - type: listing
-        box: [40, 10, 1720, 60]
-        font: diagram_monospace_small
-        source: {file: vision_training/trainers/base_trainer.py, start: "return int\\(batch\\[\"sequence_mask\"\\].sum\\(\\)\\) if self.COUNTS_FRAMES", end: "return int\\(batch\\[\"sequence_mask\"\\].sum\\(\\)\\) if self.COUNTS_FRAMES"}
-        highlights:
-          - {match: "sequence_mask", sentences: [2]}
-      - {type: text, position: [40, 85], text: "an example batch padded by half · real frames bright, padding dark", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [40, 120, 1720, 330], values: "{{sequence_classification.b1.example_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
-      - {type: box, box: [40, 370, 580, 560], text: "PyTorch Evaluation\npasses sequence_mask:\nthe real frames only", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [610, 370, 1150, 560], text: "TorchScript, ONNX, TensorRT\nno mask: every slot,\npadding included", font: diagram_text, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [1180, 370, 1720, 560], text: "both divided by the real frames\n{{sequence_classification.b1.work_ratio}}× the work for the exports\nat {{sequence_classification.b1.padding_share:percent_label}} padding", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: benchmark sequence models on an unpadded batch of fixed length, the same work in every format", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} · mismatched benchmark workloads · steps {{sequence_classification.nav.pos_4}} and {{sequence_classification.nav.pos_5}} of {{sequence_classification.nav.story_steps}}: worked batch and fix", font: diagram_small, outline: red, text_colour: red}
+      - {type: text, position: [40, 56], text: "illustrative batch: {{sequence_classification.b1.example_sequence_count}} sequences padded to {{sequence_classification.b1.example_slot_count}} slots ({{sequence_classification.b1.padding_share:percent_label}} padding) · aqua = real frames, dark = black padding", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 92, 1720, 290], values: "{{sequence_classification.b1.example_grid}}", low_colour: box, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: box, box: [40, 320, 580, 540], text: "PyTorch Evaluation\nuses sequence_mask:\nruns {{sequence_classification.b1.example_real_frames}} real frames\ndivides by {{sequence_classification.b1.example_real_frames}}", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [610, 320, 1150, 540], text: "TorchScript, ONNX, TensorRT\nno sequence_mask:\nruns all {{sequence_classification.b1.example_padded_frames}} slots\ndivides by {{sequence_classification.b1.example_real_frames}}", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 320, 1720, 540], text: "proven in code (static math):\n{{sequence_classification.b1.example_padded_frames}} / {{sequence_classification.b1.example_real_frames}} = {{sequence_classification.b1.work_ratio}}× more FLOPs\nexport throughput under-reported\nby up to T_max / T_mean", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 575, 1720, 710], text: "fix (code change in benchmark_speed): benchmark sequence models on an unpadded fixed-length batch (sequence_mask = ones)\nwhy it works: eager and exported runtimes execute identical work · training and deployment accuracy are unaffected", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Say the speed benchmark keeps a training batch padded by half, like this one."
-      - "PyTorch Evaluation runs the real frames only, while TorchScript, ONNX and TensorRT run every slot."
-      - "Count benchmark frames divides both by the real frames, so the exports do {{sequence_classification.b1.work_ratio:words}} times the work and read that much slower."
-      - "The fix benchmarks an unpadded batch; only the benchmark table is affected."
+      - "Still on bug {{sequence_classification.nav.pos_1:words}}: take {{sequence_classification.b1.example_sequence_count:words}} sequences padded to {{sequence_classification.b1.example_slot_count:words}} slots — {{sequence_classification.b1.example_real_frames:words}} aqua real frames and {{sequence_classification.b1.padding_share:percent_label}} dark padding."
+      - "PyTorch evaluation runs {{sequence_classification.b1.example_real_frames:words}} frames while exports run all {{sequence_classification.b1.example_padded_frames:words}} slots, doing {{sequence_classification.b1.work_ratio:words}} times the work and reading half as fast."
+      - "Fix: benchmark on an unpadded fixed-length batch so every format does identical work; only the benchmark table changes."
+      - "That closes bug {{sequence_classification.nav.pos_1:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 2 OF 4 (B2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} (done) · benchmark_speed compares real frames against padded exports", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Bug {{sequence_classification.nav.pos_2}} of {{sequence_classification.nav.ch2_total}} (next) · long test sequences dropped from metrics without an evaluation count,\nwhile count_split_sequences and data.json disagree with SequenceDataset", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 365, 1720, 505], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} · InferenceSequenceModel lacks sequence_mask for padded Triton batches,\nunchecked T > max_len crashes Transformer, and max_len == {{sequence_classification.b3.accepted_length}} breaks ONNX export", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 540, 1720, 680], text: "Bug {{sequence_classification.nav.pos_4}} of {{sequence_classification.nav.ch2_total}} (smaller) · drops_last_training_batch misses a trailing 1-sequence, 1-frame, 1x1 BatchNorm2d crash", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{sequence_classification.nav.pos_2:words}}: long test sequences dropped without an evaluation record, alongside split counts that disagree."
+
+  # ============================================================================
+  # BUG 2 OF 4 (B2): Silent dropping of long test sequences & split-count drift
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Long sequences leave the test split"
     code_reference: "vision_training/data/sequence/sequence_dataset.py · SequenceDataset.__init__"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_2}} of {{sequence_classification.nav.ch2_total}} · dropped test sequences and split-count drift · steps {{sequence_classification.nav.pos_1}} to {{sequence_classification.nav.pos_5}} of {{sequence_classification.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 5, 1720, 185]
-        font: diagram_monospace_small
+        box: [40, 50, 1720, 200]
+        font: diagram_monospace_tiny
         source: {file: vision_training/data/sequence/sequence_dataset.py, start: "# Sequences longer than the maximum sequence length are left out with a warning", end: "continue"}
         highlights:
           - {match: "if len\\(frames\\) > self.maximum_sequence_length:", sentences: [0]}
           - {match: "warn_long_sequence\\(sample_kind=", sentences: [1]}
       - type: listing
-        box: [40, 195, 1720, 260]
-        font: diagram_monospace_small
+        box: [40, 208, 1720, 278]
+        font: diagram_monospace_tiny
         source: {file: vision_training/data/sequence/sequence_dataset.py, start: "warn_long_sequence_total\\(sample_kind=\"Sequence\"", end: "split_name=split_name, maximum_sequence_length=self.maximum_sequence_length\\)"}
         highlights:
           - {match: "warn_long_sequence_total", sentences: [1]}
-      - {type: box, box: [40, 280, 860, 400], text: "the console: a red line per sequence and a red total", font: diagram_small, outline: border, appear: 1, highlight: [1]}
-      - {type: box, box: [900, 280, 1720, 400], text: "Results.txt, evaluation files: no count of the dropped test sequences", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 420, 580, 570], text: "SequenceDataset\ndrops unmapped categories\nand long sequences", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [610, 420, 1150, 570], text: "count_split_sequences\ndrops long ones only:\niterations_per_epoch off", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [1180, 420, 1720, 570], text: "data.json (data_record.py)\nkeeps long ones: disagrees\nwith get_class_counts", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: write the dropped test count into the evaluation reports,\nand count the split sequences and data.json as SequenceDataset filters", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 292, 840, 392], text: "console at startup: prints red warning lines\nper dropped sequence and a red split total", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 292, 1720, 392], text: "Results.txt & evaluation JSONs: ZERO record of\ndropped test sequences — biases test scores", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 412, 560, 562], text: "SequenceDataset\ndrops unmapped categories\nAND long sequences", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [590, 412, 1140, 562], text: "count_split_sequences\nignores unmapped categories\n→ iterations_per_epoch off", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1170, 412, 1720, 562], text: "data.json (data_record.py)\ncounts dropped long sequences\n→ disagrees with get_class_counts", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 588, 1720, 710], text: "fix (code change): log dropped test sequence counts in Results.txt and evaluation JSONs (or support windowed test\ninference), and align count_split_sequences and data.json with SequenceDataset filtering", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "A sequence longer than the maximum length leaves every split, test included, so the test metrics skip the longest events."
-      - "The report calls it silent: the console warns in red, but no count reaches Results.txt or the evaluation files."
-      - "The counts also disagree: count split sequences keeps the unmapped categories, data json keeps the long sequences."
-      - "The fix records the dropped count and aligns both counts with the data set."
+      - "Sequences longer than the maximum length leave training, validation, and test splits, dropping the longest test events."
+      - "Startup prints red console warnings, yet nothing logs dropped test counts into Results.txt or evaluation files."
+      - "Split counters drift too: count split sequences keeps unmapped categories, while data json keeps dropped long sequences."
+      - "Fix: log dropped test counts in evaluation reports, or add windowed inference, and align both counters with the data set."
+      - "That closes bug {{sequence_classification.nav.pos_2:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 3 OF 4 (B3)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} (done) · benchmark_speed compares real frames against padded exports", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Bug {{sequence_classification.nav.pos_2}} of {{sequence_classification.nav.ch2_total}} (done) · long test sequences dropped and split counts disagree", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 365, 1720, 505], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} (next) · InferenceSequenceModel lacks sequence_mask for padded Triton batches,\nunchecked T > max_len crashes Transformer, and max_len == {{sequence_classification.b3.accepted_length}} breaks ONNX export", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 540, 1720, 680], text: "Bug {{sequence_classification.nav.pos_4}} of {{sequence_classification.nav.ch2_total}} (smaller) · drops_last_training_batch misses a trailing 1-sequence, 1-frame, 1x1 BatchNorm2d crash", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{sequence_classification.nav.pos_3:words}}: serving padded Triton batches without a mask, plus two length settings that crash at runtime or export."
+
+  # ============================================================================
+  # BUG 3 OF 4 (B3): Triton padding gap, T > max_len crash, max_len == 1 ONNX crash
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Padded Triton batches corrupt predictions"
+    code_reference: "vision_training/deployment/triton_configuration.py"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} · serving mask gap and length crashes · steps {{sequence_classification.nav.pos_1}} to {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.story_steps}}: padded Triton batches", font: diagram_small, outline: red, text_colour: red}
+      - {type: text, position: [40, 56], text: "client batch sent to Triton: {{sequence_classification.b3.example_real_frames}} real frames (aqua) zero-padded to {{sequence_classification.b3.example_padded_frames}} slots (red black frames)", font: diagram_small, colour: dim, anchor: la}
+      - {type: grid, box: [40, 92, 560, 310], values: "{{sequence_classification.b3.example_grid}}", low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
+      - {type: arrow, points: [[576, 200], [646, 200]]}
+      - {type: box, box: [656, 120, 1080, 280], text: "InferenceSequenceModel\n(Triton dynamic_batching)\nNO sequence_mask input", font: diagram_small, outline: red, highlight: [0, 1]}
+      - {type: arrow, points: [[1090, 200], [1160, 200]], appear: 1}
+      - {type: box, box: [1170, 92, 1720, 310], text: "silent prediction corruption:\nevery black frame is treated as real\nin Mean/Max/Attention pooling,\nGRU, LSTM, Transformer, TCN\nand SequenceBatchNormalization", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 355, 1720, 515], text: "what is meant to happen: Triton dynamic_batching groups requests of different lengths safely\nwhat happens today: dynamic batching only works when every batched request has the exact same frame count", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 550, 1720, 700], text: "immediate operational rule: never zero-pad variable-length client sequences into one Triton batch until\nInferenceSequenceModel accepts an optional sequence_mask or sequence_lengths input", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+    narration:
+      - "Picture a client zero-padding variable-length sequences with red black frames for Triton dynamic batching."
+      - "With no mask input, every pooling layer, recurrent network, Transformer, temporal convolution, and sequence norm reads padding as real, silently corrupting predictions."
+      - "Until an optional mask input lands, batch only equal-length sequences in Triton."
 
   - kind: html
     page: diagram
-    title: "What the served model cannot check"
+    title: "Two length settings that crash"
     code_reference: "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule.forward"
     elements:
-      - {type: text, position: [40, 15], text: "a client batch, short sequences padded with black frames · padding in red", font: diagram_small, colour: dim, anchor: la}
-      - {type: grid, box: [40, 50, 560, 230], values: "{{sequence_classification.b3.example_grid}}", low_colour: red, high_colour: aqua, minimum: 0, maximum: 1, highlight: [0]}
-      - {type: arrow, points: [[580, 140], [650, 140]]}
-      - {type: box, box: [660, 70, 1080, 210], text: "InferenceSequenceModel\nno mask", font: diagram_text, outline: border, highlight: [0]}
-      - {type: arrow, points: [[1090, 140], [1160, 140]]}
-      - {type: box, box: [1170, 40, 1720, 240], text: "padding read as real frames:\npoolings, GRU, LSTM, Transformer,\nconvolution, sequence normalization", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} · serving mask gap and length crashes · steps {{sequence_classification.nav.pos_3}} to {{sequence_classification.nav.pos_5}} of {{sequence_classification.nav.story_steps}}: crashes and fix", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 280, 1180, 330]
-        font: diagram_monospace_small
+        box: [40, 54, 1140, 120]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/sequence/temporal_modules.py, start: "frame_tokens = frame_tokens \\+ self.positional_embedding", end: "frame_tokens = frame_tokens \\+ self.positional_embedding"}
         highlights:
-          - {match: "positional_embedding\\[:, :sequence_length\\]", sentences: [1]}
+          - {match: "positional_embedding\\[:, :sequence_length\\]", sentences: [0]}
+      - {type: box, box: [1170, 54, 1720, 170], text: "T > maximum_sequence_length:\nno bounds check → fails with\nan opaque broadcast error", font: diagram_small, outline: red, highlight: [0]}
+      - type: listing
+        box: [40, 210, 1720, 305]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/configuration_processing/sequence_checks.py, start: "errors = check_positive_integers\\(configuration=model_configuration,", end: "key_paths=\\[\"Data.sequence_settings.maximum_sequence_length\"\\], allow_zero=False\\)"}
+        highlights:
+          - {match: "allow_zero=False", sentences: [1]}
         appear: 1
-      - {type: box, box: [1220, 265, 1720, 345], text: "T above the maximum:\nan opaque broadcast error", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 380, 840, 560], text: "maximum_sequence_length: {{sequence_classification.b3.accepted_length}}\npasses check_sequence_settings", font: diagram_text, outline: border, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[850, 470], [910, 470]], appear: 2}
-      - {type: box, box: [920, 380, 1720, 560], text: "the ONNX export fixes the frame axis:\nfind_fixed_dynamic_dimensions fails", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: maximum_sequence_length at least {{sequence_classification.b3.minimum_length}}, the length checked in the Transformer,\nan optional sequence_mask in InferenceSequenceModel for padded Triton batches", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 330, 820, 535], text: "maximum_sequence_length: {{sequence_classification.b3.accepted_length}}\npasses check_sequence_settings,\nbuilding Dim('frames', min={{sequence_classification.b3.accepted_length}}, max={{sequence_classification.b3.accepted_length}})", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[830, 432], [900, 432]], appear: 1}
+      - {type: box, box: [910, 330, 1720, 535], text: "ONNX export specializes the axis\nto static {{sequence_classification.b3.accepted_length}} → crashes\nfind_fixed_dynamic_dimensions", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 570, 1720, 710], text: "fix (code changes): require maximum_sequence_length >= {{sequence_classification.b3.minimum_length}}, add an explicit T <= maximum_sequence_length check\nin TransformerTemporalModule, and add optional sequence_mask / sequence_lengths to InferenceSequenceModel", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Picture a client padding short sequences with black frames to batch them in Triton: with no mask, every temporal module reads the padding as real frames, and the predictions go silently wrong."
-      - "A sequence beyond the maximum overruns the positional embedding of the Transformer, with an opaque broadcast error."
-      - "And the checks accept a maximum of {{sequence_classification.b3.accepted_length:words}} frame, which fixes the frame axis of the ONNX export and makes it fail."
-      - "The fix requires at least {{sequence_classification.b3.minimum_length:words}} frames, checks the length, and gives the inference model an optional mask."
+      - "Still on bug {{sequence_classification.nav.pos_3:words}}: first, overlong inputs overrun the Transformer's positional embedding with an opaque broadcast error."
+      - "Second, checks allow a maximum length of {{sequence_classification.b3.accepted_length:words}}, freezing ONNX's frame axis to static {{sequence_classification.b3.accepted_length:words}} and crashing export."
+      - "Fix: require at least {{sequence_classification.b3.minimum_length:words}} frames, check length in the Transformer, and add an optional mask to the inference model."
+      - "That closes bug {{sequence_classification.nav.pos_3:words}}."
 
-  - kind: text_panel
-    title: "The smaller bug"
-    font_size: 30
-    columns:
-      - heading: "drops_last_training_batch"
-        lines:
-          - "True only when the hidden layers"
-          - "  of the head are batch normalized"
-          - ""
-          - "with feature_map_normalization: batch,"
-          - "  a last batch of a single sequence"
-          - "  of a single frame, whose final map"
-          - "  is a single pixel, crashes BatchNorm2d"
-      - heading: "the fix"
-        lines:
-          - "return True whenever"
-          - "  feature_map_normalization is batch,"
-          - "  the split holding a full batch"
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 4 OF 4 (B4, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_classification.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Bug {{sequence_classification.nav.pos_1}} of {{sequence_classification.nav.ch2_total}} (done) · benchmark_speed compares real frames against padded exports", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Bug {{sequence_classification.nav.pos_2}} of {{sequence_classification.nav.ch2_total}} (done) · long test sequences dropped and split counts disagree", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 365, 1720, 505], text: "Bug {{sequence_classification.nav.pos_3}} of {{sequence_classification.nav.ch2_total}} (done) · Triton mask gap, unchecked T > max_len, and max_len == {{sequence_classification.b3.accepted_length}} ONNX crash", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 540, 1720, 680], text: "Bug {{sequence_classification.nav.pos_4}} of {{sequence_classification.nav.ch2_total}} (smaller · next) · drops_last_training_batch misses a trailing 1-sequence, 1-frame, 1x1 BatchNorm2d crash", font: diagram_small, outline: red, highlight: [0]}
     narration:
-      - "The smaller bug: drops last training batch ignores the backbone batch normalization, so a last batch holding a single one-frame sequence can crash BatchNorm2d."
+      - "Finally, bug {{sequence_classification.nav.pos_4:words}}, the smaller bug in full: drops last training batch missing a backbone batch normalization crash."
+
+  # ============================================================================
+  # BUG 4 OF 4 (B4, SMALLER): drops_last_training_batch misses BatchNorm2d crash
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Trailing batch can crash backbone BatchNorm2d"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.drops_last_training_batch"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{sequence_classification.nav.pos_4}} of {{sequence_classification.nav.ch2_total}} (smaller) · drops_last_training_batch · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - type: listing
+        box: [40, 54, 1720, 155]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/trainers/classification_trainer.py, start: "        batch_normalized_head = \\\\", end: "        return batch_normalized_head or self.decorrelation_activated"}
+        highlights:
+          - {match: "fully_connected_normalization", sentences: [0]}
+      - {type: box, box: [40, 176, 1720, 276], text: "situation & scope: M2O runs with Backbone feature_map_normalization: 'batch' and ClassificationHead\nfully_connected_normalization: 'none' or 'layer' (the shipped template default!)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 298, 840, 540], text: "what goes wrong (proven in code):\ndrops_last_training_batch checks ONLY the head's\nfully_connected_normalization, returning False\nfor the template — keeping a trailing 1-sequence\nbatch at the end of an epoch", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 298, 1720, 540], text: "why it matters:\nif that 1 trailing sequence happens to have 1 frame\nand reaches a 1x1 final feature map, BatchNorm2d\nreceives a single spatial value per channel and\ncrashes training mid-epoch", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 570, 1720, 710], text: "fix (code change): return True in drops_last_training_batch whenever feature_map_normalization == 'batch'\nand the training split holds at least batch_size sequences · prevents sudden mid-epoch crashes", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Drops last training batch checks only head batch normalization, ignoring backbone feature map normalization."
+      - "On the template default, a trailing 1-sequence batch with 1 frame and a 1-by-1 map crashes batch normalization."
+      - "Fix: drop incomplete batches whenever backbone normalization is batch and the split holds a full batch."
+      - "That closes bug {{sequence_classification.nav.pos_4:words}} and finishes the bugs."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "The inference model assumes every frame is real", sentences: [0]}
-      - {text: "The benchmark divides padded exports by real frames", sentences: [1]}
-      - {text: "Long test sequences dropped, split counts that disagree", sentences: [2]}
-      - {text: "Padded Triton batches corrupt; length settings crash", sentences: [3]}
-      - {text: "Smaller: the last training batch and BatchNorm2d", sentences: [4]}
+      - {text: "Benchmark divides padded exports by real frames ({{sequence_classification.b1.work_ratio}}× extra work)", sentences: [0]}
+      - {text: "Long test sequences leave uncounted; split counts disagree", sentences: [1]}
+      - {text: "No mask in served Triton batches; two length settings crash", sentences: [2]}
+      - {text: "Smaller: drops_last_training_batch ignores backbone BatchNorm2d", sentences: [3]}
     narration:
-      - "To recap: the exported model takes no mask, so it treats every frame as real."
-      - "The benchmark divides padded exports by real frames, so the export rows look slower."
-      - "Long test sequences leave without a count, and the split counts disagree."
-      - "Padded Triton batches corrupt predictions, while overlong sequences and a single-frame maximum crash."
-      - "And a tiny last batch can crash the backbone batch normalization."
+      - "To recap: the benchmark divides padded exports by real frames, skewing export rows up to {{sequence_classification.b1.work_ratio:words}} times."
+      - "Long test sequences leave uncounted, and split counters disagree with the data set."
+      - "Padded Triton batches corrupt predictions without a mask, while overlong clips and length {{sequence_classification.b3.accepted_length:words}} crash."
+      - "And a trailing 1-sequence batch can crash backbone batch normalization."
       - "The next chapter turns to accuracy and convergence."

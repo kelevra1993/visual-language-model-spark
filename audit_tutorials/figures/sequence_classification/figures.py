@@ -1,12 +1,13 @@
 """
 Facts of the sequence classification audit video (audit_tutorials/storyboards/09_sequence_classification), read from
 documentation/task_audit/sequence_classification.md by the shared reader audit_reader.py: the scorecard of the report,
-the severity and status of every finding, and every number the chapters quote (the oversized first GRU layer of the
-template, the recurrent probe of the final states, the forget gate bias and the pooled outputs, the synchronizations of
-the forward pass, the padding copies and the timings of SequenceBatchNormalization), each read from the section of its
-finding so that a changed report changes the video, or stops the build when a number is gone. The template the first
-recurrent layer is computed from is read too, so that the report and the YAML excerpt shown next to it must agree.
-Started by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
+the severity and status of every finding, structural navigation counts for headers and agendas, and every number the
+chapters quote (the oversized first GRU layer of the template, the recurrent probe of the final states, the forget gate
+bias and the pooled outputs, the synchronizations of the forward pass, the padding copies, the timings of
+SequenceBatchNormalization, and the smaller evaluation items), each read from the section of its finding so that a
+changed report changes the video, or stops the build when a number is gone. The template the first recurrent layer is
+computed from is read too, so that the report and the YAML excerpt shown next to it must agree. Started by
+audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
 """
 
 import yaml
@@ -26,6 +27,9 @@ TEMPLATE_PATH = "vision_training/configurations/sequence_classification/configur
 # Gates of a GRU layer (reset, update, new), each holding one input weight matrix in nn.GRU
 GRU_GATE_COUNT = 3
 
+# Directions of a bidirectional recurrent layer (forward and backward)
+BIDIRECTIONAL_DIRECTIONS = 2
+
 # Bytes of a float32 value, the precision of the augmented frames copied by torch.stack
 FLOAT32_BYTES = 4
 
@@ -38,6 +42,19 @@ BENCHMARK_EXAMPLE_LENGTHS = [8, 4, 2, 2]
 
 # Lengths of the illustrative batch of the serving scene: short sequences zero-padded by a client to the longest one
 SERVING_EXAMPLE_LENGTHS = [8, 5, 3]
+
+# Structural navigation counts of the single-video sequence classification audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 3
+NAVIGATION_CHAPTER_2_SMALLER = 1
+NAVIGATION_CHAPTER_3_PRIORITY = 4
+NAVIGATION_CHAPTER_3_SMALLER = 3
+NAVIGATION_CHAPTER_4_METRICS_TOTAL = 1
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 3
+NAVIGATION_CHAPTER_4_SPEED_SMALLER = 1
+NAVIGATION_CHAPTER_5_TOPICS = 4
+NAVIGATION_MAXIMUM_POSITION = 7
 
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'non_issues' or
 # 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
@@ -63,6 +80,9 @@ FACT_PATTERNS = {
     "l1.layer_zero_parameters": ("L1", r"Layer-0 `W_ih` alone holds \*\*([0-9 ]+) parameters\*\*", "integer"),
     "l1.model_share": ("L1", r"\(~([0-9]+) % of the entire model", "percent"),
     "l1.backbone_thousand_parameters": ("L1", r"vs ~([0-9]+)K in the CNN backbone", "integer"),
+    "l1.synthetic_million_parameters": ("L1", r"notes that a ([0-9]+)M-param flattened GRU stayed at chance",
+                                        "integer"),
+    "l1.projection_reduction": ("L1", r"\(~([0-9]+)× fewer parameters even with `flatten`\)", "integer"),
 
     # The recurrent probe of the final states against the pooled frame outputs
     "l2.layer_count": ("L2", r"([0-9]+)-layer BiLSTM", "integer"),
@@ -80,6 +100,7 @@ FACT_PATTERNS = {
     "l2.peak_speedup": ("L2", r"matching peak `[0-9.]+ %` `([0-9]+)×` sooner", "integer"),
 
     # Gradient clipping and the forget gate bias, measured in the same probe
+    "l3.learning_rate": ("L3", r"at `lr = (1e-[0-9]+)` Adam", "text"),
     "l3.collapse_count": ("L3", r"\(([0-9]+) separate collapses observed in the M2M sweep\)", "integer"),
     "l3.gate_decay": ("L3", r"gives `([0-9.]+)\^T` gradient decay", "number"),
     "l3.decay_value": ("L3", r"\(`~(1e-[0-9]+)` at `T = [0-9]+`\)", "text"),
@@ -144,6 +165,10 @@ FACT_PATTERNS = {
     "p3.copy_count": ("P3", r"materializes ([0-9]+) full FP32 activation copies per layer", "integer"),
     "p3.overflow_scale": ("P3", r"even at input scale `([0-9.]+)`", "number"),
 
+    # Smaller speed and memory items (eval frame count range)
+    "p4.frames_low": ("P4", r"\(up to ([0-9]+)–[0-9]+ images\)", "integer"),
+    "p4.frames_high": ("P4", r"\(up to [0-9]+–([0-9]+) images\)", "integer"),
+
     # The verified non-issues of the shared sequence code, quoted by the last chapter
     "non_issues.encode_frames": ("non_issues", r"- `(encode_frames)` \(`frame_encoder.py", "text"),
     "non_issues.recurrent_packing": ("non_issues", r"`RecurrentTemporalModule` \(`(pack_padded_sequence)`\)", "text"),
@@ -199,19 +224,51 @@ def check_template_against_report(facts: Dict[str, Any]) -> None:
     if template["ClassificationHead"]["global_pooling"] != "flatten" or template["TemporalModel"]["type"] != "gru" or \
             not template["TemporalModel"]["bidirectional"]:
         raise ValueError("The template no longer flattens its frame maps into a bidirectional GRU.")
-    recomputed_parameters = GRU_GATE_COUNT * hidden_size * facts["l1.frame_features"] * 2
+    recomputed_parameters = GRU_GATE_COUNT * hidden_size * facts["l1.frame_features"] * BIDIRECTIONAL_DIRECTIONS
     if recomputed_parameters != facts["l1.layer_zero_parameters"]:
         raise ValueError(f"A bidirectional GRU of {hidden_size} units on {facts['l1.frame_features']} features holds "
                          f"{recomputed_parameters} input weights in its first layer, the report says "
                          f"{facts['l1.layer_zero_parameters']}.")
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the sequence classification audit video so no storyboard carries hard-coded cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_TOTAL,
+        "nav.ch4_speed_priority": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_speed_smaller": NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_TOTAL + NAVIGATION_CHAPTER_4_SPEED_PRIORITY
+                          + NAVIGATION_CHAPTER_4_SPEED_SMALLER),
+        "nav.ch5_topics": NAVIGATION_CHAPTER_5_TOPICS,
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     """
     Builds the facts of the charts and worked examples from the numbers read: the bars of the parameter count of the
-    template, the step-200 accuracies of the recurrent probe, the recurrent timings, the bars of the normalization
-    timings, the illustrative padded batches of the benchmark, serving and padding scenes, and the synchronizations of
-    encode_frames, each checked against the numbers of the report it is recomputed from.
+    template, the step-200 accuracies of the recurrent pooling and forget-gate bias probes, the recurrent timings, the
+    bars of the normalization timings, the illustrative padded batches of the benchmark, serving and padding scenes,
+    and the synchronizations of encode_frames, each checked against the numbers of the report it is recomputed from.
 
     Args:
         facts (Dict[str, Any]): The facts read from the report.
@@ -273,31 +330,42 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
 
     # The illustrative padding batch: one long sequence among short ones, at the batch size and length of the report
     padding_lengths = [facts["p2.long_frames"]] + [facts["p2.short_frames"]] * (facts["p2.batch_size"] - 1)
+    serving_slots = max(SERVING_EXAMPLE_LENGTHS)
 
     return {
+        "l1.gru_gates": GRU_GATE_COUNT,
+        "l1.directions": BIDIRECTIONAL_DIRECTIONS,
         "l1.backbone_parameters": facts["l1.backbone_thousand_parameters"] * 1000,
+        "l1.synthetic_parameters": facts["l1.synthetic_million_parameters"] * 1_000_000,
         "l1.parameter_bars": [facts["l1.backbone_thousand_parameters"] * 1000, facts["l1.layer_zero_parameters"]],
+        "l2.pooling_bars": [facts["l2.endpoint_accuracy"], facts["l2.mean_accuracy"], facts["l2.max_accuracy"]],
+        "l3.forget_bars": [facts["l3.baseline_accuracy"], facts["l3.forget_accuracy"]],
         "l2.probe_bars": [facts["l2.endpoint_accuracy"], facts["l3.forget_accuracy"], facts["l2.mean_accuracy"],
                           facts["l2.max_accuracy"]],
         "p1.encoder_mask_synchronizations": facts["p1.more_mask_synchronizations"] + 1,
         "p1.recurrent_bars": [facts["p1.recurrent_maskless"], facts["p1.recurrent_full"],
                               facts["p1.recurrent_variable"]],
+        "p2.frame_channels": FRAME_CHANNELS,
+        "p2.float32_bytes": FLOAT32_BYTES,
         "p2.padding_grid": build_length_grid(sequence_lengths=padding_lengths, frame_slots=max(padding_lengths)),
         "p3.batch_normalization_bars": [facts["p3.fp32_batch_milliseconds"], facts["p3.bf16_batch_milliseconds"]],
         "p3.sequence_normalization_bars": [facts["p3.fp32_sequence_milliseconds"],
                                            facts["p3.bf16_sequence_milliseconds"]],
         "b1.example_grid": build_length_grid(sequence_lengths=BENCHMARK_EXAMPLE_LENGTHS, frame_slots=benchmark_slots),
+        "b1.example_sequence_count": len(BENCHMARK_EXAMPLE_LENGTHS),
+        "b1.example_slot_count": benchmark_slots,
         "b1.example_real_frames": benchmark_real_frames,
         "b1.example_padded_frames": benchmark_padded_frames,
-        "b3.example_grid": build_length_grid(sequence_lengths=SERVING_EXAMPLE_LENGTHS,
-                                             frame_slots=max(SERVING_EXAMPLE_LENGTHS)),
+        "b3.example_grid": build_length_grid(sequence_lengths=SERVING_EXAMPLE_LENGTHS, frame_slots=serving_slots),
+        "b3.example_real_frames": sum(SERVING_EXAMPLE_LENGTHS),
+        "b3.example_padded_frames": serving_slots * len(SERVING_EXAMPLE_LENGTHS),
     }
 
 
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
-    Reads the facts of the sequence classification audit video from its report; the video has no image figure, its
-    charts being drawn by the diagram elements of the storyboards from these facts.
+    Reads the facts of the sequence classification audit video from its report and appends the navigation counts; the
+    video has no image figure, its charts being drawn by the diagram elements of the storyboards from these facts.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
@@ -307,5 +375,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     Returns:
         Dict[str, Any]: The facts of the series.
     """
-    return build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
-                              derive_facts=derive_facts)
+    facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
+                               derive_facts=derive_facts)
+    facts.update(build_navigation_facts())
+    return facts
