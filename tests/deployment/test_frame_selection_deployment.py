@@ -4,7 +4,8 @@ frame_selection_decoder_backend.py: the decoder model and the ensembles are writ
 Python backend model decodes like the evaluation (run with a stand-in for the Triton backend utilities, which only exist
 in the Triton image), the local inference returns the outputs of the ensembles, and the decoding settings take the
 thresholds of the evaluation of the exported checkpoint from the training or from
-scripts/evaluation/evaluate_checkpoint.py, the latter when both hold them; the export of a tiny frame selector
+scripts/evaluation/evaluate_checkpoint.py, the latter when both hold them, those of the averaged weights for their
+export; the export of a tiny frame selector
 installs its networks, decoder and ensembles together, or nothing when its thresholds cannot be used.
 """
 
@@ -268,13 +269,14 @@ def write_test_thresholds(experiment_folder: Path, evaluation_folder_name: str, 
         "classes": {"A": {"threshold": threshold, "recall": 0.8}, "C": None}}))
 
 
-def build_test_decoding_settings(experiment_folder: Path) -> Dict[str, Any]:
+def build_test_decoding_settings(experiment_folder: Path, use_averaged_weights: bool) -> Dict[str, Any]:
     """
     Builds the decoding settings of the export of iteration 500 of a frame selection run with classes A, B and C, B
     being the unselected class, as export_model.py does for a frame selector.
 
     Args:
         experiment_folder (Path): The run folder, holding the evaluation folders written by write_test_thresholds.
+        use_averaged_weights (bool): True to export the moving average of the weights, False the trained weights.
 
     Returns:
         Dict[str, Any]: The decoding settings of the run.
@@ -284,7 +286,7 @@ def build_test_decoding_settings(experiment_folder: Path) -> Dict[str, Any]:
     return build_decoding_settings(experiment_configuration={"evaluation": {"top_k": 2}},
                                    model_configuration=model_configuration, unselected_class_index=1,
                                    checkpoint_path=experiment_folder / "Weights" / "Iteration_500" / "model_500.pt",
-                                   experiment_folder=experiment_folder)
+                                   experiment_folder=experiment_folder, use_averaged_weights=use_averaged_weights)
 
 
 @pytest.mark.parametrize(argnames="evaluation_folder_name",
@@ -302,7 +304,7 @@ def test_decoding_settings_read_the_thresholds_of_either_evaluation(tmp_path: Pa
     """
     write_test_thresholds(experiment_folder=tmp_path, evaluation_folder_name=evaluation_folder_name, threshold=0.7,
                           iteration_folder_name="Iteration_500")
-    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path)
+    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path, use_averaged_weights=False)
     assert decoding_settings["class_names"] == ["A", "C"]
     assert decoding_settings["class_thresholds"] == [0.7, None]
 
@@ -322,7 +324,7 @@ def test_decoding_settings_take_the_checkpoint_evaluation_of_two(tmp_path: Path,
                           iteration_folder_name="Iteration_500")
     write_test_thresholds(experiment_folder=tmp_path, evaluation_folder_name=CHECKPOINT_EVALUATION_FOLDER_NAME,
                           threshold=0.6, iteration_folder_name="Iteration_500")
-    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path)
+    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path, use_averaged_weights=False)
     assert decoding_settings["class_thresholds"] == [0.6, None]
     console_output = strip_console_codes(text=capsys.readouterr().out)
     assert (f"Two {THRESHOLDS_FILE_NAME} for the exported checkpoint, the one of Checkpoint_Evaluation is used : "
@@ -338,9 +340,39 @@ def test_decoding_settings_without_evaluation_flag_nothing(tmp_path: Path) -> No
     Args:
         tmp_path (Path): The pytest temporary directory, used as the run folder.
     """
-    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path)
+    decoding_settings = build_test_decoding_settings(experiment_folder=tmp_path, use_averaged_weights=False)
     assert decoding_settings["class_names"] == ["0", "2"]
     assert decoding_settings["class_thresholds"] == [0.0, 0.0]
+
+
+def test_decoding_settings_read_the_thresholds_of_the_exported_weights(tmp_path: Path) -> None:
+    """
+    Verifies that the export of a frame selector takes the thresholds of the evaluation of the weights it exports: those
+    of the averaged weights (the 'EMA' subfolder of the iteration folder) for the moving average, those of the trained
+    weights otherwise, and none when only the other weights were evaluated.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the run folders.
+    """
+    # Both weights evaluated: each export reads the thresholds of its own weights
+    both_folder = tmp_path / "both_evaluated"
+    write_test_thresholds(experiment_folder=both_folder, evaluation_folder_name=EVALUATION_FOLDER_NAME, threshold=0.7,
+                          iteration_folder_name="Iteration_500")
+    write_test_thresholds(experiment_folder=both_folder, evaluation_folder_name=EVALUATION_FOLDER_NAME, threshold=0.4,
+                          iteration_folder_name="Iteration_500/EMA")
+    assert build_test_decoding_settings(experiment_folder=both_folder,
+                                        use_averaged_weights=False)["class_thresholds"] == [0.7, None]
+    assert build_test_decoding_settings(experiment_folder=both_folder,
+                                        use_averaged_weights=True)["class_thresholds"] == [0.4, None]
+
+    # Only the averaged weights evaluated: their export finds the thresholds, that of the trained weights none
+    averaged_folder = tmp_path / "averaged_evaluated"
+    write_test_thresholds(experiment_folder=averaged_folder, evaluation_folder_name=EVALUATION_FOLDER_NAME,
+                          threshold=0.4, iteration_folder_name="Iteration_500/EMA")
+    assert build_test_decoding_settings(experiment_folder=averaged_folder,
+                                        use_averaged_weights=True)["class_thresholds"] == [0.4, None]
+    assert build_test_decoding_settings(experiment_folder=averaged_folder,
+                                        use_averaged_weights=False)["class_thresholds"] == [0.0, 0.0]
 
 
 @pytest.mark.skipif(condition=not torch.cuda.is_available(), reason="The export runs the model on the GPU.")
