@@ -1,9 +1,8 @@
-# Sequence comparison audit, chapter 5: what already works (the average pooling on viewpoint-independent tasks, the
-# padding-safe shared sequence code verified by documentation/task_audit/sequence_classification.md), a suggested order
-# of the fixes from their cost and effect, the questions a viewer may have with their answers, and the recap of the
-# whole video. Coordinates of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the
-# reports by audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories: red for the bugs, aqua
-# for accuracy, yellow for metrics, violet for speed.
+# Sequence comparison audit, chapter 5: agenda of closing topics, what already works (average pooling on
+# viewpoint-independent counting, padding-safe shared sequence core verified by sequence_classification.md, and live
+# enable_expandable_cuda_segments() in vision_training/main.py), a suggested order for the fixes, practical questions
+# and answers, the terminal command to re-evaluate a template run on a true test split, and the final recap of the
+# whole sequence comparison audit video. Coordinates in pixels (1760 x 740).
 series: sequence_comparison
 series_title: "Audit · Sequence Comparison (CMP)"
 chapter: 5
@@ -22,92 +21,114 @@ references:
 scenes:
   - kind: title_card
     heading: "What holds, what to fix first"
-    subheading: "The parts that work, an order for the fixes, and your questions"
+    subheading: "Verified code, a suggested fix order, your questions, and re-evaluation"
     footnote: "Audit · Sequence Comparison (CMP) · the fifth chapter"
     narration:
-      - "This last chapter lists what already works, suggests an order for the fixes, and answers the questions this report raises."
+      - "This final chapter gathers what works, a suggested fix order, common questions, and how to re-evaluate a template run."
+
+  # Chapter 5 Agenda: 4 topics + final recap
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: what holds and what next"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 145], text: "Topic {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch5_topics}} · what already works (random-viewpoint pooling, padding-safe core, live expandable segments)", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 180, 1720, 290], text: "Topic {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch5_topics}} · a suggested order for the fixes, from minutes of template edits to speed and guards", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 325, 1720, 435], text: "Topic {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch5_topics}} · questions you may have about template runs, spatial pooling, and cross attention", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 470, 1720, 580], text: "Topic {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch5_topics}} · how to re-evaluate a template-trained checkpoint on a held-out test split today", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 610, 1720, 705], text: "followed by the final recap of the whole sequence comparison audit", font: diagram_small, outline: dim, appear: 4, highlight: [4]}
+    narration:
+      - "First, what already holds up."
+      - "Second, a suggested fix order."
+      - "Third, answers to common questions."
+      - "Fourth, the command to re-evaluate a template checkpoint."
+      - "Then the final recap."
 
   - kind: html
     page: diagram
     title: "What already works"
     code_reference: "documentation/task_audit/sequence_classification.md"
     elements:
-      - {type: box, box: [40, 30, 1720, 170], text: "average pooling on tasks with random viewpoints: {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}} for the spatial pool", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 200, 1720, 340], text: "{{sequence_comparison.shared_core.encode_frames}} runs the backbone on the real frames only:\npadding never reaches the batch normalization statistics or the gradients", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 370, 1720, 510], text: "masked mean and max pooling, attention pooling, {{sequence_comparison.shared_core.recurrent_packing}},\nthe weights of the temporal convolution: every temporal module isolates the padding", font: diagram_text, outline: aqua, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 540, 1720, 680], text: "geometric augmentations: {{sequence_comparison.shared_core.geometric_draw}} for all the frames of a sequence", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch5_topics}} · verified behaviour · leave these alone", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 62, 1720, 200], text: "average pooling on viewpoint-independent tasks: {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}} for the spatial pool\n(translation invariance stays the right default when camera viewpoints vary)", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 222, 1720, 360], text: "{{sequence_comparison.shared_core.encode_frames}} runs the backbone on real frames only:\nblack padding never enters batch normalization statistics or backbone gradients", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 382, 1720, 520], text: "masked mean/max pooling, attention pooling, {{sequence_comparison.shared_core.recurrent_packing}}, and masked temporal convs:\nevery temporal module cleanly isolates padding frames", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 542, 1720, 680], text: "geometric augmentations use {{sequence_comparison.shared_core.geometric_draw}} per sequence so objects never jump across frames,\nand vision_training/main.py ALREADY enables expandable_segments:True on every launch", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
     narration:
-      - "Average pooling is the right choice when the viewpoint changes: on counting, it stayed ahead, {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}."
-      - "The sequence code shared with the other sequence tasks was verified clean: encode frames runs the backbone on the real frames only, and every temporal module isolates the padding."
-      - "And the geometric augmentations draw once per sequence, so objects never jump between frames."
+      - "Average pooling stays right for varying viewpoints, winning counting {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}."
+      - "The shared sequence core is clean: encode frames skips padding, and every temporal module isolates it."
+      - "Geometric augmentations share one draw per sequence, and live launch code already activates expandable CUDA segments."
 
   - kind: html
     page: diagram
     title: "A suggested order for the fixes"
     code_reference: "documentation/task_audit/sequence_comparison.md"
     elements:
-      - {type: box, box: [40, 20, 360, 140], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
-      - {type: box, box: [390, 20, 1720, 140], text: "the template: test_data_folder → manifests/test, random_crop off", font: diagram_text, outline: aqua, highlight: [0]}
-      - {type: box, box: [40, 160, 360, 280], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
-      - {type: box, box: [390, 160, 1720, 280], text: "benchmark frames counted alike, thresholds fitted on validation,\nthe dropped pairs counted in Results.txt", font: diagram_text, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 300, 360, 420], text: "memory", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
-      - {type: box, box: [390, 300, 1720, 420], text: "length buckets, the real frames augmented only\nexpandable segments: already on at the start of every training launch", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 440, 360, 560], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [390, 440, 1720, 560], text: "a spatial pre-pool option for fixed cameras, an independent members augmentation,\neach measured on your data before it becomes a default", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 580, 360, 700], text: "speed, guards", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
-      - {type: box, box: [390, 580, 1720, 700], text: "lengths from the collate · the attention width checked, MemberFusion transferred", font: diagram_text, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch5_topics}} · ordered by effort, risk and payoff", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 60, 360, 175], text: "minutes", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [390, 60, 1720, 175], text: "template edits: point test_data_folder to manifests/test, turn random_crop off,\nand warn at launch when validation and test folders match", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 192, 360, 307], text: "trust", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [390, 192, 1720, 307], text: "benchmark uniform unpadded batches, fit class_thresholds.json on validation,\nsupport logit temperature on export, and log excluded long pairs in Results.txt", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 360, 439], text: "memory", font: diagram_bold, fill: violet, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 324, 1720, 439], text: "add length-bucketed batching, augment real frames only via sequence_mask,\nand test faster JPEG decoding (expandable segments are already live)", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 456, 360, 571], text: "accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [390, 456, 1720, 571], text: "add optional spatial {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} pre-pool for fixed cameras and independent_members augmentation,\nbenchmarking each on your own data before changing defaults", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 588, 360, 703], text: "speed & guards", font: diagram_bold, fill: red, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [390, 588, 1720, 703], text: "precompute CPU lengths in collate, check frame_features & project before cross_attention,\ntransfer MemberFusion, guard Transformer max length, and test FP16 attention export", font: diagram_small, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "This order follows the cost and the effect of each fix: first the template lines, minutes of work that stop optimistic test numbers at the source."
-      - "Then the numbers you trust: benchmark frames counted alike, thresholds fitted on validation, and the dropped pairs counted."
-      - "For the memory, length buckets come next; the launch already turns expandable segments on."
-      - "The accuracy options come next, each measured on your data first, then the speed work and the guards."
+      - "Start with minutes of template edits: point the test folder to the test manifests, turn random crop off, and warn on matching folders."
+      - "Next, metric trust: time uniform unpadded batches, fit thresholds on validation, support temperature on export, and log dropped pairs."
+      - "Third, memory and data speed: add length buckets, augment real frames only, and test faster JPEG decoding."
+      - "Fourth, accuracy options: add spatial pre-pooling for fixed cameras and member-level augmentation, benchmarking both on your data."
+      - "Fifth, speed and guards: pass CPU lengths from collate, project flattened attention, transfer member fusion, and guard transformer length limits."
 
   - kind: html
     page: diagram
     title: "Questions you may have"
     code_reference: "documentation/task_audit/sequence_comparison.md"
     elements:
-      - {type: box, box: [40, 10, 640, 175], text: "My run started from the template:\nare its test metrics wrong?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
-      - {type: box, box: [670, 10, 1720, 175], text: "They are validation metrics. The weights are fine:\nevaluate them again on a real test split.", font: diagram_text, outline: border, highlight: [1]}
-      - {type: box, box: [40, 195, 640, 360], text: "Can I switch to\nthe spatial pool now?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [670, 195, 1720, 360], text: "Not yet: it is a proposed option,\nfor fixed cameras and localized changes.", font: diagram_text, outline: border, appear: 2, highlight: [3]}
-      - {type: box, box: [40, 380, 640, 545], text: "Will my data gain\n{{sequence_comparison.l1.swap_gain:points}}?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
-      - {type: box, box: [670, 380, 1720, 545], text: "Unknown: short synthetic runs.\nExpect the direction, measure the size.", font: diagram_text, outline: border, appear: 4, highlight: [5]}
-      - {type: box, box: [40, 565, 640, 730], text: "Is the cross attention\nfusion safe?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
-      - {type: box, box: [670, 565, 1720, 730], text: "With average pooling, yes:\nonly flatten with it explodes.", font: diagram_text, outline: border, appear: 6, highlight: [7]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Topic {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch5_topics}} · practical answers for your current models", font: diagram_small, outline: border, text_colour: text}
+      - {type: box, box: [40, 56, 640, 204], text: "My run started from the template:\nare its test metrics wrong?", font: diagram_text, outline: yellow, text_colour: yellow, highlight: [0]}
+      - {type: box, box: [670, 56, 1720, 204], text: "They are validation metrics. Your trained weights are fine:\nre-evaluate them on a held-out test split (next screen).", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [40, 224, 640, 372], text: "Can I switch to the spatial\n{{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} pool right now?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [670, 224, 1720, 372], text: "Not yet: it is a proposed configuration option, meant for\nfixed cameras and localized changes, not random viewpoints.", font: diagram_small, outline: border, appear: 2, highlight: [3]}
+      - {type: box, box: [40, 392, 640, 540], text: "Will my own data gain\n{{sequence_comparison.l1.swap_gain:points}}?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [670, 392, 1720, 540], text: "Unknown: gains came from short synthetic runs.\nExpect the direction on localized swaps and measure the size.", font: diagram_small, outline: border, appear: 4, highlight: [5]}
+      - {type: box, box: [40, 560, 640, 708], text: "Is cross_attention fusion\nsafe to use today?", font: diagram_text, outline: yellow, text_colour: yellow, appear: 6, highlight: [6]}
+      - {type: box, box: [670, 560, 1720, 708], text: "With average pooling, yes — width equals the last block channels.\nOnly combining flatten with cross_attention explodes.", font: diagram_small, outline: border, appear: 6, highlight: [7]}
     narration:
-      - "Suppose your run started from the template: are its test metrics wrong?"
-      - "They are validation metrics; the weights are fine, so evaluate them again on a real test split."
-      - "Can you switch to the spatial pool now?"
-      - "Not yet: it is a proposed option, meant for fixed cameras and localized changes."
+      - "If your run started from the template, are its test metrics wrong?"
+      - "They are validation metrics, while the weights are fine — re-evaluate them on a real test split."
+      - "Can you switch to the spatial pool right now?"
+      - "Not yet: it is a proposed option for fixed-camera changes, not moving viewpoints."
       - "Will your data gain {{sequence_comparison.l1.swap_gain:points}}?"
-      - "Nobody knows: the runs were short and synthetic, so expect the direction for localized changes and measure the size."
-      - "Is the cross attention fusion safe?"
-      - "With average pooling, yes, its width being the channel count of the last block; only flatten with it explodes."
+      - "Unknown: short synthetic runs show direction, so measure the size on your own pairs."
+      - "Is cross-attention fusion safe today?"
+      - "With average pooling, yes; only combining flatten with cross attention explodes."
 
   - kind: terminal
     title: "Evaluating a template run again"
     code_reference: "scripts/evaluation/evaluate_checkpoint.py · parse_evaluation_arguments"
     lines:
-      - {role: comment, text: "# Evaluate the last checkpoint of the run on the real test manifests"}
+      - {role: comment, text: "# Evaluate the last checkpoint of the run on the real held-out test manifests"}
       - {role: command, text: ".venv/bin/python scripts/evaluation/evaluate_checkpoint.py --experiment_folder <run folder> --test_data_folder <data>/sequence_comparison/manifests/test"}
-      - {role: comment, text: "# The results go to a folder of their own next to the Evaluation folder of the training"}
+      - {role: comment, text: "# Outputs go to <run folder>/Checkpoint_Evaluation/, never overwriting Evaluation/"}
     narration:
-      - "Evaluate checkpoint takes the run folder and any test folder, and writes to a folder of its own inside the run, so both evaluations never mix."
+      - "Evaluate checkpoint takes your run folder and test manifests, writing to Checkpoint Evaluation so new test numbers never overwrite earlier validation results."
 
   - kind: summary
     title: "Recap of the sequence comparison audit"
     items:
-      - {text: "Fix the template first: test folder, random crop", sentences: [0]}
-      - {text: "Re-read the benchmark rows and the thresholds", sentences: [1]}
-      - {text: "Never flatten under a cross attention unchecked", sentences: [2]}
-      - {text: "Spatial pool for fixed cameras: {{sequence_comparison.l1.swap_gain:points}}", sentences: [3]}
-      - {text: "Padding and stalls: time and memory, not accuracy", sentences: [4]}
-      - {text: "Short synthetic runs: confirm on your data", sentences: [5]}
+      - {text: "Fix template first: test_data_folder → manifests/test, random_crop off", sentences: [0]}
+      - {text: "Re-read benchmark rows and fit thresholds on validation, not test", sentences: [1]}
+      - {text: "Never combine flatten with cross_attention until width is projected", sentences: [2]}
+      - {text: "Spatial {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} pool for fixed cameras ({{sequence_comparison.l1.swap_gain:points}}); avg pool for counting", sentences: [3]}
+      - {text: "Padding buckets, real-frame aug, and CPU lengths from collate cut waste", sentences: [4]}
+      - {text: "Short synthetic runs: confirm every gain on your own data", sentences: [5]}
     narration:
-      - "To recap the whole audit: fix the template first, because every number of a run depends on its test folder."
-      - "Re-read the export rows of the benchmark and the promised precision of the thresholds."
-      - "Never combine flatten with the cross attention until its width is checked."
-      - "For fixed cameras and localized changes, a spatial pool gained {{sequence_comparison.l1.swap_gain:points}}, worth adding as an option."
-      - "The padding and the CPU stalls cost time and memory, not accuracy."
+      - "To recap the whole audit: fix the template first, separating the test folder and turning random crop off."
+      - "Re-read export benchmark rows, fit thresholds on validation, and log dropped long pairs."
+      - "Never pair flatten with cross attention until its width is projected."
+      - "Offer spatial pre-pooling for fixed-camera swaps ({{sequence_comparison.l1.swap_gain:points}}), keeping average pooling for counting."
+      - "Length buckets, real-frame augmentation, and CPU lengths from collate remove the main speed and memory waste."
       - "And every measured gain comes from short runs on synthetic data, so confirm it on your own data before changing a default."

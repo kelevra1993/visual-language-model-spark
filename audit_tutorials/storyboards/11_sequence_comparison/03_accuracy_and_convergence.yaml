@@ -1,10 +1,9 @@
-# Sequence comparison audit, chapter 3: the accuracy and convergence findings of
-# documentation/task_audit/sequence_comparison.md: the global average pooling before the fusion and its GB10 ablation in
-# two regimes (counting with random viewpoints, a localized swap under a fixed camera), the augmentation drawn once for
-# both members and the random crop of the template, and the medium-severity hindrances. Coordinates of the html scenes
-# are in pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories: red for the bugs, aqua for
-# accuracy, yellow for metrics, violet for speed.
+# Sequence comparison audit, chapter 3: all four accuracy and convergence findings of
+# documentation/task_audit/sequence_comparison.md told with chapter agenda, agenda transitions, top per-screen
+# markers, explicit closings, five-step stories + blue test card for the two priority findings (L1 global average
+# pooling before fusion with two-regime GB10 real SequenceComparator ablation, L2 coupled before/after augmentation
+# and default random_crop: True), and full individual screens for both smaller findings (L3.1 cross_attention residual
+# dilution, L3.2 shared sequence optimization hindrances). ZERO text_panel lists. Coordinates in pixels (1760 x 740).
 series: sequence_comparison
 series_title: "Audit · Sequence Comparison (CMP)"
 chapter: 3
@@ -13,133 +12,253 @@ output_name: audit_sequence_comparison_03_accuracy_and_convergence
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [sequence_comparison]
+# 1, 1x1, 2T, one, two: 1x1 bottleneck notation, [2T, C, H, W] stacked pair tensor, area formula 1 - s^2, two regimes
+literal_numbers: ["1", "1x1", "2T", one, two]
 references:
   - "documentation/task_audit/sequence_comparison.md"
   - "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
   - "vision_training/data/sequence/sequence_pair_dataset.py · SequencePairDataset"
+  - "vision_training/configurations/sequence_comparison/configuration_example.yaml"
   - "vision_training/models/sequence/member_fusion.py · MemberFusion.attend_to_member"
+  - "vision_training/models/sequence/temporal_modules.py · TemporalConvolutionModule"
 scenes:
   - kind: title_card
     heading: "Accuracy and convergence"
-    subheading: "What the comparator cannot see, and what a small change gained"
+    subheading: "Two-regime spatial pooling, coupled augmentation, and two smaller learning hindrances"
     footnote: "Audit · Sequence Comparison (CMP) · the third chapter"
     narration:
-      - "This chapter covers what limits what a comparison model can learn, including the finding the audit measured in both directions."
+      - "Chapter {{sequence_comparison.nav.pos_3:words}} covers all {{sequence_comparison.nav.ch3_total:words}} accuracy findings, starting with the two-regime pooling ablation."
 
+  # Chapter 3 Agenda: 2 priority + 2 smaller = 4 findings
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: accuracy and convergence"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} (priority · GB10 two-regime)\nlate average pooling destroys spatial position before comparison ({{sequence_comparison.l1.swap_gain:points}} on fixed-camera swap)", font: diagram_small, outline: aqua, highlight: [0, 2]}
+      - {type: box, box: [40, 200, 1720, 340], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} (priority · confirmed / hypothesis)\ncoupled before/after augmentation (no independent_members mode) and default random_crop: True", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 385, 1720, 525], text: "Accuracy {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch3_total}} (smaller · confirmed / hypothesis)\nMemberFusion cross_attention residual addition can pull before and after closer before subtracting", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 550, 1720, 690], text: "Accuracy {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch3_total}} (smaller · shared with sequence classification)\nunclipped recurrent gradients, constant Adam with EMA off, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} dropout and unnormalized temporal convolutions", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "First, {{sequence_comparison.nav.ch3_priority:words}} priority findings: pooling before fusion, and coupled augmentation with random crop."
+      - "Then {{sequence_comparison.nav.ch3_smaller:words}} smaller hindrances in full: cross-attention dilution and shared sequence defaults."
+      - "First up, accuracy {{sequence_comparison.nav.pos_1:words}}: late average pooling erasing spatial position."
+
+  # ============================================================================
+  # ACCURACY 1 OF 4 (L1): Late avg pool destroys spatial correspondence (GB10)
+  # ============================================================================
   - kind: html
     page: diagram
     title: "Pooling before the members meet"
     code_reference: "vision_training/models/sequence/sequence_comparator.py · SequenceComparator.encode_members"
-    # Made-up maps of a swap: two blobs of a fixed camera trading places, to show what each pooling keeps
+    # Made-up 4x4 activation maps of two swapped blobs under a fixed camera to illustrate average vs spatial pooling
     example: true
     elements:
-      - {type: text, position: [170, 110], text: "before", font: diagram_bold, anchor: ma}
-      - {type: grid, box: [40, 150, 300, 410], values: [[0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0.4], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
-      - {type: text, position: [470, 110], text: "after", font: diagram_bold, anchor: ma}
-      - {type: grid, box: [340, 150, 600, 410], values: [[0, 0.4, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
-      - {type: text, position: [320, 450], text: "a fixed camera, two blobs swapped", font: diagram_small, colour: dim, anchor: ma}
-      - {type: arrow, points: [[620, 230], [780, 150]]}
-      - {type: box, box: [790, 40, 1720, 280], text: "global_pooling: average (the default)\none vector per frame\nthe swapped blobs give the same mean:\nthe fusion sees no difference", font: diagram_text, outline: red, highlight: [0]}
-      - {type: arrow, points: [[620, 330], [780, 450]], appear: 1}
-      - {type: box, box: [790, 330, 1720, 600], text: "pointwise convolution to {{sequence_comparison.l1.bottleneck_channels}} channels\naverage pool to {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}}\n{{sequence_comparison.l1.spatial_vector_features}} features per frame, positions kept\n{{sequence_comparison.l1.added_parameters:,}} more parameters", font: diagram_text, outline: aqua, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} · pooling before fusion · steps {{sequence_comparison.nav.pos_1}} to {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.story_steps}}: situation and mechanism", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [170, 95], text: "before map", font: diagram_bold, anchor: ma}
+      - {type: grid, box: [40, 135, 300, 395], values: [[0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0.4], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
+      - {type: text, position: [470, 95], text: "after map", font: diagram_bold, anchor: ma}
+      - {type: grid, box: [340, 135, 600, 395], values: [[0, 0.4, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0]], low_colour: box, high_colour: magenta, minimum: 0, maximum: 1, marks: [{row: 0, column: 1, sentences: [0]}, {row: 2, column: 3, sentences: [0]}]}
+      - {type: text, position: [320, 430], text: "fixed camera: two blobs trade places\nidentical global sum and average", font: diagram_small, colour: dim, anchor: ma}
+      - {type: arrow, points: [[620, 215], [770, 160]]}
+      - {type: box, box: [780, 62, 1720, 305], text: "what the code does (global_pooling: {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.global_pooling}}):\ncollapses each {{sequence_comparison.b3.map_size}}×{{sequence_comparison.b3.map_size}}×{{sequence_comparison.b3.map_channels}} feature map into one {{sequence_comparison.b3.map_channels}}-feature vector\nBEFORE MemberFusion compares before and after\n→ swapped positions yield the exact same mean", font: diagram_small, outline: red, highlight: [0, 1]}
+      - {type: arrow, points: [[620, 315], [770, 435]], appear: 2}
+      - {type: box, box: [780, 340, 1720, 595], text: "compact spatial pre-pool tested on GB10:\n1x1 Conv({{sequence_comparison.l1.bottleneck_input_channels}} → {{sequence_comparison.l1.bottleneck_channels}}) + BN + ReLU + AvgPool({{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}})\n= {{sequence_comparison.l1.spatial_vector_features}} features per frame that preserve coarse layout\nfor only +{{sequence_comparison.l1.added_parameters:,}} parameters (avoiding flatten's 1.07B blow-up)", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 620, 1720, 710], text: "situation: comparing before and after clips from a fixed camera where objects shift or swap without changing totals", font: diagram_small, outline: blue, highlight: [0]}
     narration:
-      - "By default, every frame map is averaged into one vector before the members meet: if a fixed camera sees two parcels swap places, both averages are nearly equal, and the change is gone."
-      - "The audit tried a pointwise convolution to {{sequence_comparison.l1.bottleneck_channels}} channels, then an average pool to a {{sequence_comparison.l1.pool_size}} by {{sequence_comparison.l1.pool_size}} grid: {{sequence_comparison.l1.spatial_vector_features}} features per frame that keep where things are."
-      - "It costs {{sequence_comparison.l1.added_parameters:,}} more parameters, where flattening the map cost over a billion."
+      - "Suppose a fixed camera sees two parcels swap places: before and after maps hold identical objects in swapped cells."
+      - "Default average pooling collapses every {{sequence_comparison.b3.map_size}}-by-{{sequence_comparison.b3.map_size}}-by-{{sequence_comparison.b3.map_channels}} map into one {{sequence_comparison.b3.map_channels}}-value vector before fusion, erasing location."
+      - "The audit tested a pointwise bottleneck from {{sequence_comparison.l1.bottleneck_input_channels}} to {{sequence_comparison.l1.bottleneck_channels}} channels plus a {{sequence_comparison.l1.pool_size}}-by-{{sequence_comparison.l1.pool_size}} pool: {{sequence_comparison.l1.spatial_vector_features}} spatial features for just {{sequence_comparison.l1.added_parameters:,}} extra parameters."
 
   - kind: html
     page: diagram
-    title: "The ablation in both regimes"
+    title: "The test behind it"
     code_reference: "documentation/task_audit/sequence_comparison.md"
     elements:
-      - {type: text, position: [40, 20], text: "test error after training, lower is better", font: diagram_small, colour: dim, anchor: la}
-      - type: grouped_bars
-        box: [40, 110, 1120, 560]
-        orientation: horizontal
-        groups: ["counting, random viewpoints", "swap, fixed camera"]
-        label_width: 320
-        series:
-          - {name: "late average pool, the default", colour: dim, values: ["{{sequence_comparison.l1.counting_average_error}}", "{{sequence_comparison.l1.swap_average_error}}"], value_labels: ["{{sequence_comparison.l1.counting_average_error:percent}}", "{{sequence_comparison.l1.swap_average_error:percent}}"]}
-          - {name: "spatial pool", colour: aqua, values: ["{{sequence_comparison.l1.counting_spatial_error}}", "{{sequence_comparison.l1.swap_spatial_error}}"], value_labels: ["{{sequence_comparison.l1.counting_spatial_error:percent}}", "{{sequence_comparison.l1.swap_spatial_error:percent}}"]}
-        highlight: [2]
-      - {type: box, box: [1180, 40, 1740, 250], text: "counting: synthetic_object_loss_pairs\n{{sequence_comparison.l1.counting_image_size}} pixels, {{sequence_comparison.l1.counting_steps:,}} steps\naccuracy {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}", font: diagram_small, outline: border, highlight: [1]}
-      - {type: box, box: [1180, 280, 1740, 490], text: "swap: {{sequence_comparison.l1.swap_blob_count}} blobs, {{sequence_comparison.l1.swap_swapped_count}} swapped\n{{sequence_comparison.l1.swap_image_size}} pixels, {{sequence_comparison.l1.swap_steps}} steps\naccuracy {{sequence_comparison.l1.swap_average:percent}} against {{sequence_comparison.l1.swap_spatial:percent}}", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
-      - {type: box, box: [1180, 520, 1740, 720], text: "the real SequenceComparator\n{{sequence_comparison.l1.average_parameters:,}} against\n{{sequence_comparison.l1.spatial_parameters:,}} parameters", font: diagram_small, outline: border, highlight: [0]}
-      - {type: box, box: [40, 600, 1120, 720], text: "the swap: {{sequence_comparison.l1.swap_gain:points}}, {{sequence_comparison.l1.swap_error_ratio}}× fewer errors · counting: {{sequence_comparison.l1.counting_gap:points}}", font: diagram_text, outline: aqua, appear: 2, highlight: [2, 3]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} · pooling before fusion · step {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.story_steps}}: the GB10 test card", font: diagram_small, outline: blue, text_colour: blue}
+      - {type: box, box: [40, 56, 330, 176], text: "model", font: diagram_bold, fill: blue, text_colour: card, highlight: [0]}
+      - {type: box, box: [360, 56, 1720, 176], text: "real SequenceComparator on GB10: template late average pool ({{sequence_comparison.l1.average_parameters:,}} params)\nversus 1x1 bottleneck + {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} spatial pool ({{sequence_comparison.l1.spatial_parameters:,}} params)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 190, 330, 310], text: "data", font: diagram_bold, fill: blue, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [360, 190, 1720, 310], text: "regime {{sequence_comparison.nav.pos_1}} (random viewpoints): synthetic_object_loss_pairs at {{sequence_comparison.l1.counting_image_size}}×{{sequence_comparison.l1.counting_image_size}} px\nregime {{sequence_comparison.nav.pos_2}} (fixed camera swap): {{sequence_comparison.l1.swap_image_size}}×{{sequence_comparison.l1.swap_image_size}} px, {{sequence_comparison.l1.swap_blob_count}} colored blobs with {{sequence_comparison.l1.swap_swapped_count}} swapped", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 324, 330, 444], text: "training", font: diagram_bold, fill: blue, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [360, 324, 1720, 444], text: "{{sequence_comparison.l1.counting_steps:,}} steps on counting (checked at step {{sequence_comparison.l1.counting_halfway_step}})\n{{sequence_comparison.l1.swap_steps}} steps on localized swap (checked at step {{sequence_comparison.l1.swap_halfway_step}})", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 458, 330, 578], text: "score", font: diagram_bold, fill: blue, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [360, 458, 1720, 578], text: "held-out test pair accuracy and test error rate (1 minus accuracy)", font: diagram_text, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 592, 330, 712], text: "compared", font: diagram_bold, fill: blue, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [360, 592, 1720, 712], text: "translation-invariant late average pooling against coarse {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} spatial pre-pooling", font: diagram_text, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "Both variants ran inside the real SequenceComparator, and the chart shows their test error, so shorter is better."
-      - "On counting with random viewpoints, at {{sequence_comparison.l1.counting_image_size}} pixels for {{sequence_comparison.l1.counting_steps:,}} steps, the default scored {{sequence_comparison.l1.counting_average:percent}} against {{sequence_comparison.l1.counting_spatial:percent}}: averaging suits a task where position means nothing."
-      - "On a fixed-camera swap of {{sequence_comparison.l1.swap_blob_count:words}} blobs with {{sequence_comparison.l1.swap_swapped_count:words}} traded, at {{sequence_comparison.l1.swap_image_size}} pixels for {{sequence_comparison.l1.swap_steps}} steps, the default stalled at {{sequence_comparison.l1.swap_average:percent}} while the spatial pool reached {{sequence_comparison.l1.swap_spatial:percent}}: {{sequence_comparison.l1.swap_gain:points}}, {{sequence_comparison.l1.swap_error_ratio}} times fewer errors."
-      - "So the report proposes an option, not a new default: averaging for changing viewpoints, a spatial pre-pool for fixed cameras, flatten keeping positions only at the price of the oversized attention."
+      - "Still on accuracy {{sequence_comparison.nav.pos_1:words}}, the test card: the real sequence comparator on GB10, {{sequence_comparison.l1.average_parameters:,}} versus {{sequence_comparison.l1.spatial_parameters:,}} parameters."
+      - "Data: random-viewpoint counting at {{sequence_comparison.l1.counting_image_size}} pixels, and fixed-camera swaps of {{sequence_comparison.l1.swap_swapped_count:words}} among {{sequence_comparison.l1.swap_blob_count:words}} blobs at {{sequence_comparison.l1.swap_image_size}} pixels."
+      - "Training: {{sequence_comparison.l1.counting_steps:,}} counting steps and {{sequence_comparison.l1.swap_steps}} swap steps, checked halfway at {{sequence_comparison.l1.counting_halfway_step}} and {{sequence_comparison.l1.swap_halfway_step}}."
+      - "Score: held-out pair accuracy and error rate."
+      - "Compared: default late average pooling versus the {{sequence_comparison.l1.pool_size}}-by-{{sequence_comparison.l1.pool_size}} spatial pre-pool."
 
+  - kind: html
+    page: diagram
+    title: "The ablation splits cleanly into two regimes"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} · pooling before fusion · steps {{sequence_comparison.nav.pos_4}} and {{sequence_comparison.nav.pos_5}} of {{sequence_comparison.nav.story_steps}}: GB10 results and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: text, position: [40, 52], text: "test error rate after training (lower is better) · gray = late average pool, aqua = {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} spatial pool", font: diagram_small, colour: dim, anchor: la}
+      - type: grouped_bars
+        box: [40, 92, 1080, 540]
+        orientation: horizontal
+        groups: ["counting, random\nviewpoints", "swap, fixed\ncamera"]
+        label_width: 280
+        series:
+          - {name: "late average pool (default)", colour: dim, values: ["{{sequence_comparison.l1.counting_average_error}}", "{{sequence_comparison.l1.swap_average_error}}"], value_labels: ["{{sequence_comparison.l1.counting_average_error:percent}}", "{{sequence_comparison.l1.swap_average_error:percent}}"]}
+          - {name: "spatial {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} pool", colour: aqua, values: ["{{sequence_comparison.l1.counting_spatial_error}}", "{{sequence_comparison.l1.swap_spatial_error}}"], value_labels: ["{{sequence_comparison.l1.counting_spatial_error:percent}}", "{{sequence_comparison.l1.swap_spatial_error:percent}}"]}
+        highlight: [0, 1]
+      - {type: box, box: [1150, 92, 1720, 305], text: "counting (random viewpoints):\ndefault: {{sequence_comparison.l1.counting_average:percent}} ({{sequence_comparison.l1.counting_average_halfway:percent}} at {{sequence_comparison.l1.counting_halfway_step}})\nspatial: {{sequence_comparison.l1.counting_spatial:percent}} ({{sequence_comparison.l1.counting_spatial_halfway:percent}} at {{sequence_comparison.l1.counting_halfway_step}})\ngap: {{sequence_comparison.l1.counting_gap:points}} → default wins", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [1150, 325, 1720, 540], text: "localized swap (fixed camera):\ndefault: {{sequence_comparison.l1.swap_average:percent}} ({{sequence_comparison.l1.swap_average_halfway:percent}} at {{sequence_comparison.l1.swap_halfway_step}})\nspatial: {{sequence_comparison.l1.swap_spatial:percent}} ({{sequence_comparison.l1.swap_spatial_halfway:percent}} at {{sequence_comparison.l1.swap_halfway_step}})\ngain: {{sequence_comparison.l1.swap_gain:points}} ({{sequence_comparison.l1.swap_error_ratio}}× fewer errors)", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 575, 1720, 710], text: "fix (proposed option, not a new default): add optional 1x1 bottleneck + {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} spatial pool for fixed-camera\nlocalized tasks; keep global_pooling: average for viewpoint-independent counting", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Still on accuracy {{sequence_comparison.nav.pos_1:words}}: shorter bars mean fewer errors. On random-viewpoint counting, gray late averaging won {{sequence_comparison.l1.counting_average:percent}} versus {{sequence_comparison.l1.counting_spatial:percent}}."
+      - "On fixed-camera swaps, late averaging stalled at {{sequence_comparison.l1.swap_average:percent}}, while the aqua spatial pool hit {{sequence_comparison.l1.swap_spatial:percent}} — {{sequence_comparison.l1.swap_gain:points}}, cutting errors {{sequence_comparison.l1.swap_error_ratio}} times."
+      - "Fix: offer spatial pre-pooling as an option for fixed cameras while keeping average pooling default for moving viewpoints."
+      - "That closes accuracy {{sequence_comparison.nav.pos_1:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 2 OF 4 (L2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} (done)\nlate average pooling destroys spatial position before comparison ({{sequence_comparison.l1.swap_gain:points}} on fixed-camera swap)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} (next)\ncoupled before/after augmentation (no independent_members mode) and default random_crop: True", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 385, 1720, 525], text: "Accuracy {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch3_total}} (smaller)\nMemberFusion cross_attention residual addition can pull before and after closer before subtracting", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 550, 1720, 690], text: "Accuracy {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch3_total}} (smaller)\nunclipped recurrent gradients, constant Adam with EMA off, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} dropout and unnormalized temporal convolutions", font: diagram_small, outline: dim}
+    narration:
+      - "Next, accuracy {{sequence_comparison.nav.pos_2:words}}: coupled before and after augmentation and the template's random crop."
+
+  # ============================================================================
+  # ACCURACY 2 OF 4 (L2): Coupled before/after augmentation & random_crop: True
+  # ============================================================================
   - kind: html
     page: diagram
     title: "One augmentation draw for both members"
     code_reference: "vision_training/data/sequence/sequence_pair_dataset.py · SequencePairDataset"
     elements:
-      - {type: stack, box: [40, 80, 200, 240], count: 5, offset: 8, fill: aqua, label: "before frames", highlight: [0]}
-      - {type: stack, box: [40, 360, 200, 520], count: 5, offset: 8, fill: magenta, label: "after frames", highlight: [0]}
-      - {type: arrow, points: [[250, 160], [380, 300]]}
-      - {type: arrow, points: [[250, 440], [380, 320]]}
-      - {type: box, box: [390, 230, 760, 390], text: "one sample:\nboth members along\nthe frame axis", font: diagram_small, outline: border, highlight: [0]}
-      - {type: arrow, points: [[770, 310], [880, 310]]}
-      - {type: box, box: [890, 230, 1280, 390], text: "DataAugmenter\none brightness, contrast,\nhaze and crop draw", font: diagram_small, outline: red, highlight: [0, 3]}
-      - {type: box, box: [1320, 40, 1740, 300], text: "in training:\nboth members always\nshare the lighting", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [1320, 330, 1740, 590], text: "in production:\nthe after visit under\nanother light, another pose", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
-      - {type: box, box: [40, 600, 1740, 730], text: "random crop: down to {{sequence_comparison.l2.minimum_side_kept:percent_label}} of each side, up to {{sequence_comparison.l2.crop_area_removed:percent}} of the area removed\na change at the border can be cut while the label stays", font: diagram_text, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} · coupled augmentation & random crop · steps {{sequence_comparison.nav.pos_1}} to {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.story_steps}}: code and pipeline", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: stack, box: [40, 62, 190, 195], count: 4, offset: 8, fill: aqua, label: "before", highlight: [0]}
+      - {type: stack, box: [40, 240, 190, 375], count: 4, offset: 8, fill: magenta, label: "after", highlight: [0]}
+      - {type: arrow, points: [[235, 130], [350, 215]]}
+      - {type: arrow, points: [[235, 308], [350, 235]]}
+      - {type: box, box: [360, 145, 760, 310], text: "SequencePairDataset:\nconcatenates [before, after]\ninto one [2T, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Backbone.input_channels}}, H, W] clip", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[770, 228], [870, 228]]}
+      - {type: box, box: [880, 120, 1720, 335], text: "DataAugmenter (independent_frames: {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Data.data_augmentation.independent_frames}}):\none shared brightness, contrast, haze, and crop draw\n→ before and after NEVER differ in lighting during training", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - type: listing
+        box: [40, 455, 1720, 705]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/configurations/sequence_comparison/configuration_example.yaml, start: "    independent_frames:", end: "      random_crop:"}
+        highlights:
+          - {match: "independent_frames: False", sentences: [1]}
+          - {match: "random_crop: \\{ activated: True", sentences: [2]}
     narration:
-      - "The pair data set lays both members along one frame axis, so the augmentation draws a single brightness, contrast, haze and crop for both."
-      - "Say the after visit had a cloudier sky: training never shows such a lighting gap, so the model may read any photometric difference as a change."
-      - "The template also turns random crop on, removing up to {{sequence_comparison.l2.crop_area_removed:percent}} of the image, which can cut a change at the border while the label still says changed."
-      - "The proposed fix is one photometric draw per member, shared by its frames, with random crop off; the mechanism is confirmed, the gain is still a hypothesis."
+      - "The pair data set stacks before and after frames along one time axis."
+      - "With independent frames false, one brightness, contrast, haze, and crop draw applies to both members, hiding cross-visit lighting shifts."
+      - "In the template, random crop is also turned on right below its own warning comment."
 
-  - kind: yaml
-    title: "The augmentation of the template"
+  - kind: html
+    page: diagram
+    title: "Lighting shortcuts and cropped-out changes"
     code_reference: "vision_training/configurations/sequence_comparison/configuration_example.yaml · Data.data_augmentation"
-    source:
-      file: vision_training/configurations/sequence_comparison/configuration_example.yaml
-      keys: [Data.data_augmentation.independent_frames, Data.data_augmentation.types.random_crop]
-    highlights:
-      - {key: Data.data_augmentation.independent_frames, sentences: [0]}
-      - {match: "# Geometric augmentations, shared by both members", sentences: [0]}
-      - {key: Data.data_augmentation.types.random_crop, sentences: [0]}
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} · coupled augmentation & random crop · steps {{sequence_comparison.nav.pos_4}} and {{sequence_comparison.nav.pos_5}} of {{sequence_comparison.nav.story_steps}}: impact and fix", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 62, 550, 390], text: "production mismatch:\ncloud cover or camera angle\nchanges between visits\n\ntrained with coupled lighting,\nthe model can mistake a\nlighting shift for a real change", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [600, 62, 1130, 390], text: "why independent_frames: True\nis NOT the fix:\nit redraws lighting per frame,\ncreating artificial flicker\ninside every single clip\ninstead of between members", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 62, 1720, 390], text: "random_crop area math:\nmin side s = {{sequence_comparison.l2.minimum_side_kept:percent_label}}\nremoved = 1 − s² = {{sequence_comparison.l2.crop_area_removed:percent}}\n\na border change can be cut out\nwhile the changed label stays", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 425, 1720, 525], text: "status: mechanism confirmed in code; robustness gain on real data is a Hypothesis (not yet benchmarked)", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 555, 1720, 710], text: "fix (config + code): set random_crop to False in the template today; add an independent_members mode that draws\nphotometric and mild pose jitter once per member, shared across that member's frames", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
     narration:
-      - "In the file, independent frames is off, and random crop is on, right under a comment asking to turn off the geometric types that can change the pair class."
+      - "Still on accuracy {{sequence_comparison.nav.pos_2:words}}: in production, after visits arrive under different lighting or pose, which coupled training can mistake for real changes."
+      - "Enabling independent frames is not the answer either, because per-frame redraws add artificial flicker inside each clip."
+      - "With minimum side s at {{sequence_comparison.l2.minimum_side_kept:percent_label}}, random crop cuts up to {{sequence_comparison.l2.crop_area_removed:percent}} of area — risking cropping out border changes; the gain remains a hypothesis."
+      - "Fix: disable random crop in the template now, and add an independent members mode drawing lighting once per member."
+      - "That closes accuracy {{sequence_comparison.nav.pos_2:words}}."
 
-  - kind: text_panel
-    title: "Medium-severity hindrances"
-    font_size: 30
-    columns:
-      - heading: "the cross attention fusion"
-        lines:
-          - "LayerNorm(x + CrossAttn(x, y))"
-          - "  no positional encoding, no FFN"
-          - "  pulls before and after closer"
-          - "  before they are subtracted"
-          - "to try: [x, x - CrossAttn(x, y)]"
-          - "  or pre-norm with an FFN"
-      - heading: "shared sequence optimization"
-        lines:
-          - "recurrent backpropagation unclipped"
-          - "constant Adam: no warmup,"
-          - "  no weight decay, no EMA"
-          - "dropout on [a, b, b - a] separately"
-          - "weight decay, once set, on norms"
-          - "temporal convolution unnormalized"
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 3 OF 4 (L3.1, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} (done)\nlate average pooling destroys spatial position before comparison ({{sequence_comparison.l1.swap_gain:points}} on fixed-camera swap)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} (done)\ncoupled before/after augmentation (no independent_members mode) and default random_crop: True", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 385, 1720, 525], text: "Accuracy {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch3_total}} (smaller · next)\nMemberFusion cross_attention residual addition can pull before and after closer before subtracting", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 550, 1720, 690], text: "Accuracy {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch3_total}} (smaller)\nunclipped recurrent gradients, constant Adam with EMA off, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} dropout and unnormalized temporal convolutions", font: diagram_small, outline: dim}
     narration:
-      - "The cross attention fusion adds and normalizes with no positions and no feed-forward layer, which may pull the members together before their difference; the report suggests alternatives, none measured."
-      - "The shared sequence hindrances, from unclipped recurrent gradients to a constant learning rate, are covered in the sequence classification video."
+      - "Now the {{sequence_comparison.nav.ch3_smaller:words}} smaller accuracy items in full. First, accuracy {{sequence_comparison.nav.pos_3:words}}: cross-attention residual dilution."
+
+  # ACCURACY 3 OF 4 (L3.1): MemberFusion("cross_attention") residual addition
+  - kind: html
+    page: diagram
+    title: "Cross-attention residual addition can dilute differences"
+    code_reference: "vision_training/models/sequence/member_fusion.py · MemberFusion.attend_to_member"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch3_total}} (smaller · confirmed / hypothesis) · cross_attention fusion · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - type: listing
+        box: [40, 54, 1720, 210]
+        font: diagram_monospace_tiny
+        source: {file: vision_training/models/sequence/member_fusion.py, function: MemberFusion.attend_to_member, start: "        key_padding_mask =", end: "return self.attention_normalization"}
+        highlights:
+          - {match: "query_features \\+ attended_features", sentences: [0]}
+      - {type: box, box: [40, 232, 840, 525], text: "what the code does (Fusion.type: cross_attention):\ncomputes LayerNorm(x + CrossAttn(x, y))\nwith NO positional encoding, NO feed-forward block,\nand unnormalized post-ReLU inputs before the\ntemporal module and final after − before difference", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 232, 1720, 525], text: "why it matters (Hypothesis on accuracy):\nadding attended features from the other member\nblends before and after representations closer\ntogether right before subtracting them,\npotentially softening subtle change signals", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 555, 1720, 710], text: "fix to benchmark (code experiment): test explicit cross-difference [x, x − CrossAttn(x, y)] or a pre-norm\nblock with a feed-forward layer on real comparison data before replacing the default", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+    narration:
+      - "Under cross attention, attend to member applies layer normalization to query plus attended features, with no positions, no feed-forward layer, and unnormalized backbone features."
+      - "Blending features from the other member can pull before and after closer before subtracting them — a hypothesis on accuracy."
+      - "Fix to test: benchmark an explicit cross-difference vector or a pre-norm feed-forward block on your data."
+      - "That closes accuracy {{sequence_comparison.nav.pos_3:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> ACCURACY 4 OF 4 (L3.2, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 35, 1720, 175], text: "Accuracy {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.ch3_total}} (done)\nlate average pooling destroys spatial position before comparison ({{sequence_comparison.l1.swap_gain:points}} on fixed-camera swap)", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 200, 1720, 340], text: "Accuracy {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.ch3_total}} (done)\ncoupled before/after augmentation (no independent_members mode) and default random_crop: True", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 385, 1720, 525], text: "Accuracy {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.ch3_total}} (done)\nMemberFusion cross_attention residual addition can pull before and after closer before subtracting", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 550, 1720, 690], text: "Accuracy {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch3_total}} (smaller · next)\nunclipped recurrent gradients, constant Adam with EMA off, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} dropout and unnormalized temporal convolutions", font: diagram_small, outline: aqua, highlight: [0]}
+    narration:
+      - "Finally, accuracy {{sequence_comparison.nav.pos_4:words}}: shared sequence optimization hindrances inherited from the sequence core."
+
+  # ACCURACY 4 OF 4 (L3.2): Shared sequence optimization hindrances
+  - kind: html
+    page: diagram
+    title: "Shared sequence optimization hindrances"
+    code_reference: "vision_training/configurations/sequence_comparison/configuration_example.yaml · Optimization"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Accuracy {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.ch3_total}} (smaller · confirmed in code) · shared sequence optimization · full explanation", font: diagram_small, outline: aqua, text_colour: aqua}
+      - {type: box, box: [40, 60, 550, 470], text: "{{sequence_comparison.nav.pos_1}}) recurrent stability:\n{{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#TemporalModel.number_layers}}-layer bidirectional GRU/LSTM\ntrains with NO gradient clipping\nthrough time (BPTT spikes)\nand default LSTM forget bias", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [600, 60, 1130, 470], text: "{{sequence_comparison.nav.pos_2}}) optimizer & schedule:\nconstant {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.optimizer}} with warmup {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.warmup_iterations}},\nweight_decay {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.weight_decay}}, EMA {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.exponential_moving_average.activated}}\n\nif weight decay is enabled,\nit also shrinks norms and biases", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 60, 1720, 470], text: "{{sequence_comparison.nav.pos_3}}) head & temporal conv:\ndropout_rate {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} applied across\n[before, after, after − before]\nwith normalization {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.fully_connected_normalization}}\nTCN lacks norms and residuals", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 515, 1720, 710], text: "action (see the sequence classification audit video for full code details): add gradient clipping for recurrent models,\ntest cosine warmup + EMA + decoupled weight decay excluding norms, and tune head dropout with hidden normalization", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "First, the {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#TemporalModel.number_layers:words}}-layer bidirectional recurrent module trains with unclipped gradients through time."
+      - "Second, the template ships constant Adam with {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.warmup_iterations}} warm-up, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#Optimization.weight_decay}} weight decay, and EMA off, with uniform decay on norms once enabled."
+      - "Third, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ClassificationHead.dropout_rate}} dropout hits the fused vector without hidden normalization, and temporal convolutions lack normalization and skips."
+      - "Action: apply the sequence classification video's fixes — clip recurrent gradients, test cosine warm-up with EMA, and tune head dropout."
+      - "That closes accuracy {{sequence_comparison.nav.pos_4:words}} and finishes accuracy."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "Average pooling erases where a change happened", sentences: [0]}
-      - {text: "Fixed-camera swap: {{sequence_comparison.l1.swap_gain:points}} with a spatial pool", sentences: [1]}
-      - {text: "Random viewpoints: averaging stays right", sentences: [2]}
-      - {text: "One augmentation draw, and a crop that can cut the change", sentences: [3]}
+      - {text: "Late avg pooling erases position; spatial {{sequence_comparison.l1.pool_size}}×{{sequence_comparison.l1.pool_size}} gained {{sequence_comparison.l1.swap_gain:points}} on swaps", sentences: [0]}
+      - {text: "Keep average pooling for random-viewpoint counting ({{sequence_comparison.l1.counting_average:percent}})", sentences: [1]}
+      - {text: "Coupled lighting and random_crop ({{sequence_comparison.l2.crop_area_removed:percent}} area) need member-level mode", sentences: [2]}
+      - {text: "Smaller: cross-attention residual dilution and shared sequence defaults", sentences: [3]}
     narration:
-      - "To recap: averaging every frame map before the members meet removes the position of a change."
-      - "On a fixed-camera swap, a small spatial pool gained {{sequence_comparison.l1.swap_gain:points}}."
-      - "On counting with random viewpoints, averaging stayed slightly ahead, so the fix is an option, not a new default."
-      - "And both members share one augmentation draw, while the template crop can remove the very region that changed."
+      - "To recap: late averaging erases position, while spatial pre-pooling gained {{sequence_comparison.l1.swap_gain:points}} on fixed-camera swaps."
+      - "Average pooling still won counting at {{sequence_comparison.l1.counting_average:percent}}, so keep spatial pooling optional."
+      - "Disable random crop now and add member-level lighting augmentation."
+      - "Keep cross-attention alternatives and shared sequence optimization fixes in mind for tuning."
       - "The next chapter covers the metrics, the speed and the memory."

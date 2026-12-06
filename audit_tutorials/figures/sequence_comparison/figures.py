@@ -1,19 +1,43 @@
 """
 Facts of the sequence comparison audit video (audit_tutorials/storyboards/11_sequence_comparison), read from
 documentation/task_audit/sequence_comparison.md by the shared reader audit_reader.py: the scorecard of the report, the
-severity and status of every finding, and every number the chapters quote (the benchmark under-report, the size of the
-cross attention, the pooling ablations, the synchronizations and the memory of the padded batches), each read from the
-section of its finding so that a changed report changes the video, or stops the build when a number is gone. Started
-by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
+severity and status of every finding, navigation counts for headers and agendas, and every number the chapters quote
+(the benchmark under-report, the size of the cross attention, the pooling ablations, the synchronizations, the memory
+of the padded batches, and the smaller-item figures), each read from the section of its finding so that a changed
+report changes the video, or stops the build when a number is gone. Started by audit_tutorials/figures/make_figures.py,
+which writes the facts to facts.json for the storyboards.
 """
+
+import yaml
 
 from pathlib import Path
 from typing import Any, Dict, List
 
 from audit_tutorials.figures.audit_reader import build_series_facts, extract_fact, read_report
+from tutorial_builder.figure_context import find_repository_root
 
 # Report of the series, in the folder of the audit reports given as the experiments folder of the build
 REPORT_NAME = "sequence_comparison.md"
+
+# Template configuration of the task, read to derive worked example counts at the template batch size
+CONFIGURATION_PATH = Path("vision_training/configurations/sequence_comparison/configuration_example.yaml")
+
+# Report of the sequence classification task, whose verified non-issues cover the shared sequence core
+SHARED_CORE_REPORT_NAME = "sequence_classification.md"
+
+# Structural navigation counts of the single-video sequence comparison audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 3
+NAVIGATION_CHAPTER_2_SMALLER = 4
+NAVIGATION_CHAPTER_3_PRIORITY = 2
+NAVIGATION_CHAPTER_3_SMALLER = 2
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 1
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 1
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 2
+NAVIGATION_CHAPTER_4_SPEED_SMALLER = 1
+NAVIGATION_CHAPTER_5_TOPICS = 4
+NAVIGATION_MAXIMUM_POSITION = 7
 
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'non_issues' or
 # 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
@@ -38,6 +62,10 @@ FACT_PATTERNS = {
     "b3.weights_gibibytes": ("B3", r"\(~([0-9.]+) GiB FP32 weights", "number"),
     "b3.adam_gibibytes": ("B3", r"~([0-9.]+) GiB with Adam states", "number"),
     "b3.backbone_thousand_parameters": ("B3", r"on top of a ~([0-9]+)K-parameter backbone", "integer"),
+
+    # Smaller bugs: fusion width factors for transfer validation
+    "b4.concat_factor": ("B4", r"`([0-9]+) \* F'` vs", "integer"),
+    "b4.diff_factor": ("B4", r"vs `([0-9]+) \* F'`", "integer"),
 
     # Pooling before the fusion: the two regimes of the GB10 ablation
     "l1.average_parameters": ("L1", r"`repo lateAvgPool`, `([0-9  ]+)` params", "integer"),
@@ -70,7 +98,12 @@ FACT_PATTERNS = {
     # Coupled augmentation and the crop of the template
     "l2.crop_area_removed": ("L2", r"removing up to `([0-9.]+) %` of image area", "percent"),
 
+    # Long test pair exclusion example sequence length caps
+    "m2.short_cap": ("M2", r"`T([0-9]+)` vs `T[0-9]+`", "integer"),
+    "m2.long_cap": ("M2", r"`T[0-9]+` vs `T([0-9]+)`", "integer"),
+
     # Synchronizations of every forward pass
+    "p1.base_synchronizations": ("P1", r"### P1\. ([0-9]+) to `2\*B \+ [0-9]+`", "integer"),
     "p1.recurrent_slowdown_low": ("P1", r"`\.cpu\(\)` sync adds `\+([0-9.]+)–[0-9.]+ %`", "percent"),
     "p1.recurrent_slowdown_high": ("P1", r"`\.cpu\(\)` sync adds `\+[0-9.]+–([0-9.]+) %`", "percent"),
     "p1.mask_milliseconds": ("P1", r"mask adds `\+([0-9.]+) ms`", "number"),
@@ -78,7 +111,7 @@ FACT_PATTERNS = {
     "p1.sequence_normalization_slowdown": ("P1", r"`SequenceBatchNormalization` is `([0-9.]+)×` slower", "number"),
     "p1.mask_synchronizations": ("P1", r"runs ([0-9]+) CUDA boolean-mask `nonzero\(\)` syncs", "integer"),
 
-    # Memory of the unbucketed padded batches
+    # Memory of the unbucketed padded batches and OpenCV thread suggestion
     "p2.unbucketed_gibibytes": ("P2", r"\(`([0-9.]+) GiB` unbucketed", "number"),
     "p2.bucketed_gibibytes": ("P2", r"vs `([0-9.]+) GiB` with micro-batch", "number"),
     "p2.memory_ratio": ("P2", r"`([0-9.]+)×` reduction", "number"),
@@ -90,15 +123,11 @@ FACT_PATTERNS = {
     "p2.padded_batch_size": ("P2", r"in a batch of ([0-9]+) to [0-9]+ frames", "integer"),
     "p2.padded_frames": ("P2", r"in a batch of [0-9]+ to ([0-9]+) frames", "integer"),
     "p2.frames_per_batch": ("P2", r"over up to ([0-9]+) frames/batch", "integer"),
+    "p2.cv2_threads_low": ("P2", r"setNumThreads\(([0-9]+)\.\.[0-9]+\)", "integer"),
+    "p2.cv2_threads_high": ("P2", r"setNumThreads\([0-9]+\.\.([0-9]+)\)", "integer"),
 }
 
-
-# Report of the sequence classification task, whose verified non-issues cover the sequence code the comparator shares
-# (encode_frames, the masked temporal modules, the geometric augmentation drawn once per sequence), quoted by the
-# chapter of what already works
-SHARED_CORE_REPORT_NAME = "sequence_classification.md"
-
-# The shared-core non-issues quoted, read from that report so that the chapter stops building if they are withdrawn
+# The shared-core non-issues quoted in chapter 5, read from sequence_classification.md
 SHARED_CORE_PATTERNS = {
     "shared_core.encode_frames": ("non_issues", r"- `(encode_frames)` \(`frame_encoder.py", "text"),
     "shared_core.recurrent_packing": ("non_issues", r"`RecurrentTemporalModule` \(`(pack_padded_sequence)`\)", "text"),
@@ -108,41 +137,73 @@ SHARED_CORE_PATTERNS = {
 
 def build_padding_grid(long_frames: int, short_frames: int, pair_count: int) -> List[List[int]]:
     """
-    Draws the padded batch of the padding scenes as a grid of the frames of one member per pair: one row per pair,
-    one column per frame slot of the longest member, 1 for a real frame and 0 for a padding frame, the long pair of the
-    report first and the shorter pairs after it.
+    Builds the padded batch matrix for the benchmark and memory diagram scenes: one row per pair and one column per
+    frame slot of one member, 1 for a real frame and 0 for a black padding frame, placing the long pair first.
 
     Args:
-        long_frames (int): The frames of the long member of the report (its example of a long pair).
-        short_frames (int): The frames of the members of the shorter pairs.
-        pair_count (int): The pairs of the batch.
+        long_frames (int): The frame count of the long member in the report example.
+        short_frames (int): The frame count of each member of the shorter pairs.
+        pair_count (int): The total number of pairs in the batch.
 
     Returns:
-        List[List[int]]: The rows of the grid.
+        List[List[int]]: The binary occupancy grid of one member per pair.
     """
     rows = [[1] * long_frames]
     rows += [[1] * short_frames + [0] * (long_frames - short_frames) for _ in range(pair_count - 1)]
     return rows
 
 
-def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
+def build_navigation_facts() -> Dict[str, Any]:
     """
-    Builds the facts of the charts and worked examples from the numbers read: the values of the pooling ablation bars
-    and their error rates, the smallest side the random crop keeps, the padding grid of the benchmark and memory
-    scenes, the real and padded frame counts of that batch and the share of padding, and the parameters of the cross
-    attention recomputed from its width, checked against the number of the report.
-
-    Args:
-        facts (Dict[str, Any]): The facts read from the report.
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers and agendas of the sequence comparison audit video so no storyboard carries hard-coded cardinal counts.
 
     Returns:
-        Dict[str, Any]: The derived facts, by name.
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_speed_priority": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_speed_smaller": NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_speed_total": NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_total": (NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+                          + NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER),
+        "nav.ch5_topics": NAVIGATION_CHAPTER_5_TOPICS,
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
+def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Computes derived chart series and worked-example numbers from the facts extracted from sequence_comparison.md,
+    cross-checking the cross-attention parameter formula, swap error rates, and benchmark under-report ratio so any
+    mismatch stops the build before rendering.
+
+    Args:
+        facts (Dict[str, Any]): The raw facts read from the report.
+
+    Returns:
+        Dict[str, Any]: Derived facts for charts and worked examples, keyed by name.
 
     Raises:
-        ValueError: If the parameters recomputed from the frame features, the swap errors or the benchmark example
-            disagree with the numbers of the report.
+        ValueError: If recomputed attention parameters, swap error rates, or benchmark under-report disagree with
+            the report.
     """
-    # The attention of nn.MultiheadAttention holds 4 E² weights and 4 E biases, its LayerNorm 2 E parameters
+    # MultiheadAttention holds 4 E^2 weights and 4 E biases, and its LayerNorm holds 2 E parameters
     width = facts["b3.frame_features"]
     recomputed_parameters = 4 * width * width + 4 * width + 2 * width
     if recomputed_parameters != facts["b3.attention_parameters"]:
@@ -151,7 +212,7 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     if facts["b3.map_size"] * facts["b3.map_size"] * facts["b3.map_channels"] != width:
         raise ValueError("The flattened map of the report does not give its frame features.")
 
-    # The padded batch of the report: one long pair and shorter ones, both members padded to the longest member
+    # Padded batch example: one long pair and shorter pairs, both members padded to the longest member
     pair_count = facts["p2.shorter_pair_count"] + 1
     padding_grid = build_padding_grid(long_frames=facts["p2.long_pair_frames"],
                                       short_frames=facts["b2.example_short_frames"], pair_count=pair_count)
@@ -190,23 +251,41 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
 
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
-    Reads the facts of the sequence comparison audit video from its report, and the non-issues of the shared sequence
-    code from the sequence classification report; the video has no image figure, its charts being drawn by the diagram
-    elements of the storyboards from these facts.
+    Reads the facts of the sequence comparison audit video from its report, extracts the shared sequence-core
+    non-issues from sequence_classification.md, computes template-batch worked examples from live configuration, and
+    attaches navigation counts for the storyboards.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
         experiments_folder (Path): The folder of the audit reports, documentation/task_audit.
-        force (bool): Unused, nothing being cached.
+        force (bool): Unused, because all charts are drawn dynamically by storyboard diagram elements.
 
     Returns:
-        Dict[str, Any]: The facts of the series.
+        Dict[str, Any]: The complete fact dictionary of the sequence comparison audit series.
+
+    Raises:
+        ValueError: If the template batch size disagrees with the padded-batch example of the report.
     """
     facts = build_series_facts(report_path=experiments_folder / REPORT_NAME, fact_patterns=FACT_PATTERNS,
                                derive_facts=derive_facts)
 
+    # Read template batch size from live configuration to derive worked stall and pair-normalization row counts
+    repository_root = find_repository_root()
+    configuration = yaml.safe_load(stream=(repository_root / CONFIGURATION_PATH).read_text(encoding="utf-8"))
+    template_batch_size = configuration["ExperimentConfiguration"]["batch_size"]
+    if template_batch_size != facts["p2.padded_batch_size"]:
+        raise ValueError(f"Template batch_size is {template_batch_size}, but the report example uses "
+                         f"{facts['p2.padded_batch_size']}.")
+    facts.update({
+        "p1.max_synchronizations_at_template": facts["p1.base_synchronizations"] + 2 * template_batch_size,
+        "p3.allocated_rows_at_template": 2 * template_batch_size,
+        "p3.used_rows_at_template": template_batch_size,
+    })
+
     # Non-issues of the sequence code shared with the sequence classification task
     shared_core_report = read_report(report_path=experiments_folder / SHARED_CORE_REPORT_NAME)
-    for name, (place, pattern, kind) in SHARED_CORE_PATTERNS.items():
-        facts[name] = extract_fact(report=shared_core_report, place=place, pattern=pattern, kind=kind)
+    for fact_name, (place, pattern, kind) in SHARED_CORE_PATTERNS.items():
+        facts[fact_name] = extract_fact(report=shared_core_report, place=place, pattern=pattern, kind=kind)
+
+    facts.update(build_navigation_facts())
     return facts

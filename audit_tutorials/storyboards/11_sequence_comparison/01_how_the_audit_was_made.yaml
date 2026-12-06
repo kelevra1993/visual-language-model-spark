@@ -1,9 +1,8 @@
-# Sequence comparison audit, chapter 1: how documentation/task_audit/sequence_comparison.md was made (a static read of
-# the code, then short GB10 probes and ablations), what its statuses say about the strength of the evidence, its
-# scorecard, and where every finding acts on the path of a pair through the task. Coordinates of the html scenes are in
-# pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/sequence_comparison/figures.py. Colours of the categories in every audit video: red for the
-# bugs, aqua for accuracy and convergence, yellow for metrics and evaluation, violet for speed and memory.
+# Sequence comparison audit, chapter 1: how to follow this single-video audit, how each priority finding is told in
+# five steps and every smaller item in full, how documentation/task_audit/sequence_comparison.md was made (static code
+# audit plus idle-GPU GB10 probes and real SequenceComparator ablations), the scores used, the scorecard, and where
+# every finding acts along the pair pipeline. Coordinates in pixels (1760 x 740). Colours: red bugs, aqua accuracy,
+# yellow metrics, violet speed and memory.
 series: sequence_comparison
 series_title: "Audit · Sequence Comparison (CMP)"
 chapter: 1
@@ -12,16 +11,65 @@ output_name: audit_sequence_comparison_01_how_the_audit_was_made
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [sequence_comparison]
+# 0, 1: score scale endpoints and logit temperature baseline named when introducing the evaluation scores
+literal_numbers: ["0", "1", one, two]
 references:
   - "documentation/task_audit/sequence_comparison.md"
   - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+  - "vision_training/models/sequence/sequence_comparator.py · SequenceComparator"
 scenes:
   - kind: title_card
     heading: "The sequence comparison audit"
     subheading: "What was found, how it was proven, and what to change first"
     footnote: "Audit · Sequence Comparison (CMP) · the first chapter"
     narration:
-      - "This video walks through the audit of the sequence comparison task, which gives one class to a pair of frame sequences: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+      - "This video walks through the audit of the sequence comparison task, which assigns one class to a pair of before and after frame sequences: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How to follow this video"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "top bar & footnote: Audit · Sequence Comparison (CMP) · chapter {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.chapters_total}}\nshows which task you are watching and which chapter you are in", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 140, 360, 380], text: "ch {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.chapters_total}}\nMethod, scores\n\nscorecard and\npipeline map", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [380, 140, 700, 380], text: "ch {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.chapters_total}}\nThe bugs\n\n{{sequence_comparison.nav.ch2_priority}} priority + {{sequence_comparison.nav.ch2_smaller}} smaller\n({{sequence_comparison.nav.ch2_total}} in total)", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [720, 140, 1040, 380], text: "ch {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.chapters_total}}\nAccuracy\n\n{{sequence_comparison.nav.ch3_priority}} priority + {{sequence_comparison.nav.ch3_smaller}} smaller\n({{sequence_comparison.nav.ch3_total}} in total)", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1060, 140, 1380, 380], text: "ch {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.chapters_total}}\nMetrics & speed\n\n{{sequence_comparison.nav.ch4_metrics_total}} metrics + {{sequence_comparison.nav.ch4_speed_total}} speed\n({{sequence_comparison.nav.ch4_total}} in total)", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1400, 140, 1720, 380], text: "ch {{sequence_comparison.nav.pos_5}} of {{sequence_comparison.nav.chapters_total}}\nWhat next\n\nwhat holds, fix order,\nQ&A, re-eval", font: diagram_small, outline: border, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 415, 1720, 700], text: "how every finding is tracked on screen:\n• chapters {{sequence_comparison.nav.pos_2}} to {{sequence_comparison.nav.pos_5}} open with an agenda and return to that agenda before every new finding\n• every finding screen carries a top marker naming its position, plain title and story step\n• every finding ends with an explicit closing sentence before the next one begins", font: diagram_text, outline: border, appear: 6, highlight: [6]}
+    narration:
+      - "First, the header and footnote: the top bar names sequence comparison, and the footnote shows which chapter of {{sequence_comparison.nav.chapters_total:words}} you are in."
+      - "Chapter {{sequence_comparison.nav.pos_1:words}} covers the audit method, the scores, the scorecard, and the pipeline map."
+      - "Chapter {{sequence_comparison.nav.pos_2:words}} covers all {{sequence_comparison.nav.ch2_total:words}} bugs: {{sequence_comparison.nav.ch2_priority:words}} priority and {{sequence_comparison.nav.ch2_smaller:words}} smaller."
+      - "Chapter {{sequence_comparison.nav.pos_3:words}} covers all {{sequence_comparison.nav.ch3_total:words}} accuracy findings: {{sequence_comparison.nav.ch3_priority:words}} priority and {{sequence_comparison.nav.ch3_smaller:words}} smaller."
+      - "Chapter {{sequence_comparison.nav.pos_4:words}} covers {{sequence_comparison.nav.ch4_metrics_total:words}} metric and {{sequence_comparison.nav.ch4_speed_total:words}} speed findings."
+      - "Chapter {{sequence_comparison.nav.pos_5:words}} covers what works, a fix order, common questions, and checkpoint re-evaluation."
+      - "Every chapter opens with an agenda, returns before each finding, marks every screen at the top, and closes each finding explicitly."
+
+  - kind: html
+    page: diagram
+    title: "How each finding is told"
+    code_reference: "audit_tutorials/README.md"
+    elements:
+      - {type: box, box: [40, 40, 340, 270], text: "step {{sequence_comparison.nav.pos_1}} of {{sequence_comparison.nav.story_steps}}\nthe situation\nwhen you meet it\nin your own run", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[346, 155], [380, 155]]}
+      - {type: box, box: [386, 40, 686, 270], text: "step {{sequence_comparison.nav.pos_2}} of {{sequence_comparison.nav.story_steps}}\nwhat is meant\nto happen\na simple picture", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[692, 155], [726, 155]], appear: 1}
+      - {type: box, box: [732, 40, 1032, 270], text: "step {{sequence_comparison.nav.pos_3}} of {{sequence_comparison.nav.story_steps}}\nwhat the code\ndoes instead\nand which line", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1038, 155], [1072, 155]], appear: 2}
+      - {type: box, box: [1078, 40, 1378, 270], text: "step {{sequence_comparison.nav.pos_4}} of {{sequence_comparison.nav.story_steps}}\nwhat you see,\nthe test card\nor code proof", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: arrow, points: [[1384, 155], [1418, 155]], appear: 3}
+      - {type: box, box: [1424, 40, 1724, 270], text: "step {{sequence_comparison.nav.pos_5}} of {{sequence_comparison.nav.story_steps}}\nthe fix, why it\nworks, and\nwhat to do now", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 340, 1724, 505], text: "smaller findings are never squeezed into one-line lists:\neach gets its own screen covering the situation, the plain problem, why it matters, and the action to take", font: diagram_text, outline: border, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 540, 1724, 700], text: "every formula symbol, bar and grid is explained before any conclusion,\nand on busy screens, the part being talked about is always lit up", font: diagram_text, outline: border, appear: 6, highlight: [6]}
+    narration:
+      - "Each priority finding uses {{sequence_comparison.nav.story_steps:words}} steps: first, the situation in your run."
+      - "Second, what the code is meant to do."
+      - "Third, what it does instead, with exact lines highlighted."
+      - "Fourth, what you see and how it was proven — with a blue test card before measured runs."
+      - "Fifth, the fix, why it works, and what to do now."
+      - "Smaller items never go in one-line lists: each gets its own screen with problem, impact, and action."
+      - "Every symbol, grid, and bar is explained first, and the active part of each screen lights up."
 
   - kind: html
     page: diagram
@@ -32,17 +80,39 @@ scenes:
       - {type: arrow, points: [[550, 140], [610, 140]], appear: 1}
       - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes and ablations\n{{sequence_comparison.audit.first_measurement_date}} to {{sequence_comparison.audit.last_measurement_date}}\nthe real SequenceComparator\non synthetic pairs", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
       - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
-      - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1220, 30, 1740, 250], text: "the report + live code\nseverity, status, lines, fix\nverified against live\nvision_training/ code", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
       - {type: box, box: [20, 300, 560, 470], text: "Confirmed\nproven by reading the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
       - {type: box, box: [610, 300, 1150, 470], text: "a status naming GB10\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
       - {type: box, box: [1200, 300, 1740, 470], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
-      - {type: box, box: [20, 530, 1740, 710], text: "measured runs: {{sequence_comparison.l1.swap_steps}} to {{sequence_comparison.l1.counting_steps:,}} steps, synthetic pairs, one run per variant\nread a gain as its direction and its order of magnitude, not as the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [20, 520, 1740, 710], text: "measured ablations: {{sequence_comparison.l1.swap_steps}} to {{sequence_comparison.l1.counting_steps:,}} steps on synthetic pairs, one run per variant\nread every measured gain as a direction and order of magnitude, not as the exact number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
-      - "The claims a measurement could settle were then run on the GB10 GPU, with the real SequenceComparator on synthetic pairs."
-      - "The report gives every finding a severity, a status, its lines and a fix."
-      - "The status is the strength of the evidence: Confirmed is proven in the code, a status naming GB10 is measured, and Hypothesis is not measured."
-      - "The measured runs are short, {{sequence_comparison.l1.swap_steps}} to {{sequence_comparison.l1.counting_steps:,}} steps on synthetic data, so read a gain as a direction, not as the number your data will give."
+      - "The audit started with a read-only pass over the code, citing exact files and lines."
+      - "Claims a run could settle then ran on an idle GB10 with the real sequence comparator on synthetic pairs."
+      - "Every claim was also checked against live code to note fixes already landed."
+      - "Confirmed means code proof, GB10 means measured on GPU, and Hypothesis means not measured."
+      - "Measured runs lasted {{sequence_comparison.l1.swap_steps}} to {{sequence_comparison.l1.counting_steps:,}} steps on synthetic data: treat each gain as a direction."
+
+  - kind: html
+    page: diagram
+    title: "The scores used in this video"
+    code_reference: "documentation/task_audit/sequence_comparison.md"
+    elements:
+      - {type: box, box: [40, 15, 430, 143], text: "pair accuracy & error", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [460, 15, 1720, 143], text: "share of test pairs classified correctly (or missed: error rate = 1 minus accuracy); gaps reported in percentage points", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 158, 430, 286], text: "class thresholds", font: diagram_bold, fill: yellow, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [460, 158, 1720, 286], text: "per-class probability cut-offs reaching target precision (template {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision}}) at logit temperature 1", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 430, 429], text: "parameter count", font: diagram_bold, fill: red, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [460, 301, 1720, 429], text: "trainable weights in the backbone, fusion, and head, alongside FP32 weight and Adam state gibibytes", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 430, 572], text: "benchmark ratio", font: diagram_bold, fill: red, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [460, 444, 1720, 572], text: "ratio of padded frames executed by maskless exports to real frames counted as the throughput divisor", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 430, 715], text: "latency & memory", font: diagram_bold, fill: violet, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [460, 587, 1720, 715], text: "forward-pass milliseconds, percentage slowdown from CPU stalls, and peak CUDA allocator gibibytes", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+    narration:
+      - "Here are the scores: pair accuracy and error rate measure whole-pair classification, with changes in percentage points."
+      - "Class thresholds find the cut-off reaching target precision, {{config:vision_training/configurations/sequence_comparison/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision}} by default, at temperature 1."
+      - "Parameter counts track trainable weights and optimizer gibibytes."
+      - "The benchmark ratio compares padded export frames against the real frames dividing throughput."
+      - "Speed findings report milliseconds, stall slowdowns, and peak GPU gibibytes."
 
   - kind: html
     page: diagram
@@ -50,65 +120,74 @@ scenes:
     code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
     elements:
       - type: grouped_bars
-        box: [40, 40, 1100, 700]
+        box: [40, 40, 1080, 700]
         orientation: horizontal
         groups: "{{sequence_comparison.scorecard.category_names}}"
         label_width: 330
         series:
           - {name: "priority findings, the overview table", colour: aqua, values: "{{sequence_comparison.scorecard.category_counts}}", value_labels: "{{sequence_comparison.scorecard.category_count_labels}}"}
-          - {name: "medium and low items", colour: dim, values: "{{sequence_comparison.scorecard.grouped_counts}}", value_labels: "{{sequence_comparison.scorecard.grouped_count_labels}}"}
-        highlight: [0]
-      - {type: box, box: [1160, 60, 1740, 300], text: "{{sequence_comparison.scorecard.measured}} priority findings\nmeasured on the GB10\n{{sequence_comparison.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [1160, 360, 1740, 680], text: "no section of verified\nnon-issues: the last\nchapter gathers\nwhat holds up", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+          - {name: "smaller items, explained in full", colour: dim, values: "{{sequence_comparison.scorecard.grouped_counts}}", value_labels: "{{sequence_comparison.scorecard.grouped_count_labels}}"}
+        highlight: [0, 1]
+      - {type: box, box: [1160, 60, 1740, 320], text: "{{sequence_comparison.scorecard.measured}} priority findings\nmeasured on the GB10\n{{sequence_comparison.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1160, 370, 1740, 680], text: "no separate non-issues section:\nChapter {{sequence_comparison.nav.pos_5}} gathers what holds up,\nincluding shared sequence code\nand live allocator fixes", font: diagram_small, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "The report holds {{sequence_comparison.scorecard.total:words}} priority findings and {{sequence_comparison.scorecard.grouped_total:words}} smaller items: {{sequence_comparison.scorecard.bugs:words}} bugs, {{sequence_comparison.scorecard.accuracy:words}} on accuracy, {{sequence_comparison.scorecard.metrics:words}} on metrics and {{sequence_comparison.scorecard.speed:words}} on speed."
-      - "Of the priority findings, {{sequence_comparison.scorecard.measured:words}} were measured on the GPU, and {{sequence_comparison.scorecard.static:words}} rest on the code itself."
-      - "This report lists no verified non-issues, so the last chapter gathers what holds up."
+      - "Aqua bars show {{sequence_comparison.scorecard.total:words}} priority findings: {{sequence_comparison.scorecard.bugs:words}} bugs, {{sequence_comparison.scorecard.accuracy:words}} accuracy, {{sequence_comparison.scorecard.metrics:words}} metric, and {{sequence_comparison.scorecard.speed:words}} speed."
+      - "Gray bars show {{sequence_comparison.scorecard.grouped_total:words}} smaller items, every one explained in full."
+      - "{{sequence_comparison.scorecard.measured:words}} priority findings were measured on GB10, and {{sequence_comparison.scorecard.static:words}} rest on static code proofs."
+      - "With no separate non-issues list, chapter {{sequence_comparison.nav.pos_5:words}} gathers what already holds up."
 
   - kind: html
     page: diagram
     title: "Where the findings act"
     code_reference: "vision_training/models/sequence/sequence_comparator.py · SequenceComparator"
     elements:
-      - {type: box, box: [20, 30, 340, 170], text: "template\nconfiguration", font: diagram_small, outline: border}
+      - {type: box, box: [20, 30, 340, 170], text: "template\nconfiguration", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[344, 100], [366, 100]]}
-      - {type: box, box: [370, 30, 690, 170], text: "pair data set,\ncollate, augmentation", font: diagram_small, outline: border}
+      - {type: box, box: [370, 30, 690, 170], text: "pair data set,\ncollate, augmentation", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[694, 100], [716, 100]]}
-      - {type: box, box: [720, 30, 1040, 170], text: "frame encoder:\nbackbone, pooling", font: diagram_small, outline: border}
+      - {type: box, box: [720, 30, 1040, 170], text: "frame encoder:\nbackbone, pooling", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1044, 100], [1066, 100]]}
-      - {type: box, box: [1070, 30, 1390, 170], text: "temporal module,\nfusion, head", font: diagram_small, outline: border}
+      - {type: box, box: [1070, 30, 1390, 170], text: "temporal module,\nfusion, head", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1394, 100], [1416, 100]]}
-      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation,\nthresholds, export", font: diagram_small, outline: border}
+      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation,\nthresholds, export", font: diagram_small, outline: border, highlight: [0]}
       - {type: box, box: [40, 200, 320, 270], text: "test folder", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
       - {type: box, box: [40, 285, 320, 355], text: "random crop", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 370, 320, 440], text: "split counts", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
       - {type: box, box: [390, 200, 670, 270], text: "padding memory", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
       - {type: box, box: [390, 285, 670, 355], text: "dropped long pairs", font: diagram_small, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
       - {type: box, box: [390, 370, 670, 440], text: "coupled augmentation", font: diagram_small, outline: aqua, text_colour: aqua, appear: 2, highlight: [2]}
       - {type: box, box: [740, 200, 1020, 270], text: "pooling before fusion", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
       - {type: box, box: [740, 285, 1020, 355], text: "CPU synchronizations", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [740, 370, 1020, 440], text: "unused norm rows", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
       - {type: box, box: [1090, 200, 1370, 270], text: "oversized attention", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
       - {type: box, box: [1090, 285, 1370, 355], text: "diluted differences", font: diagram_small, outline: aqua, text_colour: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [1090, 370, 1370, 440], text: "transfer & lengths", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
       - {type: box, box: [1440, 200, 1720, 270], text: "thresholds on test", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
       - {type: box, box: [1440, 285, 1720, 355], text: "benchmark frames", font: diagram_small, outline: red, text_colour: red, appear: 4, highlight: [4]}
+      - {type: box, box: [1440, 370, 1720, 440], text: "FP16 & temperature", font: diagram_small, outline: yellow, text_colour: yellow, appear: 4, highlight: [4]}
       - {type: box, box: [20, 560, 425, 640], text: "bugs", font: diagram_small, fill: red, text_colour: card}
       - {type: box, box: [455, 560, 860, 640], text: "accuracy and convergence", font: diagram_small, fill: aqua, text_colour: card}
       - {type: box, box: [890, 560, 1295, 640], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
       - {type: box, box: [1325, 560, 1730, 640], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
     narration:
-      - "Here each finding sits where it acts on the path of a pair: red for bugs, aqua for accuracy, yellow for metrics and violet for speed."
-      - "The template carries a wrong test folder and a crop that can cut the change out."
-      - "The data set pads every member to the longest one, drops the long pairs, and augments both members alike."
-      - "The frame encoder averages away where things changed, and stalls the GPU on the CPU."
-      - "The fusion can build an attention of over a billion parameters, while the evaluation fits its thresholds on the test split and the benchmark times the formats on different frames."
+      - "Follow a pair across the pipeline: red for bugs, aqua for accuracy, yellow for metrics, violet for speed."
+      - "The template and startup carry a leaking test folder, random crop, and unmapped split counts."
+      - "The pair data set pads batches, drops long pairs silently, and augments both members alike."
+      - "The frame encoder averages away positions, stalls the GPU, and wastes pair-normalization rows."
+      - "Fusion and temporal layers risk oversized attention and transfer gaps, while evaluation mixes test thresholds with skewed benchmark frames."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "A static read first, then GB10 measurements", sentences: [0]}
-      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
-      - {text: "Every finding placed on the path of a pair", sentences: [2]}
+      - {text: "Header, agendas, top markers and closings track every finding", sentences: [0]}
+      - {text: "Priority findings use {{sequence_comparison.nav.story_steps}} steps; smaller items get full screens", sentences: [1]}
+      - {text: "Code reads + GB10 probes, verified against live code", sentences: [2]}
+      - {text: "{{sequence_comparison.scorecard.total}} priority and {{sequence_comparison.scorecard.grouped_total}} smaller findings across bugs, accuracy, metrics and speed", sentences: [3]}
+      - {text: "Scores: pair accuracy, thresholds, parameters, ratios, ms and GiB", sentences: [4]}
     narration:
-      - "To recap: the audit read the code first, then measured what reading could not settle."
-      - "The status tells how strong a finding is, and the short runs give directions rather than final numbers."
-      - "And the map shows where each finding acts, from the template to the export."
+      - "To recap: agendas, top markers, and closings always show where you are."
+      - "Priority findings use {{sequence_comparison.nav.story_steps:words}} steps; smaller items get full screens."
+      - "Code reads prove behavior while short synthetic GB10 runs show direction."
+      - "There are {{sequence_comparison.scorecard.total:words}} priority and {{sequence_comparison.scorecard.grouped_total:words}} smaller findings across all categories."
+      - "Every score is named up front, from pair accuracy to latency and memory."
       - "The next chapter opens the bugs."
