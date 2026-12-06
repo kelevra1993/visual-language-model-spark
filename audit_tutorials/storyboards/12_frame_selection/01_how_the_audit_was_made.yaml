@@ -1,10 +1,10 @@
-# Frame selection audit, chapter 1: how documentation/task_audit/frame_selection.md was made (a static read of the
-# code, then short GB10 probes, checks of a converged checkpoint and ablations of the real FrameSelector), what its
-# statuses say about the strength of the evidence, the setup of its measured runs, its scorecard, and where every
-# priority finding acts on the path of a sequence through the task. Coordinates of the html scenes are in pixels of the
-# content area (1760 x 740); the facts are read from the report by audit_tutorials/figures/frame_selection/figures.py.
-# Colours of the categories in every audit video: red for the bugs, aqua for accuracy and convergence, yellow for
-# metrics and evaluation, violet for speed and memory.
+# Frame selection audit, chapter 1: how to follow this five-chapter audit video, how each priority finding is told in
+# five steps and every smaller item in full, how documentation/task_audit/frame_selection.md was made (static code
+# audit, GB10 probes, converged-checkpoint checks and real 256x256 FrameSelector ablations), the scores used in this
+# video, the scorecard, and where every finding acts along the frame selection pipeline. Coordinates of html scenes
+# are in pixels of the content area (1760 x 740); facts are read from the report by
+# audit_tutorials/figures/frame_selection/figures.py. Category colours: red for bugs, aqua for accuracy and
+# convergence, yellow for metrics and evaluation, violet for speed and memory.
 series: frame_selection
 series_title: "Audit · Frame Selection (SEL)"
 chapter: 1
@@ -13,9 +13,12 @@ output_name: audit_frame_selection_01_how_the_audit_was_made
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [frame_selection]
+# 0, zero: zero separate non-issue entries in the report, zero-cost references
+literal_numbers: ["0", zero]
 references:
   - "documentation/task_audit/frame_selection.md"
   - "audit_tutorials/figures/audit_reader.py · build_scorecard"
+  - "vision_training/models/sequence/frame_selector.py · FrameSelector"
 scenes:
   - kind: title_card
     heading: "The frame selection audit"
@@ -23,6 +26,52 @@ scenes:
     footnote: "Audit · Frame Selection (SEL) · the first chapter"
     narration:
       - "This video walks through the audit of the frame selection task, which picks the best frames of every wanted class in a sequence: for every finding, what goes wrong, how it was proven, the fix, and what the fix gained when it was measured."
+
+  - kind: html
+    page: diagram
+    title: "How to follow this video"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 15, 1720, 110], text: "top bar & footnote: Audit · Frame Selection (SEL) · chapter {{frame_selection.nav.pos_1}} of {{frame_selection.nav.chapters_total}}\nshows which task you are watching and which chapter you are in", font: diagram_text, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 140, 360, 380], text: "ch {{frame_selection.nav.pos_1}} of {{frame_selection.nav.chapters_total}}\nMethod, scores\n\nscorecard and\npipeline map", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [380, 140, 700, 380], text: "ch {{frame_selection.nav.pos_2}} of {{frame_selection.nav.chapters_total}}\nThe bugs\n\n{{frame_selection.nav.ch2_priority}} priority + {{frame_selection.nav.ch2_smaller}} smaller\n({{frame_selection.nav.ch2_total}} in total)", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [720, 140, 1040, 380], text: "ch {{frame_selection.nav.pos_3}} of {{frame_selection.nav.chapters_total}}\nAccuracy\n\n{{frame_selection.nav.ch3_priority}} priority + {{frame_selection.nav.ch3_smaller}} smaller\n({{frame_selection.nav.ch3_total}} in total)", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1060, 140, 1380, 380], text: "ch {{frame_selection.nav.pos_4}} of {{frame_selection.nav.chapters_total}}\nMetrics & speed\n\n{{frame_selection.nav.ch4_metrics_total}} metrics + {{frame_selection.nav.ch4_speed_total}} speed\n({{frame_selection.nav.ch4_total}} in total)", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [1400, 140, 1720, 380], text: "ch {{frame_selection.nav.pos_5}} of {{frame_selection.nav.chapters_total}}\nWhat next\n\nwhat holds, changes,\nfix order, Q&A", font: diagram_small, outline: border, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 415, 1720, 700], text: "how every finding is tracked on screen:\n• chapters {{frame_selection.nav.pos_2}} to {{frame_selection.nav.pos_5}} open with an agenda and return to that agenda before every new finding\n• every finding screen carries a top marker naming its position, plain title and story step\n• every finding ends with an explicit closing sentence before the next one begins", font: diagram_text, outline: border, appear: 6, highlight: [6]}
+    narration:
+      - "First, the header and footnote: the top bar names frame selection, and the footnote tracks which chapter of {{frame_selection.nav.chapters_total:words}} you are in."
+      - "Chapter {{frame_selection.nav.pos_1:words}} covers the audit method, the scores, the scorecard, and the pipeline map."
+      - "Chapter {{frame_selection.nav.pos_2:words}} covers all {{frame_selection.nav.ch2_total:words}} bugs: {{frame_selection.nav.ch2_priority:words}} priority and {{frame_selection.nav.ch2_smaller:words}} smaller."
+      - "Chapter {{frame_selection.nav.pos_3:words}} covers all {{frame_selection.nav.ch3_total:words}} accuracy findings: {{frame_selection.nav.ch3_priority:words}} priority and {{frame_selection.nav.ch3_smaller:words}} smaller."
+      - "Chapter {{frame_selection.nav.pos_4:words}} covers {{frame_selection.nav.ch4_metrics_total:words}} metric and {{frame_selection.nav.ch4_speed_total:words}} speed findings."
+      - "Chapter {{frame_selection.nav.pos_5:words}} covers what holds, what changed on GPU, a fix order, and common questions."
+      - "Every chapter opens with an agenda, returns before each finding, marks every screen at the top, and closes each finding explicitly."
+
+  - kind: html
+    page: diagram
+    title: "How each finding is told"
+    code_reference: "audit_tutorials/README.md"
+    elements:
+      - {type: box, box: [40, 40, 340, 270], text: "step {{frame_selection.nav.pos_1}} of {{frame_selection.nav.story_steps}}\nthe situation\nwhen you meet it\nin your own run", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[346, 155], [380, 155]]}
+      - {type: box, box: [386, 40, 686, 270], text: "step {{frame_selection.nav.pos_2}} of {{frame_selection.nav.story_steps}}\nwhat is meant\nto happen\na simple picture", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[692, 155], [726, 155]], appear: 1}
+      - {type: box, box: [732, 40, 1032, 270], text: "step {{frame_selection.nav.pos_3}} of {{frame_selection.nav.story_steps}}\nwhat the code\ndoes instead\nand which line", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1038, 155], [1072, 155]], appear: 2}
+      - {type: box, box: [1078, 40, 1378, 270], text: "step {{frame_selection.nav.pos_4}} of {{frame_selection.nav.story_steps}}\nwhat you see,\nthe test card\nor code proof", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: arrow, points: [[1384, 155], [1418, 155]], appear: 3}
+      - {type: box, box: [1424, 40, 1724, 270], text: "step {{frame_selection.nav.pos_5}} of {{frame_selection.nav.story_steps}}\nthe fix, why it\nworks, and\nwhat to do now", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 340, 1724, 505], text: "smaller findings are never squeezed into one-line lists:\neach gets its own screen covering the situation, the plain problem, why it matters, and the action to take", font: diagram_text, outline: border, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 540, 1724, 700], text: "every term, curve and bar is explained before any conclusion,\nand on busy screens, the part being talked about is always lit up", font: diagram_text, outline: border, appear: 6, highlight: [6]}
+    narration:
+      - "Each priority finding uses {{frame_selection.nav.story_steps:words}} steps: first, the situation in your run."
+      - "Second, what the code is meant to do."
+      - "Third, what it does instead, with the exact line highlighted."
+      - "Fourth, what you see and how it was proven — with a blue test card before measured runs."
+      - "Fifth, the fix, why it works, and what to do now."
+      - "Smaller items never go in single-line lists: each gets its own screen with problem, impact, and action."
+      - "Every term, curve, and bar is explained first, and the active part of each screen lights up."
 
   - kind: html
     page: diagram
@@ -34,16 +83,38 @@ scenes:
       - {type: box, box: [620, 30, 1140, 250], text: "GB10 probes, checkpoint\nchecks and ablations\n{{frame_selection.audit.first_measurement_date}} to {{frame_selection.audit.last_measurement_date}}\nthe real FrameSelector", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
       - {type: arrow, points: [[1150, 140], [1210, 140]], appear: 2}
       - {type: box, box: [1220, 30, 1740, 250], text: "the report\none section per finding:\nseverity, status, lines, fix", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [20, 290, 560, 430], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
-      - {type: box, box: [610, 290, 1150, 430], text: "Confirmed (GB10)\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [1200, 290, 1740, 430], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
-      - {type: box, box: [20, 470, 1740, 720], text: "the ablation: {{frame_selection.l1.model}} on {{frame_selection.l1.data_name}}, {{frame_selection.l1.image_size}}×{{frame_selection.l1.image_size}} pixels\n{{frame_selection.l1.train_sequences:,}} training and {{frame_selection.l1.test_sequences}} test sequences, {{frame_selection.l1.steps:,}} cosine steps, batch {{frame_selection.l1.batch_size}}, seed {{frame_selection.l1.seed}}\nshort synthetic runs: a direction, not the number of your data", font: diagram_text, outline: red, appear: 4, highlight: [4]}
+      - {type: box, box: [20, 300, 560, 445], text: "Confirmed\nproven in the code", font: diagram_text, outline: border, appear: 3, highlight: [3]}
+      - {type: box, box: [610, 300, 1150, 445], text: "Confirmed (GB10)\nmeasured on the GPU", font: diagram_text, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [1200, 300, 1740, 445], text: "Hypothesis\nplausible, not measured", font: diagram_text, outline: dim, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 485, 1740, 720], text: "ablations: {{frame_selection.l1.model}} on {{frame_selection.l1.data_name}}, {{frame_selection.l1.image_size}}×{{frame_selection.l1.image_size}} pixels, {{frame_selection.l1.train_sequences:,}} train / {{frame_selection.l1.test_sequences}} test sequences\n{{frame_selection.l1.steps:,}} cosine steps, batch {{frame_selection.l1.batch_size}}, seed {{frame_selection.l1.seed}} · converged checks on Iteration_{{frame_selection.b3.converged_iteration}}\nshort synthetic runs: a direction, not the number of your data", font: diagram_small, outline: red, appear: 4, highlight: [4]}
     narration:
-      - "The audit began as a read-only pass over the code, every claim citing its file and lines."
-      - "What a measurement could settle was then run on the GB10 GPU, up to ablations of the real FrameSelector."
-      - "The report gives every finding a severity, a status, its lines and a fix."
-      - "The status is the strength of the evidence: proven in the code, measured on the GB10, or a hypothesis."
-      - "Say your data is unlike these {{frame_selection.l1.image_size}} pixel synthetic shapes, trained for {{frame_selection.l1.steps:,}} steps: read every gain as a direction, not as the number of your data."
+      - "The audit started with a read-only pass over frame selection code, citing exact files and lines."
+      - "Claims a run could settle then ran on GB10: probes, checkpoint checks, and real frame selector ablations."
+      - "Each report section records severity, status, code lines, and a fix."
+      - "Confirmed means code proof, GB10 means measured on GPU, and Hypothesis means unmeasured."
+      - "Ablations ran {{frame_selection.l1.steps:,}} steps on {{frame_selection.l1.image_size}}-pixel synthetic shapes, seed {{frame_selection.l1.seed}}: treat gains as directions."
+
+  - kind: html
+    page: diagram
+    title: "The scores used in this video"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 15, 440, 143], text: "Hungarian accuracy", font: diagram_bold, fill: aqua, text_colour: card, highlight: [0]}
+      - {type: box, box: [470, 15, 1720, 143], text: "share of true frames chosen by optimal Hungarian assignment across wanted classes", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: box, box: [40, 158, 440, 286], text: "Greedy accuracy", font: diagram_bold, fill: aqua, text_colour: card, appear: 1, highlight: [1]}
+      - {type: box, box: [470, 158, 1720, 286], text: "share of true frames chosen by per-frame argmax then trimming and completing classes", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 301, 440, 429], text: "Fully right sequences", font: diagram_bold, fill: aqua, text_colour: card, appear: 2, highlight: [2]}
+      - {type: box, box: [470, 301, 1720, 429], text: "exact sequence match: every single wanted class in the sequence picked without error", font: diagram_small, outline: aqua, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 444, 440, 572], text: "Recall @ target precision", font: diagram_bold, fill: yellow, text_colour: card, appear: 3, highlight: [3]}
+      - {type: box, box: [470, 444, 1720, 572], text: "share of true frames kept above a class threshold promising {{config:vision_training/configurations/frame_selection/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision:percent_label}} precision (else low_confidence)", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 587, 440, 715], text: "Stalls, time & RAM", font: diagram_bold, fill: violet, text_colour: card, appear: 4, highlight: [4]}
+      - {type: box, box: [470, 587, 1720, 715], text: "GPU-to-CPU synchronization stalls per step, step slowdown percent, milliseconds, and memory factor", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+    narration:
+      - "Here are the scores: Hungarian accuracy is the share of true frames picked by optimal assignment."
+      - "Greedy accuracy scores per-frame argmax, then trimming extras and filling short classes."
+      - "Fully right sequences require every wanted class picked with zero errors."
+      - "Recall at target precision counts true frames above the {{config:vision_training/configurations/frame_selection/configuration_example.yaml#ExperimentConfiguration.evaluation.target_precision:percent_label}} threshold; lower picks get flagged low confidence."
+      - "Speed findings report GPU stalls per step, slowdown percent, milliseconds, and memory multiples."
 
   - kind: html
     page: diagram
@@ -51,38 +122,40 @@ scenes:
     code_reference: "audit_tutorials/figures/audit_reader.py · build_scorecard"
     elements:
       - type: grouped_bars
-        box: [40, 40, 1100, 700]
+        box: [40, 40, 1080, 700]
         orientation: horizontal
         groups: "{{frame_selection.scorecard.category_names}}"
         label_width: 330
         series:
           - {name: "priority findings, the overview table", colour: aqua, values: "{{frame_selection.scorecard.category_counts}}", value_labels: "{{frame_selection.scorecard.category_count_labels}}"}
-          - {name: "smaller items", colour: dim, values: "{{frame_selection.scorecard.grouped_counts}}", value_labels: "{{frame_selection.scorecard.grouped_count_labels}}"}
-        highlight: [0]
-      - {type: box, box: [1160, 60, 1740, 300], text: "{{frame_selection.scorecard.measured}} priority findings\nmeasured on the GB10\n{{frame_selection.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
-      - {type: box, box: [1160, 360, 1740, 680], text: "no section of verified\nnon-issues: the last\nchapter gathers\nwhat holds up", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+          - {name: "smaller items, explained in full", colour: dim, values: "{{frame_selection.scorecard.grouped_counts}}", value_labels: "{{frame_selection.scorecard.grouped_count_labels}}"}
+        highlight: [0, 1]
+      - {type: box, box: [1160, 60, 1740, 320], text: "{{frame_selection.scorecard.measured}} priority findings\nmeasured on the GB10\n{{frame_selection.scorecard.static}} proven in the code", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
+      - {type: box, box: [1160, 380, 1740, 680], text: "0 separate non-issues:\nchapter {{frame_selection.nav.pos_5}} gathers what\nholds up and what GPU\nmeasurements refuted", font: diagram_text, outline: border, appear: 3, highlight: [3]}
     narration:
-      - "The report holds {{frame_selection.scorecard.total:words}} priority findings and {{frame_selection.scorecard.grouped_total:words}} smaller items: {{frame_selection.scorecard.bugs:words}} bugs, {{frame_selection.scorecard.accuracy:words}} on accuracy, {{frame_selection.scorecard.metrics:words}} on metrics and {{frame_selection.scorecard.speed:words}} on speed."
-      - "Of the priority findings, {{frame_selection.scorecard.measured:words}} were measured on the GPU, and {{frame_selection.scorecard.static:words}} are proven in the code."
-      - "This report lists no verified non-issues, so the last chapter gathers what holds up."
+      - "Aqua bars show {{frame_selection.scorecard.total}} priority findings: {{frame_selection.scorecard.bugs:words}} bugs, {{frame_selection.scorecard.accuracy:words}} accuracy, {{frame_selection.scorecard.metrics:words}} metrics, and {{frame_selection.scorecard.speed:words}} speed."
+      - "Gray bars show {{frame_selection.scorecard.grouped_total:words}} smaller items, all explained in full."
+      - "{{frame_selection.scorecard.measured:words}} priority findings were measured on GB10; {{frame_selection.scorecard.static:words}} rest on code proofs."
+      - "There is no separate non-issues section, so chapter {{frame_selection.nav.pos_5:words}} gathers what holds and what GPU runs refuted."
 
   - kind: html
     page: diagram
     title: "Where the findings act"
     code_reference: "vision_training/models/sequence/frame_selector.py · FrameSelector"
     elements:
-      - {type: box, box: [20, 30, 340, 170], text: "template,\nrun name", font: diagram_small, outline: border}
+      - {type: box, box: [20, 30, 340, 170], text: "template,\nrun name", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[344, 100], [366, 100]]}
-      - {type: box, box: [370, 30, 690, 170], text: "sequence data set,\ncollate", font: diagram_small, outline: border}
+      - {type: box, box: [370, 30, 690, 170], text: "sequence data set,\ncollate", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[694, 100], [716, 100]]}
-      - {type: box, box: [720, 30, 1040, 170], text: "frame selector,\nits losses", font: diagram_small, outline: border}
+      - {type: box, box: [720, 30, 1040, 170], text: "frame selector,\nits losses", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1044, 100], [1066, 100]]}
-      - {type: box, box: [1070, 30, 1390, 170], text: "decoding:\nHungarian, greedy", font: diagram_small, outline: border}
+      - {type: box, box: [1070, 30, 1390, 170], text: "decoding:\nHungarian, greedy", font: diagram_small, outline: border, highlight: [0]}
       - {type: arrow, points: [[1394, 100], [1416, 100]]}
-      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation,\nexport, Triton", font: diagram_small, outline: border}
+      - {type: box, box: [1420, 30, 1740, 170], text: "evaluation,\nexport, Triton", font: diagram_small, outline: border, highlight: [0]}
       - {type: box, box: [40, 200, 320, 270], text: "flip and crop on", font: diagram_small, outline: aqua, text_colour: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [40, 285, 320, 355], text: "run name on resume", font: diagram_small, outline: red, text_colour: red, appear: 1, highlight: [1]}
       - {type: box, box: [390, 200, 670, 270], text: "absent classes refused", font: diagram_small, outline: yellow, text_colour: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [390, 285, 670, 355], text: "unbucketed padding", font: diagram_small, outline: violet, text_colour: violet, appear: 2, highlight: [2]}
       - {type: box, box: [740, 200, 1020, 270], text: "loss on raw logits", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
       - {type: box, box: [740, 285, 1020, 355], text: "class imbalance", font: diagram_small, outline: aqua, text_colour: aqua, appear: 3, highlight: [3]}
       - {type: box, box: [740, 370, 1020, 440], text: "CPU synchronizations", font: diagram_small, outline: violet, text_colour: violet, appear: 3, highlight: [3]}
@@ -96,21 +169,25 @@ scenes:
       - {type: box, box: [890, 560, 1295, 640], text: "metrics and evaluation", font: diagram_small, fill: yellow, text_colour: card}
       - {type: box, box: [1325, 560, 1730, 640], text: "speed and memory", font: diagram_small, fill: violet, text_colour: card}
     narration:
-      - "Picture one sequence on its way to Triton: each priority finding sits where it acts, coloured by its category."
-      - "The template flips and crops the frames, and its run name forgets the unselected category."
-      - "The data set refuses any sequence missing a wanted class."
-      - "The frame selector trains a loss the decoders do not share, under heavy imbalance, and stalls the GPU."
-      - "The decoders slip at the tails and in class order."
-      - "The evaluation fits thresholds on the test split, slowly, and an EMA export ships thresholds of other weights."
+      - "Follow a sequence to Triton: red marks bugs, aqua accuracy, yellow metrics, violet speed."
+      - "The template enables flip and crop, and the run name omits unselected category."
+      - "The data set refuses absent-class sequences, and collation pads without bucketing."
+      - "The frame selector trains a mismatched loss under heavy imbalance while stalling the GPU."
+      - "Hungarian slips at extreme probability tails, and greedy depends on class order."
+      - "Evaluation fits thresholds on test slowly, and EMA exports ship trained-weight thresholds."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "A static read first, then GB10 measurements", sentences: [0]}
-      - {text: "Status: the strength of the evidence; short runs: a direction", sentences: [1]}
-      - {text: "Every finding placed on the path of a sequence", sentences: [2]}
+      - {text: "Header, agendas, top markers and closings track every finding", sentences: [0]}
+      - {text: "Priority findings use {{frame_selection.nav.story_steps}} steps; smaller items get full screens", sentences: [1]}
+      - {text: "Code reads + GB10 probes, checkpoint checks and ablations", sentences: [2]}
+      - {text: "{{frame_selection.scorecard.total}} priority and {{frame_selection.scorecard.grouped_total}} smaller findings across all categories", sentences: [3]}
+      - {text: "Scores: Hungarian, greedy, exact sequence, recall @ P99, stalls", sentences: [4]}
     narration:
-      - "To recap: the audit read the code first, then measured what reading could not settle."
-      - "The status tells how strong a finding is; short runs give directions, not final numbers."
-      - "And the map shows where each finding acts, from the template to Triton."
+      - "To recap: agendas, top markers, and explicit closings always show where you are."
+      - "Priority findings use {{frame_selection.nav.story_steps:words}} steps; smaller items get full screens."
+      - "Code reads prove behavior; short synthetic GB10 runs show direction."
+      - "There are {{frame_selection.scorecard.total}} priority and {{frame_selection.scorecard.grouped_total:words}} smaller findings across all categories."
+      - "Every score is named: Hungarian, greedy, exact sequence, recall at target precision, and GPU stalls."
       - "The next chapter opens the bugs."

@@ -1,10 +1,10 @@
-# Frame selection audit, chapter 2: the bugs of documentation/task_audit/frame_selection.md: the export of the moving
-# average of the weights shipping the thresholds of the trained weights, the run name without the unselected category
-# and the wanted class mask a resumed run restores, the Hungarian decoder clipping its probabilities before the
-# logarithm, the greedy decoder completing the classes in class index order, and the medium-severity bugs. Coordinates
-# of the html scenes are in pixels of the content area (1760 x 740); the facts are read from the report by
-# audit_tutorials/figures/frame_selection/figures.py. Colours of the categories: red for the bugs, aqua for accuracy,
-# yellow for metrics, violet for speed.
+# Frame selection audit, chapter 2: all seven bugs of documentation/task_audit/frame_selection.md told with chapter
+# agenda, agenda transitions, top per-screen markers, explicit closings, five-step stories for the four priority bugs
+# (B1 build_decoding_settings hardcoding use_averaged_weights=False, B2 unselected_category absent from run name
+# overwriting wanted_class_mask on resume, B3 decode_hungarian_selection clipping probabilities at 1e-12 before log,
+# B4 decode_greedy_selection completing under-selected classes in ascending index order), and full screens for all
+# three smaller bugs (B5.1 unvalidated class_thresholds.json and silent [0.0] * W fallback, B5.2 export_parity never
+# testing Triton decoder or ensemble, B5.3 TransformerTemporalModule non-zero padding outputs). ZERO text_panel lists.
 series: frame_selection
 series_title: "Audit · Frame Selection (SEL)"
 chapter: 2
@@ -13,6 +13,8 @@ output_name: audit_frame_selection_02_the_bugs
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [frame_selection]
+# 0, 0.0, 1, 2, zero: class 0/1 indices, [0.0] * W fallback, zero NaNs/exceptions
+literal_numbers: ["0", "0.0", "1", "2", zero]
 references:
   - "documentation/task_audit/frame_selection.md"
   - "vision_training/evaluation/checkpoint_evaluation.py · find_evaluation_file"
@@ -23,164 +25,353 @@ references:
 scenes:
   - kind: title_card
     heading: "The bugs"
-    subheading: "Thresholds of other weights, a mask that resumes wrong, decoders that slip"
+    subheading: "EMA thresholds, a mask that resumes wrong, decoders that slip, and {{frame_selection.nav.ch2_smaller:words}} smaller bugs"
     footnote: "Audit · Frame Selection (SEL) · the second chapter"
     narration:
-      - "This task has {{frame_selection.scorecard.bugs:words}} priority bugs, all proven in the code, and {{frame_selection.scorecard.bugs_grouped:words}} smaller items; the first is rated critical."
+      - "Chapter {{frame_selection.nav.pos_2:words}} covers all {{frame_selection.nav.ch2_total:words}} frame selection bugs: {{frame_selection.nav.ch2_priority:words}} priority, then {{frame_selection.nav.ch2_smaller:words}} smaller."
 
+  # Chapter 2 Agenda: 4 priority (left) + 3 smaller (right) = 7 bugs
+  - kind: html
+    page: diagram
+    title: "Chapter agenda: the bugs"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: text, position: [40, 12], text: "Priority bugs ({{frame_selection.nav.ch2_priority}})", font: diagram_bold, colour: red, anchor: la}
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (critical)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: red, highlight: [0, 2]}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (high)\nunselected_category missing from run name", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (high · regime-dependent)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (high)\ngreedy decoder completes classes in index order", font: diagram_small, outline: red, highlight: [0]}
+      - {type: text, position: [900, 12], text: "Smaller bugs ({{frame_selection.nav.ch2_smaller}})", font: diagram_bold, colour: dim, anchor: la, appear: 1}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "Left, {{frame_selection.nav.ch2_priority:words}} priority bugs: EMA thresholds, resume mask corruption, Hungarian clipping, and greedy class order."
+      - "Right, {{frame_selection.nav.ch2_smaller:words}} smaller bugs in full: unchecked thresholds, untested Triton decoders, and Transformer padding."
+      - "First up, bug {{frame_selection.nav.pos_1:words}}, critical: EMA exports ship thresholds from the trained weights."
+
+  # ============================================================================
+  # BUG 1 OF 7 (B1): build_decoding_settings hardcodes use_averaged_weights=False
+  # ============================================================================
   - kind: html
     page: diagram
     title: "An EMA export ships the thresholds of other weights"
     code_reference: "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (critical) · EMA threshold mismatch · steps {{frame_selection.nav.pos_1}} to {{frame_selection.nav.pos_5}} of {{frame_selection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 200]
-        font: diagram_monospace_small
+        box: [40, 52, 1720, 215]
+        font: diagram_monospace_tiny
         source: {file: vision_training/deployment/export_model.py, start: "        decoding_settings = None", end: "^ +experiment_folder=experiment_folder\\)$"}
         highlights:
-          - {match: "decoding_settings = build_decoding_settings\\(", sentences: [0]}
+          - {match: "decoding_settings = build_decoding_settings\\(", sentences: [1]}
       - type: listing
-        box: [40, 225, 1720, 295]
-        font: diagram_monospace_small
+        box: [40, 230, 1720, 305]
+        font: diagram_monospace_tiny
         source: {file: vision_training/deployment/frame_selection_deployment.py, start: "    thresholds_path = find_evaluation_file", end: "use_averaged_weights=False"}
         highlights:
-          - {match: "use_averaged_weights=False", sentences: [1]}
-      - {type: box, box: [40, 330, 520, 560], text: "export with\n--use_averaged_weights:\nthe EMA network", font: diagram_text, outline: border, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[530, 445], [600, 445]], appear: 2}
-      - {type: box, box: [610, 330, 1150, 560], text: "class_thresholds.json\nof the trained weights,\nnot of the EMA ones", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [1190, 330, 1720, 560], text: "only the EMA evaluated:\nno file found, no threshold,\nno pick ever flagged", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: add use_averaged_weights to build_decoding_settings and forward it from export_experiment", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+          - {match: "use_averaged_weights=False", sentences: [2]}
+      - {type: box, box: [40, 330, 520, 560], text: "export with\n--use_averaged_weights:\nintended to bundle the\nEMA network with its\nown EMA thresholds", font: diagram_small, outline: aqua, appear: 0, highlight: [0]}
+      - {type: arrow, points: [[530, 445], [595, 445]], appear: 3}
+      - {type: box, box: [605, 330, 1140, 560], text: "both evaluated:\nbundles class_thresholds.json\nof the trained weights\nwith the EMA network", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [1175, 330, 1720, 560], text: "only EMA evaluated:\nno file found, falls back to\n[0.0] * W — every pick\nmarked high confidence", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 595, 1720, 710], text: "proven in code · fix: add use_averaged_weights: bool to build_decoding_settings and forward it from\nexport_model.py into find_evaluation_file so exported thresholds match the exported weights", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "Suppose you export the moving average of the weights: export experiment never passes that choice to build decoding settings."
-      - "There, find evaluation file gets use averaged weights set to false."
-      - "So the EMA network ships the thresholds of the trained weights, or none when only the average was evaluated, and then no pick is flagged."
-      - "The fix is one argument; the shared pipeline video covers the same mismatch."
+      - "Suppose you export EMA weights: Triton should bundle thresholds measured on those same EMA weights."
+      - "Unlike classification and detection, export experiment omits the averaged-weights flag when calling build decoding settings."
+      - "There, find evaluation file hardcodes use averaged weights to false."
+      - "So EMA exports ship trained-weight thresholds — or all zeros when only EMA was evaluated, disabling low-confidence flags."
+      - "Fix: forward use averaged weights into find evaluation file so thresholds match the deployed weights; see also the shared pipeline video."
+      - "That closes bug {{frame_selection.nav.pos_1:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 2 OF 7 (B2)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (high · next)\nunselected_category missing from run name", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (high)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (high)\ngreedy decoder completes classes in index order", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{frame_selection.nav.pos_2:words}}: unselected category is missing from the run name, corrupting the mask on resume."
+
+  # ============================================================================
+  # BUG 2 OF 7 (B2): unselected_category absent from run name
+  # ============================================================================
   - kind: html
     page: diagram
     title: "The run name forgets the unselected category"
     code_reference: "vision_training/configuration_processing/run_name.py · build_frame_selection_sections"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (high) · resume mask corruption · steps {{frame_selection.nav.pos_1}} to {{frame_selection.nav.pos_5}} of {{frame_selection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 150]
-        font: diagram_monospace_small
+        box: [40, 52, 1720, 185]
+        font: diagram_monospace_tiny
         source: {file: vision_training/configuration_processing/run_name.py, start: "    selection_tokens = \\[f\"FPC", end: "return build_sequence_sections\\(model_configuration=model_configuration\\) \\+ \\[selection_tokens\\]"}
         highlights:
-          - {match: "selection_tokens = \\[f\"FPC|selection_tokens.append", sentences: [0]}
-      - {type: box, box: [40, 190, 560, 350], text: "trained with\nunselected_category A", font: diagram_text, outline: border, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[570, 270], [630, 270]], appear: 1}
-      - {type: box, box: [640, 190, 1160, 350], text: "renamed to B:\nsame run name,\nthe run resumes", font: diagram_text, outline: border, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1170, 270], [1230, 270]], appear: 2}
-      - {type: box, box: [1240, 190, 1720, 350], text: "load_state_dict restores\nwanted_class_mask:\nA stays unselected", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 390, 860, 560], text: "FrameSelector: selection loss,\nget_unselected_class_index() of the export\nA", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [900, 390, 1720, 560], text: "FrameSelectionTrainer: decoding,\nmetrics, thresholds\nB", font: diagram_text, outline: red, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: encode unselected_category in the run name, or assert the unselected class right after load_state_dict", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+          - {match: "selection_tokens = \\[f\"FPC|selection_tokens.append", sentences: [1]}
+      - {type: box, box: [40, 210, 540, 360], text: "run trained with\nunselected_category A\n(wanted_class_mask marks A = 0)", font: diagram_small, outline: border, highlight: [0]}
+      - {type: arrow, points: [[550, 285], [610, 285]]}
+      - {type: box, box: [620, 210, 1140, 360], text: "config changes category to B:\nsame run name generated,\nso the run resumes", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1150, 285], [1210, 285]], appear: 2}
+      - {type: box, box: [1220, 210, 1720, 360], text: "load_state_dict overwrites\nmodel.wanted_class_mask\nwith checkpoint's old A buffer", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 390, 845, 560], text: "FrameSelector (model buffer):\nselection loss and exported\nget_unselected_class_index() use A", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [895, 390, 1720, 560], text: "FrameSelectionTrainer (manifest):\ndecoding, evaluation metrics,\nand thresholds use B", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 595, 1720, 710], text: "proven in code · fix: encode unselected_category in the run name, or assert\nmodel.get_unselected_class_index() == self.unselected_class_index right after load_state_dict", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "The run name encodes the frames per class and the loss weight, not the unselected category."
-      - "Say you change that category and relaunch: the name is the same, so the run resumes."
-      - "Loading the checkpoint restores the wanted class mask of the old category."
-      - "The loss and the export then use the old class, the decoding, metrics and thresholds of the trainer the new one, silently."
-      - "The fix is a token in the run name, or a check right after loading."
+      - "Suppose you train with unselected category A, then change it to B expecting a fresh run folder."
+      - "Because build frame selection sections encodes only frames per class and loss weight, both produce the same run name and resume."
+      - "Loading the checkpoint then overwrites wanted class mask with A's saved buffer."
+      - "Silently, selection loss and export treat A as unselected while decoding, metrics, and thresholds treat B as unselected."
+      - "Fix: encode unselected category in the run name, or assert equality right after loading state."
+      - "That closes bug {{frame_selection.nav.pos_2:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 3 OF 7 (B3)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (done)\nunselected_category missing from run name", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (high · next)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (high)\ngreedy decoder completes classes in index order", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{frame_selection.nav.pos_3:words}}: the Hungarian decoder clips probabilities before taking the logarithm."
+
+  # ============================================================================
+  # BUG 3 OF 7 (B3): decode_hungarian_selection clips probabilities at 1e-12
+  # ============================================================================
   - kind: html
     page: diagram
     title: "The Hungarian decoder clips before the logarithm"
     code_reference: "vision_training/models/sequence/frame_selection_decoding.py · decode_hungarian_selection"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (high · regime-dependent) · Hungarian clipping · steps {{frame_selection.nav.pos_1}} to {{frame_selection.nav.pos_5}} of {{frame_selection.nav.story_steps}}", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 80]
-        font: diagram_monospace_small
+        box: [40, 50, 1720, 128]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/sequence/frame_selection_decoding.py, start: "    log_probabilities = np.log\\(np.clip", end: "    gains = log_probabilities"}
         highlights:
           - {match: "np.clip\\(a=probabilities.astype\\(np.float64\\), a_min=MINIMUM_PROBABILITY", sentences: [0]}
       - type: curve
-        box: [150, 130, 640, 470]
+        box: [140, 155, 650, 480]
         x_range: "{{frame_selection.b3.gain_range}}"
         y_range: "{{frame_selection.b3.gain_range}}"
         x_ticks: "{{frame_selection.b3.gain_ticks}}"
         y_ticks: "{{frame_selection.b3.gain_ticks}}"
-        x_label: "logit margin z_class − z_unselected"
+        x_label: "logit margin z_c − z_u (wanted − unselected)"
         y_label: "Hungarian gain"
         series:
-          - {name: "exact", colour: aqua, points: "{{frame_selection.b3.exact_gain_curve}}"}
-          - {name: "decoder", colour: red, points: "{{frame_selection.b3.clipped_gain_curve}}"}
+          - {name: "exact (z_c − z_u)", colour: aqua, points: "{{frame_selection.b3.exact_gain_curve}}"}
+          - {name: "decoder (clipped)", colour: red, points: "{{frame_selection.b3.clipped_gain_curve}}"}
         appear: 1
         highlight: [1]
-      - {type: box, box: [830, 110, 1720, 280], text: "confident frames: beyond {{frame_selection.b3.fp32_margin}} in FP32,\n{{frame_selection.b3.fp16_low}} to {{frame_selection.b3.fp16_high}} in FP16, p(unselected) under the floor:\nevery gain {{frame_selection.b3.saturated_gain}}, ties broken by frame index", font: diagram_small, outline: red, appear: 1, highlight: [1]}
-      - {type: box, box: [830, 300, 1720, 440], text: "hard class, every p(class) under the floor:\nframes ranked by the lowest p(unselected):\npicks land on frames of other wanted classes", font: diagram_small, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [830, 460, 1720, 570], text: "converged Iteration_{{frame_selection.b3.converged_iteration}}: largest |logit| {{frame_selection.b3.maximum_logit}}\nevery variant tied at {{frame_selection.b3.hungarian_tie:percent}}", font: diagram_small, outline: border, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: decode from the FP32 logits, gain = z_class − z_unselected\nstopgap: lower MINIMUM_PROBABILITY from {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}} to the float32 tiny", font: diagram_text, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [830, 145, 1720, 290], text: "tail 1 · confident frames: past margin {{frame_selection.b3.fp32_margin}} in FP32\n({{frame_selection.b3.fp16_low}} to {{frame_selection.b3.fp16_high}} in FP16), p(u) drops under {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}};\ngain caps at {{frame_selection.b3.saturated_gain}}, frame index breaks ties", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [830, 305, 1720, 435], text: "tail 2 · hard class (all p(c) under floor): gain becomes\n−{{frame_selection.b3.saturated_gain}} − log p(u), ranking frames by lowest p(u)\n→ steers solver onto OTHER wanted classes (swapped picks)", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [830, 450, 1720, 565], text: "GB10 converged check (Iteration_{{frame_selection.b3.converged_iteration}} synthetic):\nmax |logit| = {{frame_selection.b3.maximum_logit}} < {{frame_selection.b3.fp32_margin}} → all variants tied at\n{{frame_selection.b3.hungarian_tie:percent}} H_acc / {{frame_selection.b3.exact_tie:percent}} exact (regime-dependent)", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 595, 1720, 710], text: "fix (code change): decode from FP32 class_logits so gain = z_c − z_u with zero underflow;\ninterim stopgap if limited to probabilities: lower MINIMUM_PROBABILITY to float32 tiny", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "The Hungarian gain should equal the logit difference, but the decoder takes the logarithm of probabilities clipped at a floor."
-      - "Beyond a margin of {{frame_selection.b3.fp32_margin}} in FP32, the unselected probability of a confident frame falls under the floor, so its gain stops growing and frame index breaks ties."
-      - "On a hard class all under the floor, frames rank by lowest unselected probability, steering the solver onto other wanted classes."
-      - "On the converged synthetic checkpoint, the largest logit was {{frame_selection.b3.maximum_logit}} and every variant tied: real, but regime-dependent."
-      - "The fix decodes from the logits, with a lower floor as a stopgap."
+      - "Hungarian gain for frame f and class c over unselected u equals logit margin z sub c minus z sub u, yet the decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}} first."
+      - "Left, aqua is exact gain and red is clipped: past {{frame_selection.b3.fp32_margin}} in FP32 — {{frame_selection.b3.fp16_low}} to {{frame_selection.b3.fp16_high}} in FP16 — gains flatten at {{frame_selection.b3.saturated_gain:.2f}}, tying confident frames."
+      - "On a hard class under the floor everywhere, gain ranks by lowest unselected probability, steering picks onto other wanted classes."
+      - "On converged iteration {{frame_selection.b3.converged_iteration:,}}, the largest logit was {{frame_selection.b3.maximum_logit}} and variants tied at {{frame_selection.b3.hungarian_tie:percent}} — real, yet regime-dependent."
+      - "Fix: pass FP32 logits directly so gains subtract logits with zero underflow, or lower the floor as a stopgap."
+      - "That closes bug {{frame_selection.nav.pos_3:words}}."
 
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 4 OF 7 (B4)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (done)\nunselected_category missing from run name", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (done)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (high · next)\ngreedy decoder completes classes in index order", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{frame_selection.nav.pos_4:words}}: greedy completion fills short classes in fixed index order."
+
+  # ============================================================================
+  # BUG 4 OF 7 (B4): decode_greedy_selection completes in class-index order
+  # ============================================================================
   - kind: html
     page: diagram
     title: "The greedy decoder completes classes in index order"
     code_reference: "vision_training/models/sequence/frame_selection_decoding.py · decode_greedy_selection"
     elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (high) · greedy class-order bias · steps {{frame_selection.nav.pos_1}} to {{frame_selection.nav.pos_5}} of {{frame_selection.nav.story_steps}}: full story", font: diagram_small, outline: red, text_colour: red}
       - type: listing
-        box: [40, 10, 1720, 290]
-        font: diagram_monospace_small
+        box: [40, 52, 1720, 278]
+        font: diagram_monospace_tiny
         source: {file: vision_training/models/sequence/frame_selection_decoding.py, start: "    # Every class still short of frames takes", end: "class_frames\\[wanted_index\\] \\+= completing_frames.tolist\\(\\)"}
         highlights:
           - {match: "for wanted_index, class_index in enumerate\\(wanted_class_indices\\):", sentences: [0, 2]}
-      - {type: text, position: [40, 330], text: "one free frame, both wanted classes still short of a frame", font: diagram_small, colour: dim, anchor: la, appear: 1}
+      - {type: text, position: [40, 298], text: "worked free frame: red = class 0, aqua = class 1, grey = unselected (both classes short)", font: diagram_small, colour: dim, anchor: la, appear: 1}
       - type: bars
-        box: [40, 370, 900, 570]
+        box: [40, 338, 860, 545]
         orientation: horizontal
         values: "{{frame_selection.b4.probability_bars}}"
-        labels: ["first class", "second class", "unselected"]
+        labels: ["class 0 (first)", "class 1 (second)", "unselected"]
         value_labels: ["{{frame_selection.b4.first_class_probability}}", "{{frame_selection.b4.second_class_probability}}", "{{frame_selection.b4.unselected_probability}}"]
         colours: [red, aqua, dim]
-        label_width: 220
+        label_width: 240
         appear: 1
         highlight: [1]
-      - {type: box, box: [1150, 340, 1720, 570], text: "the first class completes first\nand takes the frame;\nthe second class, which\nwanted it, takes another", font: diagram_text, outline: red, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 600, 1720, 720], text: "fix: sort every pair of free frame and short class by probability, and assign globally\nconverged checkpoint: greedy variants tied at {{frame_selection.b4.greedy_tie:percent}}, under-selection rarely triggered", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [1080, 312, 1720, 445], text: "because class 0 runs first in the loop,\nit takes the frame at {{frame_selection.b4.first_class_probability}}, stealing it\nfrom class 1 which wanted it at {{frame_selection.b4.second_class_probability}}", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [1080, 460, 1720, 565], text: "converged Iteration_{{frame_selection.b3.converged_iteration}}: greedy variants\ntied at {{frame_selection.b4.greedy_tie:percent}} / {{frame_selection.b4.exact_tie:percent}} exact\n(under-selection rarely triggered)", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+      - {type: box, box: [40, 595, 1720, 710], text: "fix (code change): sort all (free frame, short class) pairs by descending probability (or p(f, c) / p(f, u))\nand assign globally so label_mapping.json order cannot change picks", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
     narration:
-      - "The greedy decoder gives every frame its most probable class, then completes the short classes one by one, in class index order."
-      - "Picture a free frame at {{frame_selection.b4.first_class_probability}} for the first class, {{frame_selection.b4.second_class_probability}} for the second and {{frame_selection.b4.unselected_probability}} for unselected."
-      - "With both classes short, the first takes it, only for coming first in label mapping json."
-      - "The fix assigns frames globally by probability; on the converged checkpoint, under-selection was rare and the variants tied."
+      - "After trimming extra picks, decode greedy selection completes short classes one by one in ascending class-index order."
+      - "These bars show a free frame: red {{frame_selection.b4.first_class_probability}} for class 0, aqua {{frame_selection.b4.second_class_probability}} for class 1, gray {{frame_selection.b4.unselected_probability}} for unselected."
+      - "With both short, class 0 runs first and steals the frame at {{frame_selection.b4.first_class_probability}} just from label mapping order."
+      - "On the converged checkpoint, under-selection was rare and variants tied at {{frame_selection.b4.greedy_tie:percent}}, yet harder runs become order-dependent."
+      - "Fix: sort all free-frame and short-class pairs globally by probability."
+      - "That closes bug {{frame_selection.nav.pos_4:words}}."
 
-  - kind: text_panel
-    title: "The smaller bugs"
-    font_size: 34
-    columns:
-      - heading: "thresholds of the export"
-        lines:
-          - "build_decoding_settings never checks"
-          - "  the classes of class_thresholds.json"
-          - "an unevaluated checkpoint:"
-          - "  every pick high confidence"
-          - "  safer: flagged, or no export"
-      - heading: "untested and padded"
-        lines:
-          - "export_parity runs the network only:"
-          - "  the decoder, the ensemble and"
-          - "  its SciPy backend never run"
-          - "TransformerTemporalModule:"
-          - "  stray outputs on padded frames"
-          - "  when keeping the time axis"
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 5 OF 7 (B5.1, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (done)\nunselected_category missing from run name", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (done)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (done)\ngreedy decoder completes classes in index order", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller · next)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: dim}
     narration:
-      - "Among the smaller items, the export never checks the thresholds file, the parity check never runs the Triton decoder, and the Transformer module leaves stray outputs on padded frames."
+      - "Now the {{frame_selection.nav.ch2_smaller:words}} smaller bugs in full. Bug {{frame_selection.nav.pos_5:words}}: unchecked threshold files and zero fallback."
+
+  # ============================================================================
+  # BUG 5 OF 7 (B5.1): Unvalidated class_thresholds.json & silent [0.0] fallback
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Unchecked thresholds file and silent zero fallback"
+    code_reference: "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (smaller) · threshold validation & fallback · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: exporting a frame selector checkpoint whose class_thresholds.json is missing\n(unevaluated checkpoint) or came from a stale evaluation with different classes", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 845, 445], text: "what goes wrong (proven in code):\nbuild_decoding_settings never checks that\nlen(class_thresholds) == len(wanted_class_indices)\nor that unselected_class matches; and when no file\nexists, it silently fills [0.0] * W", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\na mismatched file can corrupt Triton output shapes\nor assign thresholds to wrong classes, while [0.0]\nmarks EVERY production pick high confidence\ninstead of flagging uncalibrated outputs", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix (code change): validate wanted class count and unselected_class when reading class_thresholds.json,\nand use fail-safe [None] * W (always low_confidence) or refuse export for unevaluated checkpoints", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you export an unevaluated checkpoint or a folder holding a stale threshold file."
+      - "Proven in code: build decoding settings never checks class count or unselected class, and fills zero thresholds when missing."
+      - "Stale files misalign classes, while zero thresholds mark every production pick high confidence."
+      - "Fix: validate class count and unselected class on load, and default unevaluated exports to null or refuse export."
+      - "That closes bug {{frame_selection.nav.pos_5:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 6 OF 7 (B5.2, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (done)\nunselected_category missing from run name", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (done)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (done)\ngreedy decoder completes classes in index order", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (done)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller · next)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: red, highlight: [0]}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: dim}
+    narration:
+      - "Next, bug {{frame_selection.nav.pos_6:words}}: export parity skips the Triton decoder and ensemble."
+
+  # ============================================================================
+  # BUG 6 OF 7 (B5.2): export_parity skips Triton decoder & ensemble
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Export parity never runs the Triton decoder"
+    code_reference: "vision_training/deployment/export_parity.py · run_test_split_parity"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (smaller) · untested Triton decoder & ensemble · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: exporting a frame selector with test_split_parity=True to verify that what Triton\nserves matches local eager inference before promoting the staged models", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 845, 445], text: "what goes wrong (proven in code):\nexport_parity.py runs run_local_inference with\ndecoding_settings=None and loads only the raw\nneural network on Triton — never loading\nframe_selection_decoder_backend.py or the ensemble", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "why it matters:\nthe Triton decoder config.pbtxt, ensemble input /\noutput wiring, and Python backend SciPy execution\n(what production clients actually call) pass export\ncompletely untested", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix (code change): add an ensemble parity check in export_parity.py comparing the served\nframe_selector_<format>_ensemble outputs against local run_frame_selection on test batches", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "Suppose you run test-split parity on export expecting to verify the served pipeline."
+      - "Proven in code: export parity sets decoding settings to none and loads only the raw network on Triton."
+      - "So decoder config, ensemble wiring, and Python backend SciPy execution pass export untested."
+      - "Fix: query the staged ensemble in export parity and compare its outputs against local decoding."
+      - "That closes bug {{frame_selection.nav.pos_6:words}}."
+
+  # ============================================================================
+  # AGENDA TRANSITION -> BUG 7 OF 7 (B5.3, SMALLER)
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Next in this chapter"
+    code_reference: "documentation/task_audit/frame_selection.md"
+    elements:
+      - {type: box, box: [40, 56, 860, 195], text: "Bug {{frame_selection.nav.pos_1}} of {{frame_selection.nav.ch2_total}} (done)\nEMA export hardcodes non-EMA thresholds", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 215, 860, 354], text: "Bug {{frame_selection.nav.pos_2}} of {{frame_selection.nav.ch2_total}} (done)\nunselected_category missing from run name", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 374, 860, 513], text: "Bug {{frame_selection.nav.pos_3}} of {{frame_selection.nav.ch2_total}} (done)\nHungarian decoder clips probabilities at {{constant:vision_training/models/sequence/frame_selection_decoding.py#MINIMUM_PROBABILITY}}", font: diagram_small, outline: dim}
+      - {type: box, box: [40, 533, 860, 672], text: "Bug {{frame_selection.nav.pos_4}} of {{frame_selection.nav.ch2_total}} (done)\ngreedy decoder completes classes in index order", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 56, 1720, 235], text: "Bug {{frame_selection.nav.pos_5}} of {{frame_selection.nav.ch2_total}} (done)\nunchecked class_thresholds.json & silent [0.0] fallback", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 265, 1720, 444], text: "Bug {{frame_selection.nav.pos_6}} of {{frame_selection.nav.ch2_total}} (done)\nexport_parity never runs the Triton decoder or ensemble", font: diagram_small, outline: dim}
+      - {type: box, box: [900, 474, 1720, 653], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller · next)\nTransformerTemporalModule non-zero padding outputs", font: diagram_small, outline: red, highlight: [0]}
+    narration:
+      - "Finally, bug {{frame_selection.nav.pos_7:words}}: the transformer module leaves non-zero padding outputs."
+
+  # ============================================================================
+  # BUG 7 OF 7 (B5.3): TransformerTemporalModule non-zero padding outputs
+  # ============================================================================
+  - kind: html
+    page: diagram
+    title: "Non-zero padding outputs in the Transformer module"
+    code_reference: "vision_training/models/sequence/temporal_modules.py · TransformerTemporalModule.forward"
+    elements:
+      - {type: box, box: [40, 0, 1720, 42], text: "Bug {{frame_selection.nav.pos_7}} of {{frame_selection.nav.ch2_total}} (smaller) · Transformer padding outputs · full explanation", font: diagram_small, outline: red, text_colour: red}
+      - {type: box, box: [40, 56, 1720, 150], text: "situation & scope: switching TemporalModel.type to \"transformer\" in frame selection (which sets\nkeep_time_axis=True on padded variable-length batches)", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 175, 845, 445], text: "what goes wrong (proven in code):\nTransformerTemporalModule.forward returns raw\nencoded_frames without zeroing padded slots,\nunlike the recurrent module which returns zeros\non padded positions — leaking stray values downstream", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [900, 175, 1720, 445], text: "GB10 safety check (PyTorch {{frame_selection.b5.pytorch_version}}):\ncausal mask + src_key_padding_mask was verified\nNaN-free in both train() and eval(), FP32 and BF16\n— so it does not explode, only violates zero-padding", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 480, 1720, 705], text: "fix (code change): multiply encoded_frames by sequence_mask[:, :, None] when keep_time_axis=True\nand sequence_mask is not None so every temporal module keeps padded slots at 0", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+    narration:
+      - "When using a transformer temporal model, frame selection keeps the full time axis on padded batches."
+      - "Proven in code: unlike the recurrent module, the transformer returns raw encoded frames without zeroing padded positions."
+      - "Good news from GB10 on current PyTorch: causal attention with a padding mask stays free of not-a-number values in FP32 and BF16."
+      - "Fix: mask padded outputs to zero when keeping the time axis."
+      - "That closes bug {{frame_selection.nav.pos_7:words}} and finishes the bugs."
 
   - kind: summary
     title: "Recap"
     items:
-      - {text: "An EMA export ships the thresholds of the trained weights", sentences: [0]}
-      - {text: "No unselected_category in the run name: a mask that resumes wrong", sentences: [1]}
-      - {text: "Clipped probabilities: ties and swapped Hungarian picks", sentences: [2]}
-      - {text: "Greedy completion in class index order", sentences: [3]}
-      - {text: "Smaller: thresholds file, untested decoder, padded outputs", sentences: [4]}
+      - {text: "EMA export hardcodes non-EMA thresholds (or [0.0] * W)", sentences: [0]}
+      - {text: "No unselected_category in run name: mask resumes wrong", sentences: [1]}
+      - {text: "Clipped probabilities tie confident frames and swap hard picks", sentences: [2]}
+      - {text: "Greedy completion depends on label_mapping.json class order", sentences: [3]}
+      - {text: "Smaller: unchecked thresholds, untested decoder, stray padding", sentences: [4]}
     narration:
-      - "To recap: an EMA export ships the thresholds of the trained weights, or none at all."
-      - "A changed unselected category resumes the old mask, splitting model and trainer on the background class."
-      - "The Hungarian decoder clips probabilities, which ties confident frames and swaps picks on hard classes."
-      - "The greedy decoder completes classes in index order, so class order changes the picks."
-      - "And the smaller items touch the thresholds file, the untested decoder and padded outputs."
+      - "To recap: EMA exports ship trained-weight thresholds, or disable flagging."
+      - "Changing unselected category resumes the old mask, splitting model and trainer."
+      - "Hungarian clipping ties confident frames and swaps hard-class picks."
+      - "Greedy completion runs in index order, making picks depend on class ordering."
+      - "And the {{frame_selection.nav.ch2_smaller:words}} smaller bugs cover unchecked thresholds, untested Triton decoders, and Transformer padding."
       - "The next chapter turns to accuracy and convergence."

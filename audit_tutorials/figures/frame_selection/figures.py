@@ -1,13 +1,13 @@
 """
 Facts of the frame selection audit video (audit_tutorials/storyboards/12_frame_selection), read from
 documentation/task_audit/frame_selection.md by the shared reader audit_reader.py: the scorecard of the report, the
-severity and status of every finding, and every number the chapters quote (the near-zero selection loss of the worked
-example, the FrameSelector ablation of the selection loss and of the class weighting, the clipping regime of the
-Hungarian decoder, the example of the greedy completion, the synchronizations of a training step and of the evaluation
-loop), each read from the section of its finding so that a changed report changes the video, or stops the build when a
-number is gone. A few facts are checked against the repository the report describes (the floor of the decoder, the
-augmentation probabilities of the template). Started by audit_tutorials/figures/make_figures.py, which writes the
-facts to facts.json for the storyboards.
+severity and status of every finding, the navigation counts of the chapters and agendas, and every number the chapters
+quote (the near-zero selection loss of the worked example, the FrameSelector ablation of the selection loss and of the
+class weighting, the clipping regime of the Hungarian decoder, the example of the greedy completion, the smaller metric
+and Triton items, and the synchronizations of a training step and of the evaluation loop), each read from the section
+of its finding so that a changed report changes the video, or stops the build when a number is gone. A few facts are
+checked against the repository the report describes (the floor of the decoder, the augmentation probabilities of the
+template). Started by audit_tutorials/figures/make_figures.py, which writes the facts to facts.json for the storyboards.
 """
 
 import ast
@@ -36,6 +36,20 @@ ROUNDING_TOLERANCE = 1e-4
 # Curve of the Hungarian gain of a confident frame: the step between two drawn logit margins, and between two ticks
 GAIN_CURVE_MARGIN_STEP = 0.5
 GAIN_CURVE_TICK_STEP = 10
+
+# Structural navigation counts of the five-chapter frame selection audit series
+NAVIGATION_CHAPTER_COUNT = 5
+NAVIGATION_STORY_STEPS = 5
+NAVIGATION_CHAPTER_2_PRIORITY = 4
+NAVIGATION_CHAPTER_2_SMALLER = 3
+NAVIGATION_CHAPTER_3_PRIORITY = 3
+NAVIGATION_CHAPTER_3_SMALLER = 1
+NAVIGATION_CHAPTER_4_METRICS_PRIORITY = 2
+NAVIGATION_CHAPTER_4_METRICS_SMALLER = 2
+NAVIGATION_CHAPTER_4_SPEED_PRIORITY = 2
+NAVIGATION_CHAPTER_4_SPEED_SMALLER = 2
+NAVIGATION_CHAPTER_5_TOPICS = 4
+NAVIGATION_MAXIMUM_POSITION = 8
 
 # Every number the storyboards quote: its name, the place of the report it is read from (a finding, 'overview:<ID>' or
 # 'report'), the pattern whose first group is the value, and its kind (audit_reader.FACT_KINDS)
@@ -86,11 +100,14 @@ FACT_PATTERNS = {
 
     # The refuted variant: the selection loss on a log softmax of the logits
     "f4.step400": ("L1", r"`F4`[^\n]*?REFUTED\*\*\): step [0-9]+ `([0-9.]+) %`", "percent"),
+    "f4.step400_exact": ("L1", r"`F4`[^\n]*?REFUTED\*\*\): step [0-9]+ `[0-9.]+ %` \(`([0-9.]+) %` exact\)", "percent"),
     "f4.hungarian": ("L1", r"`F4`[^\n]*?step [0-9]+ \*\*`([0-9.]+) %` H_acc", "percent"),
     "f4.exact": ("L1", r"`F4`[^\n]*?H_acc \(`([0-9.]+) %` exact — worse", "percent"),
 
     # The per-frame loss plus the selection loss on the Hungarian log-odds
-    "f2.hungarian": ("L1", r"`F2`[^\n]*?step [0-9]+ \*\*`([0-9.]+) %` H_acc", "percent"),
+    "f2.step800": ("L1", r"`F2`[^\n]*?step 800 `([0-9.]+) %`", "percent"),
+    "f2.step800_exact": ("L1", r"`F2`[^\n]*?step 800 `[0-9.]+ %` \(`([0-9.]+) %` exact\)", "percent"),
+    "f2.hungarian": ("L1", r"`F2`[^\n]*?step 1200 \*\*`([0-9.]+) %` H_acc", "percent"),
     "f2.hungarian_gain": ("L1", r"`F2`[^\n]*?H_acc \(`(\+[0-9.]+)` point;", "points"),
     "f2.exact": ("L1", r"`F2`[^\n]*?point; `([0-9.]+) %` exact", "percent"),
     "f2.exact_gain": ("L1", r"`F2`[^\n]*?%` exact `(\+[0-9.]+)` points\)", "points"),
@@ -102,6 +119,7 @@ FACT_PATTERNS = {
     "f5.hungarian_gain": ("L1", r"`F5`[^\n]*?H_acc \(`(\+[0-9.]+)` points;", "points"),
     "f5.exact": ("L1", r"`F5`[^\n]*?points; `([0-9.]+) %` exact", "percent"),
     "f5.exact_gain": ("L1", r"`F5`[^\n]*?%` exact `(\+[0-9.]+)` points;", "points"),
+    "f5.greedy": ("L1", r"`F5`[^\n]*?`([0-9.]+) %` G_acc", "percent"),
 
     # A balanced per-frame loss plus the selection loss on the Hungarian log-odds
     "f3.step400": ("L1", r"\*\*`F3`[^\n]*?step [0-9]+ \*\*`([0-9.]+) %`", "percent"),
@@ -148,9 +166,12 @@ FACT_PATTERNS = {
 
     # The PyTorch version on which the causal Transformer with a padding mask was verified free of NaN
     "b5.pytorch_version": ("B5", r"on PyTorch ([0-9.]+\+cu[0-9]+) GB10", "text"),
+    "b5.pytorch_short": ("B5", r"on PyTorch ([0-9]+\.[0-9]+)\.[0-9]+\+cu[0-9]+ GB10", "text"),
 
-    # The precision the deployed thresholds promise
+    # The precision the deployed thresholds promise, and the smaller metric distances
     "m1.target_precision": ("M1", r"production precision to drop below `([0-9.]+) %`", "percent"),
+    "m3.adjacent_shift": ("M3", r"penalizes a `±([0-9]+)`-frame shift", "integer"),
+    "m3.far_error": ("M3", r"identically to a ([0-9]+)-frame error", "integer"),
 
     # Synchronizations of a training step, and their measured cost
     "p1.maximum_synchronizations": ("P1", r"### P1\. Up to ([0-9]+) mid-forward", "integer"),
@@ -162,9 +183,10 @@ FACT_PATTERNS = {
     "p1.mask_milliseconds": ("P1", r"mask adds `\+([0-9.]+) ms`", "number"),
     "p1.mask_slowdown": ("P1", r"mask adds `\+[0-9.]+ ms` / `\+([0-9.]+) %`", "percent"),
 
-    # Synchronizations and memory of the evaluation loop
+    # Synchronizations and memory of the evaluation loop, and Triton backend concurrency
     "p2.synchronizations_per_sequence": ("P2", r"doing `([0-9]+) \* B` per-sequence", "integer"),
     "p2.memory_factor": ("P2", r"\(([0-9]+)× RAM vs `float32`\)", "integer"),
+    "p3.triton_cpu_count": ("P3", r"Hardcodes `KIND_CPU count: ([0-9]+)`", "integer"),
 }
 
 # The same results as the overview table writes them, checked equal to those of the finding sections
@@ -368,11 +390,12 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
 
     # The frames of the imbalance example: the wanted frames among the unselected ones
     wanted_frames = facts["l2.wanted_classes"] * facts["l2.frames_per_class"]
+    unselected_frames = facts["l2.sequence_frames"] - wanted_frames
     check_close(name="Unselected share of the imbalance example",
                 recomputed=1.0 - wanted_frames / facts["l2.sequence_frames"], reported=facts["l2.background_share"],
                 tolerance=ROUNDING_TOLERANCE)
     spacing = facts["l2.sequence_frames"] // (wanted_frames + 1)
-    wanted_positions = {spacing * (index + 1) for index in range(wanted_frames)}
+    wanted_positions = {spacing * (position_index + 1) for position_index in range(wanted_frames)}
     frame_grid = [[1 if frame_index in wanted_positions else 0 for frame_index in range(facts["l2.sequence_frames"])]]
 
     # The synchronizations of a training step: all of them with batch normalization in the head
@@ -390,6 +413,8 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
             facts["l1.example_unselected_class"]],
         "l1.example_other_wanted_logit": example_logits[1 - facts["l1.example_true_frame"]][
             facts["l1.example_wanted_class"]],
+        "l1.example_other_unselected_logit": example_logits[1 - facts["l1.example_true_frame"]][
+            facts["l1.example_unselected_class"]],
         "l1.example_true_probability_rounded": round(example["probabilities"][0], 2),
         "l1.example_other_probability_rounded": round(example["probabilities"][1], 2),
         "l1.example_true_gain_rounded": round(example["gains"][0]),
@@ -403,9 +428,11 @@ def derive_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
         "l1.step400_labels": [f"{accuracy * 100:.2f} %" for accuracy in [facts["f4.step400"], facts["f1.step400"],
                                                                           facts["f5.step400"], facts["f3.step400"]]],
         "l2.wanted_frames": wanted_frames,
+        "l2.unselected_frames": unselected_frames,
         "l2.frame_grid": frame_grid,
         "b4.probability_bars": [facts["b4.first_class_probability"], facts["b4.second_class_probability"],
                                 facts["b4.unselected_probability"]],
+        "p2.double_synchronizations_per_sequence": 2 * facts["p2.synchronizations_per_sequence"],
     }
 
 
@@ -463,7 +490,8 @@ def check_repository_values(facts: Dict[str, Any]) -> Dict[str, Any]:
     if abs(clipped_curve[-1][1] - facts["b3.saturated_gain"]) > 5e-3:
         raise ValueError(f"The clipped gain of the curve ends at {clipped_curve[-1][1]}, the report writes "
                          f"{facts['b3.saturated_gain']}.")
-    tick_values = [GAIN_CURVE_TICK_STEP * index for index in range(int(largest_margin / GAIN_CURVE_TICK_STEP) + 1)]
+    tick_values = [GAIN_CURVE_TICK_STEP * tick_index
+                   for tick_index in range(int(largest_margin / GAIN_CURVE_TICK_STEP) + 1)]
     gain_ticks = [{"value": value, "label": f"{value:g}"} for value in tick_values]
     return {"l3.flip_share": round(augmentation["probability"] * flip_probability, 4),
             "l3.crop_share": round(augmentation["probability"] * crop_probability, 4),
@@ -473,11 +501,47 @@ def check_repository_values(facts: Dict[str, Any]) -> Dict[str, Any]:
             "b3.gain_range": [0, largest_margin], "b3.gain_ticks": gain_ticks}
 
 
+def build_navigation_facts() -> Dict[str, Any]:
+    """
+    Produces the chapter counts, per-chapter finding totals, and positional indices for the on-screen navigation
+    headers, agendas, and top screen markers of the frame selection audit video so no storyboard carries hard-coded
+    cardinal counts.
+
+    Returns:
+        Dict[str, Any]: Navigation facts keyed under 'nav.*'.
+    """
+    chapter_4_metrics_total = NAVIGATION_CHAPTER_4_METRICS_PRIORITY + NAVIGATION_CHAPTER_4_METRICS_SMALLER
+    chapter_4_speed_total = NAVIGATION_CHAPTER_4_SPEED_PRIORITY + NAVIGATION_CHAPTER_4_SPEED_SMALLER
+    navigation_facts: Dict[str, Any] = {
+        "nav.chapters_total": NAVIGATION_CHAPTER_COUNT,
+        "nav.story_steps": NAVIGATION_STORY_STEPS,
+        "nav.ch2_priority": NAVIGATION_CHAPTER_2_PRIORITY,
+        "nav.ch2_smaller": NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch2_total": NAVIGATION_CHAPTER_2_PRIORITY + NAVIGATION_CHAPTER_2_SMALLER,
+        "nav.ch3_priority": NAVIGATION_CHAPTER_3_PRIORITY,
+        "nav.ch3_smaller": NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch3_total": NAVIGATION_CHAPTER_3_PRIORITY + NAVIGATION_CHAPTER_3_SMALLER,
+        "nav.ch4_metrics_priority": NAVIGATION_CHAPTER_4_METRICS_PRIORITY,
+        "nav.ch4_metrics_smaller": NAVIGATION_CHAPTER_4_METRICS_SMALLER,
+        "nav.ch4_metrics_total": chapter_4_metrics_total,
+        "nav.ch4_speed_priority": NAVIGATION_CHAPTER_4_SPEED_PRIORITY,
+        "nav.ch4_speed_smaller": NAVIGATION_CHAPTER_4_SPEED_SMALLER,
+        "nav.ch4_speed_total": chapter_4_speed_total,
+        "nav.ch4_total": chapter_4_metrics_total + chapter_4_speed_total,
+        "nav.ch5_topics": NAVIGATION_CHAPTER_5_TOPICS,
+    }
+
+    # Add numbered position tokens so agendas and top screen markers interpolate clean integer indices
+    for position_index in range(1, NAVIGATION_MAXIMUM_POSITION + 1):
+        navigation_facts[f"nav.pos_{position_index}"] = position_index
+    return navigation_facts
+
+
 def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> Dict[str, Any]:
     """
     Reads the facts of the frame selection audit video from its report, checks those the report states about the
-    repository against its files, and returns them; the video has no image figure, its charts being drawn by the
-    diagram elements of the storyboards from these facts.
+    repository against its files, validates navigation counts against the scorecard, and returns them; the video has
+    no image figure, its charts being drawn by the diagram elements of the storyboards from these facts.
 
     Args:
         output_folder (Path): The figures folder of the series in the cache (facts.json is written there by the runner).
@@ -486,8 +550,27 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
 
     Returns:
         Dict[str, Any]: The facts of the series.
+
+    Raises:
+        ValueError: If the scorecard counts of the report drift away from the navigation counts of the chapters.
     """
     facts = build_series_facts(report_path=experiments_folder / REPORT_NAME,
                                fact_patterns={**FACT_PATTERNS, **OVERVIEW_PATTERNS}, derive_facts=derive_facts)
     facts.update(check_repository_values(facts=facts))
+    navigation_facts = build_navigation_facts()
+
+    # Confirm the storyboard navigation counts match the scorecard counts of the report
+    expected_counts = [("scorecard.bugs", navigation_facts["nav.ch2_priority"]),
+                       ("scorecard.bugs_grouped", navigation_facts["nav.ch2_smaller"]),
+                       ("scorecard.accuracy", navigation_facts["nav.ch3_priority"]),
+                       ("scorecard.accuracy_grouped", navigation_facts["nav.ch3_smaller"]),
+                       ("scorecard.metrics", navigation_facts["nav.ch4_metrics_priority"]),
+                       ("scorecard.metrics_grouped", navigation_facts["nav.ch4_metrics_smaller"]),
+                       ("scorecard.speed", navigation_facts["nav.ch4_speed_priority"]),
+                       ("scorecard.speed_grouped", navigation_facts["nav.ch4_speed_smaller"])]
+    for scorecard_key, expected_count in expected_counts:
+        if facts[scorecard_key] != expected_count:
+            raise ValueError(f"{scorecard_key} is {facts[scorecard_key]}, expected {expected_count} for navigation.")
+
+    facts.update(navigation_facts)
     return facts
