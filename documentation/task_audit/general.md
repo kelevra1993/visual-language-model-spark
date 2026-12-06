@@ -42,7 +42,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| B5 | Bug | Low (revised) | Revised (GB10) | `convolution_block.py:188-194,239-242,374-379`, `backbone.py:118-136` | `residual_nets_v2: True` double `BN -> ReLU` **beat** ResNet-v1 (`+4.15` pts seed 42; `+1.29` pts seed 101) and beat both single-`BN -> ReLU` "fixes" (`-2.98` / `-3.09` pts); keep both |
 | B6 | Bug | High | Confirmed | `export_model.py:576-580`, `frame_selection_deployment.py:46-48,79-80` | Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds (`use_averaged_weights=False` hardcoded) |
 | B7 | Bug | High | Confirmed | `tensorrt_check.py:66,95-162,271-290,361-383,490-500` | TensorRT precision fallback has no upper tolerance cap (can widen probability tolerance to `1.0`) and overflow scans only test random noise |
 | L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
@@ -65,17 +64,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Bugs
 
 In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B5. Pre-activation residual networks (`residual_nets_v2: True`) run double `BN -> ReLU` at every block boundary
-- **Severity:** Low (downgraded from High after `384×384` GB10 training ablations) · **Status:** Structural overhead confirmed (`+4.8 %`–`6.4 %` step time), **learning-hindrance hypothesis refuted on GB10**
-- **Location:** `vision_training/models/components/convolution_block.py:188-194,239-242,374-379`; `vision_training/models/backbones/backbone.py:118-136`
-- **Mechanism:** Block 1 ends with post-activation `BN -> ReLU -> MaxPool`, and every subsequent pre-activation block $b \ge 2$ appends `output_normalization (BN) -> output_activation (ReLU) -> MaxPool`, while `ConvolutionBlock.__init__` also prepends `BN -> ReLU` before `layer_index == 0`. Every stage boundary therefore runs `BN -> ReLU -> MaxPool -> BN -> ReLU -> Conv`.
-- **GB10 High-Resolution Ablation (`ImageClassifier`, 21-layer 6-block ResNet, `384×384` real 35-class `synthetic_shapes`, 3 000 cosine steps, `B=64`, `SE=False`):**
-  - **Repo `residual_nets_v2: True` (keeping BOTH `BN -> ReLU`, `870 947` params, `182.4 ms/step`):** **`89.69 %` Top-1 (`val_ce = 0.3294`)** on seed 42 (**`+4.15` points** over ResNet-v1 `85.54 %`) and **`85.29 %` Top-1 (`val_ce = 0.4184`)** on seed 101 (**`+1.29` points** over ResNet-v1 `84.00 %`, **`+7.49` points** over global-WD ResNet-v1 `77.80 %`).
-  - **Stripping leading `BN -> ReLU` after `MaxPool2d` (`A6`, `174.3 ms/step`):** dropped to **`86.71 %` (`val_ce = 0.3885`, `-2.98` points WORSE than repo)**.
-  - **Stripping trailing `output_normalization -> output_activation` on blocks 2..5 (`A6b`, true He v2 pre-activation):** dropped to **`86.60 %` (`val_ce = 0.4138`, `-3.09` points WORSE than repo)**; even adding 1×1 projection shortcuts (`A7b`) only reached `87.20 %` (`-2.49` points below repo).
-  - **Why both `BN -> ReLU` help:** `MaxPool2d` skews channel distributions strongly upward (`max` of four features), so pre-pool `BN -> ReLU` stabilizes raw residual sums before pooling while post-pool `BN -> ReLU` re-centers pooled activations before the next stage's convolutions.
-- **Fix:** **Do NOT strip either `BN -> ReLU` from `residual_nets_v2: True`.** Leave the current `RES2` block boundary intact (preserves full checkpoint compatibility and `+3.0` points accuracy; only note the minor `+4.8 %` step-time cost).
 
 ### B6. Exporting a frame selector with `--use_averaged_weights` silently embeds trained-weight thresholds
 - **Severity:** High · **Status:** Confirmed by static code proof
