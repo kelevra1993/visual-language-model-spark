@@ -1,6 +1,7 @@
 # Object detection, chapter 2: the training of the detector, the labels of the anchors and their sampling for the
 # region proposal losses, the proposals of the detection heads with the ground truth boxes written into them, the
-# detection head and its losses, the loss weights, and the losses of the real run in TensorBoard and in the console.
+# detection head and its losses, the loss weights, the losses of the real run in TensorBoard and in the console, and the
+# knowledge distillation from a trained teacher run (no tutorial run trains with a teacher, so no measured claim).
 # The counts of the test image come from the trained detector run on the CPU by tutorials/figures/object_detection
 # (detector_inference.py), with the target functions of the repository. The thresholds, samplings and learning rate
 # written next to them are those of the run ({{object_detection.run.*}}, read from its saved configuration), the
@@ -21,6 +22,10 @@ references:
   - "vision_training/models/detection/detection_head.py · DetectionHead.forward"
   - "vision_training/losses/detection_losses.py · compute_detection_losses"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.load_teacher_model"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.forward_distillation_pass"
+  - "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.classify_proposals"
+  - "vision_training/losses/distillation_losses.py · compute_distillation_loss"
 scenes:
   - kind: title_card
     heading: "Targets, losses and training"
@@ -30,7 +35,7 @@ scenes:
     literal_numbers: [two, four, "2"]
     narration:
       - "The detector learns from two sets of targets: labels for the anchors of the region proposal network, and classes and boxes for the proposals of the detection heads."
-      - "This chapter builds both on the test image of the previous chapter, then follows the four losses through the real run."
+      - "This chapter builds both on the test image of the previous chapter, follows the four losses through the real run, then shows how a trained teacher detector can teach it."
 
   - kind: html
     page: diagram
@@ -274,18 +279,109 @@ scenes:
       - "Every {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.information_dump:words}} iterations the console prints the moving averages of the interval: at iteration {{object_detection.console.iterations[0]:words}}, a total loss of {{object_detection.console.first.total_loss:.2f}} at {{object_detection.console.first.throughput}} images per second, after {{object_detection.console.first.minutes}} minutes, on a GPU shared with other trainings."
       - "At {{object_detection.console.iterations[1]:words}}, where the run was stopped, the total is {{object_detection.console.last.total_loss:.2f}}, every loss marked Best."
 
+  - kind: yaml
+    title: "The Distillation section"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.load_teacher_model"
+    source:
+      file: vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml
+      keys: [Distillation]
+      comments: false
+    highlights:
+      - {key: Distillation.teacher_experiment_folder, sentences: [0, 1, 2]}
+      - {key: Distillation.teacher_iteration, sentences: [2]}
+      - {key: Distillation.teacher_averaged_weights, sentences: [2]}
+      - {key: Distillation.temperature, sentences: [3]}
+      - {key: Distillation.weight, sentences: [3]}
+      - {key: Distillation.unlabelled_data_folder, sentences: [4]}
+      - {key: Distillation.unlabelled_batch_size, sentences: [4]}
+      - {key: Distillation.pseudo_label_score_threshold, sentences: [4]}
+    narration:
+      - "Say you need a small detector that works nearly as well as a large trained one: the Distillation section lets the large run, the teacher, teach it."
+      - "The teacher is a trained detection run with the same classes and the same kept aspect ratio, while its architecture and image size may differ."
+      - "It is loaded frozen at every training launch, from its last checkpoint or a chosen one, and the run name of the student gets a KD section."
+      - "The temperature softens the class probabilities, here {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.temperature}}, and the weight, here {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.weight}}, sets the share of the distillation loss."
+      - "A folder of images without labels is optional: {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size:words}} of them join every training batch, boxed by the teacher detections scoring {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.pseudo_label_score_threshold}} or more."
+      - "No teacher is set in this file, so it trains without one; these values are usual starting points, not tuned on this repository."
+
+  - kind: code
+    title: "Teacher boxes for unlabelled images"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.forward_distillation_pass"
+    source:
+      file: vision_training/trainers/detection_trainer.py
+      function: DetectionTrainer.forward_distillation_pass
+      start: "teacher_scale = self.teacher_image_size"
+      end: "kept_boxes\\]\\.to\\(dtype=torch.int64\\)"
+    highlights:
+      - {match: "teacher_scale = |resize_teacher_images", sentences: [0]}
+      - {match: "final_detection_boxes|bounding_boxes\\[image_index\\] = ", sentences: [1]}
+      - {match: "MINIMUM_BOX_SIDE", sentences: [2]}
+    narration:
+      - "The teacher runs without gradient on the same augmented images, resized to its own input size, its boxes scaled back by the ratio of the sizes."
+      - "On the images without labels, its detections become the boxes, the threshold of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.pseudo_label_score_threshold}} applied by the teacher itself, and every loss of the detector trains on them."
+      - "Boxes narrower or lower than {{constant:vision_training/data/augmentations.py#MINIMUM_BOX_SIDE:words}} pixel are left out, as the augmentation leaves them out."
+
+  - kind: code
+    title: "The teacher classifies the student proposals"
+    code_reference: "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.classify_proposals"
+    source:
+      file: vision_training/trainers/detection_trainer.py
+      function: DetectionTrainer.forward_distillation_pass
+      start: "detection_stages = self.model.forward_detection_stages"
+      end: "temperature=self.distillation_configuration"
+    highlights:
+      - {match: "detection_stages = self.model.forward_detection_stages|ground_truth_bounding_boxes=bounding_boxes", sentences: [0]}
+      - {match: "classify_proposals|feature_maps=teacher_stages", sentences: [1, 2]}
+      - {match: "compute_distillation_loss|student_logits=", sentences: [3]}
+    narration:
+      - "The student then samples its proposals as before, from the ground truth and the teacher boxes."
+      - "The teacher classifies those same sampled proposals, background ones included, with its own detection heads and feature maps."
+      - "Each proposal is pooled at the level of its best teacher anchor, since the levels of the teacher and the student may differ."
+      - "Only the class scores are distilled: the box regression of the student learns from its targets alone."
+
+  - kind: html
+    page: diagram
+    title: "The distillation loss and its weight"
+    code_reference: "vision_training/losses/distillation_losses.py · compute_distillation_loss"
+    elements:
+      - type: listing
+        box: [20, 10, 1740, 400]
+        font: diagram_monospace_small
+        source: {file: vision_training/losses/distillation_losses.py, function: compute_distillation_loss, start: "student_scaled_logits = ", end: "\\(teacher_log_probabilities - student_log_probabilities\\)\\)"}
+        highlights:
+          - {match: "_scaled_logits = ", sentences: [0]}
+          - {match: "log_softmax|divergence = |\\(teacher_log_probabilities - ", sentences: [1]}
+      - type: listing
+        box: [20, 420, 1740, 540]
+        font: diagram_monospace_small
+        appear: 2
+        source: {file: vision_training/losses/distillation_losses.py, function: compute_distillation_loss, start: "return divergence.mean", end: "return divergence.mean"}
+        highlights:
+          - {match: "temperature \\*\\* 2", sentences: [2]}
+      - type: listing
+        box: [20, 560, 1740, 680]
+        font: diagram_monospace_small
+        appear: 3
+        source: {file: vision_training/trainers/detection_trainer.py, function: DetectionTrainer.get_loss_weights, start: "loss_weights\\[\"detection_classification_loss\"\\] \\*=", end: "loss_weights\\[\"distillation_loss\"\\] = weight"}
+        highlights:
+          - {match: "detection_classification_loss|distillation_loss", sentences: [3]}
+    narration:
+      - "Let T be the temperature: the logits of the student and of the teacher are both divided by T."
+      - "The loss is the KL divergence from the softened teacher probabilities to the student ones, a higher T spreading them so that the student also learns which wrong classes the teacher finds close."
+      - "It is multiplied by T squared, so that its gradients keep their scale whatever the temperature."
+      - "In the total loss, the detection classification loss is multiplied by one minus the weight, the distillation loss weighs the weight, and the other losses keep theirs; TensorBoard tracks it as Distillation Loss."
+
   - kind: summary
     title: "Recap"
     # The four losses of the method, and the four offsets of a box
     literal_numbers: [four, "4"]
     items:
-      - {text: "Anchors: foreground from {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.foreground_iou_threshold.min}}, background {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.min:.3g}} to {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.max}}, the best anchor of every object kept", sentences: [0]}
-      - {text: "{{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.total_training_samples}} anchors per image, at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.number_training_positives}} positive", sentences: [1]}
+      - {text: "Anchors: foreground from {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.foreground_iou_threshold.min}}, background {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.min:.3g}} to {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.max}}; {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.total_training_samples}} sampled per image, at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.number_training_positives}} positive", sentences: [0, 1]}
       - {text: "Ground truth boxes written into the proposals; {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.total_training_samples}} per image, at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.number_training_positives}} positive", sentences: [2]}
       - {text: "diagnosis_modes.view_training_targets: anchors, proposals, sampled RoIs of real batches", sentences: [3]}
       - {text: "RoI head: ROI Align {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.roi_align_pool_size}} × {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.roi_align_pool_size}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.convolutions[0]}} convolutions, FC {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.fully_connected[0]}} and {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.fully_connected[1]}}, {{object_detection.inference.model.number_classes}} classes, 4 offsets per class", sentences: [4]}
       - {text: "Smooth L1, beta {{object_detection.losses.box_loss_beta_fraction}}, unscaled offsets, divided by the positives", sentences: [5]}
       - {text: "Optimization.loss_weights: one weight per loss, losses tracked unweighted", monospace: false, sentences: [6]}
+      - {text: "Distillation: the teacher classifies the sampled proposals and boxes the unlabelled images", sentences: [7]}
     narration:
       - "To recap: an anchor is foreground from an overlap of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.foreground_iou_threshold.min}}, background between {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.min:.3g}} and {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.max}}, ignored otherwise, and the best anchor of every object is foreground at any overlap."
       - "The region proposal losses sample {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.total_training_samples}} anchors per image with at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.number_training_positives}} positives, so that the background does not swamp the objectness loss."
@@ -294,4 +390,5 @@ scenes:
       - "Each detection head pools its proposals with ROI Align, refines them with a convolution block and fully connected layers, and gives a logit and four offsets per class."
       - "Both box losses are here the smooth L1 with a beta of one over {{object_detection.losses.box_loss_beta_denominator:words}}, on unscaled offsets, summed and divided by the positives; the scaled offsets of torchvision scored lower."
       - "The total loss sums the four losses, each multiplied by its weight in Optimization loss weights, while TensorBoard and the console track every loss unweighted."
+      - "With a teacher in the Distillation section, the student learns the softened teacher probabilities of its sampled proposals, and the confident teacher detections box the images without labels."
       - "The next chapter evaluates the checkpoints: the post-processing, the mean average precision and its tables, the proposal recall, and the export."

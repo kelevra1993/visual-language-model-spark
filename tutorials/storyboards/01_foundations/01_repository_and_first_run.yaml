@@ -143,17 +143,19 @@ scenes:
       file: vision_training/configurations/classification/configuration_synthetic_shapes.yaml
       keys: [ExperimentConfiguration.task, ExperimentConfiguration.weight_saving_iterations,
              ExperimentConfiguration.number_iterations, ExperimentConfiguration.validation_iteration_ratio, Optimization.optimizer,
-             Data.image_settings, Backbone.input_channels, ClassificationHead.output_mode]
+             Distillation.teacher_experiment_folder, Data.image_settings, Backbone.input_channels, ClassificationHead.output_mode]
       comments: false
     highlights:
-      - {match: "^(ExperimentConfiguration|Optimization|Data|Backbone|ClassificationHead):", sentences: [0]}
-      - {key: ExperimentConfiguration.task, sentences: [0, 2]}
-      - {key: ExperimentConfiguration.number_iterations, sentences: [3]}
-      - {key: ExperimentConfiguration.weight_saving_iterations, sentences: [3]}
-      - {key: ExperimentConfiguration.validation_iteration_ratio, sentences: [3]}
+      - {match: "^(ExperimentConfiguration|Optimization|Distillation|Data|Backbone|ClassificationHead):", sentences: [0]}
+      - {key: ExperimentConfiguration.task, sentences: [0, 3]}
+      - {key: Distillation.teacher_experiment_folder, sentences: [2]}
+      - {key: ExperimentConfiguration.number_iterations, sentences: [4]}
+      - {key: ExperimentConfiguration.weight_saving_iterations, sentences: [4]}
+      - {key: ExperimentConfiguration.validation_iteration_ratio, sentences: [4]}
     narration:
       - "A configuration has one section for the experiment, one for the optimization, one for the data, one for the backbone, and the sections of the task, here the classification head."
       - "Detection and instance segmentation also have a Neck section between the backbone and their heads, whose type picks a feature pyramid, a path aggregation, or no neck."
+      - "Classification and detection also have a Distillation section, whose teacher run, null here, can teach the model."
       - "There are no defaults, the file of a task holding every key the task reads: if, for instance, you forget a key, the launch stops on it with its path, while the checks gather every inconsistent value before stopping, so one launch lists them all."
       - "The training is counted in iterations, not epochs: checkpoints, evaluations and summaries are all set in iterations."
 
@@ -202,7 +204,8 @@ scenes:
       - {role: output, text: "{{foundations.configuration_conversion.listing_line}}"}
     narration:
       - "A configuration written before a setting was removed is refused before any other check, the message naming the behaviour the code now fixes in its place."
-      - "The convert fixed settings script removes such settings from the saved run configurations and launch files of the folders given as its arguments, adds the settings a task now requires, and backs up every file it converts."
+      - "The convert fixed settings script removes such settings from the saved run configurations and launch files of the folders given as its arguments, and backs up every file it converts."
+      - "It also adds the sections and settings a task now requires, with the values its older runs trained with, such as a Distillation section without teacher for classification and detection."
       - "Without the write files flag, it only lists the files to convert, here that old configuration."
 
   - kind: html
