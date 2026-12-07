@@ -29,6 +29,7 @@ This table lists what changed since the examples were recorded. The 5000-iterati
 | Learning rate 1e-3, `background_iou_threshold.min: 0.1`, `Neck.type: "feature_pyramid"`, chosen by the detection benchmark (`documentation/architecture_benchmarking/object_detection_experiment_plan.md`) | 2e-4, 0.1, `"none"` (the 5000-iteration run: minimum 0.0) |
 | One average precision method, the area under the interpolated curve (`/area` scalars), and one `Mean Average Precision` table for all the objects and the five sizes (Steps 4.10, 4.13) | three methods, so three times as many mAP scalars (Steps 4.7, 4.13) |
 | Five object sizes relative to the image side (Step 4.14) instead of the COCO small, medium and large: `Extra Small` to `Extra Large` rows with `Objects`, `Pixels` and `Share Of Side` columns, `By Size/under_1_16` scalars, `average_precision_50_under_1_16` columns. Anchor recall of the training and test splits at the first launch only, in `anchor_recall.csv` and `anchor_recall.png` (Step 2.21) | `Small (< 32²)`, `Medium (32² to 96²)`, `Large (>= 96²)`, also in the 5000-iteration run (Steps 4.7, 4.11, 4.13 to 4.15) |
+| Required `Distillation` section (knowledge distillation from a teacher run, `94a84f3e`), with `teacher_experiment_folder: null` in the shipped files | no section, no teacher: outputs unchanged |
 
 The current synthetic configuration trains at 512 pixels on the instance segmentation dataset (blocks of 16 and 32 filters, two anchor scales per level, batch size 64, 2000 iterations, augmentation probabilities 0.25, 0.5 for flips). `Read This First` describes it. The configuration of Stages 1 and 2 matches `vision_training/configurations/object_detection/configuration_example.yaml` (same backbone, levels and heads, at 1024 pixels).
 
@@ -78,6 +79,7 @@ Should you need to change one part of the task, this table gives the file holdin
 | Targets and losses | `vision_training/models/detection/target_assignment.py`, `vision_training/losses/detection_losses.py` | `batch_assign_targets_to_anchors`, `add_ground_truth_proposals`, `batch_assign_targets_to_proposals`, `sample_positive_and_negative_training_targets`, `assign_region_proposal_targets`, `compute_region_proposal_losses`, `compute_detection_losses` |
 | Metrics and evaluation | `vision_training/evaluation/detection/mean_average_precision.py`, `average_precision_report.py`, `region_recall.py`, `detection_confusion.py`, `object_sizes.py`, `vision_training/evaluation/recall_intervals.py` | `evaluate_detections`, `summarise_average_precisions`, `summarise_anchor_recall`, `summarise_proposal_recall`, `match_image_detections`, `compute_clopper_pearson_intervals` |
 | Configuration checks and run name | `vision_training/configuration_processing/detection_checks.py`, `run_name.py` | `check_detection_configuration`, `build_detection_sections`, `build_anchors_hash` |
+| Knowledge distillation | `vision_training/losses/distillation_losses.py`, `vision_training/configuration_processing/distillation_checks.py`, `vision_training/data/unlabelled_dataset.py`, `vision_training/models/model_loading.py` | `compute_distillation_loss`, `check_distillation_configuration`, `UnlabelledImageDataset`, `get_unlabelled_dataloader`, `load_distillation_teacher`, `TwoStageDetector.classify_proposals`, `DetectionTrainer.forward_distillation_pass` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `create_synthetic_dataset` (`--task=instance_segmentation` for the DET configuration) |
 | Export | `vision_training/models/detection/inference_detector.py`, `vision_training/deployment/export_specifications.py`, `vision_training/deployment/detection_deployment.py` | `InferenceDetector`, `get_export_specification` (inputs `images`, `image_windows`, outputs `detection_boxes`, `detection_scores`, `detection_labels`, `number_detections`), `apply_class_score_thresholds` |
 | Export sizes at launch | `vision_training/deployment/export_size_estimates.py` | `estimate_export_sizes`, `probe_inference_graph`, `print_export_size_summary` |
@@ -121,6 +123,9 @@ If one wishes to change what the detector learns or how it filters its outputs, 
 | `ExperimentConfiguration.evaluation.save_predictions` | `False` | `True` writes `predictions.jsonl` at every evaluation: every detection of every test image from `score_threshold`, restored to the original image (Step 4.7) |
 | `Optimization.loss_weights` | 1.0 for each of the four losses | weights in the total loss, the losses being tracked unweighted |
 | `Data.image_settings.size` | 512 | network input; the anchor scales must fit in it |
+| `Distillation.teacher_experiment_folder`, `teacher_iteration`, `teacher_averaged_weights` | `null`, `null`, `False` | a trained DET run teaching this one (`KD` run name section); its last checkpoint by default, its trained weights |
+| `Distillation.temperature`, `weight` | 2.0, 0.5 | the distillation loss of the sampled proposals weighs `weight`, the detection classification loss its own weight times 1 − `weight` |
+| `Distillation.unlabelled_data_folder`, `unlabelled_batch_size`, `pseudo_label_score_threshold` | `null`, 4, 0.7 | images without labels added to every training batch, their boxes the teacher detections from this score |
 
 ### What A Run Writes
 So that a run folder can be read without opening the code, this table lists the files a detection run writes.
@@ -132,7 +137,7 @@ So that a run folder can be read without opening the code, this table lists the 
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | after every evaluation | one row per checkpoint (averaged weights in `ema_` columns), and its curves |
 | `Evaluation/Iteration_<n>/` | every `weight_saving_iterations` checkpoint | `class_metrics.csv` (Step 4.11), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (Step 4.12), `proposal_recall.csv` (Step 4.15), `Samples/<image>.png` (Step 4.6), `Errors/` with `error_dumps`, `predictions.jsonl` with `save_predictions` (Step 4.7), the same files in `EMA/` |
 | `Results.txt` | every evaluation | one block per evaluation, two with the moving average (Step 4.13) |
-| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss, the four losses and the learning rate; the evaluation scalars (72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples and the confusion matrix |
+| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss, the four losses and the learning rate, with a teacher also `Distillation Loss`; the evaluation scalars (72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples and the confusion matrix |
 
 This table gives the iteration 5000 results of the two runs this document quotes. Both were evaluated before the confusion matrix took the class thresholds, so the counts are at 0.5 for every class.
 
@@ -149,6 +154,9 @@ Suppose a detection run behaves unexpectedly: these behaviours are the first to 
 - With `"joint"` (the run of Stages 3 to 5, audit M3), 166.9 of the 250 proposals per image come from block 5 (Step 4.15). `"per_level"` still ranks all levels together in its last top-k, so it reserves no slots: in the tutorials run, 238.7 of 250 come from block 4, its finest level.
 - The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` is not that of pycocotools (`match_detections_to_ground_truth()`, audit L6).
 - A head or block whose first convolution changes the channel count adds no residual shortcut with 2 layers (`ConvolutionBlock.count_residual_additions()`): the heads of blocks 6 and 7 of Stage 1 (128 to 64 channels, no neck). The feature pyramid of `configuration_example.yaml` gives them 64 channels, so they add it.
+- Every DET file must hold the `Distillation` section. A file or run folder written before it is refused until `scripts/configuration_processing/convert_fixed_settings.py` adds it without teacher, a teacher run included.
+- The teacher is loaded at every training launch, a resumed run included, so its run folder must stay. It must have the same task, the same class names in the same order and the same `Data.image_settings.keep_ratio` (`load_distillation_teacher()`). Instance segmentation has no `Distillation` section.
+- Only the class probabilities are distilled. The box losses are unchanged, and the teacher boxes reach the student only through the unlabelled images. With `weight: 1.0`, the detection classification loss weighs 0, the unlabelled images included.
 
 ## Table of Contents
 - [Read This First](#read-this-first)
@@ -172,17 +180,19 @@ main()                                    entry point of every task, --configura
 │   ├── load_configuration() / build_label_dictionary()   {category id: class index} + 'background': 0
 │   └── check_configuration() -> check_detection_configuration()
 │           evaluation, anchor coverage, data (classes 0 to K-1), no sequence normalization, image-only augmentations,
-│           DetectionLevels, Neck, RegionProposal, Detector, loss weights
+│           DetectionLevels, Neck, RegionProposal, Detector, loss weights, check_distillation_configuration()
 ├── get_trainer_class(task)  -> DetectionTrainer
 ├── DetectionTrainer(...)  [STAGE 2]      reads the evaluation and sample score thresholds
 │   └── BaseTrainer.__init__()   (through CocoSplitTrainer, which reads the test manifest)
 │       ├── get_device() / get_run_name() / DataAugmenter() / setup_training_paths()
 │       ├── build_dataloaders() -> read_test_manifest() + get_detection_dataloaders()
 │       │       CocoDetectionDataset() + build_native_loader(collate_function), decoding on the CPU workers
-│       ├── check_loaders_give_batches() / save_data_record() / choose_sample_identifiers()
+│       ├── check_loaders_give_batches() / get_unlabelled_dataloader()   with a teacher and an unlabelled folder
+│       ├── save_data_record() / choose_sample_identifiers()
 │       ├── build_model() -> TwoStageDetector.__init__()
 │       │       build_backbone(), FeatureNeck(), Anchors + RegionProposal() + DetectionHead() per level (or one shared head),
 │       │       _aggregate_all_anchors(), RegionProposalFilter()
+│       ├── load_teacher_model() -> load_distillation_teacher()   with a teacher, frozen in evaluation mode
 │       ├── initialise_pretrained_components() / build_optimizer() / ExponentialMovingAverage() / MetricTracker()
 │       ├── print_experiment_information() / print_summary() / export sizes
 │       ├── diagnose_data_splits() / view_input_batches() / view_training_targets() / benchmark_speed()
@@ -195,8 +205,11 @@ main()                                    entry point of every task, --configura
         ├── for each training_iteration up to number_iterations (the total of the run):
         │   ├── get_next_batch() -> CocoDetectionDataset.__getitem__() + collate_function()
         │   ├── run_model_iteration()
+        │   │   ├── add_unlabelled_images() -> merge_unlabelled_batch()   with an unlabelled folder, training batches only
         │   │   ├── prepare_batch() / augment_batch()   the geometric augmentations move the boxes
         │   │   ├── forward_pass() -> TwoStageDetector.forward() -> forward_detection_stages()
+        │   │   │       with a teacher, instead: forward_distillation_pass() -> forward_detection_stages() of both models,
+        │   │   │       classify_proposals() of the teacher, compute_distillation_loss()
         │   │   │   ├── Backbone.forward() / FeatureNeck.forward()
         │   │   │   ├── _forward_region_proposals() -> RegionProposal.forward()
         │   │   │   ├── aggregate_proposals_and_anchors()
@@ -275,6 +288,14 @@ SystemExit code 1
 ```
 Anchor scales are checked against the image size: at 256 pixels, this configuration is refused with `'DetectionLevels.7.anchors.scales' must be integers within [1, 256], got [128, 256, 512].`
 
+Should a run learn from a teacher, `check_distillation_configuration()` checks the `Distillation` section last. These rules apply:
+- `teacher_experiment_folder` is null or a path; `teacher_iteration` is null or a positive integer; `teacher_averaged_weights` is a boolean;
+- `temperature` is above 0 and `weight` within [0, 1];
+- `unlabelled_data_folder` needs a teacher, and `unlabelled_batch_size` is a positive integer;
+- `pseudo_label_score_threshold` is within (0, 1], a key of the object detection only.
+
+A file without the section stops at `Missing configuration key 'Distillation.teacher_experiment_folder'.`. The teacher run itself is read only when the training starts (Step 2.12). `vision_training/check_configuration.py --check_paths` also checks the teacher folder, its `training_configuration.yaml`, the checkpoint of `teacher_iteration` and the unlabelled folder (`find_missing_distillation_paths()`).
+
 ### Step 1.6 — `get_trainer_class()`
 **Example output**
 ```text
@@ -318,6 +339,7 @@ The input and backbone tokens are those of every image task. This table gives th
 | `RSH` | after the region proposal convolutions, with `RegionProposal.shared: True` |
 | `DSH` | after the detection head layers, with `Detector.shared: True` |
 | `DCIOU` | after the detection heads, with `Detector.box_loss: "complete_iou"` |
+| `KD` | own section after the optimizer section, with `Distillation.teacher_experiment_folder` set; the teacher, temperature, weight and unlabelled images give no token |
 
 A setting that differs between levels is written for every level, joined with `+`.
 
@@ -353,6 +375,11 @@ test_image_file_names: 20 entries, e.g. {1: 'test_000000.png', 2: 'test_000001.p
 
 ### Step 2.8 — `get_detection_dataloaders()` → `get_detection_dataloader()`
 Every split holds its images in `<folder>/data/` and its COCO manifest in `<folder>/labels.json`. A `CocoDetectionDataset` (Step 2.9) decodes and resizes on the CPU loader workers. `build_native_loader()` wraps it with `collate_function()`, which stacks the images and keeps boxes and labels as lists. `load_original_instances` and `load_instance_index_maps` are only used by instance segmentation (`instance_segmentation_workflow.md`); detection loads no mask.
+
+In case a teacher run is set with `Distillation.unlabelled_data_folder`, `BaseTrainer.__init__()` then builds a fourth loader with `get_unlabelled_dataloader()`:
+- `UnlabelledImageDataset` lists every image of the folder and its subfolders (`get_image_paths()`); a `labels.json` or any other file is left out;
+- every image is read and resized like the splits (`preprocess_image()`, `keep_ratio`), with its window (`compute_image_window()`);
+- the loader gives full batches of `unlabelled_batch_size` images (`drop_last=True`), and a folder holding fewer images raises a `ValueError`.
 
 **Example: size of the three splits**
 ```text
@@ -396,6 +423,13 @@ model.region_proposer_dictionary  ModuleDict                 495,239 parameters 
 model.detector_heads_dictionary   ModuleDict               2,847,894 parameters      levels 5, 6, 7: 924,722 + 961,586 + 961,586
 model.number_classes = 10                                                             <- the background included
 ```
+
+Suppose `Distillation.teacher_experiment_folder` is set. Right after the model, `load_teacher_model()` calls `load_distillation_teacher()`:
+- it loads the teacher's `training_configuration.yaml` and the checkpoint of `teacher_iteration` (the last one when null), with its averaged weights if `teacher_averaged_weights`;
+- it refuses a teacher of another task, other class names or another order (the `data.json` of both runs, background first), or another `Data.image_settings.keep_ratio`. A teacher written before the `Distillation` section names `convert_fixed_settings.py`;
+- the teacher is frozen (`requires_grad_(requires_grad=False)`) in evaluation mode, on the device of the student. Its architecture and image size may differ.
+
+`DetectionTrainer.load_teacher_model()` then sets the teacher's `detection_score_threshold` to `pseudo_label_score_threshold`. A standalone evaluation and the diagnosis modes other than `benchmark_speed` never load the teacher (`BaseTrainer.distills`).
 
 ### Step 2.13 — `build_backbone()` + `compute_detection_input_information()`
 The shared backbone (`classification_workflow.md`, Step 2.14). The detector takes the feature maps of the blocks keyed in `DetectionLevels`. `compute_detection_input_information()` computes their size and channels once, from a zero image in evaluation mode without gradients, so batch normalization statistics stay as built.
@@ -443,7 +477,7 @@ The backbone, region proposal heads and detection heads can come from other runs
 | `False` (default) | the classifier and box regressor keep their random rows (`keep_target_class_layers()`); the run name adds `DRCL` |
 | `True` | every source class must be a class of this run (first classes in the same order, background first, or anywhere under the same name); `extend_class_layers()` copies the classification row and the 4 box rows of every source class, the other classes staying random |
 
-The mask heads of an instance segmentation run do the same with `MaskHead.pretrained.class_layers: True`. With `Optimization.exponential_moving_average.activated`, an `ExponentialMovingAverage` copy is made once the transfers are loaded. The four losses are tracked with their weighted sum.
+The mask heads of an instance segmentation run do the same with `MaskHead.pretrained.class_layers: True`. With `Optimization.exponential_moving_average.activated`, an `ExponentialMovingAverage` copy is made once the transfers are loaded. The four losses are tracked with their weighted sum. With a teacher, `get_tracked_metrics()` adds `distillation_loss` (`Distillation Loss`), and `get_loss_weights()` gives it `Distillation.weight` and multiplies the weight of `detection_classification_loss` by 1 − `weight`.
 
 The current code also transfers the neck (`Neck.pretrained`, last in `TRANSFERABLE_COMPONENTS`), so the dictionary below ends with `'Neck': None`. Heads move only between runs of the same `Neck.type` and `output_channels` (`compare_detection_heads()`). Heads loaded behind a neck that does not come from their checkpoint print a warning (`warn_heads_behind_another_neck()`).
 
@@ -457,7 +491,7 @@ Adam, 1 parameter group, base_learning_rates [0.0002], weight decay 0.0
 ```
 
 ### Step 2.18 — `print_experiment_information()` (→ `describe_split()` → `count_split_images_and_annotations()`)
-Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`.
+Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`. With a teacher, `print_distillation_settings()` adds the `Distillation Teacher` line, its checkpoint, input size, temperature and loss weights, then the `Unlabelled Data Folder` line with its image count and images per training batch.
 
 ### Step 2.19 — `print_summary()` / `print_receptive_field_summary()`
 The detector adds a neck panel, a region proposal panel (anchors per level) and a detection panel (heads per level). The receptive field panel marks the anchor scales of every detection block. The Export Sizes panel follows.
@@ -535,7 +569,7 @@ The run writes `Tensorboard/Train/` (the five losses and the learning rate), `Te
 ```text
 MLflow Run Created In The Experiment 'object_detection' : 8e53387f20e24434973626e4c0394a2c (Browse : mlflow ui --backend-store-uri sqlite:///.../experiments/workflow_runs/mlflow.db)
 ```
-A background thread creates the MLflow run, then sends the configuration, `anchor_recall.csv` (folder `analysis`), `data.json` and `Input_Samples/`. The current code also sends `anchor_recall.png`, and only when this launch wrote the anchor recall.
+A background thread creates the MLflow run, then sends the configuration, `anchor_recall.csv` (folder `analysis`), `data.json` and `Input_Samples/`. The current code also sends `anchor_recall.png`, and only when this launch wrote the anchor recall. It also tags the run with `distillation_teacher`, the teacher folder or `None` (`build_tracking_tags()`).
 
 ### Step 3.4 — `save_model()` → `save_checkpoint()`
 Saved after the training step of every multiple of 250, so the checkpoint of iteration N holds N steps (`classification_workflow.md`, Step 3.6). It holds the label dictionary, the source run of every transferable component (`pretrained_backbone`, `pretrained_region_proposer_dictionary`, `pretrained_detector_heads_dictionary`, None without transfer) and, with a moving average, `exponential_moving_average_state`.
@@ -567,6 +601,11 @@ labels               list of 2 tensors   [7, 1]   [1, 1, 5, 1]
 ### Step 3.7 — `run_model_iteration()` → `prepare_batch()`
 It turns the images from `uint8` to `float32` and moves boxes (`float32`), labels (`int64`) and windows (`float32`) to the device.
 
+If one wishes to add images without labels, `run_model_iteration()` first calls `add_unlabelled_images()` on every training batch, never on a validation batch:
+- it takes the next batch of the unlabelled loader (`get_next_batch()`, restarted at the end of every pass); the speed benchmark adds the one it keeps in memory (`benchmark_unlabelled_batch`);
+- `DetectionTrainer.merge_unlabelled_batch()` appends the unlabelled images after the labelled ones, with no box and no label, and adds the boolean `labelled_mask`;
+- `prepare_batch()` moves `labelled_mask` to the device, and the whole batch is augmented together (Step 3.8), so the teacher labels the images the student sees.
+
 ### Step 3.8 — `augment_batch()` → `DataAugmenter.augment_batch(bounding_boxes=..., labels=...)`
 Geometric augmentations move the boxes with the image. `clean_bounding_boxes()` clips them and drops, with their labels, boxes narrower or shorter than 1 pixel or with less than 25 % of their moved area inside the image (`MINIMUM_VISIBLE_AREA_FRACTION`). This configuration turns every geometric type off; in the first batch no image was changed.
 
@@ -583,6 +622,13 @@ detection_classification_loss         2.3117          <- close to ln 10 = 2.3026
 detection_regression_loss             0.6198
 total_loss                            4.4665
 ```
+
+Say a teacher run is set: `forward_pass()` runs `forward_distillation_pass()` instead, on training and validation batches. It runs these parts in turn:
+- the teacher runs `forward_detection_stages()` without gradient on the same augmented images, resized bilinearly to its input size (`resize_teacher_images()`), the windows scaled by the ratio of the two sizes;
+- for every image outside `labelled_mask`, its detections at or above `pseudo_label_score_threshold`, scaled back to the student input, become the boxes and labels. Boxes narrower or lower than `MINIMUM_BOX_SIDE` (1 pixel) are dropped;
+- the student runs `forward_detection_stages()` with these boxes, so its four losses train on the unlabelled images too;
+- the teacher classifies the proposals sampled by the student (`sliced_proposals`, scaled to its input) with `TwoStageDetector.classify_proposals()`. Every proposal is pooled at the level of its best teacher anchor, since the levels of the two detectors may differ;
+- `compute_distillation_loss()` compares the class logits of both on every sampled proposal, background included (Step 3.18).
 
 > Steps 3.10 to 3.18 run the first batch of the CPU run through the model at iteration 12, in training mode.
 
@@ -678,6 +724,8 @@ losses: classification 0.6702   regression 0.4774
 ### Step 3.18 — `compute_detection_losses()`
 The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. In the example: classification 1.0863, regression 1.4856.
 
+With a teacher, `compute_distillation_loss(output_mode="multi_class")` adds the `distillation_loss`: T² · KL(softmax(teacher / T) ‖ softmax(student / T)) with T the `temperature`, summed over the classes, averaged over the sampled proposals, in float32. The T² keeps its gradients at the scale of the ground truth loss. It weighs `weight` in the total loss and the detection classification loss 1 − `weight` (Step 2.17). The box regression is not distilled.
+
 ### Step 3.19 — `compute_batch_metrics()` + `MetricTracker.accumulate()` + `log_to_tensorboard()`
 Detection has no batch metric (`{}`): the four unweighted losses and their weighted sum are tracked.
 
@@ -704,7 +752,7 @@ In the CPU run, at iteration 10, a validation batch runs in `eval()` mode with i
 Tensorboard/Validation at iteration 10: Total Loss 3.4132, RPN Classification Loss 0.6929, RPN Regression Loss 0.5775,
                                         Detection Classification Loss 2.1428, Detection Regression Loss 0.0000
 ```
-The regression loss was 0 because no sampled proposal reached IoU 0.5. With the ground truth proposals of the current code, it is no longer 0.
+The regression loss was 0 because no sampled proposal reached IoU 0.5. With the ground truth proposals of the current code, it is no longer 0. With a teacher, the validation batch also gets its `Distillation Loss`, but never unlabelled images.
 
 ### Step 3.22 — `average_trackers()` + `log_interval_metrics()` + `print_interval_summary()`
 **Example output: iteration 5000**
@@ -1014,7 +1062,7 @@ The anchor recall (Step 2.21) measures what the anchors allow; the proposal reca
 The same script for every task (`classification_workflow.md`, Stage 5), with the arguments of [Run It](#run-it). `--save_predictions True` writes `predictions.jsonl` in every evaluated iteration folder (Step 4.7). `--target_precisions` takes one precision; a list is refused. The output goes to `Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split). To score a greedy-NMS run with DIoU-NMS, add `--nms_criterion distance_iou --nms_distance_exponent 0.6`: the output then goes to `<run>/Checkpoint_Evaluation_nms_distance_iou_0.6/` (`apply_nms_criterion()`). The default `--maximum_error_images_per_class_pair 100000` turns every error image on. The `pretrained` settings are turned off (`disable_pretrained_settings()`).
 
 ### Step 5.2 — trainer construction
-The trainer is built from the run's `training_configuration.yaml`, with the classes of its `label_dictionary.json` (`classification_workflow.md`, Step 5.2).
+The trainer is built from the run's `training_configuration.yaml`, with the classes of its `label_dictionary.json` (`classification_workflow.md`, Step 5.2). A run taught by a teacher is evaluated alone: the teacher and the unlabelled images are never loaded, so its teacher run may be gone.
 
 **Example: the launch information lines set by the arguments**
 ```text
