@@ -298,14 +298,11 @@ scenes:
 
   - kind: text_panel
     title: "Pitfalls"
-    # A label smoothing above zero, and the two layers of the blocks without a shortcut
-    literal_numbers: [two, "0"]
+    # The two layers of the blocks without a shortcut
+    literal_numbers: [two]
     columns:
       - heading: "the head and the loss"
         lines:
-          - "label_smoothing > 0 with balanced weights"
-          - "  pulls towards the rare classes"
-          - ""
           - "flatten: the head is tied to the image"
           - "  size and to last_max_pooling"
           - ""
@@ -323,7 +320,7 @@ scenes:
           - "  two layers changing the channels"
     narration:
       - "Here are the pitfalls specific to this task, or that bite it first, and one console marker fixed since."
-      - "Label smoothing with balanced weights pulls every image towards the rare classes, and a flattened head only works at the image size and last max pooling it was trained with."
+      - "A flattened head only works at the image size and last max pooling it was trained with."
       - "With the decorrelation on, older logs printed a rising hidden feature correlation in green with best, as if it were an accuracy; it is now marked best when it falls, like a loss."
       - "A class that never reaches the target precision gets a null threshold in class thresholds json, {{classification.class_metrics.never_reaching_count:words}} classes in this run, so a server applying the thresholds must decide what to do for them; and the iterations per epoch and the sample counts sent to MLflow also count the images of unmapped categories."
       - "And the residual token does not put a shortcut in every block: blocks {{classification.backbone.blocks_without_shortcut_text}} change the channels with two layers and add none."
