@@ -2,10 +2,11 @@
 Tests of vision_training/models/pretrained_models.py, the pretrained models shared with the users of the repository:
 a published model keeps the last checkpoint of its run trimmed to its averaged weights (its trained weights without
 average), refuses NaN weights and initialises another run as any run does; the paths 'pretrained_models/<name>' are
-taken from the repository root by the configuration loader; a missing or older model is downloaded from the bucket
-(here a local folder served over HTTP) and checked, once for two launches at the same time, a failed download keeping
-the previous copy, an unknown name being refused with the closest published names, and the runs outside the models
-folder being left to the transfer.
+taken from the repository root by the configuration loader; a missing or older model is downloaded from the shared
+Google Drive folder (here a local folder served over HTTP) and checked, once for two launches at the same time, a
+failed download keeping the previous copy, a file that is not shared (Drive answering its sign-in page) being told as
+such, an entry without Drive file identifier and an unknown name being refused (the latter with the closest published
+names), and the runs outside the models folder being left to the transfer.
 """
 
 import concurrent.futures
@@ -26,9 +27,9 @@ from vision_training.models.pretrained_models import (CHECKPOINT_REGISTRY_NAME, 
                                                       read_manifest, resolve_pretrained_path, write_manifest)
 from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_checkpoint_path
 from tests.fixtures.configuration_fixtures import get_detection_model_configuration
-from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, list_models_folder, move_models_folder,
-                                                      publish_to_local_bucket, save_later_checkpoint, serve_folder,
-                                                      write_classifier_run)
+from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_DRIVE_FOLDER, list_models_folder,
+                                                      move_models_folder, publish_to_local_drive,
+                                                      save_later_checkpoint, serve_folder, write_classifier_run)
 from tests.models.test_model_transfer import point_to_source_run
 from tests.test_check_configuration import DETECTION_CONFIGURATION_PATH, write_configuration
 
@@ -42,13 +43,18 @@ def test_published_folder_keeps_the_chosen_weights_only(tmp_path: Path, averaged
     """
     Verifies that a published model keeps the files the transfer reads and one checkpoint, named by its registry,
     holding the averaged weights of a run that kept a moving average and the trained weights otherwise, without the
-    optimizer state and the second copy of the weights, its files described by their size and SHA-256.
+    optimizer state and the second copy of the weights, its record of the data without the image lists of its splits,
+    its files described by their size and SHA-256.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
         averaged (bool): Whether the checkpoint holds a moving average of the weights.
     """
     _, classifier, averaged_classifier = write_classifier_run(run_folder=tmp_path / "run")
+    data_record = json.loads(s=(tmp_path / "run" / "data.json").read_text())
+    data_record["splits"] = {"train": {"data_folder": "/data/train", "labels_sha256": "0" * 64, "number_images": 2,
+                                       "images": ["first.png", "second.png"]}}
+    (tmp_path / "run" / "data.json").write_text(data=json.dumps(obj=data_record))
     if not averaged:
         save_later_checkpoint(run_folder=tmp_path / "run", model=classifier, iteration=FIRST_RUN_ITERATION + 1)
         checkpoint_path = get_checkpoint_path(experiment_folder=tmp_path / "run", iteration=FIRST_RUN_ITERATION + 1)
@@ -72,6 +78,12 @@ def test_published_folder_keeps_the_chosen_weights_only(tmp_path: Path, averaged
     assert set(published_checkpoint["model_state"]) == set(expected_state)
     for tensor_name, tensor_value in expected_state.items():
         assert torch.equal(input=published_checkpoint["model_state"][tensor_name], other=tensor_value)
+
+    # The record of the data without the image lists, every other entry kept
+    published_record = json.loads(s=(tmp_path / "published" / "data.json").read_text())
+    assert published_record["classes"] == data_record["classes"]
+    assert published_record["splits"] == {"train": {"data_folder": "/data/train", "labels_sha256": "0" * 64,
+                                                    "number_images": 2}}
 
     # The files of the folder, described for the manifest
     expected_files = {"data.json", "training_configuration.yaml", f"Weights/{CHECKPOINT_REGISTRY_NAME}",
@@ -173,12 +185,12 @@ def test_missing_model_is_downloaded_and_checked(tmp_path: Path, monkeypatch: py
         monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder.
     """
     write_classifier_run(run_folder=tmp_path / "run")
-    model_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    model_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
-        manifest = {"bucket": read_manifest(manifest_path=models_folder / "manifest.json")["bucket"],
+        manifest = {**read_manifest(manifest_path=models_folder / "manifest.json"),
                     "models": {MODEL_NAME: model_entry}}
         write_manifest(manifest=manifest, manifest_path=models_folder / "manifest.json")
 
@@ -205,16 +217,17 @@ def test_newer_publication_replaces_the_downloaded_model(tmp_path: Path, monkeyp
         monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder.
     """
     _, classifier, _ = write_classifier_run(run_folder=tmp_path / "run")
-    first_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    first_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
     save_later_checkpoint(run_folder=tmp_path / "run", model=classifier, iteration=FIRST_RUN_ITERATION + 2)
-    second_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                           iteration=FIRST_RUN_ITERATION + 2, served_folder=tmp_path / "served")
+    second_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                          iteration=FIRST_RUN_ITERATION + 2, served_folder=tmp_path / "served")
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
         for model_entry in [first_entry, second_entry]:
-            manifest = {"bucket": "local-bucket", "models": {MODEL_NAME: model_entry}}
+            manifest = {"drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None,
+                        "models": {MODEL_NAME: model_entry}}
             assert ensure_pretrained_model(model_folder=models_folder / MODEL_NAME, manifest=manifest,
                                            models_folder=models_folder)
 
@@ -237,20 +250,22 @@ def test_corrupted_download_keeps_the_previous_model(tmp_path: Path, monkeypatch
         monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder.
     """
     _, classifier, _ = write_classifier_run(run_folder=tmp_path / "run")
-    first_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    first_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
     save_later_checkpoint(run_folder=tmp_path / "run", model=classifier, iteration=FIRST_RUN_ITERATION + 2)
-    second_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                           iteration=FIRST_RUN_ITERATION + 2, served_folder=tmp_path / "served")
+    second_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                          iteration=FIRST_RUN_ITERATION + 2, served_folder=tmp_path / "served")
     second_entry["files"]["data.json"]["sha256"] = "0" * 64
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
         ensure_pretrained_model(model_folder=models_folder / MODEL_NAME, manifest={
-            "bucket": "local-bucket", "models": {MODEL_NAME: first_entry}}, models_folder=models_folder)
+            "drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None, "models": {MODEL_NAME: first_entry}},
+            models_folder=models_folder)
         with pytest.raises(expected_exception=ValueError, match="the manifest expects"):
             ensure_pretrained_model(model_folder=models_folder / MODEL_NAME, manifest={
-                "bucket": "local-bucket", "models": {MODEL_NAME: second_entry}}, models_folder=models_folder)
+                "drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None, "models": {MODEL_NAME: second_entry}},
+                models_folder=models_folder)
 
     assert json.loads(s=(models_folder / MODEL_NAME / PUBLICATION_RECORD_NAME).read_text()) == first_entry
     assert list_models_folder(models_folder=models_folder) == ["manifest.json", MODEL_NAME]
@@ -266,12 +281,13 @@ def test_launches_at_the_same_time_download_once(tmp_path: Path, monkeypatch: py
         monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder.
     """
     write_classifier_run(run_folder=tmp_path / "run")
-    model_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=MODEL_NAME,
-                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    model_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
-        manifest = {"bucket": "local-bucket", "models": {MODEL_NAME: model_entry}}
+        manifest = {"drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None,
+                    "models": {MODEL_NAME: model_entry}}
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
             launches = [executor.submit(ensure_pretrained_model, model_folder=models_folder / MODEL_NAME,
                                         manifest=manifest, models_folder=models_folder) for _ in range(2)]
@@ -282,16 +298,40 @@ def test_launches_at_the_same_time_download_once(tmp_path: Path, monkeypatch: py
     assert list_models_folder(models_folder=models_folder) == ["manifest.json", MODEL_NAME]
 
 
+def test_unshared_file_is_told_as_a_web_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that a file Drive answers with a web page instead of its bytes (its sign-in page for a file that is not
+    shared with anyone who has the link) fails the download after its retries with that reason, leaving no model.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder.
+    """
+    write_classifier_run(run_folder=tmp_path / "run")
+    model_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    model_entry["files"]["data.json"]["drive_file_id"] = "identifier-of-a-file-that-is-not-shared"
+    with serve_folder(folder=tmp_path / "served") as storage_url:
+        models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
+                                           storage_url=storage_url)
+        with pytest.raises(expected_exception=ValueError, match="answered a web page instead of data.json"):
+            ensure_pretrained_model(model_folder=models_folder / MODEL_NAME, manifest={
+                "drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None, "models": {MODEL_NAME: model_entry}},
+                models_folder=models_folder)
+    assert list_models_folder(models_folder=models_folder) == ["manifest.json"]
+
+
 def test_unknown_or_unpublished_names(tmp_path: Path) -> None:
     """
     Verifies that a missing folder of the models folder that the manifest does not name is refused with the closest
-    published name, that one built locally is used as it is, and that a manifest without bucket refuses the download of
-    a published model.
+    published name, that one built locally is used as it is, and that a manifest entry without Drive file identifier
+    (written by hand, or before the models moved to Drive) refuses the download of a published model.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
-    manifest = {"bucket": None, "models": {MODEL_NAME: {"iteration": 3, "files": {}}}}
+    manifest = {"drive_folder": None, "drive_folder_url": None, "models": {MODEL_NAME: {
+        "iteration": 3, "files": {"data.json": {"bytes": 2, "sha256": "0" * 64}}}}}
     with pytest.raises(expected_exception=FileNotFoundError, match=f"did you mean {MODEL_NAME}\\?"):
         ensure_pretrained_model(model_folder=tmp_path / MISSPELLED_MODEL_NAME, manifest=manifest,
                                 models_folder=tmp_path)
@@ -299,7 +339,7 @@ def test_unknown_or_unpublished_names(tmp_path: Path) -> None:
     (tmp_path / "locally-built-model").mkdir()
     assert not ensure_pretrained_model(model_folder=tmp_path / "locally-built-model", manifest=manifest,
                                        models_folder=tmp_path)
-    with pytest.raises(expected_exception=ValueError, match="No bucket is set"):
+    with pytest.raises(expected_exception=ValueError, match="gives no Drive file identifier for data.json"):
         ensure_pretrained_model(model_folder=tmp_path / MODEL_NAME, manifest=manifest, models_folder=tmp_path)
 
 

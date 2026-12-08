@@ -278,9 +278,9 @@ Backbone:
   # Backbone of another run (any task) initialising this one: input_channels, convolutions, modules, normalization and
   # last_max_pooling match, or one backbone has more blocks (extras random); detection levels, image size may differ.
   pretrained:
-    # Run folder of the loaded backbone, null for random weights (not reloaded on resume): the ImageNet Medium run of
-    # vision_training/configurations/classification/imagenet_merged/configuration_medium_model.yaml, into blocks 1 to 6.
-    experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/medium/CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842"
+    # Run folder of the loaded backbone, null for random weights (not reloaded on resume): the shared ImageNet Medium
+    # model (pretrained_models/README.md), downloaded at the first launch, into blocks 1 to 6.
+    experiment_folder: "pretrained_models/imagenet-classification-medium"
     # Checkpoint iteration, null for the last one (its moving average, the moving average of this run being on).
     iteration: null
     # Freezes the loaded backbone (no gradient, frozen batch statistics); needs experiment_folder.

@@ -1,12 +1,12 @@
 """
-Tests of the command line check of configuration files, vision_training/check_configuration.py: a valid file exits
-with 0 and prints the run name it would train under, an invalid file exits with 1 and prints its problems, every file
-of a call is reported, a file the loader cannot read (missing, unparsable, without its label mapping file) included,
-and --check_paths requires the split folders with their labels.json and data folder (masks folder for the semantic
+Tests of the command line check of configuration files, vision_training/check_configuration.py: a valid file exits with
+0 and prints the run name it would train under, an invalid file exits with 1 and prints its problems, every file of a
+call is reported, a file the loader cannot read (missing, unparsable, without its label mapping file) included, and
+--check_paths requires the split folders with their labels.json and data folder (masks folder for the semantic
 segmentation), the label mapping file, the pretrained runs with their checkpoint, and the teacher run with its
 checkpoint and the folder of the images without labels of a distillation, never the experiment folder, the published
-models of the repository ('pretrained_models/<name>') being downloaded first, a misspelled name or a manifest
-without bucket being reported. The loader of the trainings keeps printing the same red list and exiting with 1, and the
+models of the repository ('pretrained_models/<name>') being downloaded first, a misspelled name or a model whose files
+are not shared being reported. The loader of the trainings keeps printing the same red list and exiting with 1, and the
 module runs with python -m.
 """
 
@@ -28,8 +28,8 @@ from vision_training.data.label_mapping import write_run_label_dictionary
 from vision_training.models.model_transfer import TRANSFERABLE_COMPONENTS
 from vision_training.models.pretrained_models import write_manifest
 from vision_training.trainers.checkpointing import get_checkpoint_file, update_checkpoint_registry
-from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_BUCKET_NAME, move_models_folder,
-                                                      publish_to_local_bucket, serve_folder, write_classifier_run)
+from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_DRIVE_FOLDER, move_models_folder,
+                                                      publish_to_local_drive, serve_folder, write_classifier_run)
 
 # Repository root, the folder a pipeline runs the command from
 REPOSITORY_FOLDER = Path(__file__).absolute().parents[1]
@@ -453,30 +453,33 @@ def test_check_paths_requires_the_teacher_run_and_the_unlabelled_folder(tmp_path
         assert exit_code == 1 and expected_problem in printed_output
 
 
-@pytest.mark.parametrize(argnames=("model_name", "bucket", "expected_problem"), argvalues=[
-    (PUBLISHED_MODEL_NAME, LOCAL_BUCKET_NAME, None),
-    ("shapes-clasification-small", LOCAL_BUCKET_NAME, "'shapes-clasification-small' is not a published pretrained "
-                                                      f"model (did you mean {PUBLISHED_MODEL_NAME}?)"),
-    (PUBLISHED_MODEL_NAME, None, "No bucket is set in pretrained_models/manifest.json yet")])
+@pytest.mark.parametrize(argnames=("model_name", "shared", "expected_problem"), argvalues=[
+    (PUBLISHED_MODEL_NAME, True, None),
+    ("shapes-clasification-small", True, "'shapes-clasification-small' is not a published pretrained "
+                                         f"model (did you mean {PUBLISHED_MODEL_NAME}?)"),
+    (PUBLISHED_MODEL_NAME, False, "Google Drive answered a web page instead of")])
 def test_check_paths_downloads_the_published_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                    capsys: pytest.CaptureFixture, model_name: str,
-                                                    bucket: Optional[str], expected_problem: Optional[str]) -> None:
+                                                    capsys: pytest.CaptureFixture, model_name: str, shared: bool,
+                                                    expected_problem: Optional[str]) -> None:
     """
     Verifies that --check_paths downloads a published model named 'pretrained_models/<name>' as a training would, the
-    file being valid once it is downloaded, and reports a misspelled name or a manifest without bucket as the problem
-    of the section.
+    file being valid once it is downloaded, and reports a misspelled name or a model whose files are not shared (Drive
+    answering its sign-in page) as the problem of the section.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
         monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the command line and moving the models folder.
         capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
         model_name (str): The name written in the configuration.
-        bucket (Optional[str]): The bucket of the manifest, None for a manifest without bucket.
+        shared (bool): Whether the files of the published model are readable without account.
         expected_problem (Optional[str]): The start of the problem printed, None when the file is valid.
     """
     write_classifier_run(run_folder=tmp_path / "run")
-    model_entry = publish_to_local_bucket(run_folder=tmp_path / "run", model_name=PUBLISHED_MODEL_NAME,
-                                          iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    model_entry = publish_to_local_drive(run_folder=tmp_path / "run", model_name=PUBLISHED_MODEL_NAME,
+                                         iteration=FIRST_RUN_ITERATION, served_folder=tmp_path / "served")
+    if not shared:
+        for file_description in model_entry["files"].values():
+            file_description["drive_file_id"] = f"not-shared-{file_description['drive_file_id']}"
     split_settings = create_split_folders(dataset_folder=tmp_path / "dataset", folder_names=["data"])
     configuration_path = write_configuration(
         source_path=DETECTION_CONFIGURATION_PATH, output_path=tmp_path / "configuration.yaml",
@@ -484,7 +487,8 @@ def test_check_paths_downloads_the_published_models(tmp_path: Path, monkeypatch:
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
-        write_manifest(manifest={"bucket": bucket, "models": {PUBLISHED_MODEL_NAME: model_entry}},
+        write_manifest(manifest={"drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None,
+                                 "models": {PUBLISHED_MODEL_NAME: model_entry}},
                        manifest_path=models_folder / "manifest.json")
         exit_code = run_check(monkeypatch=monkeypatch, arguments=[f"--configuration_path={configuration_path}",
                                                                   "--check_paths"])

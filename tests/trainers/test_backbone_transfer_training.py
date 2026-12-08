@@ -28,7 +28,7 @@ from vision_training.models.pretrained_models import write_manifest
 from vision_training.trainers.base_trainer import BaseTrainer
 from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY
 from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY
-from tests.fixtures.pretrained_model_fixtures import (LOCAL_BUCKET_NAME, move_models_folder, publish_to_local_bucket,
+from tests.fixtures.pretrained_model_fixtures import (LOCAL_DRIVE_FOLDER, move_models_folder, publish_to_local_drive,
                                                       serve_folder)
 
 # Synthetic configuration of every task of the transfer tests
@@ -534,9 +534,9 @@ def test_trained_neck_initialises_a_detection_run(tmp_path: Path, capsys: pytest
 def test_published_model_is_downloaded_by_a_new_run_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Verifies the published models through the trainers: a new run naming 'pretrained_models/<name>' downloads the
-    published model from the bucket (a local folder served over HTTP) and starts with the averaged backbone of its
-    source run, although it keeps no moving average itself, while resuming it neither downloads nor reads the model
-    again, its folder and the bucket being gone.
+    published model from the shared Google Drive folder (a local folder served over HTTP) and starts with the averaged
+    backbone of its source run, although it keeps no moving average itself, while resuming it neither downloads nor
+    reads the model again, its folder and the Drive folder being gone.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -554,9 +554,9 @@ def test_published_model_is_downloaded_by_a_new_run_only(tmp_path: Path, monkeyp
                                             configuration_name="source.yaml", task="classification",
                                             moving_average=True)
     source_trainer.run_training_loop()
-    model_entry = publish_to_local_bucket(run_folder=source_trainer.experiment_folder,
-                                          model_name=PUBLISHED_MODEL_NAME, iteration=3,
-                                          served_folder=tmp_path / "served")
+    model_entry = publish_to_local_drive(run_folder=source_trainer.experiment_folder,
+                                         model_name=PUBLISHED_MODEL_NAME, iteration=3,
+                                         served_folder=tmp_path / "served")
     assert model_entry["weights"] == "averaged"
     source_checkpoint = torch.load(f=source_trainer.weights_directory / "Iteration_3" / "model_000003.pt",
                                    map_location="cpu", weights_only=True)
@@ -570,7 +570,8 @@ def test_published_model_is_downloaded_by_a_new_run_only(tmp_path: Path, monkeyp
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
-        write_manifest(manifest={"bucket": LOCAL_BUCKET_NAME, "models": {PUBLISHED_MODEL_NAME: model_entry}},
+        write_manifest(manifest={"drive_folder": LOCAL_DRIVE_FOLDER, "drive_folder_url": None,
+                                 "models": {PUBLISHED_MODEL_NAME: model_entry}},
                        manifest_path=models_folder / "manifest.json")
         new_trainer = build_transfer_trainer(temporary_directory=tmp_path, dataset_folder=dataset_folder,
                                              number_iterations=2,
@@ -582,7 +583,7 @@ def test_published_model_is_downloaded_by_a_new_run_only(tmp_path: Path, monkeyp
         assert torch.equal(input=parameter_value.cpu(), other=averaged_backbone_state[parameter_name])
     new_trainer.run_training_loop()
 
-    # Resuming the run reads its own checkpoint, the model folder and the bucket being gone
+    # Resuming the run reads its own checkpoint, the model folder and the Drive folder being gone
     shutil.rmtree(path=models_folder / PUBLISHED_MODEL_NAME)
     resumed_trainer = build_transfer_trainer(temporary_directory=tmp_path, dataset_folder=dataset_folder,
                                              number_iterations=1,

@@ -1,13 +1,14 @@
 """
 Pretrained models shared with the users of the repository: the last checkpoint of a trained run (its moving average of
-the weights when it keeps one), published by scripts/models/publish_pretrained_model.py to a public Google Cloud
-Storage bucket and downloaded into the git-ignored 'pretrained_models/<name>/' folder of the repository by
-scripts/models/download_pretrained_models.py, or automatically when a new training or the configuration check
-(--check_paths) reads it. A published model is a trimmed run folder, so that the transfer between runs
-(vision_training/models/model_transfer.py) reads it as any run: its 'training_configuration.yaml', the record of its
-data and label dictionary, and one checkpoint holding only its weights with the checkpoint registry. The tracked
-'pretrained_models/manifest.json' names the bucket and, for every model, the published iteration and the size and
-SHA-256 of its files, so that every download is checked and a model published again replaces the copy of a user at
+the weights when it keeps one), published by scripts/models/publish_pretrained_model.py to a Google Drive folder shared
+with anyone who has its link (one subfolder per task), and downloaded without account into the git-ignored
+'pretrained_models/<name>/' folder of the repository by scripts/models/download_pretrained_models.py, or automatically
+when a new training or the configuration check (--check_paths) reads it. A published model is a trimmed run folder, so
+that the transfer between runs (vision_training/models/model_transfer.py) reads it as any run: its
+'training_configuration.yaml', the record of its data (without the image lists of its splits) and label dictionary, and
+one checkpoint holding only its weights with the checkpoint registry. The tracked 'pretrained_models/manifest.json'
+names the shared Drive folder and, for every model, the published iteration and the size, SHA-256 and Drive file
+identifier of its files, so that every download is checked and a model published again replaces the copy of a user at
 their next launch.
 """
 
@@ -54,8 +55,21 @@ PUBLISHED_WEIGHTS_KEY = "published_weights"
 # Files of the run folder kept in a published model, those the transfer reads, a missing one being left out
 PUBLISHED_RUN_FILE_NAMES = ["training_configuration.yaml", DATA_RECORD_FILE_NAME, RUN_LABEL_DICTIONARY_FILE_NAME]
 
-# Public address of the Google Cloud Storage buckets, read over HTTPS without account
-PUBLIC_STORAGE_URL = "https://storage.googleapis.com"
+# Entries of the record of the data of a run left out of a published model: the image list of every split, which the
+# transfer never reads and which weighs about a gigabyte for the 18.9 million images of ImageNet
+RECORD_SPLITS_KEY = "splits"
+SPLIT_IMAGES_KEY = "images"
+
+# Keys of the manifest: the shared Drive folder as rclone names it on the machine of the publisher (null until the first
+# publication), its public link, and the published models
+MANIFEST_KEYS = ["drive_folder", "drive_folder_url", "models"]
+
+# Public download address of the Google Drive files shared with anyone who has their link, read over HTTPS without
+# account, 'confirm=t' skipping the virus scan page Drive shows before the files it cannot scan (above 100 megabytes)
+PUBLIC_DOWNLOAD_URL = "https://drive.usercontent.google.com/download"
+
+# Key of the Drive file identifier of every file of a manifest entry, from which the file is downloaded
+DRIVE_FILE_IDENTIFIER_KEY = "drive_file_id"
 
 # Model names: lowercase words of letters and digits joined by dashes, e.g. 'imagenet-classification-small'
 MODEL_NAME_PATTERN = re.compile(pattern=r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -90,7 +104,8 @@ def resolve_pretrained_path(experiment_folder: str) -> str:
 def read_manifest(manifest_path: Path) -> Dict[str, Any]:
     """
     Reads the manifest of the published models, the source of every download and of the publication script: the
-    'bucket' holding them (None until the bucket exists) and the 'models' keyed by name.
+    'drive_folder' holding them as rclone names it on the machine of the publisher (None until it is set), its public
+    'drive_folder_url' (None until the first publication shares it) and the 'models' keyed by name.
 
     Args:
         manifest_path (Path): The manifest file, MANIFEST_PATH in the repository.
@@ -99,12 +114,14 @@ def read_manifest(manifest_path: Path) -> Dict[str, Any]:
         Dict[str, Any]: The manifest.
 
     Raises:
-        ValueError: If the file does not hold a 'bucket' and a 'models' mapping.
+        ValueError: If the file does not hold exactly the keys of MANIFEST_KEYS, 'models' being a mapping.
     """
     manifest = json.loads(s=manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict) or set(manifest) != {"bucket", "models"} or \
+    if not isinstance(manifest, dict) or sorted(manifest) != sorted(MANIFEST_KEYS) or \
             not isinstance(manifest["models"], dict):
-        raise ValueError(f"{manifest_path} must hold a 'bucket' (null or a bucket name) and a 'models' mapping.")
+        raise ValueError(f"{manifest_path} must hold a 'drive_folder' (null or an rclone path such as "
+                         f"'google_drive:Pretrained Models'), a 'drive_folder_url' (null or a link) and a 'models' "
+                         f"mapping.")
     return manifest
 
 
@@ -114,11 +131,12 @@ def write_manifest(manifest: Dict[str, Any], manifest_path: Path) -> None:
     a publication changes only the lines of its model in the tracked file.
 
     Args:
-        manifest (Dict[str, Any]): The manifest, with its 'bucket' and 'models'.
+        manifest (Dict[str, Any]): The manifest, with the keys of MANIFEST_KEYS.
         manifest_path (Path): The manifest file.
     """
     sorted_models = {model_name: manifest["models"][model_name] for model_name in sorted(manifest["models"])}
-    sorted_manifest = {"bucket": manifest["bucket"], "models": sorted_models}
+    sorted_manifest = {"drive_folder": manifest["drive_folder"], "drive_folder_url": manifest["drive_folder_url"],
+                       "models": sorted_models}
     manifest_path.write_text(data=json.dumps(obj=sorted_manifest, indent=4) + "\n", encoding="utf-8")
 
 
@@ -200,10 +218,29 @@ def list_folder_files(folder: Path) -> Dict[str, Dict[str, Any]]:
             if file_path.is_file() and file_path.name != PUBLICATION_RECORD_NAME}
 
 
+def write_published_data_record(source_path: Path, destination_path: Path) -> None:
+    """
+    Writes the record of the data of a published model ('data.json'): the record of its run without the image list of
+    every split, so that the users download the classes the transfer reads (read_source_class_names and
+    read_source_keypoint_channels of model_transfer.py) and the size and labels fingerprint of every split, not the
+    file names of every training image.
+
+    Args:
+        source_path (Path): The record of the data of the run.
+        destination_path (Path): The record of the published model.
+    """
+    # The records written before the splits or their images were recorded have none to leave out
+    data_record = json.loads(s=source_path.read_text(encoding="utf-8"))
+    for split_record in data_record.get(RECORD_SPLITS_KEY, {}).values():
+        split_record.pop(SPLIT_IMAGES_KEY, None)
+    destination_path.write_text(data=json.dumps(obj=data_record, indent=2), encoding="utf-8")
+
+
 def build_published_folder(experiment_folder: Path, iteration: int, output_folder: Path) -> Dict[str, Any]:
     """
     Builds the folder of a published model from a checkpoint of a trained run, for the publication script: the files
-    the transfer reads (PUBLISHED_RUN_FILE_NAMES) copied as they are, the trimmed checkpoint
+    the transfer reads (PUBLISHED_RUN_FILE_NAMES) copied as they are, the record of the data without its image lists
+    (write_published_data_record), the trimmed checkpoint
     (build_published_checkpoint) saved where the trainers save it with a registry naming it alone, so that
     'pretrained.iteration: null' finds it, then read back and compared tensor by tensor with the chosen weights.
 
@@ -231,10 +268,16 @@ def build_published_folder(experiment_folder: Path, iteration: int, output_folde
         raise FileNotFoundError(f"No checkpoint of iteration {iteration}: "
                                 f"{format_path_link(path=source_checkpoint_path)}")
 
-    # Files of the run read by the transfer, a run without data record or label dictionary keeping none
+    # Files of the run read by the transfer, a run without data record or label dictionary keeping none, the record of
+    # the data written without its image lists
     output_folder.mkdir(parents=True)
     for file_name in PUBLISHED_RUN_FILE_NAMES:
-        if (experiment_folder / file_name).is_file():
+        if not (experiment_folder / file_name).is_file():
+            continue
+        if file_name == DATA_RECORD_FILE_NAME:
+            write_published_data_record(source_path=experiment_folder / file_name,
+                                        destination_path=output_folder / file_name)
+        else:
             shutil.copy2(src=experiment_folder / file_name, dst=output_folder / file_name)
 
     # Trimmed checkpoint saved where the trainers save it, with a registry naming it as the last one
@@ -257,64 +300,47 @@ def build_published_folder(experiment_folder: Path, iteration: int, output_folde
             "weights": published_checkpoint[PUBLISHED_WEIGHTS_KEY], "files": list_folder_files(folder=output_folder)}
 
 
-def get_storage_base_url(manifest: Dict[str, Any]) -> str:
+def get_model_storage_path(task: str, model_name: str, iteration: int) -> str:
     """
-    Gives the public HTTPS address of the bucket of the published models, from which every user downloads them without
-    account.
+    Gives the folder of a published model version inside the shared Drive folder: one subfolder per task, then one per
+    model and published iteration, so that a model published again never replaces the files an older commit of the
+    repository still downloads.
 
     Args:
-        manifest (Dict[str, Any]): The manifest of the published models.
-
-    Returns:
-        str: The address, 'https://storage.googleapis.com/<bucket>'.
-
-    Raises:
-        ValueError: If the manifest names no bucket yet.
-    """
-    if manifest["bucket"] is None:
-        raise ValueError("No bucket is set in pretrained_models/manifest.json yet: the pretrained models cannot be "
-                         "downloaded.")
-    return f"{PUBLIC_STORAGE_URL}/{manifest['bucket']}"
-
-
-def get_model_storage_path(model_name: str, iteration: int) -> str:
-    """
-    Gives the folder of a published model version inside the bucket, one per published iteration, so that a model
-    published again never overwrites the files an older commit of the repository still downloads.
-
-    Args:
+        task (str): The task of the model, e.g. 'classification' or 'object_detection'.
         model_name (str): The name of the model.
         iteration (int): The published iteration.
 
     Returns:
-        str: The folder, '<name>/iteration_<iteration>'.
+        str: The folder, '<task>/<name>/iteration_<iteration>'.
     """
-    return f"{model_name}/iteration_{iteration}"
+    return f"{task}/{model_name}/iteration_{iteration}"
 
 
-def build_download_url(base_url: str, model_name: str, iteration: int, relative_path: str) -> str:
+def build_download_url(download_url: str, file_identifier: str) -> str:
     """
-    Gives the address of one file of a published model version.
+    Gives the public address of one file of a published model, from its Drive file identifier, the file being
+    readable by anyone because the shared folder holding it is.
 
     Args:
-        base_url (str): The public address of the bucket (get_storage_base_url).
-        model_name (str): The name of the model.
-        iteration (int): The published iteration.
-        relative_path (str): The path of the file inside the model folder, e.g. 'Weights/full-checkpoint'.
+        download_url (str): The public download address of Drive files, PUBLIC_DOWNLOAD_URL.
+        file_identifier (str): The Drive file identifier recorded in the manifest.
 
     Returns:
         str: The address of the file.
     """
-    storage_path = f"{get_model_storage_path(model_name=model_name, iteration=iteration)}/{relative_path}"
-    return f"{base_url}/{urllib.parse.quote(string=storage_path)}"
+    query = urllib.parse.urlencode(query={"id": file_identifier, "export": "download", "confirm": "t"})
+    return f"{download_url}?{query}"
 
 
 def download_file(url: str, destination: Path, expected_bytes: int, expected_sha256: str) -> None:
     """
     Downloads one file of a published model and checks it, for download_pretrained_model: the bytes are written to a
     '.partial' file shown with a progress bar in megabytes, then compared with the size and SHA-256 of the manifest,
-    the file being renamed to its destination only when both match. A network error or a mismatch is retried
-    DOWNLOAD_ATTEMPTS times, waiting longer before each attempt.
+    the file being renamed to its destination only when both match. A web page answered instead of the file (the
+    sign-in page of a file that is not shared, or the page of a file whose daily download quota is reached) is told as
+    such. A network error, a web page or a mismatch is retried DOWNLOAD_ATTEMPTS times, waiting longer before each
+    attempt.
 
     Args:
         url (str): The address of the file.
@@ -323,7 +349,7 @@ def download_file(url: str, destination: Path, expected_bytes: int, expected_sha
         expected_sha256 (str): The SHA-256 recorded in the manifest.
 
     Raises:
-        ValueError: If the last attempt still gives another size or SHA-256 than the manifest.
+        ValueError: If the last attempt still gives a web page, or another size or SHA-256 than the manifest.
         urllib.error.URLError: If the last attempt fails on the network.
     """
     partial_path = destination.with_name(destination.name + ".partial")
@@ -333,11 +359,15 @@ def download_file(url: str, destination: Path, expected_bytes: int, expected_sha
         if attempt_index > 0:
             time.sleep(FIRST_RETRY_WAIT_SECONDS * 2 ** (attempt_index - 1))
         try:
-            # Stream the file to the partial file, the progress counted in megabytes
+            # Stream the file to the partial file, the progress counted in megabytes, a web page being refused
             with urllib.request.urlopen(url=url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response, \
                     open(file=partial_path, mode="wb") as partial_file, \
                     tqdm(total=expected_bytes / 1e6, desc=f"  {destination.name}", leave=False,
                          bar_format="{desc}: {percentage:3.0f}% {n:.1f}/{total:.1f} Megabytes") as progress_bar:
+                if response.headers.get_content_type() == "text/html":
+                    raise ValueError(f"Google Drive answered a web page instead of {destination.name} ({url}): the "
+                                     f"file is not shared with anyone who has the link, or its daily download quota "
+                                     f"is reached (try again later).")
                 while chunk := response.read(DOWNLOAD_CHUNK_BYTES):
                     partial_file.write(chunk)
                     progress_bar.update(len(chunk) / 1e6)
@@ -372,27 +402,36 @@ def count_model_bytes(model_entry: Dict[str, Any]) -> int:
     return sum(file_description["bytes"] for file_description in model_entry["files"].values())
 
 
-def download_pretrained_model(model_name: str, manifest: Dict[str, Any], models_folder: Path, base_url: str) -> Path:
+def download_pretrained_model(model_name: str, manifest: Dict[str, Any], models_folder: Path,
+                              download_url: Optional[str] = None) -> Path:
     """
-    Downloads a published model into '<models_folder>/<name>/': every file of its manifest entry is downloaded and
-    checked (download_file) into a hidden staging folder, the manifest entry is recorded in it
-    (PUBLICATION_RECORD_NAME), then the staging folder replaces the previous copy, so that a failed download never
+    Downloads a published model into '<models_folder>/<name>/': every file of its manifest entry is downloaded from its
+    Drive file identifier and checked (download_file) into a hidden staging folder, the manifest entry is recorded in
+    it (PUBLICATION_RECORD_NAME), then the staging folder replaces the previous copy, so that a failed download never
     leaves a model folder half written and keeps the previous copy.
 
     Args:
         model_name (str): The name of the model, a key of the manifest 'models'.
         manifest (Dict[str, Any]): The manifest of the published models.
         models_folder (Path): The folder of the downloaded models, PRETRAINED_MODELS_FOLDER in the repository.
-        base_url (str): The public address of the bucket (get_storage_base_url).
+        download_url (Optional[str]): The public download address of Drive files, None for PUBLIC_DOWNLOAD_URL.
+            Defaults to None.
 
     Returns:
         Path: The folder of the downloaded model.
 
     Raises:
-        ValueError: If a downloaded file differs from the manifest.
+        ValueError: If a file of the entry has no Drive file identifier, or if a downloaded file differs from the
+            manifest.
         urllib.error.URLError: If a file cannot be downloaded.
     """
     model_entry = manifest["models"][model_name]
+    missing_identifiers = [relative_path for relative_path, file_description in model_entry["files"].items()
+                           if DRIVE_FILE_IDENTIFIER_KEY not in file_description]
+    if missing_identifiers:
+        raise ValueError(f"The manifest entry of {model_name} gives no Drive file identifier for "
+                         f"{', '.join(missing_identifiers)}: publish it again with "
+                         f"scripts/models/publish_pretrained_model.py.")
     model_folder = models_folder / model_name
     staging_folder = models_folder / f".{model_name}.download"
     previous_folder = models_folder / f".{model_name}.previous"
@@ -405,8 +444,9 @@ def download_pretrained_model(model_name: str, manifest: Dict[str, Any], models_
     # Every file checked against the manifest in the staging folder, removed on failure
     try:
         for relative_path, file_description in model_entry["files"].items():
-            download_file(url=build_download_url(base_url=base_url, model_name=model_name,
-                                                 iteration=model_entry["iteration"], relative_path=relative_path),
+            download_file(url=build_download_url(download_url=PUBLIC_DOWNLOAD_URL if download_url is None
+                                                 else download_url,
+                                                 file_identifier=file_description[DRIVE_FILE_IDENTIFIER_KEY]),
                           destination=staging_folder / relative_path, expected_bytes=file_description["bytes"],
                           expected_sha256=file_description["sha256"])
         (staging_folder / PUBLICATION_RECORD_NAME).write_text(data=json.dumps(obj=model_entry, indent=4) + "\n",
@@ -464,7 +504,7 @@ def describe_unknown_model(model_name: str, manifest: Dict[str, Any]) -> str:
 
 
 def ensure_pretrained_model(model_folder: Path, manifest: Dict[str, Any], models_folder: Path,
-                            base_url: Optional[str] = None) -> bool:
+                            download_url: Optional[str] = None) -> bool:
     """
     Makes a published model available before a new training or the configuration check reads it: a folder of the
     models folder named in the manifest is downloaded when it is missing or holds another version than the manifest,
@@ -478,8 +518,8 @@ def ensure_pretrained_model(model_folder: Path, manifest: Dict[str, Any], models
         model_folder (Path): The 'pretrained.experiment_folder' of a section, resolved (resolve_pretrained_path).
         manifest (Dict[str, Any]): The manifest of the published models.
         models_folder (Path): The folder of the downloaded models.
-        base_url (Optional[str]): The public address of the bucket, None to take it from the manifest. Defaults to
-            None.
+        download_url (Optional[str]): The public download address of Drive files, None for PUBLIC_DOWNLOAD_URL.
+            Defaults to None.
 
     Returns:
         bool: True when the model was downloaded.
@@ -487,7 +527,8 @@ def ensure_pretrained_model(model_folder: Path, manifest: Dict[str, Any], models
     Raises:
         FileNotFoundError: If the folder is in the models folder, missing and not published, naming the closest
             published names.
-        ValueError: If the manifest names no bucket, or if a downloaded file differs from the manifest.
+        ValueError: If the manifest entry lacks a Drive file identifier, or if a downloaded file differs from the
+            manifest.
         urllib.error.URLError: If a file cannot be downloaded.
     """
     if model_folder.parent != models_folder:
@@ -508,7 +549,7 @@ def ensure_pretrained_model(model_folder: Path, manifest: Dict[str, Any], models
         if is_model_up_to_date(model_folder=model_folder, model_entry=model_entry):
             return False
         download_pretrained_model(model_name=model_name, manifest=manifest, models_folder=models_folder,
-                                  base_url=get_storage_base_url(manifest=manifest) if base_url is None else base_url)
+                                  download_url=download_url)
         return True
 
 
@@ -527,7 +568,8 @@ def ensure_pretrained_models(experiment_folders: List[Optional[str]]) -> List[st
 
     Raises:
         FileNotFoundError: If a folder of the models folder is neither published nor built locally.
-        ValueError: If the manifest names no bucket, or if a downloaded file differs from the manifest.
+        ValueError: If a manifest entry lacks a Drive file identifier, or if a downloaded file differs from the
+            manifest.
         urllib.error.URLError: If a file cannot be downloaded.
     """
     # Only the folders of the models folder are published models, the other source runs being runs of this machine

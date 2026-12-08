@@ -264,12 +264,26 @@ Backbone:
 </p>
 
 ### Pretrained Models
-If you have no trained runs, start from a shared model. The training downloads it, no account needed ([list of models](pretrained_models/README.md)):
+If you have no trained runs, start from a shared model. The ImageNet classifiers and Open Images detectors of this repository are in a [shared Google Drive folder](https://drive.google.com/open?id=1KaeAMxuUdO4PqPsHduMyLif8TwhfUScC), one subfolder per task. A new training downloads the model it names, without an account:
 
 ```yaml
 Backbone:
   pretrained:
     experiment_folder: pretrained_models/imagenet-classification-small
+```
+
+| Task | Small | Medium | Large |
+|---|---|---|---|
+| Classification, ImageNet (21,842 classes) | `imagenet-classification-small` | `imagenet-classification-medium` | `imagenet-classification-large` |
+| Object detection, Open Images (601 classes) | `open-images-detection-small` | `open-images-detection-medium` | not trained yet |
+
+The object detection configurations already start from the ImageNet model of their size. A detection model initialises the `Backbone`, `Neck`, `RegionProposal` and `Detector` sections the same way.
+
+Should you train offline, download the models first ([sizes, runs and publishing](pretrained_models/README.md)):
+
+```bash
+# Download every shared model into pretrained_models/
+uv run python -m scripts.models.download_pretrained_models
 ```
 
 ### Knowledge Distillation
