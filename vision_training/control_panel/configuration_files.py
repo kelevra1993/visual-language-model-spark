@@ -54,6 +54,10 @@ TASK_PATTERN = re.compile(pattern=r"^\s+task:\s*\"?([a-z_]+)\"?", flags=re.MULTI
 # Quoted choices named in the comment of a setting, offered as suggestions by the form
 QUOTED_CHOICE_PATTERN = re.compile(pattern=r"\"([A-Za-z0-9_\-.]+)\"")
 
+# Number in scientific notation, which PyYAML (YAML 1.1) reads as a text unless its mantissa has a dot and its exponent
+# a sign ('3e-4' is a text, '3.0e-4' a number)
+SCIENTIFIC_NUMBER_PATTERN = re.compile(pattern=r"^(?P<mantissa>[-+]?[0-9]+(\.[0-9]*)?)[eE](?P<exponent>[-+]?[0-9]+)$")
+
 
 def split_inline_comment(text: str) -> Tuple[str, str]:
     """
@@ -152,10 +156,32 @@ def parse_setting_lines(text: str) -> Dict[str, Any]:
     return {"description": " ".join(description_lines).strip(), "settings": settings}
 
 
+def normalize_number_text(value_text: str) -> str:
+    """
+    Writes a number typed in scientific notation the way PyYAML reads it as a number ('3e-4' as '3.0e-4', '1e3' as
+    '1.0e+3'), so that a value typed in the configurations page or swept by a sweep reaches the training as a number
+    and not as a text; every other value is returned as it was typed.
+
+    Args:
+        value_text (str): The value, as YAML text.
+
+    Returns:
+        str: The value, its scientific notation readable by PyYAML.
+    """
+    match = SCIENTIFIC_NUMBER_PATTERN.match(string=value_text.strip())
+    if match is None or not isinstance(yaml.safe_load(value_text), str):
+        return value_text
+    mantissa, exponent = match.group("mantissa"), match.group("exponent")
+    mantissa = mantissa if "." in mantissa else f"{mantissa}.0"
+    exponent = exponent if exponent[0] in "+-" else f"+{exponent}"
+    return f"{mantissa}e{exponent}"
+
+
 def replace_setting_values(text: str, changes: Dict[str, str]) -> str:
     """
     Replaces the values of settings in a configuration text, each on its own line, the indentation and the inline
-    comment kept, and checks that the result is still valid YAML holding the new values.
+    comment kept (a number in scientific notation written so that PyYAML reads a number, normalize_number_text), and
+    checks that the result is still valid YAML holding the new values.
 
     Args:
         text (str): The configuration text.
@@ -170,7 +196,8 @@ def replace_setting_values(text: str, changes: Dict[str, str]) -> str:
     """
     lines = text.splitlines(keepends=True)
     settings = {setting["key"]: setting for setting in parse_setting_lines(text=text)["settings"]}
-    for key, value_text in changes.items():
+    for key, typed_value_text in changes.items():
+        value_text = normalize_number_text(value_text=typed_value_text)
         setting = settings.get(key)
         if setting is None or setting["kind"] != "value":
             raise PanelError(message=f"The setting '{key}' is not a value of the file (sections and block lists are "
