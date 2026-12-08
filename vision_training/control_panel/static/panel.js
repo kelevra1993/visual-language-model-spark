@@ -30,6 +30,7 @@ const Panel = {
   information: null,
   currentTimers: [],
   currentCleanups: [],
+  openModalClosers: new Set(),
   renderToken: 0,
 };
 
@@ -77,7 +78,11 @@ Panel.element = function (tag, attributes = {}, children = []) {
     } else if (name === "class") {
       element.className = value;
     } else if (name === "style" && typeof value === "object") {
-      Object.assign(element.style, value);
+      // Custom properties ('--thumbnail-size') are set by name, the others as properties of the style
+      for (const [property, propertyValue] of Object.entries(value)) {
+        if (property.startsWith("--")) element.style.setProperty(property, propertyValue);
+        else element.style[property] = propertyValue;
+      }
     } else if (name === "html") {
       element.innerHTML = value;
     } else if (value === true) {
@@ -163,6 +168,7 @@ Panel.renderRoute = async function () {
     try { cleanup(); } catch (error) { console.error(error); }
   });
   Panel.currentCleanups = [];
+  [...Panel.openModalClosers].forEach((closeModal) => closeModal(null));
   Panel.renderToken += 1;
   const {pageId, parameters} = Panel.readRoute();
   const page = Panel.pages[pageId] || Panel.pages.dashboard;
@@ -170,12 +176,18 @@ Panel.renderRoute = async function () {
   document.getElementById("top-bar-title").textContent = page.title;
   document.title = `${page.title} · Control Panel`;
   const content = document.getElementById("content");
-  content.replaceChildren();
   content.scrollTop = 0;
+
+  // A loading line shown above the page until its render ends, the pages waiting for a slow answer before drawing
+  // (the run page reading the events of a large run) showing it alone
+  const pageLoading = Panel.loading();
+  content.replaceChildren(pageLoading);
   try {
     await page.render(content, parameters);
   } catch (error) {
     content.append(Panel.errorBox(error));
+  } finally {
+    pageLoading.remove();
   }
 };
 

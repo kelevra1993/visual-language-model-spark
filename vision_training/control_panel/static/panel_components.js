@@ -19,7 +19,12 @@ Panel.toast = function (message, kind = "information") {
 Panel.modal = function ({title, content, buttons = [{label: "Close", value: null}], wide = false}) {
   return new Promise((resolve) => {
     const layer = document.getElementById("modal-layer");
-    const close = (value) => { backdrop.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
+    const close = (value) => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey);
+      Panel.openModalClosers.delete(close);
+      resolve(value);
+    };
     const onKey = (event) => { if (event.key === "Escape") close(null); };
     const dialog = Panel.element("div", {class: "modal" + (wide ? " wide" : "")}, [
       Panel.element("div", {class: "modal-header"}, [Panel.element("h3", {}, [title]),
@@ -33,6 +38,9 @@ Panel.modal = function ({title, content, buttons = [{label: "Close", value: null
     }}, [dialog]);
     layer.append(backdrop);
     document.addEventListener("keydown", onKey);
+
+    // The dialog is closed when another page opens, so that it never stays over a page it does not belong to
+    Panel.openModalClosers.add(close);
   });
 };
 
@@ -220,6 +228,13 @@ Panel.lineChart = function (options) {
     return magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e5) ? value.toExponential(2)
       : Panel.format.number(value, 4);
   };
+  // Axis labels kept within the margin: four significant digits, the exponent form for the very large or small
+  const formatAxisValue = (value) => {
+    if (percent) return `${(value * 100).toPrecision(3)} %`;
+    const magnitude = Math.abs(value);
+    return magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e5) ? value.toExponential(1)
+      : Panel.format.number(Number(value.toPrecision(4)), 4);
+  };
   const svgNamespace = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNamespace, "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -239,7 +254,7 @@ Panel.lineChart = function (options) {
     add("line", {x1: margin.left, x2: width - margin.right, y1: tickY, y2: tickY, class: "chart-grid"});
     const labelValue = logarithmic ? Math.pow(10, valueAtTick) : valueAtTick;
     add("text", {x: margin.left - 6, y: tickY + 4, class: "chart-axis-label", "text-anchor": "end"},
-      formatValue(labelValue));
+      formatAxisValue(labelValue));
   }
   for (let tick = 0; tick <= 4; tick += 1) {
     const stepAtTick = minimumStep + (maximumStep - minimumStep) * tick / 4;

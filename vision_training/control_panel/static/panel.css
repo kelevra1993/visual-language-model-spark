@@ -282,3 +282,6 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .kind-container, .kind-viewer, .kind-job, .kind-panel { color: #ae3ec9; border-color: #ae3ec9; }
 .chart-selection { fill: var(--accent); opacity: 0.15; }
 .chart-svg { cursor: crosshair; user-select: none; }
+
+/* Elements hidden by their attribute, whatever display their class gives */
+[hidden] { display: none !important; }

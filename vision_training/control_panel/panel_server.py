@@ -347,7 +347,9 @@ class ControlPanelHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             # The page went away before the answer: nothing to answer
             return
-        except Exception as error:
+        except (Exception, SystemExit) as error:
+            # A failure of the code a route calls (a configuration loader exiting on a refused file included) is shown
+            # by the page with its traceback, the server answering the next requests
             error_text = "".join(traceback.format_exception(error))
             print(f"Error answering {method} {path}:\n{error_text}", flush=True)
             self.send_json(status=HTTPStatus.INTERNAL_SERVER_ERROR,

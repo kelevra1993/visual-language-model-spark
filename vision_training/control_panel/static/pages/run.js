@@ -70,6 +70,9 @@ Panel.runActions = function (overview) {
       experiment_folder: run, iteration: lastCheckpoint})}, ["Export"]),
     Panel.element("a", {class: "button", href: Panel.href("inference", {run, iteration: lastCheckpoint})},
       ["Inference"]),
+    Panel.element("a", {class: "button", href: Panel.href("serving", {run})}, ["Exports and serving"]),
+    Panel.element("a", {class: "button", href: Panel.href("export-sizes", {path: overview.configuration_path})},
+      ["Export sizes"]),
     Panel.element("button", {onclick: () => {
       Panel.writeComparedRuns([...Panel.readComparedRuns(), run]);
       Panel.toast("Added to the comparison.");
