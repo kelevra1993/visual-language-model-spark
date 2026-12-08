@@ -1,4 +1,181 @@
 {
-    "bucket": null,
-    "models": {}
+    "drive_folder": "google_drive:Pretrained Models Vision Language Model",
+    "drive_folder_url": "https://drive.google.com/open?id=1KaeAMxuUdO4PqPsHduMyLif8TwhfUScC",
+    "models": {
+        "imagenet-classification-large": {
+            "task": "classification",
+            "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
+            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/large/CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
+            "iteration": 121896,
+            "weights": "averaged",
+            "published": "2026-12-08",
+            "files": {
+                "Weights/Iteration_121896/model_121896.pt": {
+                    "bytes": 205855341,
+                    "sha256": "597d71659815c9d6ff8dc360c29009be30948918cf81521c38ef095f81f35ef5",
+                    "drive_file_id": "1BApTHDxUjDwNmwqT0LOIC9O2KHtHUs51"
+                },
+                "Weights/full-checkpoint": {
+                    "bytes": 89,
+                    "sha256": "2bb756e28c3bb6be123d81bb2eff21c795a05874c1333c52db2ded2aa57abe8c",
+                    "drive_file_id": "1t5WCAhZ4vtmY1MSeXDJALHFnvZyGHIut"
+                },
+                "data.json": {
+                    "bytes": 4618645,
+                    "sha256": "6eef87c470ded4fcdfb197ce0b877d9a8626cf7d03f66c548ea52f39c7b4ec46",
+                    "drive_file_id": "1aVmXS_lXPClHkLdMaAiE_Xki-Kjnz4kR"
+                },
+                "label_dictionary.json": {
+                    "bytes": 414626,
+                    "sha256": "ec0b36c389fb3ef6b9f9c67b6c6c337fe44f4f930d6ea17cc40b314c24d3bac6",
+                    "drive_file_id": "1F7YEN9NZUOh7hquCOLBVpa5qa6Srkk2S"
+                },
+                "training_configuration.yaml": {
+                    "bytes": 17663,
+                    "sha256": "63a1b78cab76916ef2f99ed29b67c3fde814337d990c2daaba26ecc2c562b11d",
+                    "drive_file_id": "1X3I7YgI6lMMVW0dl99kG5Um09lS4O5oF"
+                }
+            }
+        },
+        "imagenet-classification-medium": {
+            "task": "classification",
+            "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842",
+            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/medium/CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842",
+            "iteration": 167595,
+            "weights": "averaged",
+            "published": "2026-12-08",
+            "files": {
+                "Weights/Iteration_167595/model_167595.pt": {
+                    "bytes": 77690093,
+                    "sha256": "dfe0d25d226ad57275e3a03f9efe60166114d8047b3c80f7d9cd1f67d6250ff5",
+                    "drive_file_id": "1xcdfRSYQ4aB9C3g4QXVli6GCzC_ZrCa-"
+                },
+                "Weights/full-checkpoint": {
+                    "bytes": 89,
+                    "sha256": "1a2ace19d46a163fcf48cce8a2a53bd5d3068fc0414c22b53506da0d466a1dd7",
+                    "drive_file_id": "1-nVltCTPcsvVEG_WkLO86bDQaAyQnDE7"
+                },
+                "data.json": {
+                    "bytes": 4618645,
+                    "sha256": "b54d987e244c6660e61dfe3cf61979f128ba946ab88890c64e5062ed6cfd55c5",
+                    "drive_file_id": "1nkNrI03G1aqTbpaQ1fzjkyIeZX_XM0sa"
+                },
+                "label_dictionary.json": {
+                    "bytes": 414626,
+                    "sha256": "ec0b36c389fb3ef6b9f9c67b6c6c337fe44f4f930d6ea17cc40b314c24d3bac6",
+                    "drive_file_id": "1zywOS7AVcxXwLlJI9zo72TOTezOS9yFd"
+                },
+                "training_configuration.yaml": {
+                    "bytes": 18085,
+                    "sha256": "3b133c5522460f069bc2a80274a74430b86cdaa292e77d955b29a3ca2a3d878b",
+                    "drive_file_id": "1CZVZFjHGZIe0hBwvctq141PIOKsy44so"
+                }
+            }
+        },
+        "imagenet-classification-small": {
+            "task": "classification",
+            "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842",
+            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/small/CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842",
+            "iteration": 167045,
+            "weights": "averaged",
+            "published": "2026-12-08",
+            "files": {
+                "Weights/Iteration_167045/model_167045.pt": {
+                    "bytes": 25639597,
+                    "sha256": "8c7a2dcfdead191f35fa31e116bc6548481d6edca56d195bab92aa50b06b9a9e",
+                    "drive_file_id": "1bTpTy-VUYSwdOEhxNrUS-4fCpxEzczJQ"
+                },
+                "Weights/full-checkpoint": {
+                    "bytes": 89,
+                    "sha256": "b0e0562b466feac399dded2f5b3bddeede2b8d72aa8ae108b89f1f102e87752f",
+                    "drive_file_id": "1SS8heFdPJZUyVKdyaMllRfw9ZXTEiZdT"
+                },
+                "data.json": {
+                    "bytes": 4618645,
+                    "sha256": "c36d6c146334f4215f201bbc84be1bdb77c2370f9f19d8e886d6e67575c0f503",
+                    "drive_file_id": "1sPhCApmKaVbajPCrN9ng0JkP2qBYBDQ-"
+                },
+                "label_dictionary.json": {
+                    "bytes": 414626,
+                    "sha256": "ec0b36c389fb3ef6b9f9c67b6c6c337fe44f4f930d6ea17cc40b314c24d3bac6",
+                    "drive_file_id": "1fz-6rSxgh0zdTBKcrCSFjSPUSHYg-n6b"
+                },
+                "training_configuration.yaml": {
+                    "bytes": 17657,
+                    "sha256": "4047c4a278206a22f78ee30d615195bee00e58e98d240d6cf824255728823b14",
+                    "drive_file_id": "1PG6apuU1Z8HcxSk9Aipq-0b8x-ssXaYS"
+                }
+            }
+        },
+        "open-images-detection-medium": {
+            "task": "object_detection",
+            "run_name": "DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601",
+            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/medium/DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601",
+            "iteration": 91764,
+            "weights": "averaged",
+            "published": "2026-12-08",
+            "files": {
+                "Weights/Iteration_91764/model_091764.pt": {
+                    "bytes": 69005673,
+                    "sha256": "c751e59d619786659be75e470c26c96514613c02a683945b9d886ef1f6efa1c4",
+                    "drive_file_id": "133qWjttPUPA779i_uGE8_PxpYBlANX3_"
+                },
+                "Weights/full-checkpoint": {
+                    "bytes": 87,
+                    "sha256": "a6a4b4afb32ee413588a46ea3a579545efb430d8d7e7f82c35e616e8347cac01",
+                    "drive_file_id": "1StteIYrQIxwhtlkDX1Wy_dLfN_EaKQ48"
+                },
+                "data.json": {
+                    "bytes": 187201,
+                    "sha256": "c585a18e053e3b5c21673b5b6d584ac9d9e18e860c31ad3b7ef4e15a446926eb",
+                    "drive_file_id": "1oqY5gVU_Jiuc1tTFNyke2M0gP6TZU1wF"
+                },
+                "label_dictionary.json": {
+                    "bytes": 9423,
+                    "sha256": "3d5b76dc17621e08227b75e3609739e4f45cae0746f0a94531599975953bad30",
+                    "drive_file_id": "1cAaXEHOWuAxEWH6b7BB0ptS8ZSpiSQ99"
+                },
+                "training_configuration.yaml": {
+                    "bytes": 27154,
+                    "sha256": "82f75cdf4e2d4556d312cadc32ccc917a3f5344e756ed24d9d35d451ac748279",
+                    "drive_file_id": "1_bd9DQE-XvDJ41M9e25TFUmZm4cwb6HZ"
+                }
+            }
+        },
+        "open-images-detection-small": {
+            "task": "object_detection",
+            "run_name": "DET_IN-KAR-1024_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64.20x64-PT_L34567-NPAN32BN_A15.8-768.cac574_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC601",
+            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/small/DET_IN-KAR-1024_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64.20x64-PT_L34567-NPAN32BN_A15.8-768.cac574_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC601",
+            "iteration": 93457,
+            "weights": "averaged",
+            "published": "2026-12-08",
+            "files": {
+                "Weights/Iteration_93457/model_093457.pt": {
+                    "bytes": 18682153,
+                    "sha256": "f7e60a22ba885ea6fa5d5ad98363ddba2cac4340538f03e2f2081eb74d12e329",
+                    "drive_file_id": "1OnO47JJPOvs0isKtO2GFrUVHpNCxVWCs"
+                },
+                "Weights/full-checkpoint": {
+                    "bytes": 87,
+                    "sha256": "c532971be2971b578bcd6315ca1106aa477c95abb8300f7a50f12de7509fe47c",
+                    "drive_file_id": "1w5UzgdRmrlXAShKx3phlq315O-7K7Um2"
+                },
+                "data.json": {
+                    "bytes": 187201,
+                    "sha256": "69cc2d47ee4a301b7c161884fa0670879b0572a557bb43726fddbf1a00c49397",
+                    "drive_file_id": "1aC1G25pBfcjTWV-MeYRDBQSltRDCUe-i"
+                },
+                "label_dictionary.json": {
+                    "bytes": 9423,
+                    "sha256": "3d5b76dc17621e08227b75e3609739e4f45cae0746f0a94531599975953bad30",
+                    "drive_file_id": "1V_uFztP5rHgdl-dyA75GggRNVv6Qjs0Q"
+                },
+                "training_configuration.yaml": {
+                    "bytes": 27128,
+                    "sha256": "5d4a3b54b4261466a55391563b6ed01f266fa3b7fc50151758a39d75cfa05450",
+                    "drive_file_id": "1QWWCICFX2YORtWe0U-6_bOPCdLLH1E4s"
+                }
+            }
+        }
+    }
 }

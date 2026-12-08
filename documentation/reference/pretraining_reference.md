@@ -88,7 +88,7 @@ Should you launch the Open Images pretraining of a size, use the `configuration_
 - Levels 3 to 7 (strides 8, 16, 32, 64, 64), 3 anchor scales and 5 ratios (0.25 to 4) per level.
 - Adam at 2e-4 for S and M (lowered from 1e-3 on 2026-11-28, after about 29,500 iterations), 1e-3 in the L file, constant until stopped (`number_iterations: 1e10`), moving average 0.9998.
 - Test on `validation_test_20000/` every 5,000 iterations, MLflow on, runs in `open_images_experiments/<size>/`.
-- Blocks 1 to 6 come from the last averaged checkpoint of the ImageNet run of the same size, in `imagenet_experiments/<size>/`. Until the Large run exists, `check_configuration.py --check_paths` refuses the Large file.
+- Blocks 1 to 6 come from the shared ImageNet model of the same size, `pretrained_models/imagenet-classification-<size>` (the last averaged checkpoint of its run in `imagenet_experiments/<size>/`), downloaded at the first launch ([Pretrained Models](../../README.md#pretrained-models)).
 
 Before choosing the anchors, the `compute_anchor_coverage` diagnosis measured the share of objects with an anchor at IoU 0.5 or more. The kept anchors cover 90.7 % of the objects and 71.9 % of those under 32 pixels a side, against 79.8 % and 40.7 % for the detection benchmark anchors. Level 3 brings most of the small-object gain, for +20 % GPU memory (S) and about 14 % fewer images per second.
 
