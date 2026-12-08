@@ -361,7 +361,7 @@ uv run python -m vision_training.control_panel.serve_control_panel
 ssh -N -L 8095:localhost:8095 <user>@<machine>
 ```
 
-Its launches run detached from the server: stopping the panel leaves the trainings running.
+Its launches run detached from the server: stopping the panel leaves the trainings running. Press **Ctrl K** in the panel to search its pages, runs, launch files and scripts.
 
 <p align="center">
   <img src="README/control_panel.png" width="100%" />
