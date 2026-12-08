@@ -6,13 +6,15 @@ the sweeps never rewrite a launch file the way a YAML dump would.
 """
 
 import pytest
+import sys
 import yaml
 
 from pathlib import Path
 
-from vision_training.control_panel.configuration_files import (normalize_number_text, parse_setting_lines,
-                                                               replace_setting_values)
-from vision_training.control_panel.panel_server import PanelError
+from vision_training.control_panel.configuration_files import (BACKUP_FOLDER_NAME, normalize_number_text,
+                                                               parse_setting_lines, replace_setting_values,
+                                                               route_restore_backup, route_update_settings)
+from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
 
 CLASSIFICATION_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" /
                                      "classification" / "configuration_synthetic_shapes.yaml")
@@ -113,3 +115,47 @@ def test_replace_setting_values_on_a_launch_file_of_the_repository() -> None:
     old_configuration["ExperimentConfiguration"].update({"learning_rate": 5e-4, "batch_size": 8})
     assert new_configuration == old_configuration
     assert len(new_text.splitlines()) == len(text.splitlines())
+
+
+def test_restore_backup_writes_the_backup_back_and_keeps_the_replaced_file(tmp_path: Path) -> None:
+    """
+    Restoring a backup from the Backups tab writes it back over its launch file and backs the replaced file up, so
+    that the restore can be undone; a file outside the backups folder and a backup of another launch file of the same
+    name (another task folder) are refused.
+
+    Args:
+        tmp_path (Path): The folder of the launch file and the state folder of the panel.
+    """
+    configuration_path = tmp_path / "configurations" / "example.yaml"
+    configuration_path.parent.mkdir()
+    configuration_path.write_text(EXAMPLE_TEXT)
+    context = PanelContext(repository_root=tmp_path, python_executable=Path(sys.executable), experiments_roots=[],
+                           readable_roots=[tmp_path], state_folder=tmp_path / "state", host="127.0.0.1", port=0)
+
+    # A first save leaves the original text as a backup, then the restore brings it back
+    saved = route_update_settings(request=PanelRequest(path="/api/configurations/update", query={}, body={
+        "path": str(configuration_path), "changes": {"Data.image_settings.size": "512"}}, context=context))
+    assert "size: 512" in configuration_path.read_text()
+    restored = route_restore_backup(request=PanelRequest(path="/api/configurations/restore_backup", query={}, body={
+        "path": str(configuration_path), "backup": saved["backup"]}, context=context))
+    assert configuration_path.read_text() == EXAMPLE_TEXT
+    assert "size: 512" in Path(restored["backup"]).read_text()
+    assert len(list((tmp_path / "state" / BACKUP_FOLDER_NAME).glob("*.yaml"))) == 2
+
+    # A file outside the backups folder is refused and the launch file left as it is
+    foreign_path = tmp_path / "configurations" / "other_example.yaml"
+    foreign_path.write_text(EXAMPLE_TEXT.replace("256", "128"))
+    with pytest.raises(PanelError, match="is not a backup"):
+        route_restore_backup(request=PanelRequest(path="/api/configurations/restore_backup", query={}, body={
+            "path": str(configuration_path), "backup": str(foreign_path)}, context=context))
+
+    # A backup of a launch file of the same name in another folder is refused
+    same_name_path = tmp_path / "other_task" / "example.yaml"
+    same_name_path.parent.mkdir()
+    same_name_path.write_text(EXAMPLE_TEXT.replace("256", "64"))
+    other_saved = route_update_settings(request=PanelRequest(path="/api/configurations/update", query={}, body={
+        "path": str(same_name_path), "changes": {"Data.image_settings.size": "32"}}, context=context))
+    with pytest.raises(PanelError, match="was not recorded as a backup"):
+        route_restore_backup(request=PanelRequest(path="/api/configurations/restore_backup", query={}, body={
+            "path": str(configuration_path), "backup": other_saved["backup"]}, context=context))
+    assert configuration_path.read_text() == EXAMPLE_TEXT

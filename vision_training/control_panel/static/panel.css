@@ -15,7 +15,7 @@ dropdowns, charts, console, gallery, dialogs, command palette and toasts shared 
   /* Text */
   --text-primary: #d6deeb;
   --text-secondary: #8ea4bd;
-  --text-tertiary: #5f7e97;
+  --text-tertiary: #7a94ad;
   --console-text: #d6deeb;
   /* Lines */
   --grid: #0f2b45;
@@ -378,6 +378,12 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
                  border-radius: 8px; padding: 7px 10px; font-size: 12px; pointer-events: none; z-index: 5;
                  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); max-width: 360px; font-variant-numeric: tabular-nums; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; padding-top: 6px; color: var(--text-secondary); }
+.legend-entry { background: none; border: none; padding: 1px 4px; color: inherit; font: inherit; cursor: pointer;
+                border-radius: 4px; }
+.legend-entry:hover { background: var(--surface-hover); color: var(--text-primary); }
+.legend-entry.hidden-series { opacity: 0.4; text-decoration: line-through; }
+.chart-svg.highlighting .chart-series { opacity: 0.18; transition: opacity 0.12s; }
+.chart-svg.highlighting .chart-series.highlighted { opacity: 1; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .chart-controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 0 0 14px; }
 .chart-selection { fill: var(--accent); opacity: 0.15; }
@@ -389,6 +395,15 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .console a { color: var(--cyan); }
 .console.text-file { max-height: 70vh; }
 .console-header { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
+button.icon-only { padding: 4px 6px; }
+.console-toolbar { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
+.console-toolbar .spacer { flex: 1; }
+.console-count { font-size: 12px; min-width: 64px; }
+.console-toolbar button.active { color: var(--success); border-color: rgba(173, 219, 103, 0.45); }
+.console-error-button { color: var(--danger); border-color: rgba(239, 83, 80, 0.45); }
+::highlight(console-error) { background-color: rgba(239, 83, 80, 0.22); color: #ffb3b1; }
+::highlight(console-match) { background-color: rgba(236, 196, 141, 0.35); color: #fff; }
+::highlight(console-current) { background-color: #ecc48d; color: #011627; }
 
 /* Gallery */
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--thumbnail-size), 1fr)); gap: 12px; }
@@ -612,3 +627,34 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .file-entry .file-detail { font-family: var(--mono); font-size: 11px; color: var(--text-tertiary); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .memory-bar + .chart-legend { margin: 8px 0 16px; }
+
+/* Numbers aligned in tables, tiles and meters; focus rings on every focusable element; motion reduced on request */
+td, th, .metric-value, .sidebar-meter, .status-chip, .badge, .chart-tooltip, .file-age { font-variant-numeric: tabular-nums; }
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .file-entry:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Reset of a changed setting and the filter of the changed settings */
+.setting-reset { display: none; margin-left: 6px; padding: 0 6px; font-size: 11.5px; }
+.setting-row.changed .setting-reset { display: inline-flex; }
+.checkbox-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary);
+                  cursor: pointer; white-space: nowrap; }
+
+/* Changes from a baseline: green up, red down */
+.delta-up { color: var(--success); font-weight: 600; }
+.delta-down { color: var(--danger); font-weight: 600; }
+
+/* Zoom and pan of an enlarged image */
+.zoom-frame { overflow: hidden; border-radius: 6px; cursor: zoom-in; touch-action: none; display: flex;
+              justify-content: center; align-items: center; max-height: 68vh; }
+.zoom-frame.zoomed { cursor: grab; }
+.zoom-frame.zoomed:active { cursor: grabbing; }
+.zoom-frame .lightbox-image { transform-origin: 0 0; user-select: none; max-height: 68vh; }
+.zoom-controls { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px; }
+.zoom-label { font-size: 12px; min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Code of a served model: one block, scrolled sideways rather than wrapped */
+.code-snippet { white-space: pre; overflow-x: auto; color: var(--console-text); font-size: 12px; line-height: 1.55; }

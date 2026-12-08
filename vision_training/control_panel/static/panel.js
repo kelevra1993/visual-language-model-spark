@@ -220,11 +220,23 @@ Panel.renderTitle = function (page) {
     shown.description ? Panel.element("div", {class: "page-description", title: shown.description},
       [shown.description]) : null);
   document.title = `${shown.title} · Control Panel`;
+  if (Panel.showActivityInTab) Panel.showActivityInTab(Panel.runningCount);
 };
 
 // Opening of the page of the current address: the timers and cleanups of the previous page stopped, the page
 // rendered into the content area, an error of the page shown in its place
-Panel.renderRoute = async function () {
+Panel.renderRoute = async function (event) {
+  // A navigation away from a page holding unsaved changes asks first, the address put back while it waits
+  if (event?.type === "hashchange" && Panel.unsavedChangesCheck && Panel.unsavedChangesCheck()) {
+    const target = location.href;
+    history.replaceState(null, "", event.oldURL);
+    if (!await Panel.confirm("Leave without saving", "This page holds unsaved changes. Leave it and lose them?",
+      "Leave", "danger")) return;
+    Panel.unsavedChangesCheck = null;
+    location.href = target;
+    return;
+  }
+  Panel.unsavedChangesCheck = null;
   Panel.currentTimers.forEach((timer) => clearInterval(timer));
   Panel.currentTimers = [];
   Panel.currentCleanups.forEach((cleanup) => {
@@ -359,6 +371,9 @@ Panel.start = async function () {
     Panel.element("kbd", {}, [/Mac/.test(navigator.platform) ? "⌘K" : "Ctrl K"]));
   document.getElementById("search-trigger").addEventListener("click", () => Panel.openPalette());
   window.addEventListener("hashchange", Panel.renderRoute);
+  window.addEventListener("beforeunload", (event) => {
+    if (Panel.unsavedChangesCheck && Panel.unsavedChangesCheck()) { event.preventDefault(); event.returnValue = ""; }
+  });
   document.addEventListener("keydown", Panel.handleShortcut);
   Panel.startStatus();
   await Panel.renderRoute();
@@ -431,6 +446,7 @@ Panel.startStatus = function () {
       const count = document.getElementById("running-jobs-count");
       if (count) { count.textContent = String(runningJobs.length); count.hidden = !runningJobs.length; }
       Panel.notifyEndedJobs(jobs.jobs);
+      Panel.showActivityInTab(system.trainings.length + runningJobs.filter((job) => job.kind !== "training").length);
     } catch (error) {
       status.replaceChildren(Panel.element("span", {class: "status-chip warning"}, [Panel.icon("plug"),
         "Panel unreachable"]));
@@ -440,8 +456,10 @@ Panel.startStatus = function () {
   setInterval(refresh, 10000);
 };
 
-// Notification of the jobs that ended since the last read, as a toast and as a browser notification when allowed
+// Notification of the jobs that ended since the last read, as a toast and as a browser notification when allowed,
+// only for the jobs that ran a minute or more (a failure always), a failure kept for the tab until the jobs page opens
 Panel.knownJobStatus = null;
+Panel.unseenFailures = 0;
 Panel.notifyEndedJobs = function (jobs) {
   const previousStatus = Panel.knownJobStatus;
   Panel.knownJobStatus = Object.fromEntries(jobs.map((job) => [job.job_identifier, job.status]));
@@ -449,11 +467,33 @@ Panel.notifyEndedJobs = function (jobs) {
   for (const job of jobs) {
     const before = previousStatus[job.job_identifier];
     if (before && ["running", "starting"].includes(before) && !["running", "starting"].includes(job.status)) {
+      const failed = !["finished", "stopped"].includes(job.status);
+      if (failed) Panel.unseenFailures += 1;
+      const seconds = job.ended && job.started ? job.ended - job.started : Infinity;
+      if (!failed && seconds < 60) continue;
       const message = `${job.title}: ${job.status}`;
-      Panel.toast(message, job.status === "finished" ? "success" : "warning");
+      Panel.toast(message, failed ? "warning" : "success");
       if (window.Notification && Notification.permission === "granted") new Notification(message);
     }
   }
+};
+
+// Tab of the panel: its title starts with the failures not yet seen or the work running, and its icon carries a red
+// or green dot, so that a background tab tells how the trainings go
+Panel.runningCount = 0;
+Panel.showActivityInTab = function (runningCount) {
+  Panel.runningCount = runningCount;
+  if (Panel.readRoute().pageId === "jobs") Panel.unseenFailures = 0;
+  const prefix = Panel.unseenFailures ? `(${Panel.unseenFailures} failed) ` : runningCount ? `(${runningCount} ` +
+    "running) " : "";
+  document.title = prefix + document.title.replace(/^\(\d+ (failed|running)\) /, "");
+  const dotColour = Panel.unseenFailures ? "%23ef5350" : runningCount ? "%23addb67" : null;
+  const dot = dotColour ? `%3Ccircle cx='25' cy='7' r='6.5' fill='${dotColour}' stroke='%23011627' stroke-width='2'/%3E`
+    : "";
+  const icon = document.querySelector("link[rel=icon]");
+  if (icon) icon.href = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect " +
+    "width='32' height='32' rx='8' fill='%2382aaff'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%23011627' " +
+    `stroke-width='3'/%3E${dot}%3C/svg%3E`;
 };
 
 window.addEventListener("load", Panel.start);

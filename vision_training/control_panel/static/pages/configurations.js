@@ -23,6 +23,9 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
   const rows = [];
   const filter = Panel.searchField("Search the settings (name, section, comment)", () => draw(), {width: "420px"});
   const shownCount = Panel.element("span", {class: "muted", style: {fontSize: "12px"}});
+  const changedOnly = Panel.element("input", {type: "checkbox", onchange: () => draw()});
+  const changedOnlyLabel = Panel.element("label", {class: "checkbox-label", title: "Show only the settings changed " +
+    "and not saved yet"}, [changedOnly, ` only changed (${Object.keys(changes).length})`]);
   const list = Panel.element("div");
   const sectionElements = {};
   for (const setting of configuration.settings) {
@@ -54,8 +57,10 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
         value: Panel.settingFieldText(setting) ?? ""})]);
     }
     const input = field.input || field.querySelector?.("input") || (field.tagName === "SELECT" ? field : null);
+    const resetButton = Panel.element("button", {type: "button", class: "small ghost setting-reset",
+      title: "Put back the value of the file"}, [Panel.icon("rotate-ccw"), "Reset"]);
     const row = Panel.element("div", {class: "setting-row", style: indent}, [
-      Panel.element("div", {class: "setting-name", title: setting.key}, [setting.name]), field,
+      Panel.element("div", {class: "setting-name", title: setting.key}, [setting.name, resetButton]), field,
       setting.comment ? Panel.element("div", {class: "setting-comment"}, [setting.comment]) : null]);
     if (input) {
       const original = typeof setting.value === "boolean" ? (setting.value ? "True" : "False")
@@ -66,18 +71,25 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
           : Panel.settingYamlText(setting, input.value);
         row.classList.toggle("changed", setting.key in changes);
         onChange();
+        changedOnlyLabel.lastChild.textContent = ` only changed (${Object.keys(changes).length})`;
       };
       input.addEventListener("input", update);
       input.addEventListener("change", update);
+      resetButton.addEventListener("click", () => {
+        input.value = original;
+        update();
+        if (changedOnly.checked) draw();
+      });
     }
     rows.push({setting, element: row});
   }
   const draw = () => {
     const words = filter.input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = rows.filter((row) => !words.length || words.every((word) =>
-      `${row.setting.key} ${row.setting.comment}`.toLowerCase().includes(word)));
-    list.replaceChildren(...(shown.length ? shown.map((row) => row.element) : [Panel.emptyState("search-x",
-      "No setting matches", "Search another word of its name, section or comment.")]));
+    const shown = rows.filter((row) => (!changedOnly.checked || row.setting.key in changes) && (!words.length ||
+      words.every((word) => `${row.setting.key} ${row.setting.comment}`.toLowerCase().includes(word))));
+    list.replaceChildren(...(shown.length ? shown.map((row) => row.element) : [changedOnly.checked && !words.length
+      ? Panel.emptyState("circle-check", "No unsaved change", "Every setting holds the value of the file.")
+      : Panel.emptyState("search-x", "No setting matches", "Search another word of its name, section or comment.")]));
     const settingCount = shown.filter((row) => row.setting.kind !== "section").length;
     shownCount.textContent = `${settingCount} setting${settingCount === 1 ? "" : "s"}`;
   };
@@ -91,7 +103,8 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
   draw();
   return Panel.element("div", {}, [
     configuration.description ? Panel.informationBox(configuration.description) : null,
-    Panel.element("div", {class: "settings-toolbar"}, [filter, shownCount, Panel.element("span", {class: "spacer"})]),
+    Panel.element("div", {class: "settings-toolbar"}, [filter, changedOnlyLabel, shownCount,
+      Panel.element("span", {class: "spacer"})]),
     sectionBar, list]);
 };
 
@@ -189,7 +202,7 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
       saveButton,
       Panel.actionButton("Save as…", async () => {
         const newPath = await Panel.saveConfigurationAs(configuration, changes);
-        if (newPath) { onSaved(); Panel.navigate("configurations", {path: newPath}); }
+        if (newPath) { Panel.unsavedChangesCheck = null; onSaved(); Panel.navigate("configurations", {path: newPath}); }
       }, {kind: "ghost", icon: "file-plus", title: "Copy this file under a new name, with the unsaved changes"}),
       Panel.element("a", {class: "button ghost", href: Panel.href("sweeps", {path}), title: "Make one launch file per " +
         "combination of setting values from this file"}, [Panel.icon("sliders-horizontal"), "Sweep"]),
@@ -202,8 +215,13 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
 
   // Text editor of the whole file
   const textArea = Panel.element("textarea", {rows: 36, spellcheck: "false"}, [configuration.text]);
+  Panel.unsavedChangesCheck = () => Object.keys(changes).length > 0 || textArea.value !== configuration.text;
   const textTab = (panel) => panel.append(textArea, Panel.element("div", {class: "row", style: {marginTop: "8px"}}, [
     Panel.actionButton("Save the text", async () => {
+      const pendingCount = Object.keys(changes).length;
+      if (pendingCount && !await Panel.confirm("Settings changes not in the text", `${pendingCount} change` +
+        `${pendingCount === 1 ? "" : "s"} of the Settings tab ${pendingCount === 1 ? "is" : "are"} not in this text ` +
+        "and will be lost. Save the text anyway?", "Save the text")) return;
       configuration = await Panel.api("/api/configurations/save", {body: {path, text: textArea.value,
         modified: configuration.modified}});
       Panel.toast("Saved.", "success");
@@ -241,11 +259,27 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
   // Backups tab: the versions overwritten from the panel
   const backupsTab = async (panel) => {
     const name = path.split("/").pop();
-    const backups = (await Panel.api("/api/configurations/backups")).backups.filter((backup) => backup.name.endsWith(name));
-    panel.append(Panel.table({columns: [{title: "Backup", value: (backup) => backup.name},
-      {title: "Saved", value: (backup) => backup.modified, render: (backup) => Panel.format.date(backup.modified)},
+    const backups = (await Panel.api("/api/configurations/backups")).backups.filter((backup) => backup.source
+      ? backup.source === configuration.path : backup.name.endsWith(`_${name}`));
+    panel.append(Panel.informationBox("Each save from the panel keeps the previous file here. Restore writes a backup " +
+      "back, the current file kept as a new backup so that the restore can be undone."), Panel.table({columns: [
+      {title: "Backup", value: (backup) => backup.name, render: (backup) => Panel.element("span", {}, [backup.name,
+        backup.source ? null : Panel.element("span", {class: "badge plain", title: "Made before the panel recorded " +
+          "the folder of the copied file: it may come from another task folder holding a file of this name"},
+        ["folder not recorded"])])},
+      {title: "File modified", value: (backup) => backup.modified, render: (backup) => Panel.format.date(backup.modified)},
       {title: "", render: (backup) => Panel.element("div", {class: "row"}, [
         Panel.element("button", {class: "small", onclick: () => Panel.showTextFile(backup.path)}, ["Open"]),
+        backup.source ? Panel.actionButton("Restore", async () => {
+          if (Panel.unsavedChangesCheck && Panel.unsavedChangesCheck() && !await Panel.confirm("Unsaved changes",
+            "The unsaved changes of this file are lost by the restore. Continue?", "Restore")) return;
+          const restored = await Panel.api("/api/configurations/restore_backup", {body: {path, backup: backup.path}});
+          Panel.toast(`Restored ${backup.name} (the replaced file kept as ${restored.backup.split("/").pop()}).`,
+            "success");
+          onSaved();
+          Panel.unsavedChangesCheck = null;
+          Panel.renderConfigurationEditor(holder, path, onSaved);
+        }, {kind: "small", icon: "history"}) : null,
         Panel.actionButton("Differences", async () => {
           const answer = await Panel.api("/api/configurations/compare", {query: {first: backup.path, second: path}});
           Panel.modal({title: `${backup.name} → current file`, wide: true, content: Panel.table({columns: [

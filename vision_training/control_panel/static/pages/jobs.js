@@ -74,6 +74,48 @@ Panel.renderQueue = async function (container) {
     Panel.element("div", {style: {marginTop: "14px"}}, [settingsForm]));
 };
 
+// Module of a script job ('python -m <module> ...'), null for a job the Scripts page cannot open (a service, a training)
+Panel.jobModule = function (job) {
+  const moduleIndex = job.command.indexOf("-m");
+  if (job.kind === "training" || moduleIndex < 0) return null;
+  const module = job.command[moduleIndex + 1];
+  return /^(scripts|vision_training)\./.test(module || "") ? module : null;
+};
+
+// Opening of the Scripts form of a job filled with its arguments: each '--flag value', '--flag=value' or bare flag of
+// the command is matched to the argument of the parser owning that flag, the positional values taken in order
+Panel.openJobInForm = async function (job) {
+  const module = Panel.jobModule(job);
+  const tool = (await Panel.api("/api/tools/list")).tools.find((item) => item.module === module);
+  if (!tool) throw new Error(`The Scripts page does not list ${module}.`);
+  const byFlag = {};
+  for (const argument of tool.parser.arguments) for (const flag of argument.option_strings) byFlag[flag] = argument;
+  const positionals = tool.parser.arguments.filter((argument) => !argument.option_strings.length);
+  const tokens = job.command.slice(job.command.indexOf("-m") + 2);
+  const values = {};
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (!token.startsWith("-") || !(token.split("=")[0] in byFlag)) {
+      const positional = positionals.shift();
+      if (positional) values[positional.dest] = token;
+      continue;
+    }
+    const [flag, ...inline] = token.split("=");
+    const argument = byFlag[flag];
+    if (["store_true", "store_false"].includes(argument.kind)) { values[argument.dest] = "true"; continue; }
+    if (argument.kind === "boolean_optional") { values[argument.dest] = String(!flag.startsWith("--no-")); continue; }
+    if (inline.length) { values[argument.dest] = inline.join("="); continue; }
+    const collected = [];
+    while (index + 1 < tokens.length && !(tokens[index + 1].split("=")[0] in byFlag)) {
+      collected.push(tokens[index + 1]);
+      index += 1;
+      if (!(argument.nargs === "+" || argument.nargs === "*")) break;
+    }
+    values[argument.dest] = collected.join(" ");
+  }
+  Panel.navigate("tools", {module, ...values});
+};
+
 Panel.registerPage({
   id: "jobs", section: "overview", title: "Jobs And Queue", order: 2, icon: "list-checks",
   description: "Every job launched from the panel with its live console, and the training queue.",
@@ -94,10 +136,13 @@ Panel.registerPage({
               [job.related.configuration_path])] : null,
             job.related?.port ? ["Address", Panel.element("a", {href: `http://${location.hostname}:${job.related.port}/`,
               target: "_blank"}, [`http://${location.hostname}:${job.related.port}/`])] : null,
-          ])], ["running", "starting"].includes(job.status) ? [] : [Panel.actionButton("Remove the record", async () => {
+          ])], [Panel.jobModule(job) ? Panel.actionButton("Run again with changes", () => Panel.openJobInForm(job),
+            {kind: "small", icon: "rotate-ccw", title: "Open the form of the script filled with the arguments of " +
+            "this job"}) : null, ...(["running", "starting"].includes(job.status) ? [] : [Panel.actionButton(
+            "Remove the record", async () => {
             await Panel.api("/api/jobs/remove", {body: {job: job.job_identifier}});
             Panel.navigate("jobs");
-          }, {kind: "small danger"})]));
+          }, {kind: "small danger"})])].filter(Boolean)));
         }}));
       return;
     }

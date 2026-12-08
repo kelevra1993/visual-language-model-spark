@@ -191,7 +191,7 @@ Panel.renderRunCurves = async function (panel, overview) {
   const run = overview.summary.run_folder;
   const tags = (await Panel.api("/api/run/scalars", {query: {run}})).tags;
   const groups = Panel.groupRunCurves(tags);
-  const settings = {smoothing: 0.6, logarithmicLosses: false};
+  const settings = {smoothing: 0.6, logarithmicLosses: false, ignoreOutliers: true};
   const trainingCharts = Panel.element("div", {class: "charts"});
   const testCharts = Panel.element("div", {class: "charts"});
   const perClass = Panel.element("div");
@@ -206,12 +206,12 @@ Panel.renderRunCurves = async function (panel, overview) {
       series: curves.filter((curve) => curve.tag === tag).map((curve) => ({name: curve.folder, steps: curve.steps,
         values: curve.values})),
       smoothing: settings.smoothing, logarithmic: settings.logarithmicLosses && /Loss/.test(tag),
-      percent: Panel.isPercentCurve(tag)}));
+      percent: Panel.isPercentCurve(tag), ignoreOutliers: settings.ignoreOutliers, syncGroup: "run-training"}));
     const loss = curves.find((curve) => curve.folder === "Train" && curve.tag === "Total Loss");
     if (loss) {
       const speed = Panel.speedCurve(loss);
       charts.push(Panel.lineChart({title: "Speed (iterations per second)", series: [{name: "speed", ...speed}],
-        smoothing: settings.smoothing}));
+        smoothing: settings.smoothing, ignoreOutliers: settings.ignoreOutliers, syncGroup: "run-training"}));
     }
     trainingCharts.replaceChildren(...charts);
   };
@@ -225,7 +225,7 @@ Panel.renderRunCurves = async function (panel, overview) {
     testCharts.replaceChildren(...groups.test.map((tag) => Panel.lineChart({title: tag,
       series: curves.filter((curve) => curve.tag === tag).map((curve) => ({
         name: curve.folder === "Test" ? "trained weights" : "averaged weights", steps: curve.steps,
-        values: curve.values})), percent: Panel.isPercentCurve(tag), height: 200})));
+        values: curve.values})), percent: Panel.isPercentCurve(tag), height: 200, syncGroup: "run-test"})));
     if (!groups.test.length) testCharts.replaceChildren(Panel.element("p", {class: "muted"}, ["No test evaluation yet."]));
   };
   const groupSelect = Panel.element("select", {onchange: () => drawPerClass()},
@@ -264,6 +264,10 @@ Panel.renderRunCurves = async function (panel, overview) {
       value: settings.smoothing, onchange: (event) => { settings.smoothing = Number(event.target.value); drawTraining(); }})]),
     Panel.element("label", {}, [Panel.element("input", {type: "checkbox", onchange: (event) => {
       settings.logarithmicLosses = event.target.checked; drawTraining(); }}), " logarithmic losses"]),
+    Panel.element("label", {title: "Scale the charts on the 2nd to 98th percentiles of their points, so that the " +
+      "spike of the first iterations no longer flattens the curve"}, [Panel.element("input", {type: "checkbox",
+      checked: settings.ignoreOutliers, onchange: (event) => { settings.ignoreOutliers = event.target.checked;
+        drawTraining(); }}), " ignore outliers in the scale"]),
     overview.summary.active ? Panel.element("span", {class: "muted"}, ["refreshed every 30 seconds while active"]) : null,
   ]);
   panel.append(controls, Panel.element("h3", {style: {margin: "4px 0 8px"}}, ["Training and validation"]), trainingCharts,
@@ -363,12 +367,13 @@ Panel.renderRunImages = async function (panel, overview, parameters) {
   const galleryHolder = Panel.element("div");
   const showGroup = async (group, offset = 0) => {
     const page = await Panel.api("/api/run/image_group", {query: {run, group, offset, limit: 60}});
+    const gallery = Panel.gallery(page.images, {size: 200});
     galleryHolder.replaceChildren(Panel.element("div", {class: "row", style: {marginBottom: "8px"}}, [
       Panel.element("strong", {}, [group]), Panel.element("span", {class: "muted"},
         [` ${offset + 1}-${Math.min(offset + 60, page.count)} of ${page.count}`]),
       offset > 0 ? Panel.element("button", {class: "small", onclick: () => showGroup(group, offset - 60)}, ["Previous"]) : null,
       offset + 60 < page.count ? Panel.element("button", {class: "small", onclick: () => showGroup(group, offset + 60)},
-        ["Next"]) : null]), Panel.gallery(page.images, {size: 200}));
+        ["Next"]) : null, Panel.element("span", {class: "spacer"}), Panel.thumbnailSizeSlider(gallery)]), gallery);
   };
   const groupList = Panel.table({columns: [
     {title: "Folder", value: (group) => group.group, class: "wrap"},
@@ -485,6 +490,7 @@ Panel.registerPage({
         summary.active ? Panel.element("span", {style: {marginLeft: "8px"}}, [Panel.statusBadge("active")]) : null]),
       Panel.element("div", {class: "page-description", title: summary.run_folder}, [summary.run_name]));
     document.title = `${shortName} · Control Panel`;
+    Panel.showActivityInTab(Panel.runningCount);
     container.append(Panel.runActions(overview), Panel.tabs([
       {id: "overview", title: "Overview", render: (panel) => Panel.renderRunOverview(panel, overview)},
       {id: "curves", title: "Curves", render: (panel) => Panel.renderRunCurves(panel, overview)},
