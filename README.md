@@ -273,7 +273,7 @@ Backbone:
 ```
 
 ### Knowledge Distillation
-Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, with images without labels if you have some ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, on images without labels: a CLS teacher only classifies those, so CLS needs a folder of them ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
 
 ```yaml
 Distillation:
@@ -286,7 +286,7 @@ Distillation:
   temperature: 2.0
   # Weight of the distillation loss, the classification loss weighing 1 - weight
   weight: 0.5
-  # Folder of images without labels, a batch of them added to every training batch
+  # Folder of images without labels, a batch of them added to every training batch (required for CLS)
   unlabelled_data_folder: "/path/to/unlabelled_images"
   unlabelled_batch_size: 32
 ```

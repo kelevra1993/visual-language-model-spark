@@ -23,9 +23,10 @@ def check_distillation_configuration(model_configuration: Dict[str, Any], task: 
     Verifies the 'Distillation' section of a classification or object detection configuration: the teacher run folder
     or null, its checkpoint iteration or null for the last one, the flag of its averaged weights, a temperature above
     0, a distillation weight within [0, 1] (above 0 for the classification, whose teacher would otherwise teach
-    nothing), the folder of the unlabelled images or null, which needs a teacher to label them, and their positive batch
-    size, and for the object detection the score within (0, 1] from which a teacher detection becomes a box of an
-    unlabelled image.
+    nothing), the folder of the unlabelled images or null, which needs a teacher to label them and which a
+    classification teacher needs (it only classifies the images without labels), and their positive batch size, and
+    for the object detection the score within (0, 1] from which a teacher detection becomes a box of an unlabelled
+    image.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections, with the 'Distillation' section.
@@ -71,6 +72,10 @@ def check_distillation_configuration(model_configuration: Dict[str, Any], task: 
         errors.append("'Distillation.unlabelled_data_folder' must be null when "
                       "'Distillation.teacher_experiment_folder' is null: the teacher gives the unlabelled images their "
                       "targets.")
+    elif unlabelled_folder is None and teacher_folder is not None and task == "classification":
+        errors.append("'Distillation.unlabelled_data_folder' must be set when "
+                      "'Distillation.teacher_experiment_folder' is set: the teacher of the classifier only classifies "
+                      "the images without labels, the labelled images learning from their labels.")
     errors += check_positive_integers(configuration=model_configuration,
                                       key_paths=["Distillation.unlabelled_batch_size"], allow_zero=False)
 

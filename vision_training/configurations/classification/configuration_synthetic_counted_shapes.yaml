@@ -99,8 +99,8 @@ Optimization:
     # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
     decay: 0.999
 
-# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened
-# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.
+# Knowledge distillation: the student learns the teacher probabilities of the unlabelled images, softened by a
+# temperature (Hinton et al., 2015), the labelled images keeping their labels; needs unlabelled_data_folder.
 Distillation:
   # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
   # size), null for none (KD run name section); read at every training launch.

@@ -154,8 +154,8 @@ DISTILLATION_UNLABELLED_LINES = [
 # Lines of the 'Distillation' section of the classification, its description, then its distillation loss weight and its
 # number of unlabelled images per batch around the shared lines
 DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES = [
-    '# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened',
-    '# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.']
+    '# Knowledge distillation: the student learns the teacher probabilities of the unlabelled images, softened by a',
+    '# temperature (Hinton et al., 2015), the labelled images keeping their labels; needs unlabelled_data_folder.']
 DISTILLATION_CLASSIFICATION_WEIGHT_LINES = [
     '# Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the',
     '# labelled images weighing 1 - a.',
@@ -176,8 +176,8 @@ DISTILLATION_DETECTION_UNLABELLED_LINES = [
     'pseudo_label_score_threshold: 0.7']
 
 # Text of the 'Distillation' section of every task holding it, added to the runs written before the knowledge
-# distillation: the classifier learns the softened teacher probabilities of its images, the detector those of its
-# sampled proposals and the teacher boxes of its unlabelled images
+# distillation: the classifier learns the softened teacher probabilities of its unlabelled images, the detector those
+# of its sampled proposals and the teacher boxes of its unlabelled images
 DISTILLATION_SECTION_TEXTS = {
     "classification": "\n".join(
         DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
