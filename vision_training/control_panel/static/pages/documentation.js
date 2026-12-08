@@ -117,7 +117,8 @@ Panel.renderMarkdown = function (text, folder, root) {
 };
 
 Panel.registerPage({
-  id: "documentation", section: "tools", title: "Documentation", order: 3,
+  id: "documentation", section: "tools", title: "Documentation", order: 3, icon: "book-open",
+  description: "The README and the references of the repository.",
   async render(container, parameters) {
     const answer = await Panel.api("/api/documentation/list");
     const root = answer.repository_root;

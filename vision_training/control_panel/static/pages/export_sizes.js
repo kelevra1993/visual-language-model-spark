@@ -59,7 +59,8 @@ Panel.followEstimate = function (holder, identifier) {
 };
 
 Panel.registerPage({
-  id: "export-sizes", section: "deploy", title: "Export Sizes", order: 2.5,
+  id: "export-sizes", section: "deploy", title: "Export Sizes", order: 2, icon: "ruler",
+  description: "The size of a model in every export format, before training or exporting it.",
   async render(container, parameters) {
     // Configuration files, one path field each
     const pathsHolder = Panel.element("div");

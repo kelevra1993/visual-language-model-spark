@@ -51,11 +51,12 @@ Panel.renderQueue = async function (container) {
     Panel.element("button", {onclick: async () => {
       await Panel.api("/api/jobs/settings", {body: {queue_paused: !state.settings.queue_paused}});
       await Panel.renderQueue(container);
-    }}, [state.settings.queue_paused ? "Resume the queue" : "Pause the queue"])]);
+    }}, [Panel.icon(state.settings.queue_paused ? "play" : "pause"),
+      state.settings.queue_paused ? "Resume the queue" : "Pause the queue"])]);
   container.replaceChildren(
-    Panel.element("p", {class: state.can_launch ? "muted" : "warning-box"}, [
-      state.can_launch ? `The next queued training starts within ten seconds (${state.running_trainings} running, ` +
-        `${Panel.format.gigabytes(state.available_gigabytes)} available).` : `Waiting: ${state.reason}`]),
+    state.can_launch ? Panel.informationBox(`Ready: the next queued training starts within ten seconds ` +
+      `(${state.running_trainings} running, ${Panel.format.gigabytes(state.available_gigabytes)} available).`)
+      : Panel.element("div", {class: "warning-box row"}, [Panel.icon("triangle-alert"), `Waiting: ${state.reason}`]),
     Panel.table({columns: [
       {title: "#", render: (entry) => String(answer.queue.indexOf(entry) + 1)},
       {title: "Training", value: (entry) => entry.title, class: "wrap"},
@@ -67,12 +68,15 @@ Panel.renderQueue = async function (container) {
         Panel.element("button", {class: "small", onclick: () => change(entry, "up")}, ["↑"]),
         Panel.element("button", {class: "small", onclick: () => change(entry, "down")}, ["↓"]),
         Panel.element("button", {class: "small danger", onclick: () => change(entry, "remove")}, ["Remove"])])},
-    ], rows: answer.queue, emptyText: "The queue is empty: add trainings from the configurations page."}),
-    Panel.element("div", {style: {marginTop: "10px"}}, [settingsForm]));
+    ], rows: answer.queue, emptyText: Panel.emptyState("inbox", "The queue is empty", "Queue trainings from a " +
+      "launch file: they start one after the other within the limits below.", [Panel.element("a",
+      {class: "button small", href: Panel.href("configurations")}, [Panel.icon("file-cog"), "Open the launch files"])])}),
+    Panel.element("div", {style: {marginTop: "14px"}}, [settingsForm]));
 };
 
 Panel.registerPage({
-  id: "jobs", section: "overview", title: "Jobs And Queue", order: 2,
+  id: "jobs", section: "overview", title: "Jobs And Queue", order: 2, icon: "list-checks",
+  description: "Every job launched from the panel with its live console, and the training queue.",
   async render(container, parameters) {
     const token = Panel.renderToken;
     if (parameters.job) {
@@ -108,17 +112,17 @@ Panel.registerPage({
       if (!jobList.contains(table)) jobList.replaceChildren(table);
       table.update(shown);
     };
-    const filters = Panel.element("select", {onchange: (event) => { statusFilter = event.target.value; drawJobs(); }},
-      ["all", "active", "finished", "failed", "stopped", "lost"].map((value) =>
-        Panel.element("option", {value}, [value])));
-    container.append(Panel.card("Training queue", [queue]), Panel.card("Jobs", [jobList], [filters,
+    const filters = Panel.segmented(["all", "active", "finished", "failed", "stopped", "lost"].map((value) =>
+      ({value, label: Panel.humanizeName(value)})), "all", (value) => { statusFilter = value; drawJobs(); });
+    container.append(Panel.card("Training queue", [queue], [], {icon: "list-ordered"}),
+      Panel.card("Jobs", [jobList], [filters,
       Panel.actionButton("Remove ended records", async () => {
         const ended = lastJobs.filter((job) => !["running", "starting"].includes(job.status));
         if (!await Panel.confirm("Remove the records", `Remove the console and record of ${ended.length} ended jobs? ` +
           "Their outputs (runs, exports) are kept.", "Remove")) return;
         for (const job of ended) await Panel.api("/api/jobs/remove", {body: {job: job.job_identifier}});
         Panel.toast(`${ended.length} records removed.`);
-      }, {kind: "small"})]));
+      }, {kind: "small ghost", icon: "trash-2"})], {icon: "list-checks"}));
     Panel.every(5000, async () => {
       try {
         const answer = await Panel.api("/api/jobs/list");

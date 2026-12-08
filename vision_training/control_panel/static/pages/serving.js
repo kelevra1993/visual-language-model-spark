@@ -894,7 +894,10 @@ Panel.serving.renderPage = async function (container, parameters) {
   container.append(tabsElement);
 };
 
-Panel.registerPage({id: "serving", section: "deploy", title: "Serving", order: 1, render: Panel.serving.renderPage});
-Panel.registerPage({id: "serving-exports", section: "deploy", title: "Exports", order: 2,
+Panel.registerPage({id: "serving", section: "deploy", title: "Serving", order: 4, icon: "server",
+  description: "The Triton server: start it, see its models, send a test request, benchmark it.",
+  render: Panel.serving.renderPage});
+Panel.registerPage({id: "serving-exports", section: "deploy", title: "Exports", order: 3, icon: "package",
+  description: "The exported models of the runs, and their copy into the model repository of Triton.",
   href: Panel.href("serving", {tab: "exports"}),
   render: (container, parameters) => Panel.serving.renderPage(container, {...parameters, tab: "exports"})});

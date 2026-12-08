@@ -236,7 +236,8 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
 };
 
 Panel.registerPage({
-  id: "configurations", section: "build", title: "Configurations", order: 1,
+  id: "configurations", section: "build", title: "Configurations", order: 1, icon: "file-cog",
+  description: "Edit, check and launch the launch files of every task.",
   async render(container, parameters) {
     const listHolder = Panel.element("div", {class: "file-list"}, [Panel.loading()]);
     const editorHolder = Panel.element("div", {}, [Panel.element("p", {class: "muted"},

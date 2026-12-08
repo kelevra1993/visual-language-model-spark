@@ -30,7 +30,8 @@ Panel.queueSweep = async function (paths) {
 };
 
 Panel.registerPage({
-  id: "sweeps", section: "build", title: "Sweeps", order: 2,
+  id: "sweeps", section: "build", title: "Sweeps", order: 2, icon: "sliders-horizontal",
+  description: "One launch file per combination of setting values, queued in one go.",
   async render(container, parameters) {
     const baseField = Panel.pathInput({value: parameters.path || "", mode: "file", extensions: ".yaml,.yml",
       placeholder: "Base launch file"});

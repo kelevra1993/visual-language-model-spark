@@ -1,8 +1,10 @@
 /*
 Core of the control panel page: the requests to the routes of the server (Panel.api), the registry of the pages
-(Panel.registerPage, called by every script of pages/), the sections of the sidebar, the router reading the hash of the
-address, the timers of a page stopped when another page opens (Panel.every), the element builder (Panel.element) and
-the formatting of numbers, sizes, durations and dates. The components shared by the pages are in panel_components.js.
+(Panel.registerPage, called by every script of pages/), the sidebar of the sections with their icons and folding, the
+top bar (breadcrumb, page description, search, machine and jobs status), the router reading the hash of the address,
+the timers of a page stopped when another page opens (Panel.every), the element and icon builders (Panel.element,
+Panel.icon), the keyboard shortcuts and the formatting of numbers, sizes, durations and dates. The components shared by
+the pages are in panel_components.js, the command palette in panel_palette.js.
 */
 "use strict";
 
@@ -16,12 +18,11 @@ for (const methodName of ["append", "prepend", "replaceChildren"]) {
 }
 
 const Panel = {
-  // Sections of the sidebar in their order, each page naming its section
+  // Sections of the sidebar in the order of the work, each page naming its section
   sections: [
     {id: "overview", title: "Overview"},
-    {id: "build", title: "Configure And Train"},
-    {id: "explore", title: "Runs"},
-    {id: "evaluate", title: "Evaluate"},
+    {id: "build", title: "Train"},
+    {id: "explore", title: "Analyse"},
     {id: "deploy", title: "Deploy"},
     {id: "data", title: "Data"},
     {id: "tools", title: "Tools"},
@@ -62,10 +63,10 @@ Panel.fileUrl = function (path) {
   return "/files?path=" + encodeURIComponent(path);
 };
 
-// Registration of a page by its script: id (the hash), section, title, order in the section, hidden from the sidebar
-// or not, and its render(container, parameters) function
+// Registration of a page by its script: id (the hash), section, title, icon, one-sentence description shown under the
+// title, order in the section, hidden from the sidebar or not, and its render(container, parameters) function
 Panel.registerPage = function (page) {
-  Panel.pages[page.id] = Object.assign({order: 50, hidden: false}, page);
+  Panel.pages[page.id] = Object.assign({order: 50, hidden: false, icon: "circle-dot", description: ""}, page);
 };
 
 // Element builder: Panel.element("div", {class: "card", onclick: ...}, [children or texts])
@@ -96,6 +97,21 @@ Panel.element = function (tag, attributes = {}, children = []) {
     element.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return element;
+};
+
+// Icon of the Lucide set of panel_icons.js, drawn in the colour of the text around it
+Panel.icon = function (name, className = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("class", `icon ${className}`.trim());
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = PANEL_ICONS[name] || PANEL_ICONS["circle-dot"];
+  return svg;
 };
 
 // Timers of the current page, stopped when another page opens
@@ -133,30 +149,77 @@ Panel.readRoute = function () {
   return Panel.readRouteOf(window.location.hash);
 };
 
-// Sidebar: one group per section, its pages in their order, the current page marked
+// Settings of the page kept in the browser between visits (folded sections, folded sidebar)
+Panel.readStored = function (key, fallback) {
+  try {
+    const value = localStorage.getItem(`panel.${key}`);
+    return value === null ? fallback : JSON.parse(value);
+  } catch (error) {
+    return fallback;
+  }
+};
+Panel.writeStored = function (key, value) {
+  localStorage.setItem(`panel.${key}`, JSON.stringify(value));
+};
+
+// Pages of the sidebar in their sections and order, the hidden ones left out
+Panel.listNavigationPages = function () {
+  return Panel.sections.map((section) => ({section, pages: Object.values(Panel.pages)
+    .filter((page) => page.section === section.id && !page.hidden).sort((first, second) => first.order - second.order)}))
+    .filter((group) => group.pages.length);
+};
+
+// The page entry of the sidebar matching the current address: an entry with its own address (a category of the
+// scripts page, a tab of the serving page) when the address holds its parameters, the page itself otherwise
+Panel.findActiveEntry = function () {
+  const {pageId, parameters} = Panel.readRoute();
+  const pages = Object.values(Panel.pages);
+  const hrefMatch = pages.find((page) => page.href && Panel.readRouteOf(page.href).pageId === pageId &&
+    Object.entries(Panel.readRouteOf(page.href).parameters).every(([name, value]) => parameters[name] === value));
+  return hrefMatch || pages.find((page) => !page.href && !page.hidden && (page.id === pageId ||
+    page.activeFor?.includes(pageId)));
+};
+
+// Sidebar: one folding group per section with the icon and title of its pages, the current page marked
 Panel.renderNavigation = function () {
   const navigation = document.getElementById("navigation");
-  navigation.replaceChildren();
-  const {pageId, parameters} = Panel.readRoute();
+  const activeEntry = Panel.findActiveEntry();
+  const foldedSections = new Set(Panel.readStored("foldedSections", []));
+  navigation.replaceChildren(...Panel.listNavigationPages().map(({section, pages}) => {
+    const group = Panel.element("div", {class: "navigation-section" + (foldedSections.has(section.id) &&
+      !pages.includes(activeEntry) ? " folded" : "")});
+    const title = Panel.element("div", {class: "navigation-section-title", title: "Fold or unfold the section",
+      onclick: () => {
+        group.classList.toggle("folded");
+        const folded = new Set(Panel.readStored("foldedSections", []));
+        if (group.classList.contains("folded")) folded.add(section.id); else folded.delete(section.id);
+        Panel.writeStored("foldedSections", [...folded]);
+      }}, [Panel.icon("chevron-down"), section.title]);
+    group.append(title, ...pages.map((page) => Panel.element("a", {
+      href: page.href || Panel.href(page.id), title: page.description || page.title,
+      class: "navigation-link" + (page === activeEntry ? " active" : ""), "data-page": page.id,
+    }, [Panel.icon(page.icon), Panel.element("span", {class: "navigation-label"}, [page.title]),
+      page.id === "jobs" ? Panel.element("span", {class: "navigation-count", id: "running-jobs-count", hidden: true})
+        : null])));
+    return group;
+  }));
+};
 
-  // A page entry with its own address (a category of the scripts page) is the current one when the address holds its
-  // parameters; the page itself is current otherwise
-  const hrefPageMatches = Object.values(Panel.pages).filter((page) => page.href && Panel.readRouteOf(page.href).pageId
-    === pageId && Object.entries(Panel.readRouteOf(page.href).parameters).every(([name, value]) =>
-      parameters[name] === value));
-  const isActive = (page) => page.href ? hrefPageMatches.includes(page)
-    : !hrefPageMatches.length && (page.id === pageId || page.activeFor?.includes(pageId));
-  for (const section of Panel.sections) {
-    const sectionPages = Object.values(Panel.pages).filter((page) => page.section === section.id && !page.hidden)
-      .sort((first, second) => first.order - second.order);
-    if (!sectionPages.length) continue;
-    const links = sectionPages.map((page) => Panel.element("a", {
-      href: page.href || Panel.href(page.id),
-      class: "navigation-link" + (isActive(page) ? " active" : ""),
-    }, [page.title]));
-    navigation.append(Panel.element("div", {class: "navigation-section"}, [
-      Panel.element("div", {class: "navigation-section-title"}, [section.title]), ...links]));
-  }
+// Top bar title: the section (and the parent entry of a hidden page, the runs of the run page) as a breadcrumb, the
+// page title and its description
+Panel.renderTitle = function (page) {
+  const section = Panel.sections.find((item) => item.id === page.section);
+  const activeEntry = Panel.findActiveEntry();
+  const shown = !page.hidden && activeEntry && activeEntry.section === page.section ? activeEntry : page;
+  const parentEntry = page.hidden && activeEntry ? activeEntry : null;
+  document.getElementById("top-bar-title").replaceChildren(
+    Panel.element("div", {class: "page-title"}, [section ? Panel.element("span", {class: "breadcrumb"},
+      [section.title, Panel.icon("chevron-right"), parentEntry ? Panel.element("a", {href: parentEntry.href ||
+        Panel.href(parentEntry.id)}, [parentEntry.title]) : null, parentEntry ? Panel.icon("chevron-right") : null])
+      : null, shown.title]),
+    shown.description ? Panel.element("div", {class: "page-description", title: shown.description},
+      [shown.description]) : null);
+  document.title = `${shown.title} · Control Panel`;
 };
 
 // Opening of the page of the current address: the timers and cleanups of the previous page stopped, the page
@@ -173,8 +236,7 @@ Panel.renderRoute = async function () {
   const {pageId, parameters} = Panel.readRoute();
   const page = Panel.pages[pageId] || Panel.pages.dashboard;
   Panel.renderNavigation();
-  document.getElementById("top-bar-title").textContent = page.title;
-  document.title = `${page.title} · Control Panel`;
+  Panel.renderTitle(page);
   const content = document.getElementById("content");
   content.scrollTop = 0;
 
@@ -262,8 +324,16 @@ Panel.format = {
   },
 };
 
-// Start of the page: the description of the panel read, the page scripts loaded, the top bar and the router started
+// Folding of the sidebar to its icons, kept between visits
+Panel.toggleSidebar = function () {
+  document.body.classList.toggle("sidebar-folded");
+  Panel.writeStored("sidebarFolded", document.body.classList.contains("sidebar-folded"));
+};
+
+// Start of the page: the description of the panel read, the page scripts loaded, the sidebar, top bar, shortcuts and
+// router started
 Panel.start = async function () {
+  document.body.classList.toggle("sidebar-folded", Panel.readStored("sidebarFolded", false));
   try {
     Panel.information = await Panel.api("/api/panel/information");
   } catch (error) {
@@ -278,35 +348,90 @@ Panel.start = async function () {
       document.body.append(element);
     });
   }
-  const git = Panel.information.git;
-  document.getElementById("sidebar-footer").replaceChildren(
-    Panel.element("div", {}, [Panel.information.hostname]),
-    Panel.element("div", {class: "muted", title: git.commit}, [`${git.branch} · ${git.commit.slice(0, 7)}`,
-      git.changed_files !== "0" ? ` · ${git.changed_files} changed` : ""]));
+  document.querySelector(".brand-subtitle").textContent = Panel.information.hostname;
+  document.querySelector(".brand-mark").replaceChildren(Panel.icon("scan-eye"));
+  document.getElementById("sidebar-toggle").replaceChildren(Panel.icon("panel-left", "large"));
+  document.getElementById("sidebar-toggle").addEventListener("click", Panel.toggleSidebar);
+  document.getElementById("search-trigger").replaceChildren(Panel.icon("search"),
+    Panel.element("span", {class: "search-text"}, ["Search pages, runs, scripts…"]),
+    Panel.element("kbd", {}, [/Mac/.test(navigator.platform) ? "⌘K" : "Ctrl K"]));
+  document.getElementById("search-trigger").addEventListener("click", () => Panel.openPalette());
   window.addEventListener("hashchange", Panel.renderRoute);
-  Panel.startTopBar();
+  document.addEventListener("keydown", Panel.handleShortcut);
+  Panel.startStatus();
   await Panel.renderRoute();
 };
 
-// Top bar: the GPU, the available memory and the running jobs, read every ten seconds whatever the page
-Panel.startTopBar = function () {
+// Keyboard shortcuts of every page: the command palette (Ctrl or Cmd K, or '/'), the list of shortcuts ('?') and the
+// folding of the sidebar ('['), the single keys ignored while typing in a field
+Panel.handleShortcut = function (event) {
+  const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    Panel.openPalette();
+    return;
+  }
+  if (typing || event.ctrlKey || event.metaKey || event.altKey || Panel.openModalClosers.size) return;
+  if (event.key === "/") { event.preventDefault(); Panel.openPalette(); }
+  else if (event.key === "?") { event.preventDefault(); Panel.showShortcuts(); }
+  else if (event.key === "[") { event.preventDefault(); Panel.toggleSidebar(); }
+};
+
+// Dialog listing the keyboard shortcuts
+Panel.showShortcuts = function () {
+  const command = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl";
+  const shortcuts = [[[command, "K"], "Search and open a page, a run, a configuration or a script"],
+    [["/"], "Same search, from anywhere outside a field"], [["↑", "↓", "Enter"], "Move in the search results and open one"],
+    [["["], "Fold or unfold the sidebar"], [["←", "→"], "Previous and next image of an enlarged image"],
+    [["Esc"], "Close a dialog"], [["?"], "This list"]];
+  Panel.modal({title: "Keyboard shortcuts", content: Panel.element("div", {class: "shortcut-list"},
+    shortcuts.flatMap(([keys, text]) => [Panel.element("div", {class: "row"}, keys.map((key) =>
+      Panel.element("kbd", {}, [key]))), Panel.element("span", {class: "muted"}, [text])]))});
+};
+
+// Machine and jobs status, read every ten seconds whatever the page: the GPU and memory meters of the sidebar, the
+// trainings and jobs of the top bar, the running jobs counted next to the jobs page, the ended jobs notified
+Panel.startStatus = function () {
   const status = document.getElementById("top-bar-status");
+  const footer = document.getElementById("sidebar-footer");
+  const meter = (label, valueText, fraction, warning) => Panel.element("div", {class: "sidebar-meter"}, [
+    Panel.element("div", {class: "sidebar-meter-label"}, [Panel.element("span", {}, [label]),
+      Panel.element("span", {}, [valueText])]),
+    Panel.element("div", {class: "meter" + (warning ? " warning" : "")}, [Panel.element("span",
+      {style: {width: `${Math.max(0, Math.min(1, fraction)) * 100}%`}})])]);
   const refresh = async () => {
     try {
       const [system, jobs] = await Promise.all([Panel.api("/api/system/status"), Panel.api("/api/jobs/list")]);
       const gpu = system.gpus[0];
-      const runningJobs = jobs.jobs.filter((job) => job.status === "running");
+      const memory = system.memory;
+      const runningJobs = jobs.jobs.filter((job) => ["running", "starting"].includes(job.status));
+      const lowMemory = memory.available_gigabytes < 25;
       status.replaceChildren(
-        gpu ? Panel.element("span", {class: "status-chip", title: gpu.name},
-          [`GPU ${Panel.format.number(gpu.utilization_percent, 0)} %`]) : null,
-        Panel.element("span", {class: "status-chip" + (system.memory.available_gigabytes < 25 ? " warning" : ""),
-          title: "Available memory"}, [`${Panel.format.gigabytes(system.memory.available_gigabytes)} free`]),
-        Panel.element("a", {class: "status-chip", href: Panel.href("jobs")},
-          [`${system.trainings.length} training${system.trainings.length === 1 ? "" : "s"} · ` +
-           `${runningJobs.length} job${runningJobs.length === 1 ? "" : "s"}`]));
+        Panel.element("a", {class: "status-chip", href: Panel.href("dashboard"), title: "Trainings running on the " +
+          "machine, from the panel or a terminal"}, [Panel.element("span", {class: "dot" + (system.trainings.length
+          ? " live" : "")}), Panel.element("strong", {}, [String(system.trainings.length)]),
+          `training${system.trainings.length === 1 ? "" : "s"}`]),
+        Panel.element("a", {class: "status-chip", href: Panel.href("jobs"), title: "Jobs of the panel running"}, [
+          Panel.element("span", {class: "dot" + (runningJobs.length ? " accent" : "")}),
+          Panel.element("strong", {}, [String(runningJobs.length)]), `job${runningJobs.length === 1 ? "" : "s"}`]),
+        lowMemory ? Panel.element("a", {class: "status-chip warning", href: Panel.href("machine"),
+          title: "The training queue waits while less than its memory margin is available"},
+          [Panel.icon("triangle-alert"), `${Panel.format.gigabytes(memory.available_gigabytes)} free`]) : null);
+      const usedFraction = 1 - memory.available_gigabytes / memory.total_gigabytes;
+      footer.replaceChildren(
+        gpu ? meter(`GPU · ${gpu.name.replace(/^NVIDIA /, "")}`, `${Panel.format.number(gpu.utilization_percent, 0)} %`,
+          (gpu.utilization_percent || 0) / 100, false) : null,
+        meter("Memory used", `${Panel.format.number(memory.total_gigabytes - memory.available_gigabytes, 0)} / ` +
+          `${Panel.format.number(memory.total_gigabytes, 0)} GB`, usedFraction, lowMemory),
+        Panel.element("div", {class: "sidebar-git", title: Panel.information.git.commit}, [Panel.icon("git-compare"),
+          `${Panel.information.git.branch} · ${Panel.information.git.commit.slice(0, 7)}`,
+          Panel.information.git.changed_files !== "0" ? ` · ${Panel.information.git.changed_files} changed` : ""]));
+      const count = document.getElementById("running-jobs-count");
+      if (count) { count.textContent = String(runningJobs.length); count.hidden = !runningJobs.length; }
       Panel.notifyEndedJobs(jobs.jobs);
     } catch (error) {
-      status.replaceChildren(Panel.element("span", {class: "status-chip warning"}, ["Panel unreachable"]));
+      status.replaceChildren(Panel.element("span", {class: "status-chip warning"}, [Panel.icon("plug"),
+        "Panel unreachable"]));
     }
   };
   refresh();

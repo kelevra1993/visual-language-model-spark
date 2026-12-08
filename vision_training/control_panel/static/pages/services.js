@@ -7,7 +7,8 @@ panel and every viewer from another computer.
 "use strict";
 
 Panel.registerPage({
-  id: "services", section: "explore", title: "TensorBoard And MLflow", order: 3,
+  id: "services", section: "explore", title: "TensorBoard And MLflow", order: 4, icon: "chart-line",
+  description: "TensorBoard and MLflow on any run or experiments folder.",
   async render(container) {
     const token = Panel.renderToken;
     const runningHolder = Panel.element("div", {}, [Panel.loading()]);

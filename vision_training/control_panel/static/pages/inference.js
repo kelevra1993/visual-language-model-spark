@@ -423,7 +423,8 @@ Panel.inferenceSessionsTable = function (sessions, selectedIdentifier, {onUse, o
 };
 
 Panel.registerPage({
-  id: "inference", section: "deploy", title: "Inference", order: 20,
+  id: "inference", section: "deploy", title: "Inference", order: 1, icon: "scan-eye",
+  description: "A checkpoint run on images of a folder or a split, its predictions drawn on them.",
   async render(container, parameters) {
     Panel.addInferenceStyle();
     const token = Panel.renderToken;
@@ -440,21 +441,19 @@ Panel.registerPage({
     };
 
     // Model card: the run, its checkpoint and weights, and the start of a session
-    const runFilter = Panel.element("input", {type: "search", placeholder: "Filter runs", style: {width: "220px"}});
-    const runSelect = Panel.element("select", {style: {maxWidth: "640px", minWidth: "320px"}});
-    const checkpointSelect = Panel.element("select");
+    const runCombobox = Panel.combobox({value: parameters.run || "", placeholder: "Searching the experiments " +
+      "folders…", emptyText: "No run with a checkpoint"});
+    const runSelect = runCombobox.input;
+    const checkpointSelect = Panel.element("select", {style: {minWidth: "320px"}});
     const averagedCheckbox = Panel.element("input", {type: "checkbox"});
     const averagedLabel = Panel.element("label", {}, [averagedCheckbox, " averaged weights (EMA)"]);
     const runInformation = Panel.element("div", {class: "muted", style: {marginTop: "6px"}});
     let runs = [];
     const drawRunOptions = () => {
-      const words = runFilter.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const shownRuns = runs.filter((run) => words.every((word) =>
-        `${run.task_code} ${run.task} ${run.run_name} ${run.group}`.toLowerCase().includes(word)));
-      const selectedRun = runSelect.value || parameters.run || "";
-      runSelect.replaceChildren(Panel.element("option", {value: ""}, [`Choose a run (${shownRuns.length})`]),
-        ...shownRuns.map((run) => Panel.element("option", {value: run.run_folder, selected: run.run_folder === selectedRun},
-          [`${run.task_code} · ${run.run_name}${run.group ? ` (${run.group})` : ""} · ${run.checkpoint_count} checkpoints`])));
+      runSelect.placeholder = `Choose one of ${runs.length} runs with a checkpoint, or type to search`;
+      runCombobox.setOptions(runs.map((run) => ({value: run.run_folder, group: run.task.replace(/_/g, " "),
+        label: `${Panel.runShortName(run)} · ${run.checkpoint_count} checkpoint${run.checkpoint_count === 1 ? "" : "s"}`,
+        detail: run.run_name})));
     };
     const loadRunOptions = async () => {
       checkpointSelect.replaceChildren();
@@ -479,7 +478,6 @@ Panel.registerPage({
         runInformation.replaceChildren(Panel.errorBox(error));
       }
     };
-    runFilter.addEventListener("input", drawRunOptions);
     runSelect.addEventListener("change", () => { writeAddress({iteration: ""}); loadRunOptions(); });
     checkpointSelect.addEventListener("change", () => writeAddress({iteration: checkpointSelect.value}));
     const startButton = Panel.actionButton("Start a session", async () => {
@@ -492,7 +490,7 @@ Panel.registerPage({
       Panel.toast(session.reused ? "The session of this checkpoint is already running: shown below."
         : "Session started: the model is loading.");
       await refreshSessions();
-    }, {kind: "primary"});
+    }, {kind: "primary", icon: "play"});
 
     // Sessions card, polled every three seconds
     const sessionsHolder = Panel.element("div", {}, [Panel.loading()]);
@@ -609,19 +607,20 @@ Panel.registerPage({
 
     container.append(
       Panel.card("Model", [
-        Panel.element("div", {class: "row"}, [runFilter, runSelect]),
-        Panel.element("div", {class: "row", style: {marginTop: "8px"}}, [
-          Panel.element("label", {}, ["Checkpoint ", checkpointSelect]), averagedLabel, startButton]),
-        runInformation,
-        Panel.element("p", {class: "muted"}, ["A session loads the model once on the GPU and answers the images " +
-          "sent to it; it stops after fifteen minutes without request, when stopped here, or when the panel stops."])]),
-      Panel.card("Sessions", [sessionsHolder]),
+        Panel.informationBox("A session loads the model once on the GPU and answers the images sent to it; it stops " +
+          "after fifteen minutes without request, when stopped here, or when the panel stops."),
+        Panel.element("div", {class: "form-row-grid"}, [
+          Panel.element("label", {}, ["Run"]), runCombobox,
+          Panel.element("label", {}, ["Checkpoint"]), Panel.element("div", {class: "row"}, [checkpointSelect,
+            averagedLabel]),
+          Panel.element("span"), Panel.element("div", {}, [runInformation])]),
+        Panel.element("div", {class: "launch-bar"}, [startButton])], [], {icon: "brain"}),
+      Panel.card("Sessions", [sessionsHolder], [], {icon: "activity"}),
       workHolder);
 
     // Sessions followed, then the runs with a checkpoint listed (a first search of the folders takes a few seconds),
     // the run of the address chosen
     Panel.every(3000, refreshSessions);
-    runSelect.replaceChildren(Panel.element("option", {value: ""}, ["Searching the experiments folders…"]));
     try {
       const answer = await Panel.api("/api/runs/list");
       if (!Panel.isCurrentRender(token)) return;

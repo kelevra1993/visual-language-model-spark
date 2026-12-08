@@ -7,7 +7,8 @@ them at once.
 "use strict";
 
 Panel.registerPage({
-  id: "compare", section: "explore", title: "Compare Runs", order: 2,
+  id: "compare", section: "explore", title: "Compare Runs", order: 2, icon: "git-compare",
+  description: "The curves and scores of several runs side by side.",
   async render(container) {
     const token = Panel.renderToken;
     const runFolders = Panel.readComparedRuns();

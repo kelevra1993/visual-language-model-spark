@@ -703,7 +703,8 @@ Panel.renderDatasetSplit = async function (container, parameters) {
 };
 
 Panel.registerPage({
-  id: "datasets", section: "data", title: "Datasets", order: 1,
+  id: "datasets", section: "data", title: "Datasets", order: 1, icon: "database",
+  description: "The splits of a dataset: its classes, statistics and sample images with their labels.",
   async render(container, parameters) {
     if (parameters.split) {
       await Panel.renderDatasetSplit(container, parameters);
