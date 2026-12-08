@@ -147,7 +147,7 @@ body.sidebar-folded .navigation-section + .navigation-section { border-top: 1px 
 #search-trigger .search-text { flex: 1; text-align: left; }
 #top-bar-status { display: flex; gap: 8px; flex-wrap: nowrap; }
 #content { flex: 1; overflow-y: auto; padding: 22px 26px 70px; }
-#content > * { animation: fade-in 0.18s ease; }
+#content > *, .page-holder > * { animation: fade-in 0.18s ease; }
 @keyframes fade-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .status-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border: 1px solid var(--border);
                border-radius: 20px; font-size: 12px; color: var(--text-secondary); background: var(--surface);
@@ -601,3 +601,14 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
   padding: 3px 10px; font-size: 12px; font-family: var(--mono); }
 .chip:hover { border-color: var(--accent); color: var(--text-primary); }
 .badge.status-warning { background: rgba(236, 196, 141, 0.14); color: var(--warning); }
+.chip.removable { display: inline-flex; align-items: center; gap: 2px; padding-right: 3px; font-family: var(--font); }
+.chip.removable .icon-button { padding: 1px; }
+.chip.removable .icon-button svg { width: 13px; height: 13px; }
+.command-line { display: flex; align-items: flex-start; gap: 6px; }
+.command-line > pre { flex: 1; margin: 0; }
+.form-part-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 18px 0 10px; }
+.form-part-title .muted { font-weight: 400; font-size: 12px; }
+.file-entry.stacked { flex-direction: column; align-items: stretch; gap: 1px; }
+.file-entry .file-detail { font-family: var(--mono); font-size: 11px; color: var(--text-tertiary); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.memory-bar + .chart-legend { margin: 8px 0 16px; }

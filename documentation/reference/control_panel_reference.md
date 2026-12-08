@@ -48,19 +48,31 @@ ssh -N -L 8095:localhost:8095 <user>@<machine>
 Stopping the server (Ctrl+C) leaves its jobs running. A new server finds them again.
 
 ## Pages
-To find a page, look in the sidebar. It groups the pages by step.
+To find a page, look in the sidebar. It groups the pages by step, and each group folds.
 
 | Section | Pages |
 |---|---|
-| Overview | **Dashboard** (machine, running trainings, recent runs), **Jobs And Queue**, **Machine** |
-| Configure And Train | **Configurations**, **Sweeps** |
-| Runs | **Runs**, **Compare Runs**, **TensorBoard And MLflow** |
-| Evaluate | **Evaluation Scripts** |
-| Deploy | **Serving**, **Exports**, **Export Sizes**, **Export And Deployment Scripts**, **Inference** |
+| Overview | **Dashboard** (machine, running trainings, quick actions, recent runs), **Jobs And Queue**, **Machine** |
+| Train | **Configurations**, **Sweeps** |
+| Analyse | **Runs**, **Compare Runs**, **Evaluation Scripts**, **TensorBoard And MLflow** |
+| Deploy | **Inference**, **Export Sizes**, **Exports**, **Serving**, **Deployment Scripts** |
 | Data | **Datasets**, **Data Scripts** |
 | Tools | **All Scripts**, **Pretrained Models**, **Documentation** |
 
 The address of a page keeps its state (`#/run?run=<folder>&tab=curves`), so that a page can be bookmarked or sent.
+
+If you know what you are looking for, press **Ctrl K** (or `/`). The command palette searches the pages, the runs, the launch files and the scripts by any part of their name.
+
+| Key | Action |
+|---|---|
+| `Ctrl K`, `/` | open the command palette |
+| `↑`, `↓`, `Enter` | move through the palette or a dropdown and open the choice |
+| `[` | fold or unfold the sidebar |
+| `←`, `→` | previous or next image of an enlarged image |
+| `Esc` | close a palette, dropdown or window |
+| `?` | list the shortcuts |
+
+The fields that take a run, a launch file, a checkpoint or a setting with named choices are dropdowns. Typing filters their choices, and a value outside them can still be typed.
 
 ## Jobs And The Training Queue
 Each time the panel launches something (a training, a script, a viewer, an estimate), it runs as a job detached from the server. Its console is written to `<state folder>/jobs/<job>/console.log` and followed live on the **Jobs And Queue** page.
@@ -80,9 +92,9 @@ So that the trainings do not slow each other down, **Add to queue** waits for ro
 The queue checks every 10 seconds. After a launch, it waits a minute so that the new training reaches its memory before the next check.
 
 ## Configurations
-Whenever a launch file must be created or changed, open it on the **Configurations** page. Its files are listed by task.
+Whenever a launch file must be created or changed, open it on the **Configurations** page. Its files are listed by folder. The folders of `vision_training/configurations/` are open, the other folders are folded.
 
-- **Settings** shows every setting with the comment written above it. An edit replaces the value of its line only, every comment kept. A number typed as `3e-4` is written `3.0e-4`, which YAML reads as a number.
+- **Settings** shows every setting with the comment written above it. An edit replaces the value of its line only, every comment kept. A number typed as `3e-4` is written `3.0e-4`, which YAML reads as a number. The bar above the settings jumps to a section. A setting whose comment quotes its choices is a dropdown of them. The `experiment_folder` of a `pretrained` section and `teacher_experiment_folder` are dropdowns of the shared pretrained models and the runs.
 - **Text** edits the whole file.
 - **Check And Launch** loads the file as a training would. It shows the run name, the run folder, and whether the run exists and from which checkpoint it would resume. **Check the paths** runs `vision_training.check_configuration --check_paths`. **Launch now** starts the training, **Add to queue** queues it.
 - **Compare** lists the differences with another file or with the saved configuration of a run.
@@ -94,7 +106,8 @@ In order to resume a run with its own settings, press **Resume training** on its
 ## Sweeps
 Suppose several learning rates or batch sizes must be compared. The **Sweeps** page writes one launch file per combination of the values given to some settings of a base file.
 
-- **every combination (grid)** gives every combination of the values. **values taken together (paired)** gives one launch per position, each setting having as many values.
+- The swept settings are chosen from a dropdown of the settings of the base file, with their current value.
+- **Every combination** gives every combination of the values. **Values taken together** gives one launch per position, each setting having as many values.
 - A sweep has 64 launches at most.
 - **Preview** checks every launch as a training loads it and shows its run, without writing files.
 - **Write the files** writes `<base file folder>/sweeps/<sweep name>/<sweep name>_<number>.yaml` and the record `sweep.json`.
@@ -110,12 +123,12 @@ The run page has six tabs:
 |---|---|
 | Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
 | Curves | every training, validation and test curve, with smoothing and logarithmic losses; drag across a chart to zoom, double-click to go back |
-| Evaluations | the evaluation summary, the per-class tables and the reports of every evaluated iteration |
+| Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
 | Configuration | the saved configuration, compared with a launch file |
 | Notes | a note on the run, kept in `<state folder>/run_notes.json` |
 
-Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run.
+Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run.
 
 ## TensorBoard, MLflow And The Temperature Explorer
 If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers already listening on these ports are listed too.

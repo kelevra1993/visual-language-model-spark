@@ -7,8 +7,8 @@ processes, the Docker containers (Triton) with their memory, and the disk space 
 "use strict";
 
 // Colours of the parts of the memory bar
-Panel.memoryColours = {processes: "#2a78d6", gpu: "#ae3ec9", cache: "#2f9e44", kernel: "#f08c00", other: "#868e96",
-  free: "#dee2e6"};
+Panel.memoryColours = {processes: "#82aaff", gpu: "#c792ea", cache: "#addb67", kernel: "#f78c6c", other: "#637777",
+  free: "#1d3b53"};
 
 // Bar of the memory of the machine split into its parts, with its legend
 Panel.memoryBar = function (parts, total) {
@@ -34,7 +34,7 @@ Panel.renderMachineMemory = function (panel) {
   const summary = Panel.element("div", {}, [Panel.loading()]);
   const history = Panel.element("div");
   const groupsHolder = Panel.element("div");
-  panel.append(Panel.card("Memory", [summary, history]), Panel.card("Applications by memory", [
+  panel.append(Panel.card("Memory", [summary, history], [], {icon: "memory-stick"}), Panel.card("Applications by memory", [
     Panel.element("p", {class: "muted"}, ["Processes grouped with their loader workers and helpers. Resident memory " +
       "counts the pages a forked worker shares in every worker; proportional memory counts them once. On this " +
       "machine the GPU memory is taken from the same memory, without being counted as process memory."]),
@@ -50,15 +50,19 @@ Panel.renderMachineMemory = function (panel) {
       const belowMargin = memory.available_gigabytes < answer.margin_gigabytes;
       summary.replaceChildren(Panel.element("div", {class: "metric-tiles"}, [
         Panel.dashboardTile("Available", Panel.format.gigabytes(memory.available_gigabytes),
-          `margin of the queue ${Panel.format.gigabytes(answer.margin_gigabytes)}` + (belowMargin ? " · below" : "")),
-        Panel.dashboardTile("Processes", Panel.format.gigabytes(memory.anonymous_gigabytes), "anonymous memory"),
+          `margin of the queue ${Panel.format.gigabytes(answer.margin_gigabytes)}` + (belowMargin ? " · below" : ""),
+          {icon: "memory-stick", fraction: 1 - memory.available_gigabytes / memory.total_gigabytes,
+            warning: belowMargin}),
+        Panel.dashboardTile("Processes", Panel.format.gigabytes(memory.anonymous_gigabytes), "anonymous memory",
+          {icon: "cpu"}),
         Panel.dashboardTile("GPU memory", answer.gpu_process_gigabytes === null ? "–" : Panel.format.gigabytes(gpu),
-          "of the processes on the GPU"),
+          "of the processes on the GPU", {icon: "gauge"}),
         Panel.dashboardTile("Page cache", Panel.format.gigabytes(memory.page_cache_gigabytes),
-          "files read, given back when needed"),
+          "files read, given back when needed", {icon: "file-text"}),
         Panel.dashboardTile("Swap used", Panel.format.gigabytes(memory.swap_used_gigabytes),
-          `of ${Panel.format.gigabytes(memory.swap_total_gigabytes)}`),
-        Panel.dashboardTile("Total", Panel.format.gigabytes(memory.total_gigabytes), "")]),
+          `of ${Panel.format.gigabytes(memory.swap_total_gigabytes)}`, {icon: "hard-drive",
+            fraction: memory.swap_total_gigabytes ? memory.swap_used_gigabytes / memory.swap_total_gigabytes : null}),
+        Panel.dashboardTile("Total", Panel.format.gigabytes(memory.total_gigabytes), "", {icon: "layers"})]),
         Panel.memoryBar([
           {name: "Processes", gigabytes: memory.anonymous_gigabytes, colour: Panel.memoryColours.processes},
           {name: "GPU", gigabytes: gpu, colour: Panel.memoryColours.gpu},
@@ -108,7 +112,8 @@ Panel.renderMachineGpu = function (panel) {
   const tiles = Panel.element("div", {}, [Panel.loading()]);
   const history = Panel.element("div");
   const processes = Panel.element("div");
-  panel.append(Panel.card("GPU", [tiles, history]), Panel.card("Applications on the GPU", [processes]));
+  panel.append(Panel.card("GPU", [tiles, history], [], {icon: "gauge"}), Panel.card("Applications on the GPU",
+    [processes], [], {icon: "boxes"}));
   Panel.every(10000, async () => {
     if (panel.hidden || !document.body.contains(panel)) return;
     try {
@@ -116,9 +121,10 @@ Panel.renderMachineGpu = function (panel) {
         Panel.api("/api/system/history"), Panel.api("/api/machine/memory")]);
       tiles.replaceChildren(Panel.element("div", {class: "metric-tiles"}, system.gpus.flatMap((gpu) => [
         Panel.dashboardTile(`GPU ${gpu.index} utilization`, `${Panel.format.number(gpu.utilization_percent, 0)} %`,
-          gpu.name),
-        Panel.dashboardTile("Power", `${Panel.format.number(gpu.power_watts, 0)} W`, ""),
-        Panel.dashboardTile("Temperature", `${Panel.format.number(gpu.temperature_celsius, 0)} °C`, ""),
+          gpu.name, {icon: "gauge", fraction: (gpu.utilization_percent || 0) / 100}),
+        Panel.dashboardTile("Power", `${Panel.format.number(gpu.power_watts, 0)} W`, "", {icon: "zap"}),
+        Panel.dashboardTile("Temperature", `${Panel.format.number(gpu.temperature_celsius, 0)} °C`, "",
+          {icon: "thermometer"}),
         Panel.dashboardTile("Memory", gpu.memory_total_megabytes ? `${Panel.format.number(
           gpu.memory_used_megabytes / 1024, 1)} GB` : Panel.format.gigabytes(memory.gpu_process_gigabytes),
           gpu.memory_total_megabytes ? `of ${Panel.format.number(gpu.memory_total_megabytes / 1024, 1)} GB`
@@ -179,7 +185,8 @@ Panel.renderMachineStorage = async function (panel) {
     await Panel.api("/api/machine/storage", {query: {refresh: "1"}});
     poll();
   }, {kind: "small"});
-  panel.append(Panel.card("Disks", [disks]), Panel.card("Runs by disk space", [runsHolder], [refreshButton]));
+  panel.append(Panel.card("Disks", [disks], [], {icon: "hard-drive"}), Panel.card("Runs by disk space", [runsHolder],
+    [refreshButton], {icon: "flask-conical"}));
   const system = await Panel.api("/api/system/status");
   disks.replaceChildren(...system.disks.map((disk) => Panel.element("div", {class: "disk-row"}, [
     Panel.element("span", {class: "disk-name"}, [disk.folder]),

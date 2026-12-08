@@ -287,8 +287,10 @@ Panel.lineChart = function (options) {
   if (minimumStep === maximumStep) maximumStep = minimumStep + 1;
   let minimumValue = Math.min(...allValues), maximumValue = Math.max(...allValues);
   if (minimumValue === maximumValue) { minimumValue -= 0.5; maximumValue += 0.5; }
+  // Values never negative keep zero as their lower bound rather than a padding under it
   const padding = (maximumValue - minimumValue) * 0.05;
-  minimumValue -= padding; maximumValue += padding;
+  minimumValue = minimumValue >= 0 && !logarithmic ? Math.max(0, minimumValue - padding) : minimumValue - padding;
+  maximumValue += padding;
   const plotWidth = width - margin.left - margin.right, plotHeight = height - margin.top - margin.bottom;
   const x = (step) => margin.left + (step - minimumStep) / (maximumStep - minimumStep) * plotWidth;
   const y = (value) => margin.top + (1 - (transform(value) - minimumValue) / (maximumValue - minimumValue)) * plotHeight;
@@ -326,10 +328,13 @@ Panel.lineChart = function (options) {
     add("text", {x: margin.left - 6, y: tickY + 4, class: "chart-axis-label", "text-anchor": "end"},
       formatAxisValue(labelValue));
   }
+  // Step labels in thousands from ten thousand, with one decimal over a short range so that they differ
+  const shortRange = maximumStep - minimumStep < 8;
   for (let tick = 0; tick <= 4; tick += 1) {
     const stepAtTick = minimumStep + (maximumStep - minimumStep) * tick / 4;
     add("text", {x: x(stepAtTick), y: height - 10, class: "chart-axis-label", "text-anchor": "middle"},
-      stepAtTick >= 1e4 ? `${(stepAtTick / 1000).toFixed(stepAtTick >= 1e5 ? 0 : 1)}k` : Math.round(stepAtTick));
+      Math.abs(stepAtTick) >= 1e4 ? `${(stepAtTick / 1000).toFixed(Math.abs(stepAtTick) >= 1e5 ? 0 : 1)}k`
+        : shortRange ? stepAtTick.toFixed(1) : Math.round(stepAtTick));
   }
 
   // One line per series, its points sampled down to the width of the chart
@@ -535,8 +540,8 @@ Panel.combobox = function ({value = "", options = [], placeholder = "", monospac
       return;
     }
     const words = filterText.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = choices.filter((option) => words.every((word) => `${option.label ?? option.value} ${option.value} ` +
-      `${option.detail || ""}`.toLowerCase().includes(word))).slice(0, 300);
+    shown = choices.filter((option) => words.every((word) => (`${option.label ?? option.value} ${option.value} ` +
+      `${option.detail || ""}`).toLowerCase().includes(word))).slice(0, 300);
     const elements = [];
     let lastGroup = null;
     shown.forEach((option, index) => {
