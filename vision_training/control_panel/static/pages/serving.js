@@ -251,7 +251,8 @@ Panel.serving.showModel = async function (model, state) {
     ];
     if (answer.metadata) {
       parts.push(Panel.element("h3", {}, ["Inputs"]), tensorTable(answer.metadata.inputs),
-        Panel.element("h3", {}, ["Outputs"]), tensorTable(answer.metadata.outputs));
+        Panel.element("h3", {}, ["Outputs"]), tensorTable(answer.metadata.outputs),
+        Panel.serving.codeSnippets(model.name, answer.metadata, state.address));
     }
     for (const statistics of answer.statistics || []) {
       parts.push(Panel.element("h3", {}, [`Statistics of version ${statistics.version}`]),
@@ -284,6 +285,57 @@ Panel.serving.showModel = async function (model, state) {
   } catch (error) {
     content.replaceChildren(Panel.errorBox(error));
   }
+};
+
+// Code calling a served model, filled with its tensors: the helpers of the repository (the requests preprocessed like
+// the training loaders), tritonclient alone with an input of the right shape and type, and curl on the HTTP routes
+Panel.serving.numpyTypes = {FP32: "np.float32", FP16: "np.float16", FP64: "np.float64", INT64: "np.int64",
+  INT32: "np.int32", INT16: "np.int16", INT8: "np.int8", UINT8: "np.uint8", BOOL: "np.bool_", BYTES: "np.object_"};
+Panel.serving.codeSnippets = function (modelName, metadata, address) {
+  const host = (address || "localhost:8001").split(":")[0];
+  const outputNames = (metadata.outputs || []).map((tensor) => `"${tensor.name}"`).join(", ");
+  const inputLines = (metadata.inputs || []).flatMap((tensor) => {
+    const shape = tensor.shape.map((dimension) => Number(dimension) < 0 ? 1 : Number(dimension));
+    const variable = tensor.name.replace(/\W+/g, "_");
+    const numpyType = Panel.serving.numpyTypes[tensor.datatype];
+    return [`# ${tensor.name}: ${tensor.datatype} [${tensor.shape.join(", ")}], the -1 dimensions given 1 here`,
+      numpyType ? `${variable} = np.zeros((${shape.join(", ")}${shape.length === 1 ? "," : ""}), dtype=${numpyType})`
+        : `${variable} = ...  # ${tensor.datatype} has no NumPy type`,
+      `inputs.append(triton_client.InferInput("${tensor.name}", list(${variable}.shape), "${tensor.datatype}"))`,
+      `inputs[-1].set_data_from_numpy(${variable})`];
+  });
+  const snippets = {
+    repository: ["from pathlib import Path", "", "import tritonclient.grpc as triton_client", "",
+      "from vision_training.deployment.deployment_utilities import load_inference_inputs, run_triton_inference", "",
+      `client = triton_client.InferenceServerClient(url="${address}")`,
+      "# Requests preprocessed like the training loaders: resize, padding, the windows of the detectors",
+      "requests = load_inference_inputs(image_folder=Path(\"<image folder>\"), experiment_folder=Path(\"<run folder>\"))",
+      `outputs = run_triton_inference(inputs=requests[0], client=client, model_name="${modelName}",`,
+      `                               output_names=[${outputNames}], shared_memory_handle=None, region_name=None)`].join("\n"),
+    python: ["import numpy as np", "import tritonclient.grpc as triton_client", "",
+      `client = triton_client.InferenceServerClient(url="${address}")`, "inputs = []", ...inputLines,
+      `result = client.infer(model_name="${modelName}", inputs=inputs)`,
+      ...(metadata.outputs || []).map((tensor) => `${tensor.name.replace(/\W+/g, "_")} = result.as_numpy("${tensor.name}")`)]
+      .join("\n"),
+    curl: ["# HTTP port of the server: 8000 for the compose server", `curl -s http://${host}:8000/v2/models/${modelName}/ready -o /dev/null -w "%{http_code}\\n"`,
+      `curl -s http://${host}:8000/v2/models/${modelName}`, `curl -s http://${host}:8000/v2/models/${modelName}/stats`]
+      .join("\n"),
+  };
+  const descriptions = {repository: "Inside this repository: the images of a folder preprocessed as the run was trained.",
+    python: "Anywhere tritonclient is installed: an input of zeros of the right shape and type, to replace by yours.",
+    curl: "Readiness, metadata and statistics of the model from a shell."};
+  const code = Panel.element("pre", {class: "command-preview code-snippet"});
+  const note = Panel.element("p", {class: "muted", style: {margin: "0 0 8px"}});
+  const show = (language) => {
+    code.replaceChildren(document.createTextNode(snippets[language]), Panel.element("span", {class: "copy-button"},
+      [Panel.copyButton(() => snippets[language])]));
+    note.textContent = descriptions[language];
+  };
+  const choice = Panel.segmented([{value: "repository", label: "Repository helpers"}, {value: "python",
+    label: "tritonclient"}, {value: "curl", label: "curl"}], "repository", show);
+  show("repository");
+  return Panel.element("div", {}, [Panel.element("h3", {}, [Panel.icon("code-xml"), " Use from code"]),
+    Panel.element("div", {style: {marginBottom: "8px"}}, [choice]), note, code]);
 };
 
 // Provenance of an exported model: the run, iteration and weights when an export recorded them

@@ -269,23 +269,43 @@ Panel.smoothValues = function (values, factor) {
 // Line chart of curves: series of {name, steps, values, colour}, a title, optional logarithmic axis, smoothing and
 // percent display; the values of every series at the hovered iteration shown in a tooltip, the iterations selected by
 // dragging zoomed in (fullSeries keeping every point), a double click going back to every iteration
+// Cursor shared by the charts of one group (the curves of a run, the charts of a comparison): 'move' and 'leave'
+Panel.chartCursor = new EventTarget();
 Panel.lineChart = function (options) {
-  const {title, series, logarithmic = false, smoothing = 0, percent = false, height = 240, fullSeries = null} = options;
+  const {title, series, logarithmic = false, smoothing = 0, percent = false, height = 240, fullSeries = null,
+    ignoreOutliers = false, syncGroup = null, hiddenNames = new Set()} = options;
   const width = 560, margin = {left: 58, right: 12, top: 26, bottom: 30};
   const container = Panel.element("div", {class: "chart"});
-  const visibleSeries = series.filter((item) => item.steps.length);
-  if (!visibleSeries.length) {
+  // Colours given before the series hidden from the legend are dropped, so that a series keeps its colour
+  const visibleSeries = series.filter((item) => item.steps.length).map((item, index) => ({...item,
+    colour: item.colour || Panel.seriesColours[index % Panel.seriesColours.length]}));
+  const drawnSeries = visibleSeries.filter((item) => !hiddenNames.has(item.name));
+  if (!drawnSeries.length) {
     container.append(Panel.element("div", {class: "chart-title"}, [title]),
       Panel.element("p", {class: "muted empty"}, ["No points yet."]));
     return container;
   }
   const transform = (value) => logarithmic ? Math.log10(Math.max(value, 1e-12)) : value;
-  const smoothed = visibleSeries.map((item) => ({...item, shown: Panel.smoothValues(item.values, smoothing)}));
+  const smoothed = drawnSeries.map((item) => ({...item, shown: Panel.smoothValues(item.values, smoothing)}));
   const allSteps = smoothed.flatMap((item) => item.steps);
   const allValues = smoothed.flatMap((item) => item.shown.map(transform)).filter(Number.isFinite);
   let minimumStep = Math.min(...allSteps), maximumStep = Math.max(...allSteps);
   if (minimumStep === maximumStep) maximumStep = minimumStep + 1;
   let minimumValue = Math.min(...allValues), maximumValue = Math.max(...allValues);
+  // Scale of the bulk of the points: the 2nd to 98th percentiles, the values outside drawn clipped at the plot edge
+  let outliersClipped = false;
+  if (ignoreOutliers && allValues.length >= 20) {
+    const sorted = [...allValues].sort((first, second) => first - second);
+    const lowest = sorted[Math.floor(sorted.length * 0.02)], highest = sorted[Math.ceil(sorted.length * 0.98) - 1];
+    const spread = (highest - lowest) * 0.1;
+    const robustMinimum = Math.max(minimumValue, lowest - spread), robustMaximum = Math.min(maximumValue, highest + spread);
+    // Applied only when the outliers stretch the scale by a quarter or more, so that a plain curve keeps every point
+    if (highest > lowest && maximumValue - minimumValue > 1.25 * (robustMaximum - robustMinimum)) {
+      outliersClipped = true;
+      minimumValue = robustMinimum;
+      maximumValue = robustMaximum;
+    }
+  }
   if (minimumValue === maximumValue) { minimumValue -= 0.5; maximumValue += 0.5; }
   // Values never negative keep zero as their lower bound rather than a padding under it
   const padding = (maximumValue - minimumValue) * 0.05;
@@ -337,9 +357,21 @@ Panel.lineChart = function (options) {
         : shortRange ? stepAtTick.toFixed(1) : Math.round(stepAtTick));
   }
 
-  // One line per series, its points sampled down to the width of the chart
-  smoothed.forEach((item, index) => {
-    const colour = item.colour || Panel.seriesColours[index % Panel.seriesColours.length];
+  // One line per series, its points sampled down to the width of the chart and clipped to the plot
+  Panel.chartCount = (Panel.chartCount || 0) + 1;
+  const clipIdentifier = `chart-clip-${Panel.chartCount}`;
+  const clipPath = add("clipPath", {id: clipIdentifier});
+  const clipRectangle = document.createElementNS(svgNamespace, "rect");
+  for (const [name, value] of Object.entries({x: margin.left, y: margin.top - 2, width: plotWidth, height: plotHeight + 4})) {
+    clipRectangle.setAttribute(name, value);
+  }
+  clipPath.append(clipRectangle);
+  const seriesGroups = new Map();
+  smoothed.forEach((item) => {
+    const colour = item.colour;
+    const group = add("g", {"clip-path": `url(#${clipIdentifier})`, class: "chart-series"});
+    seriesGroups.set(item.name, group);
+    const addToGroup = (tag, attributes) => { const node = add(tag, attributes); group.append(node); return node; };
     const stride = Math.max(1, Math.floor(item.steps.length / 1200));
     const points = [];
     for (let pointIndex = 0; pointIndex < item.steps.length; pointIndex += stride) {
@@ -350,40 +382,83 @@ Panel.lineChart = function (options) {
     if (smoothing) {
       const rawPoints = item.steps.filter((_, pointIndex) => pointIndex % stride === 0)
         .map((step, pointIndex) => `${x(step).toFixed(1)},${y(item.values[pointIndex * stride]).toFixed(1)}`);
-      add("polyline", {points: rawPoints.join(" "), fill: "none", stroke: colour, "stroke-width": 1, opacity: 0.25});
+      addToGroup("polyline", {points: rawPoints.join(" "), fill: "none", stroke: colour, "stroke-width": 1, opacity: 0.25});
     }
-    add("polyline", {points: points.join(" "), fill: "none", stroke: colour, "stroke-width": 1.6});
+    addToGroup("polyline", {points: points.join(" "), fill: "none", stroke: colour, "stroke-width": 1.6});
     if (item.steps.length <= 40) {
-      item.steps.forEach((step, pointIndex) => add("circle", {cx: x(step), cy: y(item.shown[pointIndex]), r: 2.4,
+      item.steps.forEach((step, pointIndex) => addToGroup("circle", {cx: x(step), cy: y(item.shown[pointIndex]), r: 2.4,
         fill: colour}));
     }
   });
 
   // Hover line and tooltip with the value of every series at the nearest iteration
   const hoverLine = add("line", {y1: margin.top, y2: height - margin.bottom, class: "chart-hover", visibility: "hidden"});
+  const hoverDots = smoothed.map((item) => add("circle", {r: 3.2, fill: item.colour, stroke: "#011627", "stroke-width": 1.2,
+    visibility: "hidden"}));
   const tooltip = Panel.element("div", {class: "chart-tooltip", hidden: true});
+  const nearestIndex = (item, step) => {
+    let nearest = 0;
+    for (let pointIndex = 0; pointIndex < item.steps.length; pointIndex += 1) {
+      if (Math.abs(item.steps[pointIndex] - step) < Math.abs(item.steps[nearest] - step)) nearest = pointIndex;
+    }
+    return nearest;
+  };
+  // Cursor at an iteration: the hover line and a dot on each series, returning the nearest point of each series
+  const showCursor = (step) => {
+    const lineX = x(Math.min(Math.max(step, minimumStep), maximumStep));
+    hoverLine.setAttribute("x1", lineX);
+    hoverLine.setAttribute("x2", lineX);
+    hoverLine.setAttribute("visibility", "visible");
+    return smoothed.map((item, index) => {
+      const nearest = nearestIndex(item, step);
+      const value = item.shown[nearest];
+      const dotY = y(value);
+      const inside = Number.isFinite(dotY) && dotY >= margin.top - 2 && dotY <= margin.top + plotHeight + 2;
+      hoverDots[index].setAttribute("cx", x(item.steps[nearest]));
+      hoverDots[index].setAttribute("cy", inside ? dotY : 0);
+      hoverDots[index].setAttribute("visibility", inside ? "visible" : "hidden");
+      return {item, value, step: item.steps[nearest]};
+    });
+  };
+  const hideCursor = () => {
+    hoverLine.setAttribute("visibility", "hidden");
+    hoverDots.forEach((dot) => dot.setAttribute("visibility", "hidden"));
+    tooltip.hidden = true;
+  };
   svg.addEventListener("mousemove", (event) => {
     const box = svg.getBoundingClientRect();
     const mouseX = (event.clientX - box.left) / box.width * width;
     const step = minimumStep + (mouseX - margin.left) / plotWidth * (maximumStep - minimumStep);
-    hoverLine.setAttribute("x1", mouseX);
-    hoverLine.setAttribute("x2", mouseX);
-    hoverLine.setAttribute("visibility", "visible");
-    const lines = smoothed.map((item, index) => {
-      let nearest = 0;
-      for (let pointIndex = 0; pointIndex < item.steps.length; pointIndex += 1) {
-        if (Math.abs(item.steps[pointIndex] - step) < Math.abs(item.steps[nearest] - step)) nearest = pointIndex;
-      }
-      const colour = item.colour || Panel.seriesColours[index % Panel.seriesColours.length];
-      return Panel.element("div", {}, [Panel.element("span", {class: "swatch", style: {background: colour}}),
-        `${item.name}: ${formatValue(item.shown[nearest])} @ ${Panel.format.integer(item.steps[nearest])}`]);
-    });
+    // The values listed from the highest, at most eight, the others counted
+    const points = showCursor(step).sort((first, second) => second.value - first.value);
+    const lines = points.slice(0, 8).map(({item, value, step: pointStep}) => Panel.element("div", {}, [
+      Panel.element("span", {class: "swatch", style: {background: item.colour}}),
+      `${item.name}: ${formatValue(value)} @ ${Panel.format.integer(pointStep)}`]));
+    if (points.length > 8) lines.push(Panel.element("div", {class: "muted"}, [`+ ${points.length - 8} more`]));
     tooltip.replaceChildren(...lines);
     tooltip.hidden = false;
     tooltip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 220)}px`;
     tooltip.style.top = `${event.clientY - box.top + 12}px`;
+    if (syncGroup) Panel.chartCursor.dispatchEvent(new CustomEvent("move", {detail: {group: syncGroup, step, source: svg}}));
   });
-  svg.addEventListener("mouseleave", () => { hoverLine.setAttribute("visibility", "hidden"); tooltip.hidden = true; });
+  svg.addEventListener("mouseleave", () => {
+    hideCursor();
+    if (syncGroup) Panel.chartCursor.dispatchEvent(new CustomEvent("leave", {detail: {group: syncGroup, source: svg}}));
+  });
+  // The cursor of another chart of the group drawn here, the listeners dropped once the chart left the page
+  if (syncGroup) {
+    const onMove = (event) => {
+      if (!svg.isConnected && container.dataset.drawn === "true") { Panel.chartCursor.removeEventListener("move", onMove); return; }
+      if (event.detail.group === syncGroup && event.detail.source !== svg) showCursor(event.detail.step);
+    };
+    const onLeave = (event) => {
+      if (!svg.isConnected && container.dataset.drawn === "true") { Panel.chartCursor.removeEventListener("leave", onLeave); return; }
+      if (event.detail.group === syncGroup && event.detail.source !== svg) hideCursor();
+    };
+    Panel.chartCursor.addEventListener("move", onMove);
+    Panel.chartCursor.addEventListener("leave", onLeave);
+    requestAnimationFrame(() => { container.dataset.drawn = "true"; });
+  }
 
   // Zoom on the iterations selected by dragging, drawn as a shaded band while the mouse moves
   const selection = add("rect", {y: margin.top, height: plotHeight, class: "chart-selection", visibility: "hidden"});
@@ -422,15 +497,24 @@ Panel.lineChart = function (options) {
     svg.addEventListener("dblclick", () => container.replaceWith(Panel.lineChart({...options, series: fullSeries,
       fullSeries: null})));
   }
-  const legend = visibleSeries.length > 1 ? Panel.element("div", {class: "chart-legend"}, visibleSeries.map((item, index) =>
-    Panel.element("span", {}, [Panel.element("span", {class: "swatch",
-      style: {background: item.colour || Panel.seriesColours[index % Panel.seriesColours.length]}}), item.name])))
-    : null;
-  const lastValues = visibleSeries.length === 1
-    ? ` · last ${formatValue(visibleSeries[0].values[visibleSeries[0].values.length - 1])}` : "";
+  const legend = visibleSeries.length > 1 ? Panel.element("div", {class: "chart-legend"}, visibleSeries.map((item) =>
+    Panel.element("button", {class: "legend-entry" + (hiddenNames.has(item.name) ? " hidden-series" : ""),
+      title: hiddenNames.has(item.name) ? "Show this series" : "Hide this series",
+      onclick: () => {
+        const hidden = new Set(hiddenNames);
+        if (hidden.has(item.name)) hidden.delete(item.name);
+        else if (visibleSeries.length - hidden.size > 1) hidden.add(item.name);
+        container.replaceWith(Panel.lineChart({...options, hiddenNames: hidden}));
+      },
+      onmouseenter: () => { svg.classList.add("highlighting"); seriesGroups.get(item.name)?.classList.add("highlighted"); },
+      onmouseleave: () => { svg.classList.remove("highlighting"); seriesGroups.get(item.name)?.classList.remove("highlighted"); },
+    }, [Panel.element("span", {class: "swatch", style: {background: item.colour}}), item.name]))) : null;
+  const lastValues = drawnSeries.length === 1
+    ? ` · last ${formatValue(drawnSeries[0].values[drawnSeries[0].values.length - 1])}` : "";
   const zoomNote = fullSeries ? " · zoomed, double-click to see every iteration" : "";
+  const outlierNote = outliersClipped ? " · outliers clipped" : "";
   container.append(...[Panel.element("div", {class: "chart-title", title}, [title,
-    Panel.element("span", {class: "muted"}, [lastValues + zoomNote])]), svg, tooltip, legend].filter(Boolean));
+    Panel.element("span", {class: "muted"}, [lastValues + zoomNote + outlierNote])]), svg, tooltip, legend].filter(Boolean));
   return container;
 };
 
@@ -796,11 +880,83 @@ Panel.consoleToHtml = function (text) {
 // Live console of a job: its text read from the last offset every second and a half while it runs, kept scrolled to
 // the end unless the user scrolled up, with its status and the buttons stopping it
 Panel.jobConsole = function (jobIdentifier, {height = "60vh", onStatus = null} = {}) {
-  let offset = null, rawText = "", status = null, stopped = false;
+  let offset = null, rawText = "", status = null, stopped = false, title = jobIdentifier;
+  let following = true, newLineCount = 0, searchText = "", matchRanges = [], matchIndex = -1, errorRanges = [];
   const pre = Panel.element("pre", {class: "console", style: {height}});
   const header = Panel.element("div", {class: "console-header"});
-  const container = Panel.element("div", {class: "job-console"}, [header, pre]);
+
+  // Toolbar: search with its count, the error lines, following and download
+  const matchCount = Panel.element("span", {class: "muted console-count"});
+  const errorButton = Panel.element("button", {class: "small console-error-button", hidden: true,
+    title: "Scroll to the first error line (traceback, exception, CUDA error)", onclick: () => {
+      if (errorRanges.length) { following = false; drawFollow(); Panel.scrollConsoleToRange(pre, errorRanges[0]); }
+    }}, []);
+  const followButton = Panel.element("button", {class: "small", title: "Keep the end of the log in view as lines " +
+    "arrive; scrolling up pauses it", onclick: () => {
+      following = !following;
+      if (following) { newLineCount = 0; pre.scrollTop = pre.scrollHeight; }
+      drawFollow();
+    }});
+  const drawFollow = () => {
+    followButton.classList.toggle("active", following);
+    followButton.replaceChildren(Panel.icon(following ? "arrow-down-to-line" : "pause"), following ? "Following"
+      : newLineCount ? `${Panel.format.integer(newLineCount)} new line${newLineCount === 1 ? "" : "s"}` : "Paused");
+  };
+  const moveMatch = (step) => {
+    if (!matchRanges.length) return;
+    matchIndex = (matchIndex + step + matchRanges.length) % matchRanges.length;
+    following = false;
+    drawFollow();
+    drawHighlights();
+    Panel.scrollConsoleToRange(pre, matchRanges[matchIndex]);
+  };
+  const search = Panel.searchField("Search the log", (text) => {
+    searchText = text;
+    matchIndex = -1;
+    drawHighlights();
+    if (matchRanges.length) moveMatch(1);
+  }, {width: "240px"});
+  search.input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1); }
+  });
+  const toolbar = Panel.element("div", {class: "console-toolbar"}, [search,
+    Panel.element("button", {class: "small icon-only", title: "Previous match (Shift Enter)", onclick: () => moveMatch(-1)},
+      [Panel.icon("chevron-up")]),
+    Panel.element("button", {class: "small icon-only", title: "Next match (Enter)", onclick: () => moveMatch(1)},
+      [Panel.icon("chevron-down")]), matchCount, Panel.element("span", {class: "spacer"}), errorButton, followButton,
+    Panel.element("button", {class: "small", title: "Download the log as a text file", onclick: () => {
+      const link = Panel.element("a", {href: URL.createObjectURL(new Blob([Panel.consolePlainText(rawText)],
+        {type: "text/plain"})), download: `${title.replace(/[^\w.-]+/g, "_")}.log`});
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }}, [Panel.icon("download"), "Download"])]);
+  const container = Panel.element("div", {class: "job-console"}, [header, toolbar, pre]);
+
+  // Marks of the matches and error lines, computed again after each new chunk since the console HTML is rewritten
+  const drawHighlights = () => {
+    errorRanges = Panel.findConsoleRanges(pre, Panel.consoleErrorPattern, true);
+    matchRanges = searchText ? Panel.findConsoleRanges(pre, new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g,
+      "\\$&"), "gi"), false) : [];
+    if (matchIndex >= matchRanges.length) matchIndex = matchRanges.length - 1;
+    if (window.CSS && CSS.highlights) {
+      CSS.highlights.set("console-error", new Highlight(...errorRanges));
+      CSS.highlights.set("console-match", new Highlight(...matchRanges));
+      CSS.highlights.set("console-current", new Highlight(...(matchIndex >= 0 ? [matchRanges[matchIndex]] : [])));
+    }
+    matchCount.textContent = searchText ? (matchRanges.length ? `${matchIndex + 1} / ${matchRanges.length}`
+      : "no match") : "";
+    errorButton.hidden = !errorRanges.length;
+    errorButton.replaceChildren(Panel.icon("circle-alert"), `${errorRanges.length} error line` +
+      `${errorRanges.length === 1 ? "" : "s"}`);
+  };
+  pre.addEventListener("scroll", () => {
+    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+    if (atBottom && !following) { following = true; newLineCount = 0; drawFollow(); }
+    else if (!atBottom && following && pre.dataset.autoScrolling !== "true") { following = false; drawFollow(); }
+  });
+  drawFollow();
   const drawHeader = (job) => {
+    title = job.title;
     header.replaceChildren(Panel.statusBadge(job.status), Panel.element("strong", {}, [job.title]),
       Panel.element("span", {class: "muted"}, [` started ${Panel.format.date(job.started || job.created)}`,
         job.ended ? ` · ended ${Panel.format.date(job.ended)}` : "",
@@ -826,10 +982,26 @@ Panel.jobConsole = function (jobIdentifier, {height = "60vh", onStatus = null} =
       const [job, chunk] = await Promise.all([Panel.api("/api/jobs/job", {query: {job: jobIdentifier}}),
         Panel.api("/api/jobs/console", {query: {job: jobIdentifier, offset}})]);
       if (chunk.text) {
-        const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+        const firstChunk = offset === null;
         rawText = (rawText + chunk.text).slice(-600000);
+        const previousScroll = pre.scrollTop;
         pre.innerHTML = Panel.consoleToHtml(rawText);
-        if (atBottom) pre.scrollTop = pre.scrollHeight;
+        if (following) {
+          pre.dataset.autoScrolling = "true";
+          pre.scrollTop = pre.scrollHeight;
+          requestAnimationFrame(() => { pre.dataset.autoScrolling = "false"; });
+        } else {
+          pre.scrollTop = previousScroll;
+          if (!firstChunk) newLineCount += (chunk.text.match(/\n/g) || []).length;
+          drawFollow();
+        }
+        drawHighlights();
+        // A job that ended in error opens at its first error line
+        if (firstChunk && ["failed", "lost"].includes(job.status) && errorRanges.length) {
+          following = false;
+          drawFollow();
+          Panel.scrollConsoleToRange(pre, errorRanges[0]);
+        }
       }
       offset = chunk.next_offset;
       if (job.status !== status) { status = job.status; drawHeader(job); if (onStatus) onStatus(job); }
@@ -843,6 +1015,50 @@ Panel.jobConsole = function (jobIdentifier, {height = "60vh", onStatus = null} =
   poll();
   container.stop = () => { stopped = true; };
   return container;
+};
+
+// Lines of a console marked as errors: tracebacks, exception lines, CUDA errors, memory exhaustion and kills, never the
+// metric names holding the word "Error" (a mean absolute error column)
+Panel.consoleErrorPattern = new RegExp("^.*(Traceback \\(most recent call last\\)|^[ \\t\\-*>|]*[\\w.]*(Error|Exception)(:|$)|" +
+  "CUDA error|out of memory|Segmentation fault|core dumped|^Killed$).*$", "gm");
+
+// Text of a console without its ANSI codes and progress rewrites, as downloaded
+Panel.consolePlainText = function (text) {
+  const element = Panel.element("div", {html: Panel.consoleToHtml(text)});
+  return element.textContent;
+};
+
+// Ranges of the text of a console matching a pattern, built over its text nodes so that the marks cross the colour
+// spans; at most 2000 ranges so that a search of one letter stays fast
+Panel.findConsoleRanges = function (pre, pattern, wholeLines) {
+  const nodes = [], starts = [];
+  let length = 0;
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) { nodes.push(walker.currentNode); starts.push(length); length += walker.currentNode.length; }
+  const text = nodes.map((node) => node.data).join("");
+  const locate = (position) => {
+    let low = 0, high = nodes.length - 1;
+    while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= position) low = middle; else high = middle - 1; }
+    return [nodes[low], Math.min(position - starts[low], nodes[low].length)];
+  };
+  const ranges = [];
+  pattern.lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null && ranges.length < 2000) {
+    if (!match[0].length) { pattern.lastIndex += 1; continue; }
+    if (wholeLines && !match[0].trim()) continue;
+    const range = document.createRange();
+    range.setStart(...locate(match.index));
+    range.setEnd(...locate(match.index + match[0].length));
+    ranges.push(range);
+  }
+  return ranges;
+};
+
+// Scroll of a console so that a range sits in the upper third of its view
+Panel.scrollConsoleToRange = function (pre, range) {
+  const rangeBox = range.getBoundingClientRect(), consoleBox = pre.getBoundingClientRect();
+  pre.scrollTop += rangeBox.top - consoleBox.top - pre.clientHeight / 3;
 };
 
 // Dialog following a job just launched, its console live
@@ -864,6 +1080,18 @@ Panel.launchTool = async function (module, values, {title = null, related = {}, 
 };
 
 // Image gallery: thumbnails of image paths, a click opening the image enlarged with the previous and next ones
+// Slider of the size of the thumbnails of a gallery (100 to 400 pixels), the size kept in the browser
+Panel.thumbnailSizeSlider = function (gallery) {
+  const stored = Number(localStorage.getItem("panel.thumbnailSize")) || null;
+  if (stored) gallery.style.setProperty("--thumbnail-size", `${stored}px`);
+  const current = stored || parseInt(gallery.style.getPropertyValue("--thumbnail-size"), 10) || 180;
+  return Panel.element("label", {class: "checkbox-label", title: "Size of the thumbnails"}, [Panel.icon("image"),
+    Panel.element("input", {type: "range", min: 100, max: 400, step: 10, value: current, oninput: (event) => {
+      gallery.style.setProperty("--thumbnail-size", `${event.target.value}px`);
+      localStorage.setItem("panel.thumbnailSize", event.target.value);
+    }})]);
+};
+
 Panel.gallery = function (paths, {size = 180, captions = true} = {}) {
   const gallery = Panel.element("div", {class: "gallery", style: {"--thumbnail-size": `${size}px`}});
   paths.forEach((path, index) => {
@@ -875,11 +1103,70 @@ Panel.gallery = function (paths, {size = 180, captions = true} = {}) {
 };
 
 // Enlarged view of an image of a list, the arrow keys moving to the previous and next ones
+// Zoom and pan of an enlarged image: the wheel zooms around the pointer (1 to 16 times), a drag pans, a double-click
+// or reset() puts the image back; answers the frame holding the image and the zoom buttons
+Panel.zoomableImage = function (image) {
+  let scale = 1, offsetX = 0, offsetY = 0;
+  const frame = Panel.element("div", {class: "zoom-frame", title: "Wheel to zoom, drag to move, double-click to reset"},
+    [image]);
+  const apply = () => {
+    image.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+    frame.classList.toggle("zoomed", scale > 1);
+    zoomLabel.textContent = `${Math.round(scale * 100)} %`;
+  };
+  // Zoom keeping the point under the pointer (or the centre) in place
+  const zoomAt = (factor, pointX, pointY) => {
+    const newScale = Math.min(16, Math.max(1, scale * factor));
+    offsetX = pointX - (pointX - offsetX) * newScale / scale;
+    offsetY = pointY - (pointY - offsetY) * newScale / scale;
+    scale = newScale;
+    if (scale === 1) { offsetX = 0; offsetY = 0; }
+    apply();
+  };
+  const reset = () => { scale = 1; offsetX = 0; offsetY = 0; apply(); };
+  // Position of a screen point from the top left of the image before its transform (the transform moves that corner
+  // by the offset alone, its origin being the corner)
+  const toImageOrigin = (clientX, clientY) => {
+    const imageBox = image.getBoundingClientRect();
+    return [clientX - imageBox.left + offsetX, clientY - imageBox.top + offsetY];
+  };
+  const centre = () => {
+    const frameBox = frame.getBoundingClientRect();
+    return toImageOrigin(frameBox.left + frameBox.width / 2, frameBox.top + frameBox.height / 2);
+  };
+  frame.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const [pointX, pointY] = toImageOrigin(event.clientX, event.clientY);
+    zoomAt(Math.exp(-event.deltaY * 0.0015), pointX, pointY);
+  }, {passive: false});
+  frame.addEventListener("pointerdown", (event) => {
+    if (scale === 1) return;
+    event.preventDefault();
+    const startX = event.clientX - offsetX, startY = event.clientY - offsetY;
+    frame.setPointerCapture(event.pointerId);
+    const move = (moveEvent) => { offsetX = moveEvent.clientX - startX; offsetY = moveEvent.clientY - startY; apply(); };
+    frame.addEventListener("pointermove", move);
+    frame.addEventListener("pointerup", () => frame.removeEventListener("pointermove", move), {once: true});
+  });
+  frame.addEventListener("dblclick", reset);
+  const zoomLabel = Panel.element("span", {class: "muted zoom-label"}, ["100 %"]);
+  const zoomButton = (icon, title, factor) => Panel.element("button", {class: "small icon-only", title, onclick: () => {
+    const [pointX, pointY] = centre();
+    zoomAt(factor, pointX, pointY);
+  }}, [Panel.icon(icon)]);
+  const controls = Panel.element("div", {class: "zoom-controls"}, [zoomButton("zoom-out", "Zoom out", 1 / 1.5), zoomLabel,
+    zoomButton("zoom-in", "Zoom in", 1.5), Panel.element("button", {class: "small", title: "Back to the whole image",
+      onclick: reset}, ["Fit"])]);
+  return {frame, controls, reset};
+};
+
 Panel.showImage = function (paths, startIndex) {
   let index = startIndex;
-  const image = Panel.element("img", {class: "lightbox-image"});
+  const image = Panel.element("img", {class: "lightbox-image", draggable: false});
+  const zoom = Panel.zoomableImage(image);
   const caption = Panel.element("div", {class: "muted lightbox-caption"});
   const draw = () => {
+    zoom.reset();
     image.src = Panel.fileUrl(paths[index]);
     caption.replaceChildren(`${index + 1} / ${paths.length} · `,
       Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"}, [paths[index]]));
@@ -892,12 +1179,14 @@ Panel.showImage = function (paths, startIndex) {
   document.addEventListener("keydown", onKey);
   draw();
 
-  // Previous and next buttons inside the dialog, so that moving never closes it
-  const navigation = Panel.element("div", {class: "row", style: {justifyContent: "center", marginTop: "8px"}}, [
-    Panel.element("button", {class: "small", onclick: () => move(-1)}, [Panel.icon("chevron-left"), "Previous"]),
-    Panel.element("button", {class: "small", onclick: () => move(1)}, ["Next", Panel.icon("chevron-right")])]);
-  Panel.modal({title: "Image", content: Panel.element("div", {class: "lightbox"}, [image, caption,
-    paths.length > 1 ? navigation : null]), wide: true, buttons: [{label: "Close", value: null}]})
+  // Previous and next buttons and the zoom controls above the image, inside the dialog so that moving never closes it
+  const navigation = Panel.element("div", {class: "row", style: {justifyContent: "center", marginBottom: "8px"}}, [
+    paths.length > 1 ? Panel.element("button", {class: "small", onclick: () => move(-1)}, [Panel.icon("chevron-left"),
+      "Previous"]) : null, zoom.controls,
+    paths.length > 1 ? Panel.element("button", {class: "small", onclick: () => move(1)}, ["Next",
+      Panel.icon("chevron-right")]) : null]);
+  Panel.modal({title: "Image", content: Panel.element("div", {class: "lightbox"}, [navigation, zoom.frame, caption]),
+    wide: true, buttons: [{label: "Close", value: null}]})
     .then(() => document.removeEventListener("keydown", onKey));
 };
 

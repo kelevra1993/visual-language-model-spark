@@ -68,11 +68,15 @@ If you know what you are looking for, press **Ctrl K** (or `/`). The command pal
 | `Ctrl K`, `/` | open the command palette |
 | `↑`, `↓`, `Enter` | move through the palette or a dropdown and open the choice |
 | `[` | fold or unfold the sidebar |
-| `←`, `→` | previous or next image of an enlarged image |
+| `←`, `→` | previous or next image of an enlarged image; the wheel zooms it, a drag moves it, a double-click fits it |
 | `Esc` | close a palette, dropdown or window |
 | `?` | list the shortcuts |
 
 The fields that take a run, a launch file, a checkpoint or a setting with named choices are dropdowns. Typing filters their choices, and a value outside them can still be typed.
+
+While the panel sits in a background tab, its title and icon tell how the work goes: `(2 running)` and a green dot, or `(1 failed)` and a red dot until the jobs page is opened. A job ending after a minute or more, or failing, is also notified.
+
+A page holding unsaved changes (the launch file editor) asks before another page opens or the tab closes.
 
 ## Jobs And The Training Queue
 Each time the panel launches something (a training, a script, a viewer, an estimate), it runs as a job detached from the server. Its console is written to `<state folder>/jobs/<job>/console.log` and followed live on the **Jobs And Queue** page.
@@ -80,6 +84,9 @@ Each time the panel launches something (a training, a script, a viewer, an estim
 - **Stop (Ctrl+C)** sends an interrupt to the command. A training saves its checkpoint, then exits.
 - **Terminate** ends the command without saving.
 - **Remove** deletes the job folder of an ended job. The outputs of the job stay.
+- **Run again with changes** opens the form of the script of the job, filled with the arguments of its command.
+
+The console of a job keeps the end of the log in view while lines arrive. Scrolling up pauses it and counts the new lines; **Following** goes back to the end. **Search the log** marks every match, `Enter` and `Shift Enter` move between them. The error lines (tracebacks, exceptions, CUDA errors, out of memory) are marked in red, and a failed job opens at the first one. **Download** saves the log as text.
 
 So that the trainings do not slow each other down, **Add to queue** waits for room before launching. The queue launches its next training when:
 
@@ -94,11 +101,11 @@ The queue checks every 10 seconds. After a launch, it waits a minute so that the
 ## Configurations
 Whenever a launch file must be created or changed, open it on the **Configurations** page. Its files are listed by folder. The folders of `vision_training/configurations/` are open, the other folders are folded.
 
-- **Settings** shows every setting with the comment written above it. An edit replaces the value of its line only, every comment kept. A number typed as `3e-4` is written `3.0e-4`, which YAML reads as a number. The bar above the settings jumps to a section. A setting whose comment quotes its choices is a dropdown of them. The `experiment_folder` of a `pretrained` section and `teacher_experiment_folder` are dropdowns of the shared pretrained models and the runs.
-- **Text** edits the whole file.
+- **Settings** shows every setting with the comment written above it. An edit replaces the value of its line only, every comment kept. A number typed as `3e-4` is written `3.0e-4`, which YAML reads as a number. The bar above the settings jumps to a section. A setting whose comment quotes its choices is a dropdown of them. The `experiment_folder` of a `pretrained` section and `teacher_experiment_folder` are dropdowns of the shared pretrained models and the runs. A changed setting has a **Reset** button, and **only changed** lists the changed settings alone.
+- **Text** edits the whole file. Saving the text asks first when changes of the Settings tab are pending, since the text does not hold them.
 - **Check And Launch** loads the file as a training would. It shows the run name, the run folder, and whether the run exists and from which checkpoint it would resume. **Check the paths** runs `vision_training.check_configuration --check_paths`. **Launch now** starts the training, **Add to queue** queues it.
 - **Compare** lists the differences with another file or with the saved configuration of a run.
-- **Backups** lists the copies made before every overwrite, in `<state folder>/configuration_backups/`.
+- **Backups** lists the copies of this file made before every overwrite, in `<state folder>/configuration_backups/`. **Restore** writes one back, the current file kept as a new backup. A backup made before the panel recorded the folder of the copied file (the `.source` file beside it) can be opened, not restored, since several task folders hold files of one name.
 - **Save as…** creates a new launch file from the open one, with its pending changes.
 
 In order to resume a run with its own settings, press **Resume training** on its run page. The saved `training_configuration.yaml` is relaunched from a copy in `<state folder>/resume_configurations/`.
@@ -122,13 +129,15 @@ The run page has six tabs:
 | Tab | Content |
 |---|---|
 | Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
-| Curves | every training, validation and test curve, with smoothing and logarithmic losses; drag across a chart to zoom, double-click to go back |
+| Curves | every training, validation and test curve, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
 | Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
 | Configuration | the saved configuration, compared with a launch file |
 | Notes | a note on the run, kept in `<state folder>/run_notes.json` |
 
-Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run.
+Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve.
+
+The filters of the runs page (task, folder, active or starred) are kept in the address.
 
 ## TensorBoard, MLflow And The Temperature Explorer
 If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers already listening on these ports are listed too.
@@ -162,7 +171,7 @@ The script runs at a lower priority, on 4 threads by default (`--threads`), so t
 If you are looking for the Triton server, the **Serving** page reads the server of `vision_training/deployment/triton/docker-compose.yml`.
 
 - **Server** shows the container, its image, its ports and its mounted repository, the health of the server and its models with their statistics, and the container log. **Start**, **Stop** and **Restart** run `docker compose` as jobs after a confirmation that shows the command. Start is refused while the mounted `served_models` folder is missing.
-- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and the run they came from.
+- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and the run they came from. The window of a served model shows how to call it from code, with its own input and output names: through the helpers of the repository, with `tritonclient` alone, or with `curl`.
 - **Exports** lists the exports and parity reports of every run, with buttons to the export, inference and half precision forms.
 - **Test Request** sends up to 8 images to a served model and shows its outputs and the time per request.
 - **Serving Benchmark** shows the results of `benchmark_serving_formats.py` and `evaluate_served_formats.py`: test metrics of every served path and throughput by batch size.

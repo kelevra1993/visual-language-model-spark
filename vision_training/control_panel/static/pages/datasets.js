@@ -425,11 +425,13 @@ Panel.renderStatisticsTab = function (panel, statistics) {
 // Enlarged drawing of a gallery sample, the arrow keys and buttons moving through the samples of the page
 Panel.showDatasetSample = function (split, samples, startIndex, version) {
   let index = startIndex;
-  const image = Panel.element("img", {class: "lightbox-image"});
+  const image = Panel.element("img", {class: "lightbox-image", draggable: false});
+  const zoom = Panel.zoomableImage(image);
   const caption = Panel.element("div", {class: "muted lightbox-caption"});
   const errorHolder = Panel.element("div");
   const draw = () => {
     const sample = samples[index];
+    zoom.reset();
     errorHolder.replaceChildren();
     image.hidden = false;
     image.src = Panel.datasetSampleUrl(split, sample.position, "large", version);
@@ -449,9 +451,9 @@ Panel.showDatasetSample = function (split, samples, startIndex, version) {
   draw();
   const content = Panel.element("div", {class: "lightbox"}, [
     Panel.element("div", {class: "row", style: {justifyContent: "center", marginBottom: "8px"}}, [
-      Panel.element("button", {onclick: () => move(-1)}, ["Previous"]),
+      Panel.element("button", {onclick: () => move(-1)}, ["Previous"]), zoom.controls,
       Panel.element("button", {onclick: () => move(1)}, ["Next"])]),
-    image, errorHolder, caption]);
+    zoom.frame, errorHolder, caption]);
   Panel.modal({title: "Sample", content, wide: true}).then(() => document.removeEventListener("keydown", onKey));
 };
 
@@ -498,6 +500,7 @@ Panel.renderGalleryTab = function (panel, split, statistics) {
     shuffleButton.classList.toggle("hidden", settings.order !== "random"); load(); }},
   [Panel.element("option", {value: "first"}, ["In the order of the manifest"]),
     Panel.element("option", {value: "random"}, ["At random"])]);
+  const sliderHolder = Panel.element("span");
   const sizeSelect = Panel.element("select", {onchange: (event) => {
     settings.pageSize = Number(event.target.value); settings.page = 0; load(); }},
   [8, 24, 48, 96].map((size) => Panel.element("option", {value: size, selected: size === settings.pageSize},
@@ -543,10 +546,12 @@ Panel.renderGalleryTab = function (panel, split, statistics) {
     const gallery = Panel.element("div", {class: "gallery"}, figures);
     gallery.style.setProperty("--thumbnail-size", "190px");
     if (wide) gallery.style.gridTemplateColumns = "1fr";
+    else sliderHolder.replaceChildren(Panel.thumbnailSizeSlider(gallery));
     grid.replaceChildren(gallery);
   };
   panel.replaceChildren(Panel.element("div", {class: "chart-controls"}, [categorySelect, orderSelect, shuffleButton,
-    sizeSelect, Panel.element("span", {class: "spacer"}), previousButton, pageLabel, nextButton]), selectionNote, grid);
+    sizeSelect, sliderHolder, Panel.element("span", {class: "spacer"}), previousButton, pageLabel, nextButton]),
+    selectionNote, grid);
   load();
 };
 

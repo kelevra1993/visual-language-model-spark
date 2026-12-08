@@ -1,6 +1,7 @@
 /*
 Comparison page of the control panel: the runs picked on the runs page side by side, their headline test metrics and
-progress, the settings that differ between their configurations (every run against the first), and any curve of
+progress with the change of each from the baseline run (the first one, any other made the baseline from its row), the
+settings that differ between their configurations (every run against the baseline), and any curve of
 their training, validation or test overlaid in one chart per curve, one colour per run; TensorBoard opens on all of
 them at once.
 */
@@ -34,6 +35,27 @@ Panel.registerPage({
     const runs = runFolders.map((folder) => allRuns.find((run) => run.run_folder === folder)).filter(Boolean);
     const colourOf = (run) => Panel.seriesColours[runs.indexOf(run) % Panel.seriesColours.length];
     const shortName = (run) => Panel.runShortName(run);
+    const baseline = runs[0];
+
+    // Change of the best test score from the baseline: in points for the rates, a plain difference otherwise
+    const changeFromBaseline = (run) => {
+      if (run === baseline) return null;
+      if (run.headline.metric !== baseline.headline.metric || run.headline.best_value === null ||
+        baseline.headline.best_value === null || run.headline.best_value === undefined ||
+        baseline.headline.best_value === undefined) return undefined;
+      return run.headline.best_value - baseline.headline.best_value;
+    };
+    const changeCell = (run) => {
+      const change = changeFromBaseline(run);
+      if (change === null) return Panel.element("span", {class: "badge plain", title: "The runs are compared with " +
+        "this one"}, [Panel.icon("pin"), "baseline"]);
+      if (change === undefined) return Panel.element("span", {class: "muted", title: "Another metric or no test " +
+        "evaluation"}, ["–"]);
+      const rate = Panel.isPercentCurve(run.headline.metric || "");
+      const text = rate ? `${change >= 0 ? "+" : "−"}${Math.abs(change * 100).toFixed(2)} points`
+        : `${change >= 0 ? "+" : "−"}${Panel.format.number(Math.abs(change), 4)}`;
+      return Panel.element("span", {class: change > 0 ? "delta-up" : change < 0 ? "delta-down" : "muted"}, [text]);
+    };
 
     // Runs with their colour, headline metric and removal
     container.append(Panel.card(`${runs.length} runs`, [Panel.table({columns: [
@@ -49,13 +71,20 @@ Panel.registerPage({
           `${Panel.format.integer(run.headline.best_iteration)}`},
       {title: "Last test", value: (run) => run.headline.last_value, class: "numeric",
         render: (run) => Panel.formatHeadline(run.headline.metric, run.headline.last_value)},
+      {title: "Best vs baseline", value: (run) => changeFromBaseline(run) ?? null, class: "numeric",
+        render: changeCell},
       {title: "Last checkpoint", value: (run) => run.last_checkpoint, class: "numeric",
         render: (run) => Panel.format.integer(run.last_checkpoint)},
-      {title: "", render: (run) => Panel.element("button", {class: "icon-button", title: "Remove from the comparison",
-        onclick: () => {
+      {title: "", render: (run) => Panel.element("div", {class: "row", style: {gap: "2px", flexWrap: "nowrap"}}, [
+        run === baseline ? null : Panel.element("button", {class: "icon-button", title: "Make this run the baseline: " +
+          "the scores and settings of the others are compared with it", onclick: () => {
+          Panel.writeComparedRuns([run.run_folder, ...runFolders.filter((folder) => folder !== run.run_folder)]);
+          Panel.renderRoute();
+        }}, [Panel.icon("pin")]),
+        Panel.element("button", {class: "icon-button", title: "Remove from the comparison", onclick: () => {
           Panel.writeComparedRuns(runFolders.filter((folder) => folder !== run.run_folder));
           Panel.renderRoute();
-        }}, [Panel.icon("x")])}],
+        }}, [Panel.icon("x")])])}],
     rows: runs}), Panel.element("div", {class: "row", style: {marginTop: "12px"}}, [runPicker])],
     [Panel.actionButton("TensorBoard on all", () => Panel.openService("/api/services/start",
       {service: "tensorboard", options: {runs: runs.map((run) => run.run_folder)}}), {kind: "small ghost",
@@ -63,10 +92,10 @@ Panel.registerPage({
     Panel.element("button", {class: "small ghost", onclick: () => { Panel.writeComparedRuns([]); Panel.renderRoute(); }},
       [Panel.icon("x"), "Clear"])], {icon: "git-compare"}));
 
-    // Settings that differ from the first run
+    // Settings that differ from the baseline run
     const settingsHolder = Panel.element("div", {}, [Panel.loading()]);
-    container.append(Panel.card("Settings that differ from the first run", [settingsHolder], [],
-      {icon: "sliders-horizontal"}));
+    container.append(Panel.card("Settings that differ from the baseline", [settingsHolder], [],
+      {icon: "sliders-horizontal", subtitle: shortName(baseline)}));
     const chartsHolder = Panel.element("div", {class: "charts"});
     const tagPicker = Panel.element("div", {class: "row"});
     container.append(Panel.card("Curves", [tagPicker, Panel.element("div", {style: {marginTop: "10px"}},
@@ -115,7 +144,8 @@ Panel.registerPage({
       chartsHolder.replaceChildren(...[...chosen].map((key) => {
         const [folder, tag] = key.split("|");
         return Panel.lineChart({title: `${folder} · ${tag}`, percent: Panel.isPercentCurve(tag),
-          smoothing: folder === "Train" ? 0.6 : 0, series: runs.map((run) => {
+          smoothing: folder === "Train" ? 0.6 : 0, ignoreOutliers: folder === "Train", syncGroup: "compare",
+          series: runs.map((run) => {
             const curve = curves.find((item) => item.run === run.run_folder && item.folder === folder && item.tag === tag);
             return {name: shortName(run), colour: colourOf(run), steps: curve?.steps || [], values: curve?.values || []};
           })});

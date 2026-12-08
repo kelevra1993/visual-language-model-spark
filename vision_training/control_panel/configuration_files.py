@@ -6,7 +6,7 @@ created from another file, checked as a training would load them (the run name a
 that run exists and where it would resume), compared with another configuration (a launch file with the saved
 configuration of a run), and launched as a training, at once or through the training queue (job_manager.py); the
 saved configuration of a run is relaunched from a copy in '<state folder>/resume_configurations/' to resume it. Every
-overwritten file is first copied to '<state folder>/configuration_backups/'.
+overwritten file is first copied to '<state folder>/configuration_backups/', from where it can be restored.
 """
 
 import io
@@ -277,8 +277,9 @@ def check_configuration_path(path_text: str, context: PanelContext, must_exist: 
 
 def back_up_file(path: Path, context: PanelContext) -> Optional[Path]:
     """
-    Copies a file about to be overwritten to the backups folder of the state folder, named after its time and name, so
-    that an edit made from the panel can be undone.
+    Copies a file about to be overwritten to the backups folder of the state folder, named after its time (to the
+    microsecond, so that two saves in one second keep both) and name, its path recorded in a '.source' file beside it
+    since launch files of several task folders share one name, so that an edit made from the panel can be undone.
 
     Args:
         path (Path): The file.
@@ -291,9 +292,24 @@ def back_up_file(path: Path, context: PanelContext) -> Optional[Path]:
         return None
     backup_folder = context.state_folder / BACKUP_FOLDER_NAME
     backup_folder.mkdir(parents=True, exist_ok=True)
-    backup_path = backup_folder / f"{datetime.now():%Y%m%d-%H%M%S}_{path.name}"
+    backup_path = backup_folder / f"{datetime.now():%Y%m%d-%H%M%S-%f}_{path.name}"
     shutil.copy2(src=path, dst=backup_path)
+    backup_source_path(backup_path=backup_path).write_text(str(path.resolve()))
     return backup_path
+
+
+def backup_source_path(backup_path: Path) -> Path:
+    """
+    Names the file recording the launch file a backup copies, read by the Backups tab to list the backups of one file
+    and by the restore to refuse a backup of another file of the same name.
+
+    Args:
+        backup_path (Path): The backup.
+
+    Returns:
+        Path: The '<backup>.source' file beside it.
+    """
+    return backup_path.with_name(f"{backup_path.name}.source")
 
 
 def describe_launch(configuration_path: Path) -> Dict[str, Any]:
@@ -577,12 +593,51 @@ def route_list_backups(request: PanelRequest) -> Dict[str, Any]:
         request (PanelRequest): The request.
 
     Returns:
-        Dict[str, Any]: 'backups' with 'path', 'name' and 'modified'.
+        Dict[str, Any]: 'backups' with 'path', 'name', 'modified' and 'source' (the launch file copied, None for a
+            backup made before the sources were recorded).
     """
     backup_folder = request.context.state_folder / BACKUP_FOLDER_NAME
     backups = sorted(backup_folder.glob("*.yaml"), reverse=True) if backup_folder.is_dir() else []
-    return {"backups": [{"path": str(path), "name": path.name, "modified": path.stat().st_mtime}
-                        for path in backups]}
+    return {"backups": [{"path": str(path), "name": path.name, "modified": path.stat().st_mtime,
+                         "source": backup_source_path(backup_path=path).read_text().strip()
+                         if backup_source_path(backup_path=path).is_file() else None} for path in backups]}
+
+
+def route_restore_backup(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Writes a backup of the Backups tab back over its configuration file, the current file backed up first so that the
+    restore can itself be undone from the same tab.
+
+    Args:
+        request (PanelRequest): The request, with the 'path' of the configuration and the 'backup' to restore.
+
+    Returns:
+        Dict[str, Any]: The file read again with the 'backup' path of the file it replaced.
+
+    Raises:
+        PanelError: If the backup is not in the backups folder of the panel, was not recorded from this file (another
+            file of the same name, or a backup older than the recorded sources), or does not parse.
+    """
+    path = check_configuration_path(path_text=request.require_body(name="path"), context=request.context)
+    backup_folder = (request.context.state_folder / BACKUP_FOLDER_NAME).resolve()
+    backup_path = Path(request.require_body(name="backup")).expanduser().resolve()
+    if backup_path.parent != backup_folder or not backup_path.is_file():
+        raise PanelError(message=f"{backup_path} is not a backup in {backup_folder}.")
+    source_path = backup_source_path(backup_path=backup_path)
+    if not source_path.is_file() or source_path.read_text().strip() != str(path):
+        raise PanelError(message=f"{backup_path.name} was not recorded as a backup of {path}; open it and copy its "
+                                 f"text instead.")
+    text = backup_path.read_text()
+    try:
+        parsed = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise PanelError(message=f"The backup {backup_path.name} does not parse as YAML: {error}.") from error
+    if not isinstance(parsed, dict) or "ExperimentConfiguration" not in parsed:
+        raise PanelError(message=f"The backup {backup_path.name} holds no 'ExperimentConfiguration' section.")
+    replaced_backup_path = back_up_file(path=path, context=request.context)
+    path.write_text(text)
+    return {"path": str(path), "text": text, "modified": path.stat().st_mtime, "backup": str(replaced_backup_path),
+            **parse_setting_lines(text=text)}
 
 
 ROUTES = {("GET", "/api/configurations/list"): route_list_configurations,
@@ -594,5 +649,6 @@ ROUTES = {("GET", "/api/configurations/list"): route_list_configurations,
           ("GET", "/api/configurations/compare"): route_compare_configurations,
           ("POST", "/api/configurations/launch"): route_launch_training,
           ("GET", "/api/configurations/backups"): route_list_backups,
+          ("POST", "/api/configurations/restore_backup"): route_restore_backup,
           ("GET", "/api/configurations/describe_run"): route_describe_run_launch,
           ("POST", "/api/configurations/resume_run"): route_resume_run}

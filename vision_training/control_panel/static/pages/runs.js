@@ -112,9 +112,10 @@ Panel.renderExperimentsRoots = async function (container, onChange) {
 Panel.registerPage({
   id: "runs", section: "explore", title: "Runs", order: 1, activeFor: ["run"], icon: "flask-conical",
   description: "Every run of the experiments folders with its best and last test score.",
-  async render(container) {
+  async render(container, parameters) {
     const token = Panel.renderToken;
-    const filters = {task: "", root: "", activeOnly: false, starredOnly: false};
+    const filters = {task: parameters.task || "", root: parameters.root || "", activeOnly: parameters.shown === "active",
+      starredOnly: parameters.shown === "starred"};
     let runs = [], notes = {};
     const tableHolder = Panel.element("div", {}, [Panel.loading("Searching the experiments folders…")]);
     const compareButton = Panel.element("a", {class: "button primary", href: Panel.href("compare")}, []);
@@ -131,6 +132,9 @@ Panel.registerPage({
     const rootSelect = Panel.element("select", {style: {maxWidth: "300px"}, onchange: (event) => {
       filters.root = event.target.value; draw(); }});
     const draw = () => {
+      // The filters kept in the address, without a new history entry, so that a reload or a link shows the same list
+      history.replaceState(null, "", Panel.href("runs", {task: filters.task || undefined, root: filters.root || undefined,
+        shown: filters.activeOnly ? "active" : filters.starredOnly ? "starred" : undefined}));
       const shown = runs.filter((run) => (!filters.task || run.task === filters.task) &&
         (!filters.root || run.experiments_root === filters.root) && (!filters.activeOnly || run.active) &&
         (!filters.starredOnly || notes[run.run_folder]?.starred));
@@ -154,7 +158,7 @@ Panel.registerPage({
     };
     const rootsHolder = Panel.element("div", {}, [Panel.loading()]);
     const shownSelect = Panel.segmented([{value: "all", label: "All"}, {value: "active", label: "Active",
-      icon: "activity"}, {value: "starred", label: "Starred", icon: "star"}], "all", (value) => {
+      icon: "activity"}, {value: "starred", label: "Starred", icon: "star"}], parameters.shown || "all", (value) => {
       filters.activeOnly = value === "active"; filters.starredOnly = value === "starred"; draw(); });
     container.append(Panel.card("Runs", [
       Panel.element("div", {class: "table-toolbar"}, [taskSelect, rootSelect, shownSelect,
