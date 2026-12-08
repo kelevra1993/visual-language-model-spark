@@ -1,0 +1,35 @@
+<!doctype html>
+<!--
+Page of the control panel (vision_training/control_panel/serve_control_panel.py): the sidebar of the sections and their
+pages, the top bar (machine, checkout, running jobs) and the content area filled by the page scripts of 'pages/',
+loaded by panel.js from the list the server gives (/api/panel/information) and shown by the hash of the address
+('#/runs', '#/run?run=<folder>').
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control Panel</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<div id="layout">
+  <nav id="sidebar">
+    <div id="brand"><a href="#/dashboard">Vision Control Panel</a></div>
+    <div id="navigation"></div>
+    <div id="sidebar-footer"></div>
+  </nav>
+  <div id="main-column">
+    <header id="top-bar">
+      <div id="top-bar-title"></div>
+      <div id="top-bar-status"></div>
+    </header>
+    <main id="content"></main>
+  </div>
+</div>
+<div id="modal-layer"></div>
+<div id="toast-layer"></div>
+<script src="/panel.js"></script>
+<script src="/panel_components.js"></script>
+</body>
+</html>
