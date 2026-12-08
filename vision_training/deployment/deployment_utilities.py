@@ -113,47 +113,57 @@ def load_inference_inputs(image_folder: Path, experiment_folder: Path) -> List[D
     return [{input_name: np.stack(member)[None] for input_name, member in zip(input_names, members)}]
 
 
-def load_local_inference_model(experiment_folder: Path, iteration: Optional[int]) -> Tuple[nn.Module,
-                                                                                            Dict[str, Any]]:
+def load_local_inference_model(experiment_folder: Path, iteration: Optional[int],
+                               use_averaged_weights: bool) -> Tuple[nn.Module, Dict[str, Any]]:
     """
-    Loads the trained weights of an experiment of any task into the inference model of its task on the GPU, the same
-    network as the exported models but run in this process, as the reference for the speed of the served models,
-    with the export specification giving the Triton model names and outputs. A detector or instance segmenter gets the
-    score threshold of every class of the evaluation of the checkpoint, as its export (apply_class_score_thresholds).
+    Loads the trained weights (or their moving average) of an experiment of any task into the inference model of its
+    task on the GPU, the same network as the exported models but run in this process: the reference for the speed of
+    the served models, and the model of the inference page of the control panel (control_panel/inference_worker.py),
+    with the export specification giving the Triton model names and outputs. A detector or instance segmenter gets
+    the score threshold of every class of the evaluation of the checkpoint and weights, as its export
+    (apply_class_score_thresholds).
 
     Args:
         experiment_folder (Path): The trained experiment holding 'Weights' and 'training_configuration.yaml'.
         iteration (Optional[int]): The checkpoint iteration to load, None for the last saved one.
+        use_averaged_weights (bool): True to load the moving average of the weights stored in the checkpoint
+            (Optimization.exponential_moving_average) instead of the trained weights.
 
     Returns:
         Tuple[nn.Module, Dict[str, Any]]: The inference model in evaluation mode, and the export specification of
             its task.
+
+    Raises:
+        ValueError: If the averaged weights are asked for a checkpoint saved without a moving average.
     """
     configuration_path = experiment_folder / "training_configuration.yaml"
     experiment_configuration, _ = load_experiment_configuration(configuration_path=configuration_path)
     checkpoint_path = get_checkpoint_path(experiment_folder=experiment_folder, iteration=iteration)
     model = load_trained_model(configuration_path=configuration_path, checkpoint_path=checkpoint_path,
-                               device=torch.device("cuda"), use_averaged_weights=False)
+                               device=torch.device("cuda"), use_averaged_weights=use_averaged_weights)
     inference_model = build_inference_model(task=experiment_configuration["task"], model=model)
 
-    # Score thresholds of the classes of a detector, those its export builds in
+    # Score thresholds of the classes of a detector, those its export of the same weights builds in
     if isinstance(inference_model, InferenceDetector):
         apply_class_score_thresholds(inference_model=inference_model, experiment_folder=experiment_folder,
-                                     checkpoint_path=checkpoint_path, use_averaged_weights=False)
+                                     checkpoint_path=checkpoint_path, use_averaged_weights=use_averaged_weights)
     return inference_model, get_export_specification(task=experiment_configuration["task"],
                                                      inference_model=inference_model)
 
 
-def load_decoding_settings(experiment_folder: Path, iteration: Optional[int],
-                           inference_model: nn.Module) -> Optional[Dict[str, Any]]:
+def load_decoding_settings(experiment_folder: Path, iteration: Optional[int], inference_model: nn.Module,
+                           use_averaged_weights: bool) -> Optional[Dict[str, Any]]:
     """
     Gives the decoding settings of a frame selection run, so that its local inference decodes the chosen frames after
-    the network exactly like its Triton ensembles, or None for the runs of the other tasks.
+    the network exactly like its Triton ensembles, with the thresholds of the evaluation of the loaded weights, or None
+    for the runs of the other tasks.
 
     Args:
         experiment_folder (Path): The trained experiment holding 'Weights' and 'training_configuration.yaml'.
         iteration (Optional[int]): The checkpoint iteration, None for the last saved one.
         inference_model (nn.Module): The inference model of the run, wrapping the trained model.
+        use_averaged_weights (bool): True when the inference model holds the moving average of the weights, whose
+            evaluation sits in the 'EMA' subfolder of the iteration folder.
 
     Returns:
         Optional[Dict[str, Any]]: The decoding settings (frame_selection_deployment.build_decoding_settings), or None.
@@ -166,7 +176,7 @@ def load_decoding_settings(experiment_folder: Path, iteration: Optional[int],
         experiment_configuration=experiment_configuration, model_configuration=model_configuration,
         unselected_class_index=inference_model.model.get_unselected_class_index(),
         checkpoint_path=get_checkpoint_path(experiment_folder=experiment_folder, iteration=iteration),
-        experiment_folder=experiment_folder, use_averaged_weights=False)
+        experiment_folder=experiment_folder, use_averaged_weights=use_averaged_weights)
 
 
 def get_served_model(specification: Dict[str, Any], export_format: str,
