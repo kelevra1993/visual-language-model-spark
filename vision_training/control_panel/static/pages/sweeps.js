@@ -34,57 +34,71 @@ Panel.registerPage({
   description: "One launch file per combination of setting values, queued in one go.",
   async render(container, parameters) {
     const baseField = Panel.pathInput({value: parameters.path || "", mode: "file", extensions: ".yaml,.yml",
-      placeholder: "Base launch file"});
+      suggestions: "configurations", placeholder: "Choose the launch file the sweep starts from"});
     const nameInput = Panel.element("input", {type: "text", placeholder: "Sweep name (letters, digits, '-', '.')",
       value: `sweep-${new Date().toISOString().slice(0, 10)}`});
-    const modeSelect = Panel.element("select", {}, [
-      Panel.element("option", {value: "grid"}, ["every combination (grid)"]),
-      Panel.element("option", {value: "paired"}, ["values taken together (paired)"])]);
+    const modeSelect = Panel.segmented([
+      {value: "grid", label: "Every combination", icon: "grid-3x3", title: "One launch per combination of the values " +
+        "of the settings (grid)"},
+      {value: "paired", label: "Values taken together", icon: "link", title: "The n-th values of every setting in " +
+        "the same launch (paired); every setting needs as many values"}], "grid", () => {});
     const settingsHolder = Panel.element("div");
     const settingRows = [];
-    let settingKeys = [];
+    let keyOptions = [];
+
+    // One row per swept setting: a dropdown of the settings of the base file (their current value shown) and the
+    // values tried, as YAML separated by commas
     const addSettingRow = (key = "", values = "") => {
-      const keyInput = Panel.element("input", {type: "text", value: key, list: "sweep-setting-keys",
-        placeholder: "Setting, e.g. ExperimentConfiguration.learning_rate"});
+      const keyField = Panel.combobox({value: key, options: keyOptions, monospace: true, emptyText: "Choose the " +
+        "base launch file first", placeholder: "Setting, e.g. ExperimentConfiguration.learning_rate"});
       const valuesInput = Panel.element("input", {type: "text", value: values,
         placeholder: "Values separated by commas, as YAML, e.g. 1e-3, 3e-4, 1e-4"});
-      const row = Panel.element("div", {class: "sweep-setting"}, [keyInput, valuesInput,
-        Panel.element("button", {class: "small", onclick: () => {
-          settingRows.splice(settingRows.indexOf(entry), 1); row.remove(); }}, ["Remove"])]);
-      const entry = {keyInput, valuesInput};
+      const describeCurrent = () => {
+        const current = keyOptions.find((option) => option.value === keyField.input.value.trim());
+        valuesInput.placeholder = current ? `Values separated by commas (now ${current.detail})`
+          : "Values separated by commas, as YAML, e.g. 1e-3, 3e-4, 1e-4";
+      };
+      keyField.input.addEventListener("change", describeCurrent);
+      const row = Panel.element("div", {class: "sweep-setting"}, [keyField, valuesInput,
+        Panel.element("button", {class: "icon-button", title: "Remove this setting", onclick: () => {
+          settingRows.splice(settingRows.indexOf(entry), 1); row.remove(); }}, [Panel.icon("trash-2")])]);
+      const entry = {keyInput: keyField.input, valuesInput, keyField, describeCurrent};
       settingRows.push(entry);
       settingsHolder.append(row);
     };
-    const keysList = Panel.element("datalist", {id: "sweep-setting-keys"});
     const loadKeys = async () => {
       if (!baseField.input.value) return;
       try {
         const configuration = await Panel.api("/api/configurations/read", {query: {path: baseField.input.value}});
-        settingKeys = configuration.settings.filter((setting) => setting.kind === "value");
-        keysList.replaceChildren(...settingKeys.map((setting) => Panel.element("option", {value: setting.key},
-          [setting.value_text])));
+        keyOptions = configuration.settings.filter((setting) => setting.kind === "value").map((setting) => ({
+          value: setting.key, label: setting.key.split(".").slice(1).join("."), group: setting.key.split(".")[0],
+          detail: setting.value_text}));
+        for (const row of settingRows) { row.keyField.setOptions(keyOptions); row.describeCurrent(); }
       } catch (error) { Panel.toast(error.message, "error"); }
     };
     baseField.input.addEventListener("change", loadKeys);
-    const readSweep = () => ({base_path: baseField.input.value, sweep_name: nameInput.value, mode: modeSelect.value,
+    const readSweep = () => ({base_path: baseField.input.value, sweep_name: nameInput.value, mode: modeSelect.getValue(),
       settings: Object.fromEntries(settingRows.filter((row) => row.keyInput.value.trim()).map((row) => [
         row.keyInput.value.trim(), row.valuesInput.value.split(",").map((value) => value.trim()).filter(Boolean)]))});
     const resultHolder = Panel.element("div");
     addSettingRow("ExperimentConfiguration.learning_rate", "");
     container.append(Panel.card("New sweep", [
+      Panel.informationBox("A sweep writes one launch file per combination of setting values into a folder of its " +
+        "own, checks each one as a training would load it, and can add them all to the training queue."),
       Panel.element("div", {class: "form-row-grid"}, [
-        Panel.element("p", {class: "muted"}, ["Base launch file"]), baseField,
-        Panel.element("p", {class: "muted"}, ["Name and combinations"]), Panel.element("div", {class: "row"},
-          [nameInput, modeSelect]),
-        Panel.element("p", {class: "muted"}, ["Swept settings"]), settingsHolder, keysList]),
-      Panel.element("div", {class: "row", style: {marginTop: "10px"}}, [
-        Panel.element("button", {class: "small", onclick: () => addSettingRow()}, ["Add a setting"]),
+        Panel.element("label", {}, ["Base launch file"]), baseField,
+        Panel.element("label", {}, ["Sweep name"]), nameInput,
+        Panel.element("label", {}, ["Combinations"]), Panel.element("div", {}, [modeSelect]),
+        Panel.element("label", {style: {alignSelf: "start", paddingTop: "8px"}}, ["Swept settings"]),
+        Panel.element("div", {}, [settingsHolder, Panel.element("button", {class: "small ghost",
+          onclick: () => addSettingRow()}, [Panel.icon("plus"), "Add a setting"])])]),
+      Panel.element("div", {class: "launch-bar"}, [
         Panel.element("span", {class: "spacer"}),
         Panel.actionButton("Preview", async () => {
           resultHolder.replaceChildren(Panel.loading("Checking every launch as a training would load it…"));
           const answer = await Panel.api("/api/sweeps/preview", {body: readSweep()});
           resultHolder.replaceChildren(Panel.sweepLaunchesTable(answer.launches));
-        }),
+        }, {icon: "eye"}),
         Panel.actionButton("Write the files", async () => {
           const answer = await Panel.api("/api/sweeps/create", {body: readSweep()});
           resultHolder.replaceChildren(Panel.element("p", {}, [`Written into ${answer.output_folder}.`]),
@@ -92,13 +106,13 @@ Panel.registerPage({
               Panel.actionButton("Queue them all", () => Panel.queueSweep(answer.launches.filter((launch) =>
                 launch.launch.valid).map((launch) => launch.path)), {kind: "primary"})]));
           renderSweeps();
-        }, {kind: "primary"})]),
-      resultHolder]));
+        }, {kind: "primary", icon: "file-plus"})]),
+      resultHolder], [], {icon: "sliders-horizontal"}));
     await loadKeys();
 
     // Sweeps written before
     const sweepsHolder = Panel.element("div", {}, [Panel.loading()]);
-    container.append(Panel.card("Sweeps written", [sweepsHolder]));
+    container.append(Panel.card("Sweeps written", [sweepsHolder], [], {icon: "folder-open"}));
     const renderSweeps = async () => {
       const sweeps = (await Panel.api("/api/sweeps/list")).sweeps;
       sweepsHolder.replaceChildren(...(sweeps.length ? sweeps.map((sweep) => Panel.element("details", {class: "card"}, [
@@ -107,8 +121,9 @@ Panel.registerPage({
         Panel.element("div", {class: "card-body"}, [Panel.element("p", {class: "muted"}, [`Base ${sweep.base_path}, ` +
           `folder ${sweep.folder}`]), Panel.sweepLaunchesTable(sweep.launches),
           Panel.element("div", {class: "row", style: {marginTop: "8px"}}, [Panel.actionButton("Queue them all", () =>
-            Panel.queueSweep(sweep.launches.map((launch) => launch.path)), {kind: "small"})])])]))
-        : [Panel.element("p", {class: "muted"}, ["No sweep written yet."])]));
+            Panel.queueSweep(sweep.launches.map((launch) => launch.path)), {kind: "small", icon: "list-plus"})])])]))
+        : [Panel.emptyState("sliders-horizontal", "No sweep written yet", "Choose a base launch file above, the " +
+          "settings to vary and their values, then preview and write the files.")]));
     };
     renderSweeps();
   },

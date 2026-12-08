@@ -444,7 +444,8 @@ Panel.registerPage({
     const runCombobox = Panel.combobox({value: parameters.run || "", placeholder: "Searching the experiments " +
       "folders…", emptyText: "No run with a checkpoint"});
     const runSelect = runCombobox.input;
-    const checkpointSelect = Panel.element("select", {style: {minWidth: "320px"}});
+    const checkpointSelect = Panel.element("select", {style: {minWidth: "320px"}}, [Panel.element("option",
+      {value: ""}, ["Choose a run first"])]);
     const averagedCheckbox = Panel.element("input", {type: "checkbox"});
     const averagedLabel = Panel.element("label", {}, [averagedCheckbox, " averaged weights (EMA)"]);
     const runInformation = Panel.element("div", {class: "muted", style: {marginTop: "6px"}});
@@ -456,7 +457,7 @@ Panel.registerPage({
         detail: run.run_name})));
     };
     const loadRunOptions = async () => {
-      checkpointSelect.replaceChildren();
+      checkpointSelect.replaceChildren(Panel.element("option", {value: ""}, ["Choose a run first"]));
       runInformation.textContent = "";
       if (!runSelect.value) return;
       writeAddress({run: runSelect.value});

@@ -188,7 +188,7 @@ details.card:not([open]) > summary.card-header { border-bottom: none; }
 .columns > .column-side { width: 340px; flex-shrink: 0; position: sticky; top: 0; }
 .columns > .column-main { flex: 1; min-width: 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.metric-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
+.metric-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
 .metric-tile { background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius);
                padding: 13px 15px; position: relative; overflow: hidden; }
 .metric-tile .metric-label { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary);
@@ -489,13 +489,23 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .setting-section .setting-comment { font-weight: 400; font-family: var(--font); }
 .setting-row input[type=text], .setting-row select, .setting-row .combobox { width: 100%; }
 .file-list { max-height: calc(100vh - 240px); overflow-y: auto; }
-.file-group-title { font-size: 10.5px; font-weight: 700; color: var(--text-tertiary); padding: 12px 8px 4px;
-                    text-transform: uppercase; letter-spacing: 0.07em; }
-.file-entry { padding: 6px 9px; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; font-size: 13px; }
+.file-group > summary { list-style: none; }
+.file-group > summary::-webkit-details-marker { display: none; }
+.file-group-title { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--text-tertiary);
+  padding: 10px 6px 4px; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; user-select: none; }
+.file-group-title:hover { color: var(--text-secondary); }
+.file-group-title svg { width: 13px; height: 13px; transition: transform .15s; }
+.file-group[open] > .file-group-title svg { transform: rotate(90deg); }
+.file-group-title .count { margin-left: auto; font-weight: 600; background: var(--surface-raised); border-radius: 9px;
+  padding: 0 7px; letter-spacing: 0; }
+.file-entry { display: flex; align-items: baseline; gap: 8px; padding: 6px 9px; border-radius: 7px; cursor: pointer;
+  font-size: 13px; }
+.file-entry .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-entry .file-age { flex-shrink: 0; font-size: 11px; color: var(--text-tertiary); }
 .file-entry:hover { background: var(--surface-raised); }
 .file-entry.active { background: var(--accent-soft); color: var(--text-primary); box-shadow: inset 3px 0 0 var(--accent); }
-.file-entry .muted { font-size: 11.5px; color: var(--text-tertiary); }
-.file-entry.active .muted { color: var(--text-secondary); }
+.file-entry.active .file-age { color: var(--text-secondary); }
+.stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
 .star { cursor: pointer; color: var(--text-tertiary); font-size: 15px; }
 .star:hover { color: var(--yellow); }
 .star.on { color: #ffcb6b; }
@@ -576,3 +586,18 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 
 /* Elements hidden by their attribute, whatever display their class gives */
 [hidden] { display: none !important; }
+
+/* Configuration editor: header with the file and its actions, settings toolbar and bar of the sections */
+.editor-header { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.editor-title { flex: 1; min-width: 260px; }
+.editor-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; }
+.editor-title h2 .badge { font-size: 11px; }
+.editor-folder { display: flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 11.5px;
+  color: var(--text-tertiary); margin-top: 3px; overflow-wrap: anywhere; }
+.settings-toolbar { display: flex; align-items: center; gap: 12px; margin: 12px 0 8px; }
+.section-bar { position: sticky; top: -1px; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0;
+  background: var(--surface); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.chip { border: 1px solid var(--border); background: var(--page); color: var(--text-secondary); border-radius: 14px;
+  padding: 3px 10px; font-size: 12px; font-family: var(--mono); }
+.chip:hover { border-color: var(--accent); color: var(--text-primary); }
+.badge.status-warning { background: rgba(236, 196, 141, 0.14); color: var(--warning); }

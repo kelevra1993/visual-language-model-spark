@@ -607,6 +607,17 @@ Panel.suggestConfigurations = function () {
   return Panel.suggestionRequests.configurations;
 };
 
+// Run folders a part of a model starts from: the shared pretrained models of pretrained_models/manifest.json, then the
+// runs of the experiments folders
+Panel.suggestPretrainedSources = async function () {
+  const sharedModels = await fetch(Panel.fileUrl(`${Panel.information.repository_root}/pretrained_models/manifest.json`))
+    .then((response) => response.ok ? response.json() : {models: {}}).catch(() => ({models: {}}));
+  const shared = Object.entries(sharedModels.models || {}).map(([name, model]) => ({value: `pretrained_models/${name}`,
+    label: name, group: "shared pretrained models",
+    detail: `${model.task.replace(/_/g, " ")} · iteration ${Panel.format.integer(model.iteration)}`}));
+  return [...shared, ...await Panel.suggestRuns()];
+};
+
 // Checkpoints of a run as dropdown choices, the last one first
 Panel.suggestCheckpoints = async function (runFolder) {
   if (!runFolder) return [];
@@ -620,9 +631,10 @@ Panel.suggestCheckpoints = async function (runFolder) {
 // is a dropdown of the known runs or launch files, any other path still typed or browsed
 Panel.pathInput = function ({value = "", mode = "file", extensions = "", placeholder = "", onChange = null,
                              suggestions = null}) {
-  const suggestionSource = {runs: Panel.suggestRuns, configurations: Panel.suggestConfigurations}[suggestions];
+  const suggestionSource = {runs: Panel.suggestRuns, configurations: Panel.suggestConfigurations,
+    pretrained: Panel.suggestPretrainedSources}[suggestions];
   const combobox = suggestionSource ? Panel.combobox({value, placeholder: placeholder ||
-    (suggestions === "runs" ? "Choose a run or type its folder" : "Choose a launch file or type its path"),
+    (suggestions === "configurations" ? "Choose a launch file or type its path" : "Choose a run or type its folder"),
     options: suggestionSource, monospace: true}) : null;
   const input = combobox ? combobox.input : Panel.element("input", {type: "text", value, placeholder,
     class: "path-field-input"});
