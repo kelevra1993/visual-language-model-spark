@@ -49,13 +49,15 @@ Panel.openService = async function (startRoute, body) {
 Panel.runActions = function (overview) {
   const run = overview.summary.run_folder;
   const lastCheckpoint = overview.summary.last_checkpoint;
-  const actions = [
-    Panel.actionButton("TensorBoard", () => Panel.openService("/api/services/start",
-      {service: "tensorboard", options: {runs: [run]}})),
-    overview.summary.mlflow ? Panel.actionButton("MLflow", () => Panel.openService("/api/services/open_run_tracking",
-      {run})) : null,
-    overview.summary.task === "classification" ? Panel.actionButton("Temperature explorer", () =>
-      Panel.openService("/api/services/start", {service: "temperature_explorer", options: {}})) : null,
+  const nextSteps = [
+    Panel.element("a", {class: "button primary", href: Panel.href("tools", {module: "scripts.evaluation.evaluate_checkpoint",
+      experiment_folder: run, iteration: lastCheckpoint}), title: "Score a checkpoint on a split"},
+      [Panel.icon("clipboard-check"), "Evaluate"]),
+    Panel.element("a", {class: "button", href: Panel.href("inference", {run, iteration: lastCheckpoint}),
+      title: "Run a checkpoint on images and see its predictions"}, [Panel.icon("scan-eye"), "Try on images"]),
+    Panel.element("a", {class: "button", href: Panel.href("tools", {module: "vision_training.deployment.export_model",
+      experiment_folder: run, iteration: lastCheckpoint}), title: "Export a checkpoint for serving"},
+      [Panel.icon("package"), "Export"]),
     Panel.actionButton("Resume training", async () => {
       const launch = await Panel.api("/api/configurations/describe_run", {query: {run}});
       if (!await Panel.confirm("Resume the training", `Launch the training of ${overview.summary.run_name} again ` +
@@ -63,24 +65,31 @@ Panel.runActions = function (overview) {
         `${Panel.format.iterations(launch.number_iterations)} iterations.`, "Resume", "primary")) return;
       const answer = await Panel.api("/api/configurations/resume_run", {body: {run}});
       Panel.showJob(answer.job);
-    }),
-    Panel.element("a", {class: "button", href: Panel.href("tools", {module: "scripts.evaluation.evaluate_checkpoint",
-      experiment_folder: run, iteration: lastCheckpoint})}, ["Evaluate"]),
-    Panel.element("a", {class: "button", href: Panel.href("tools", {module: "vision_training.deployment.export_model",
-      experiment_folder: run, iteration: lastCheckpoint})}, ["Export"]),
-    Panel.element("a", {class: "button", href: Panel.href("inference", {run, iteration: lastCheckpoint})},
-      ["Inference"]),
-    Panel.element("a", {class: "button", href: Panel.href("serving", {run})}, ["Exports and serving"]),
-    Panel.element("a", {class: "button", href: Panel.href("export-sizes", {path: overview.configuration_path})},
-      ["Export sizes"]),
-    Panel.element("button", {onclick: () => {
-      Panel.writeComparedRuns([...Panel.readComparedRuns(), run]);
-      Panel.toast("Added to the comparison.");
-    }}, ["Add to comparison"]),
-    Panel.element("button", {onclick: () => { navigator.clipboard?.writeText(run); Panel.toast("Path copied."); }},
-      ["Copy path"]),
+    }, {icon: "play", title: "Train again from the last checkpoint with the saved configuration"}),
   ];
-  return Panel.element("div", {class: "row", style: {marginBottom: "14px"}}, actions);
+  const viewers = [
+    Panel.actionButton("TensorBoard", () => Panel.openService("/api/services/start",
+      {service: "tensorboard", options: {runs: [run]}}), {icon: "chart-line", kind: "ghost"}),
+    overview.summary.mlflow ? Panel.actionButton("MLflow", () => Panel.openService("/api/services/open_run_tracking",
+      {run}), {icon: "external-link", kind: "ghost"}) : null,
+    overview.summary.task === "classification" ? Panel.actionButton("Temperature explorer", () =>
+      Panel.openService("/api/services/start", {service: "temperature_explorer", options: {}}),
+    {icon: "thermometer", kind: "ghost"}) : null,
+    Panel.element("a", {class: "button ghost", href: Panel.href("serving", {run})}, [Panel.icon("server"),
+      "Exports and serving"]),
+    Panel.element("a", {class: "button ghost", href: Panel.href("export-sizes", {path: overview.configuration_path})},
+      [Panel.icon("ruler"), "Export sizes"]),
+  ];
+  const utilities = [
+    Panel.element("button", {class: "ghost", title: "Add the run to the comparison page", onclick: () => {
+      Panel.writeComparedRuns([...Panel.readComparedRuns(), run]);
+      Panel.toast("Added to the comparison.", "success");
+    }}, [Panel.icon("git-compare"), "Compare"]),
+    Panel.copyButton(run, {label: "Copy path", className: "ghost"}),
+  ];
+  return Panel.element("div", {class: "row", style: {marginBottom: "16px"}}, [...nextSteps,
+    Panel.element("span", {class: "toolbar-divider"}), ...viewers, Panel.element("span", {class: "toolbar-divider"}),
+    ...utilities]);
 };
 
 // Overview tab: tiles, progress, classes, checkpoints, files and jobs of the run
@@ -88,20 +97,23 @@ Panel.renderRunOverview = async function (panel, overview) {
   const summary = overview.summary, progress = overview.progress;
   const run = summary.run_folder;
   const tiles = Panel.element("div", {class: "metric-tiles"}, [
-    Panel.dashboardTile("Task", summary.task, summary.task_code),
+    Panel.dashboardTile("Task", summary.task_code, summary.task.replace(/_/g, " "), {icon: "layers"}),
     Panel.dashboardTile(`Best ${summary.headline.metric || "test metric"}`,
       Panel.formatHeadline(summary.headline.metric, summary.headline.best_value),
-      summary.headline.best_iteration !== null ? `iteration ${Panel.format.integer(summary.headline.best_iteration)}` : ""),
+      summary.headline.best_iteration !== null ? `iteration ${Panel.format.integer(summary.headline.best_iteration)}` : "",
+      {icon: "star", fraction: Panel.isPercentCurve(summary.headline.metric || "") ? summary.headline.best_value : null}),
     Panel.dashboardTile("Last evaluation", Panel.formatHeadline(summary.headline.metric, summary.headline.last_value),
-      summary.headline.last_iteration !== null ? `iteration ${Panel.format.integer(summary.headline.last_iteration)}` : ""),
+      summary.headline.last_iteration !== null ? `iteration ${Panel.format.integer(summary.headline.last_iteration)}` : "",
+      {icon: "clipboard-check"}),
     Panel.dashboardTile("Iterations", Panel.format.integer(progress.last_iteration),
-      `of ${Panel.format.iterations(summary.number_iterations)}`),
+      `of ${Panel.format.iterations(summary.number_iterations)}`, {icon: "history", fraction: summary.number_iterations
+        < 1e9 ? progress.last_iteration / summary.number_iterations : null}),
     Panel.dashboardTile("Speed", progress.iterations_per_second ? `${Panel.format.number(progress.iterations_per_second, 2)}`
-      : "–", "iterations per second"),
+      : "–", "iterations per second", {icon: "zap"}),
     Panel.dashboardTile("Time left", Panel.format.duration(progress.seconds_left),
-      summary.active ? "training active" : `last activity ${Panel.format.ago(summary.last_activity)}`),
+      summary.active ? "training active" : `last activity ${Panel.format.ago(summary.last_activity)}`, {icon: "timer"}),
     Panel.dashboardTile("Checkpoints", String(overview.checkpoints.length),
-      summary.last_checkpoint !== null ? `last ${Panel.format.integer(summary.last_checkpoint)}` : ""),
+      summary.last_checkpoint !== null ? `last ${Panel.format.integer(summary.last_checkpoint)}` : "", {icon: "save"}),
   ]);
   const sizeHolder = Panel.element("span", {}, [Panel.actionButton("Measure", async () => {
     const size = await Panel.api("/api/run/size", {query: {run}});
@@ -441,16 +453,25 @@ Panel.renderRunNotes = function (panel, overview) {
 };
 
 Panel.registerPage({
-  id: "run", section: "explore", title: "Run", hidden: true,
+  id: "run", section: "explore", title: "Run", hidden: true, icon: "flask-conical",
+  description: "Scores, curves, checkpoints, evaluations, samples and exports of one run.",
   async render(container, parameters) {
     if (!parameters.run) {
       container.append(Panel.element("p", {}, ["No run given: open one from the runs page."]));
       return;
     }
     const overview = await Panel.api("/api/run/overview", {query: {run: parameters.run}});
-    document.getElementById("top-bar-title").replaceChildren(Panel.element("span", {class: "task-badge"},
-      [overview.summary.task_code]), " ", overview.summary.run_name,
-      overview.summary.active ? Panel.element("span", {}, [" ", Panel.statusBadge("active")]) : "");
+    const summary = overview.summary;
+    const shortName = [summary.run_folder.split("/").slice(-3, -2)[0], summary.run_folder.split("/").slice(-2, -1)[0]]
+      .join(" / ");
+    document.getElementById("top-bar-title").replaceChildren(
+      Panel.element("div", {class: "page-title"}, [Panel.element("span", {class: "breadcrumb"}, ["Analyse",
+        Panel.icon("chevron-right"), Panel.element("a", {href: Panel.href("runs")}, ["Runs"]),
+        Panel.icon("chevron-right")]), Panel.element("span", {class: `task-badge task-${summary.task_code}`,
+        style: {marginRight: "8px"}}, [summary.task_code]), shortName,
+        summary.active ? Panel.element("span", {style: {marginLeft: "8px"}}, [Panel.statusBadge("active")]) : null]),
+      Panel.element("div", {class: "page-description", title: summary.run_folder}, [summary.run_name]));
+    document.title = `${shortName} · Control Panel`;
     container.append(Panel.runActions(overview), Panel.tabs([
       {id: "overview", title: "Overview", render: (panel) => Panel.renderRunOverview(panel, overview)},
       {id: "curves", title: "Curves", render: (panel) => Panel.renderRunCurves(panel, overview)},

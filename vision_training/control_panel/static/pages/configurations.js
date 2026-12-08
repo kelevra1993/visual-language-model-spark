@@ -16,18 +16,22 @@ Panel.settingYamlText = function (setting, fieldText) {
   return fieldText.trim();
 };
 
-// Editor of the settings: one row per setting with its comment, filtered by a search box; the changed values kept in
-// 'changes' (YAML text by dotted key)
+// Editor of the settings: one row per setting with its comment, filtered by a search box, with a bar of the sections
+// to jump to; a setting whose comment names its choices is a dropdown, the run folder a part starts from a dropdown of
+// the runs and shared models, any other value still typed; the changed values kept in 'changes' (YAML text by key)
 Panel.settingsEditor = function (configuration, changes, onChange) {
   const rows = [];
-  const filter = Panel.element("input", {type: "search", class: "table-filter",
-    placeholder: "Filter settings (name, section, comment)"});
+  const filter = Panel.searchField("Search the settings (name, section, comment)", () => draw(), {width: "420px"});
+  const shownCount = Panel.element("span", {class: "muted", style: {fontSize: "12px"}});
   const list = Panel.element("div");
+  const sectionElements = {};
   for (const setting of configuration.settings) {
     const indent = {paddingLeft: `${setting.depth * 16}px`};
     if (setting.kind === "section") {
-      rows.push({setting, element: Panel.element("div", {class: "setting-section", style: indent}, [setting.key,
-        setting.comment ? Panel.element("div", {class: "setting-comment"}, [setting.comment]) : null])});
+      const element = Panel.element("div", {class: "setting-section", style: indent}, [setting.key,
+        setting.comment ? Panel.element("div", {class: "setting-comment"}, [setting.comment]) : null]);
+      if (setting.depth === 0) sectionElements[setting.key] = element;
+      rows.push({setting, element});
       continue;
     }
     let field;
@@ -36,14 +40,18 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
     } else if (typeof setting.value === "boolean") {
       field = Panel.element("select", {}, ["True", "False"].map((option) => Panel.element("option",
         {value: option, selected: String(setting.value) === option.toLowerCase()}, [option])));
+    } else if (/(^|\.)pretrained\.experiment_folder$|teacher_experiment_folder$/.test(setting.key)) {
+      field = Panel.pathInput({value: Panel.settingFieldText(setting) ?? "", mode: "folder", suggestions: "pretrained",
+        placeholder: "null: no weights loaded; choose a run or a shared pretrained model"});
     } else if (/(folder|path|file)$/.test(setting.name) || /_folder|_path/.test(setting.name)) {
       field = Panel.pathInput({value: Panel.settingFieldText(setting) ?? "",
         mode: /folder/.test(setting.name) ? "folder" : "file"});
+    } else if (setting.choices.length) {
+      field = Panel.combobox({value: Panel.settingFieldText(setting) ?? "", options: setting.choices.map((choice) =>
+        ({value: choice})), emptyText: "No choice named by the comment"});
     } else {
-      const listIdentifier = setting.choices.length ? `choices-${setting.key.replace(/\W/g, "-")}` : null;
-      field = Panel.element("div", {}, [Panel.element("input", {type: "text", value: Panel.settingFieldText(setting) ?? "",
-        list: listIdentifier}), listIdentifier ? Panel.element("datalist", {id: listIdentifier},
-        setting.choices.map((choice) => Panel.element("option", {value: choice}))) : null]);
+      field = Panel.element("div", {}, [Panel.element("input", {type: "text",
+        value: Panel.settingFieldText(setting) ?? ""})]);
     }
     const input = field.input || field.querySelector?.("input") || (field.tagName === "SELECT" ? field : null);
     const row = Panel.element("div", {class: "setting-row", style: indent}, [
@@ -65,14 +73,26 @@ Panel.settingsEditor = function (configuration, changes, onChange) {
     rows.push({setting, element: row});
   }
   const draw = () => {
-    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-    list.replaceChildren(...rows.filter((row) => !words.length || words.every((word) =>
-      `${row.setting.key} ${row.setting.comment}`.toLowerCase().includes(word))).map((row) => row.element));
+    const words = filter.input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = rows.filter((row) => !words.length || words.every((word) =>
+      `${row.setting.key} ${row.setting.comment}`.toLowerCase().includes(word)));
+    list.replaceChildren(...(shown.length ? shown.map((row) => row.element) : [Panel.emptyState("search-x",
+      "No setting matches", "Search another word of its name, section or comment.")]));
+    const settingCount = shown.filter((row) => row.setting.kind !== "section").length;
+    shownCount.textContent = `${settingCount} setting${settingCount === 1 ? "" : "s"}`;
   };
-  filter.addEventListener("input", draw);
+
+  // Bar of the top sections of the file, each scrolling its section into view (the search cleared first)
+  const sectionBar = Panel.element("div", {class: "section-bar"}, Object.keys(sectionElements).map((section) =>
+    Panel.element("button", {type: "button", class: "chip", onclick: () => {
+      if (filter.input.value) { filter.input.value = ""; draw(); }
+      sectionElements[section].scrollIntoView({behavior: "smooth", block: "start"});
+    }}, [section])));
   draw();
-  return Panel.element("div", {}, [filter, configuration.description ? Panel.element("p", {class: "muted"},
-    [configuration.description]) : null, list]);
+  return Panel.element("div", {}, [
+    configuration.description ? Panel.informationBox(configuration.description) : null,
+    Panel.element("div", {class: "settings-toolbar"}, [filter, shownCount, Panel.element("span", {class: "spacer"})]),
+    sectionBar, list]);
 };
 
 // Check of the run a configuration would train, shown in the Launch tab
@@ -133,12 +153,14 @@ Panel.saveConfigurationAs = async function (configuration, changes) {
 Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
   let configuration = await Panel.api("/api/configurations/read", {query: {path}});
   const changes = {};
-  const saveButton = Panel.element("button", {class: "primary", disabled: true}, ["Save changes"]);
-  const changeCount = Panel.element("span", {class: "muted"});
+  const saveButton = Panel.element("button", {class: "primary", disabled: true, title: "Write the changed values " +
+    "into the file, the previous version kept in the backups"}, [Panel.icon("save"), "Save changes"]);
+  const changeCount = Panel.element("span", {class: "badge status-warning", hidden: true});
   const onChange = () => {
     const count = Object.keys(changes).length;
     saveButton.disabled = count === 0;
-    changeCount.textContent = count ? `${count} unsaved change${count === 1 ? "" : "s"}` : "";
+    changeCount.hidden = count === 0;
+    changeCount.textContent = `${count} unsaved change${count === 1 ? "" : "s"}`;
   };
   saveButton.addEventListener("click", async () => {
     try {
@@ -158,17 +180,24 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
   const requireSaved = () => {
     if (Object.keys(changes).length) throw new Error("Save the changes first.");
   };
-  const header = Panel.element("div", {class: "row", style: {marginBottom: "10px"}}, [
-    Panel.element("strong", {style: {overflowWrap: "anywhere"}}, [path]), Panel.element("span", {class: "spacer"}),
-    changeCount, saveButton,
-    Panel.actionButton("Save as…", async () => {
-      const newPath = await Panel.saveConfigurationAs(configuration, changes);
-      if (newPath) { onSaved(); Panel.navigate("configurations", {path: newPath}); }
-    }),
-    Panel.actionButton("Launch now", async () => { requireSaved(); await Panel.launchConfiguration(path, false); },
-      {kind: "primary"}),
-    Panel.actionButton("Add to queue", async () => { requireSaved(); await Panel.launchConfiguration(path, true); }),
-    Panel.element("a", {class: "button", href: Panel.href("sweeps", {path})}, ["Sweep"]),
+  const folder = path.split("/").slice(0, -1).join("/");
+  const header = Panel.element("div", {class: "editor-header"}, [
+    Panel.element("div", {class: "editor-title"}, [
+      Panel.element("h2", {}, [Panel.icon("file-cog"), path.split("/").pop(), changeCount]),
+      Panel.element("div", {class: "editor-folder", title: path}, [folder, Panel.copyButton(path)])]),
+    Panel.element("div", {class: "row"}, [
+      saveButton,
+      Panel.actionButton("Save as…", async () => {
+        const newPath = await Panel.saveConfigurationAs(configuration, changes);
+        if (newPath) { onSaved(); Panel.navigate("configurations", {path: newPath}); }
+      }, {kind: "ghost", icon: "file-plus", title: "Copy this file under a new name, with the unsaved changes"}),
+      Panel.element("a", {class: "button ghost", href: Panel.href("sweeps", {path}), title: "Make one launch file per " +
+        "combination of setting values from this file"}, [Panel.icon("sliders-horizontal"), "Sweep"]),
+      Panel.element("span", {class: "toolbar-divider"}),
+      Panel.actionButton("Add to queue", async () => { requireSaved(); await Panel.launchConfiguration(path, true); },
+        {icon: "list-plus", title: "Start the training when the queue allows it (trainings at once, memory margin)"}),
+      Panel.actionButton("Launch now", async () => { requireSaved(); await Panel.launchConfiguration(path, false); },
+        {kind: "primary", icon: "play", title: "Start the training at once"})]),
   ]);
 
   // Text editor of the whole file
@@ -236,40 +265,62 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
 };
 
 Panel.registerPage({
-  id: "configurations", section: "build", title: "Configurations", order: 1,
+  id: "configurations", section: "build", title: "Configurations", order: 1, icon: "file-cog",
+  description: "Edit, check and launch the launch files of every task.",
   async render(container, parameters) {
     const listHolder = Panel.element("div", {class: "file-list"}, [Panel.loading()]);
-    const editorHolder = Panel.element("div", {}, [Panel.element("p", {class: "muted"},
-      ["Choose a configuration on the left, or make a new one from any of them."])]);
-    const search = Panel.element("input", {type: "search", class: "table-filter", placeholder: "Filter files"});
-    const taskSelect = Panel.element("select");
+    const editorHolder = Panel.element("div", {}, [Panel.emptyState("file-cog", "Choose a launch file",
+      "Pick a file on the left to edit its settings, check it, then launch it now or add it to the training queue. " +
+      "Any file can also be the start of a new one (Save as).")]);
+    const search = Panel.searchField("Search the launch files", () => drawList(), {width: "100%"});
+    const taskSelect = Panel.element("select", {style: {width: "100%"}});
+    const openedGroups = new Set();
     let files = [];
+
+    // Files grouped by folder: the configurations of the tasks open, the other folders (tutorials, sweeps) folded
+    // unless a search is typed or the open file is inside them
     const drawList = () => {
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const words = search.input.value.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = files.filter((file) => (!taskSelect.value || file.task === taskSelect.value) &&
         words.every((word) => `${file.folder}/${file.name} ${file.task}`.toLowerCase().includes(word)));
       const groups = {};
-      for (const file of shown) (groups[`${file.task} · ${file.folder.replace("vision_training/configurations/", "")}`] ||= [])
-        .push(file);
-      listHolder.replaceChildren(...Object.keys(groups).sort().flatMap((group) => [
-        Panel.element("div", {class: "file-group-title"}, [group]),
-        ...groups[group].map((file) => Panel.element("div", {class: "file-entry" + (file.path === parameters.path
-          ? " active" : ""), onclick: () => Panel.navigate("configurations", {path: file.path})}, [file.name,
-          Panel.element("div", {class: "muted"}, [`modified ${Panel.format.ago(file.modified)}`])]))]));
+      for (const file of shown) (groups[file.folder] ||= []).push(file);
+      const groupTitle = (folder) => folder.startsWith("vision_training/configurations/")
+        ? Panel.humanizeName(folder.split("/").pop()) : folder.split("/").slice(-2).join(" / ");
+      const ordered = Object.keys(groups).sort((first, second) =>
+        Number(!first.startsWith("vision_training/")) - Number(!second.startsWith("vision_training/")) ||
+        groupTitle(first).localeCompare(groupTitle(second)));
+      listHolder.replaceChildren(...(ordered.length ? ordered.map((folder) => {
+        const holdsOpenFile = groups[folder].some((file) => file.path === parameters.path);
+        const open = words.length > 0 || holdsOpenFile || openedGroups.has(folder) ||
+          (folder.startsWith("vision_training/") && !openedGroups.has(`closed:${folder}`));
+        const group = Panel.element("details", {class: "file-group", open, title: folder}, [
+          Panel.element("summary", {class: "file-group-title"}, [Panel.icon("chevron-right"), groupTitle(folder),
+            Panel.element("span", {class: "count"}, [String(groups[folder].length)])]),
+          ...groups[folder].map((file) => Panel.element("div", {class: "file-entry" + (file.path === parameters.path
+            ? " active" : ""), title: file.path, onclick: () => Panel.navigate("configurations", {path: file.path})}, [
+            Panel.element("span", {class: "file-name"}, [file.name.replace(/\.ya?ml$/, "")]),
+            Panel.element("span", {class: "file-age"}, [Panel.format.ago(file.modified)])]))]);
+        group.addEventListener("toggle", () => {
+          openedGroups.delete(group.open ? `closed:${folder}` : folder);
+          openedGroups.add(group.open ? folder : `closed:${folder}`);
+        });
+        return group;
+      }) : [Panel.emptyState("search-x", "No launch file matches", "Clear the search or choose all tasks.")]));
     };
     const loadList = async () => {
       files = (await Panel.api("/api/configurations/list")).files;
       const tasks = [...new Set(files.map((file) => file.task))].sort();
       const chosenTask = taskSelect.value;
-      taskSelect.replaceChildren(Panel.element("option", {value: ""}, ["All tasks"]), ...tasks.map((task) =>
-        Panel.element("option", {value: task, selected: task === chosenTask}, [task])));
+      taskSelect.replaceChildren(Panel.element("option", {value: ""}, [`All tasks (${files.length} files)`]),
+        ...tasks.map((task) => Panel.element("option", {value: task, selected: task === chosenTask},
+          [`${Panel.humanizeName(task)} (${files.filter((file) => file.task === task).length})`])));
       drawList();
     };
-    search.addEventListener("input", drawList);
     taskSelect.addEventListener("change", drawList);
     container.append(Panel.element("div", {class: "columns"}, [
       Panel.element("div", {class: "column-side"}, [Panel.card("Launch files", [
-        Panel.element("div", {class: "row"}, [taskSelect]), search, listHolder])]),
+        Panel.element("div", {class: "stack"}, [taskSelect, search]), listHolder], [], {icon: "files"})]),
       Panel.element("div", {class: "column-main"}, [Panel.card(null, [editorHolder])])]));
     await loadList();
     if (parameters.path) {

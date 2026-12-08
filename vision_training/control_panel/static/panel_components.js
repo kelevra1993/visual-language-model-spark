@@ -1,17 +1,25 @@
 /*
-Components shared by the pages of the control panel: toasts, modal dialogs and confirmations, cards, sortable tables,
-tabs, progress bars, status badges, the line chart of the curves (smoothing, logarithmic axis, hover values), the form
-built from the arguments of a script (Panel.argumentForm), the folder and file picker of the path fields, the live
-console of a job (its colours and links kept), the image gallery with its enlarged view, and the launch of a script as
-a job followed in a dialog.
+Components shared by the pages of the control panel: toasts, modal dialogs and confirmations, cards, empty states,
+sortable tables, tabs, segmented choices, progress bars, status badges, copy buttons, the line chart of the curves
+(smoothing, logarithmic axis, hover values), the searchable dropdown (Panel.combobox) with the runs, launch files and
+checkpoints it suggests, the form built from the arguments of a script (Panel.argumentForm: required arguments first,
+optional ones folded), the folder and file picker of the path fields, the live console of a job (its colours and links
+kept), the image gallery with its enlarged view, and the launch of a script as a job followed in a dialog.
 */
 "use strict";
 
-// Short message in the corner, gone after a few seconds
+// Short message in the corner with the icon of its kind, gone after a few seconds
 Panel.toast = function (message, kind = "information") {
-  const toast = Panel.element("div", {class: `toast ${kind}`}, [message]);
+  const icons = {success: "circle-check", warning: "triangle-alert", error: "circle-alert", information: "info"};
+  const toast = Panel.element("div", {class: `toast ${kind}`}, [Panel.icon(icons[kind] || "info"),
+    Panel.element("div", {}, [message])]);
   document.getElementById("toast-layer").append(toast);
-  setTimeout(() => toast.remove(), 6000);
+  setTimeout(() => { toast.classList.add("leaving"); setTimeout(() => toast.remove(), 300); }, 6000);
+};
+
+// Name of a script or setting read as words: 'evaluate_checkpoint' gives 'Evaluate Checkpoint'
+Panel.humanizeName = function (name) {
+  return name.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 };
 
 // Modal dialog: a title, a content element and buttons; resolves with the value of the button pressed (null when
@@ -28,7 +36,8 @@ Panel.modal = function ({title, content, buttons = [{label: "Close", value: null
     const onKey = (event) => { if (event.key === "Escape") close(null); };
     const dialog = Panel.element("div", {class: "modal" + (wide ? " wide" : "")}, [
       Panel.element("div", {class: "modal-header"}, [Panel.element("h3", {}, [title]),
-        Panel.element("button", {class: "icon-button", onclick: () => close(null), title: "Close"}, ["×"])]),
+        Panel.element("button", {class: "icon-button", onclick: () => close(null), title: "Close (Esc)"},
+          [Panel.icon("x")])]),
       Panel.element("div", {class: "modal-body"}, [content]),
       Panel.element("div", {class: "modal-footer"}, buttons.map((button) => Panel.element("button", {
         class: button.kind || "", onclick: () => close(button.value)}, [button.label]))),
@@ -51,13 +60,70 @@ Panel.confirm = async function (title, message, confirmLabel = "Confirm", kind =
   return value === true;
 };
 
-// Card: a titled box with optional actions next to its title
-Panel.card = function (title, children = [], actions = []) {
+// Card: a titled box with optional actions next to its title, an icon before it and a subtitle after it
+Panel.card = function (title, children = [], actions = [], {icon = null, subtitle = null} = {}) {
   return Panel.element("section", {class: "card"}, [
-    title ? Panel.element("div", {class: "card-header"}, [Panel.element("h2", {}, [title]),
+    title ? Panel.element("div", {class: "card-header"}, [Panel.element("h2", {}, [icon ? Panel.icon(icon) : null,
+      title, subtitle ? Panel.element("span", {class: "card-subtitle"}, [subtitle]) : null]),
       Panel.element("div", {class: "card-actions"}, actions)]) : null,
     Panel.element("div", {class: "card-body"}, children),
   ]);
+};
+
+// Empty state: an icon, what is missing and what to do, with optional buttons
+Panel.emptyState = function (icon, title, text = "", actions = []) {
+  return Panel.element("div", {class: "empty-state"}, [Panel.icon(icon, "huge"), Panel.element("strong", {}, [title]),
+    text ? Panel.element("p", {}, [text]) : null, actions.length ? Panel.element("div", {class: "row"}, actions) : null]);
+};
+
+// Information line under a card title or at the top of a page: what the part is for, in one or two sentences
+Panel.informationBox = function (text) {
+  return Panel.element("div", {class: "information-box"}, [Panel.icon("info"), Panel.element("div", {}, [text])]);
+};
+
+// Button copying a text (or the text a function gives when pressed) to the clipboard
+Panel.copyButton = function (text, {label = null, className = "small ghost"} = {}) {
+  const button = Panel.element("button", {class: className, type: "button", title: "Copy to the clipboard",
+    onclick: async (event) => {
+      event.stopPropagation();
+      const value = typeof text === "function" ? text() : text;
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch (error) {
+        // Without a secure context (the panel reached by an address other than localhost), a hidden field copies it
+        const field = Panel.element("textarea", {style: {position: "fixed", opacity: "0"}});
+        field.value = value;
+        document.body.append(field);
+        field.select();
+        document.execCommand("copy");
+        field.remove();
+      }
+      button.replaceChildren(Panel.icon("check"), label ? "Copied" : null);
+      setTimeout(() => button.replaceChildren(Panel.icon("copy"), label), 1500);
+    }}, [Panel.icon("copy"), label]);
+  return button;
+};
+
+// Segmented choice: a few exclusive options side by side, the chosen one marked; onChange(value) when one is pressed
+Panel.segmented = function (options, value, onChange) {
+  const control = Panel.element("div", {class: "segmented"});
+  const draw = () => control.replaceChildren(...options.map((option) => Panel.element("button", {type: "button",
+    class: option.value === value ? "active" : "", title: option.title || "", onclick: () => {
+      value = option.value; draw(); onChange(value);
+    }}, [option.icon ? Panel.icon(option.icon) : null, option.label])));
+  draw();
+  control.getValue = () => value;
+  return control;
+};
+
+// Search field with its icon, calling onInput(text) as the user types
+Panel.searchField = function (placeholder, onInput, {width = "320px"} = {}) {
+  const input = Panel.element("input", {type: "search", placeholder, class: "table-filter", style: {width: "100%"},
+    oninput: (event) => onInput(event.target.value)});
+  const field = Panel.element("div", {class: "search-field", style: {width, maxWidth: "100%"}}, [Panel.icon("search"),
+    input]);
+  field.input = input;
+  return field;
 };
 
 // Grid of labelled values
@@ -114,7 +180,8 @@ Panel.table = function ({columns, rows, onRowClick = null, filterPlaceholder = n
       });
     }
     const header = Panel.element("tr", {}, columns.map((column, index) => Panel.element("th", {
-      class: (column.value ? "sortable" : "") + (column.class ? " " + column.class : ""),
+      class: (column.value ? "sortable" : "") + (sortColumn === index ? " sorted" : "") +
+        (column.class ? " " + column.class : ""),
       onclick: column.value ? () => {
         sortDescending = sortColumn === index ? !sortDescending : false;
         sortColumn = index;
@@ -131,15 +198,18 @@ Panel.table = function ({columns, rows, onRowClick = null, filterPlaceholder = n
     })));
     tableWrapper.replaceChildren(shownRows.length ? Panel.element("table", {}, [
       Panel.element("thead", {}, [header]), Panel.element("tbody", {}, body)])
-      : Panel.element("p", {class: "muted empty"}, [emptyText]));
+      : (rows.length ? Panel.emptyState("search", "No row matches the filter", "Clear or shorten the filter.")
+        : (emptyText instanceof Node ? emptyText : Panel.emptyState("inbox", emptyText))));
+    footer.hidden = !rows.length;
     footer.replaceChildren(`${shownRows.length} of ${rows.length} row${rows.length === 1 ? "" : "s"}`,
       shownRows.length > shownCount ? Panel.element("button", {class: "link-button", onclick: () => {
         shownCount += pageSize; draw();
       }}, [` · show ${Math.min(pageSize, shownRows.length - shownCount)} more`]) : "");
   };
   if (filterPlaceholder !== null) {
-    wrapper.append(Panel.element("input", {type: "search", class: "table-filter", placeholder: filterPlaceholder,
-      oninput: (event) => { filterText = event.target.value; draw(); }}));
+    wrapper.append(Panel.element("div", {class: "table-toolbar"}, [Panel.searchField(filterPlaceholder, (text) => {
+      filterText = text; draw();
+    })]));
   }
   wrapper.append(tableWrapper, footer);
   draw();
@@ -181,9 +251,9 @@ Panel.tabs = function (tabs, parameters = {}, onTabChange = null) {
   return Panel.element("div", {class: "tabs"}, [bar, body]);
 };
 
-// Colours of the series of the charts
-Panel.seriesColours = ["#2a78d6", "#e8590c", "#2f9e44", "#ae3ec9", "#e03131", "#1098ad", "#f08c00", "#5c7cfa",
-  "#c2255c", "#495057", "#37b24d", "#9c36b5"];
+// Colours of the series of the charts, the Night Owl accents
+Panel.seriesColours = ["#82aaff", "#f78c6c", "#addb67", "#c792ea", "#7fdbca", "#ffcb8b", "#ef5350", "#21c7a8",
+  "#ecc48d", "#5f7e97", "#ff5874", "#d6deeb"];
 
 // Smoothing of a curve as TensorBoard does it: an exponential moving average corrected for its start
 Panel.smoothValues = function (values, factor) {
@@ -379,11 +449,11 @@ Panel.pickPath = async function ({start = "", mode = "file", extensions = ""} = 
       pathInput.value = answer.path;
       const rows = [];
       if (answer.parent) rows.push(Panel.element("div", {class: "picker-entry folder", onclick: () => load(answer.parent)},
-        ["⬑ .."]));
+        [Panel.icon("arrow-up"), ".."]));
       for (const entry of answer.folders) {
         rows.push(Panel.element("div", {class: "picker-entry folder", onclick: () => load(`${answer.path}/${entry.name}`),
           ondblclick: mode === "folder" ? () => { chosen = `${answer.path}/${entry.name}`; closeButton.click(); } : null,
-        }, [`📁 ${entry.name}`]));
+        }, [Panel.icon("folder"), entry.name]));
       }
       if (mode !== "folder") {
         for (const entry of answer.files) {
@@ -392,7 +462,7 @@ Panel.pickPath = async function ({start = "", mode = "file", extensions = ""} = 
             for (const row of listing.querySelectorAll(".selected")) row.classList.remove("selected");
             clickEvent.currentTarget.classList.add("selected");
           }, ondblclick: () => { chosen = `${answer.path}/${entry.name}`; closeButton.click(); }},
-          [`📄 ${entry.name}`, Panel.element("span", {class: "muted"}, [` ${Panel.format.bytes(entry.size)}`])]));
+          [Panel.icon("file"), entry.name, Panel.element("span", {class: "muted"}, [Panel.format.bytes(entry.size)])]));
         }
       }
       if (answer.truncated) rows.push(Panel.element("div", {class: "muted"}, ["(folder truncated)"]));
@@ -418,15 +488,163 @@ Panel.pickPath = async function ({start = "", mode = "file", extensions = ""} = 
   return value === "choose" ? (pathInput.value || currentFolder) : null;
 };
 
-// Path field: a text input with a button opening the picker
-Panel.pathInput = function ({value = "", mode = "file", extensions = "", placeholder = "", onChange = null}) {
-  const input = Panel.element("input", {type: "text", value, placeholder, class: "path-field-input",
-    onchange: () => onChange && onChange(input.value)});
-  const button = Panel.element("button", {class: "small", type: "button", onclick: async () => {
-    const path = await Panel.pickPath({start: input.value, mode, extensions});
-    if (path) { input.value = path; input.dispatchEvent(new Event("change")); input.dispatchEvent(new Event("input")); }
-  }}, ["Browse"]);
-  const wrapper = Panel.element("div", {class: "path-field"}, [input, button]);
+// Searchable dropdown: a text field whose choices ({value, label, detail, group}) open in a list under it, filtered
+// by the typed words, moved through with the arrow keys and chosen with Enter or a click; a typed value outside the
+// choices is kept (a path, a value the comment does not name). 'options' is a list, or an async function giving it,
+// read when the list first opens. The field is 'wrapper.input', so that the pages listen to it as to a text field.
+Panel.combobox = function ({value = "", options = [], placeholder = "", monospace = false, emptyText = "No choice"}) {
+  let choices = Array.isArray(options) ? options : null;
+  let list = null, shown = [], highlighted = -1;
+  const input = Panel.element("input", {type: "text", value, placeholder, autocomplete: "off", spellcheck: "false",
+    style: monospace ? {fontFamily: "var(--mono)", fontSize: "12.5px"} : null});
+  const chevron = Panel.element("button", {type: "button", class: "icon-button combobox-chevron", tabindex: "-1",
+    title: "Show the choices"}, [Panel.icon("chevrons-up-down")]);
+  const field = Panel.element("div", {class: "combobox-field"}, [input, chevron]);
+  const wrapper = Panel.element("div", {class: "combobox"}, [field]);
+  const place = () => {
+    if (!list) return;
+    const box = field.getBoundingClientRect();
+    list.style.left = `${box.left}px`;
+    list.style.width = `${Math.max(box.width, 320)}px`;
+    const below = window.innerHeight - box.bottom;
+    if (below < 240 && box.top > below) { list.style.top = ""; list.style.bottom = `${window.innerHeight - box.top + 4}px`; }
+    else { list.style.bottom = ""; list.style.top = `${box.bottom + 4}px`; }
+  };
+  const close = () => {
+    if (list) list.remove();
+    list = null;
+    window.removeEventListener("scroll", place, true);
+  };
+  const choose = (option) => {
+    input.value = option.value;
+    close();
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  const highlight = (index) => {
+    highlighted = Math.max(0, Math.min(shown.length - 1, index));
+    list?.querySelectorAll(".combobox-option").forEach((element, optionIndex) =>
+      element.classList.toggle("highlighted", optionIndex === highlighted));
+    list?.querySelectorAll(".combobox-option")[highlighted]?.scrollIntoView({block: "nearest"});
+  };
+  const draw = (filterText) => {
+    if (!list) return;
+    if (choices === null) {
+      list.replaceChildren(Panel.element("div", {class: "loading"}, [Panel.icon("loader-circle", "spinning"),
+        "Reading the choices…"]));
+      return;
+    }
+    const words = filterText.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = choices.filter((option) => words.every((word) => `${option.label ?? option.value} ${option.value} ` +
+      `${option.detail || ""}`.toLowerCase().includes(word))).slice(0, 300);
+    const elements = [];
+    let lastGroup = null;
+    shown.forEach((option, index) => {
+      if (option.group && option.group !== lastGroup) {
+        elements.push(Panel.element("div", {class: "combobox-group"}, [option.group]));
+        lastGroup = option.group;
+      }
+      elements.push(Panel.element("div", {class: "combobox-option" + (option.value === input.value ? " selected" : ""),
+        title: option.value, onmousedown: (event) => { event.preventDefault(); choose(option); },
+        onmousemove: () => { if (highlighted !== index) highlight(index); }}, [
+        Panel.element("span", {class: "option-label"}, [Panel.markWords(String(option.label ?? option.value), words)]),
+        option.detail ? Panel.element("span", {class: "option-detail"}, [Panel.markWords(option.detail, words)]) : null]));
+    });
+    list.replaceChildren(...(elements.length ? elements : [Panel.element("div", {class: "combobox-empty"},
+      [choices.length ? "No choice matches: the typed value is kept." : emptyText])]));
+    highlighted = -1;
+    if (words.length && shown.length) highlight(0);
+  };
+  const open = async (filterText) => {
+    if (!list) {
+      list = Panel.element("div", {class: "combobox-list"});
+      document.body.append(list);
+      place();
+      window.addEventListener("scroll", place, true);
+    }
+    draw(filterText);
+    if (choices === null) {
+      try { choices = await options(); } catch (error) { choices = []; }
+      draw(filterText);
+    }
+  };
+  input.addEventListener("focus", () => open(""));
+  input.addEventListener("click", () => { if (!list) open(""); });
+  input.addEventListener("input", (event) => { if (event.isTrusted) open(input.value); });
+  input.addEventListener("blur", () => setTimeout(close, 120));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") { event.preventDefault(); if (!list) open(""); else highlight(highlighted + 1); }
+    else if (event.key === "ArrowUp" && list) { event.preventDefault(); highlight(highlighted - 1); }
+    else if (event.key === "Enter" && list && highlighted >= 0 && shown[highlighted]) {
+      event.preventDefault(); choose(shown[highlighted]);
+    } else if (event.key === "Escape" && list) { event.stopPropagation(); close(); }
+  });
+  chevron.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    if (list) close(); else { input.focus(); open(""); }
+  });
+  wrapper.input = input;
+  wrapper.setOptions = (newOptions) => { choices = newOptions; if (list) draw(""); };
+  return wrapper;
+};
+
+// Choices offered by the dropdowns, read once per opening of the panel page: the runs of the experiments folders and
+// the launch files, newest activity first
+Panel.suggestionRequests = {};
+Panel.suggestRuns = function () {
+  Panel.suggestionRequests.runs ||= Panel.api("/api/runs/list").then((answer) => answer.runs.map((run) => ({
+    value: run.run_folder, group: run.task.replace(/_/g, " "), detail: run.run_name,
+    label: `${[run.experiments_root.split("/").pop(), run.group].filter(Boolean).join(" / ")} · ` +
+      `${run.last_checkpoint === null ? "no checkpoint" : `checkpoint ${Panel.format.integer(run.last_checkpoint)}`}`,
+  }))).catch((error) => { delete Panel.suggestionRequests.runs; throw error; });
+  return Panel.suggestionRequests.runs;
+};
+Panel.suggestConfigurations = function () {
+  Panel.suggestionRequests.configurations ||= Panel.api("/api/configurations/list").then((answer) => answer.files
+    .map((file) => ({value: file.path, label: file.name, group: file.task.replace(/_/g, " "),
+      detail: file.folder.replace("vision_training/configurations/", "")})))
+    .catch((error) => { delete Panel.suggestionRequests.configurations; throw error; });
+  return Panel.suggestionRequests.configurations;
+};
+
+// Run folders a part of a model starts from: the shared pretrained models of pretrained_models/manifest.json, then the
+// runs of the experiments folders
+Panel.suggestPretrainedSources = async function () {
+  const sharedModels = await fetch(Panel.fileUrl(`${Panel.information.repository_root}/pretrained_models/manifest.json`))
+    .then((response) => response.ok ? response.json() : {models: {}}).catch(() => ({models: {}}));
+  const shared = Object.entries(sharedModels.models || {}).map(([name, model]) => ({value: `pretrained_models/${name}`,
+    label: name, group: "shared pretrained models",
+    detail: `${model.task.replace(/_/g, " ")} · iteration ${Panel.format.integer(model.iteration)}`}));
+  return [...shared, ...await Panel.suggestRuns()];
+};
+
+// Checkpoints of a run as dropdown choices, the last one first
+Panel.suggestCheckpoints = async function (runFolder) {
+  if (!runFolder) return [];
+  const answer = await Panel.api("/api/inference/run_options", {query: {run: runFolder}});
+  return answer.checkpoints.slice().reverse().map((checkpoint, index) => ({value: String(checkpoint.iteration),
+    label: `Iteration ${Panel.format.integer(checkpoint.iteration)}${index === 0 ? " (last)" : ""}`,
+    detail: `${Panel.format.megabytes(checkpoint.megabytes)} · saved ${Panel.format.ago(checkpoint.modified)}`}));
+};
+
+// Path field: a text input with a button opening the picker; with 'suggestions' ("runs" or "configurations") the field
+// is a dropdown of the known runs or launch files, any other path still typed or browsed
+Panel.pathInput = function ({value = "", mode = "file", extensions = "", placeholder = "", onChange = null,
+                             suggestions = null}) {
+  const suggestionSource = {runs: Panel.suggestRuns, configurations: Panel.suggestConfigurations,
+    pretrained: Panel.suggestPretrainedSources}[suggestions];
+  const combobox = suggestionSource ? Panel.combobox({value, placeholder: placeholder ||
+    (suggestions === "configurations" ? "Choose a launch file or type its path" : "Choose a run or type its folder"),
+    options: suggestionSource, monospace: true}) : null;
+  const input = combobox ? combobox.input : Panel.element("input", {type: "text", value, placeholder,
+    class: "path-field-input"});
+  input.addEventListener("change", () => onChange && onChange(input.value));
+  const button = Panel.element("button", {class: "small", type: "button", title: "Browse the folders of the machine",
+    onclick: async () => {
+      const path = await Panel.pickPath({start: input.value, mode, extensions});
+      if (path) { input.value = path; input.dispatchEvent(new Event("change")); input.dispatchEvent(new Event("input")); }
+    }}, [Panel.icon("folder-open"), "Browse"]);
+  const wrapper = Panel.element("div", {class: "path-field"}, [combobox || input, button]);
   wrapper.input = input;
   return wrapper;
 };
@@ -441,14 +659,23 @@ Panel.argumentPathMode = function (argument) {
 };
 
 // Form of the arguments of a script, built from its parser (argument_introspection.py): a checkbox for a flag, a
-// choice list for an argument with choices, a path field with a picker for a path, a text field otherwise (several
-// values separated by spaces); its values read by getValues() as the launch route expects them
+// choice list for an argument with choices, a path field with a picker for a path (a dropdown of the runs for a run
+// folder, of the launch files for a configuration), a dropdown of the checkpoints of the chosen run for an iteration,
+// a text field otherwise (several values separated by spaces). The required arguments and those given come first, the
+// other optional ones are folded under them; its values are read by getValues() as the launch route expects them.
 Panel.argumentForm = function (parser, initialValues = {}, onChange = null) {
   const fields = {};
-  const rows = [];
+  const requiredRows = [];
+  const optionalRows = [];
+  const checkpointFields = [];
+  let runField = null;
   for (const argument of parser.arguments) {
-    const label = argument.option_strings.length ? argument.option_strings.join(" / ") : argument.dest;
+    const flag = argument.option_strings.length ? argument.option_strings.join(" / ") : argument.dest;
     const initial = initialValues[argument.dest];
+
+    // The choices of the parser, or those its metavar names ('{True,False}' of an optional boolean)
+    const metavarChoices = /^\{(.+)\}$/.exec(argument.metavar || "");
+    const choices = argument.choices || (metavarChoices ? metavarChoices[1].split(",") : null);
     let control;
     if (argument.kind === "store_true" || argument.kind === "store_false") {
       control = Panel.element("input", {type: "checkbox", checked: initial === true || initial === "true"});
@@ -460,10 +687,10 @@ Panel.argumentForm = function (parser, initialValues = {}, onChange = null) {
       if (initial === true || initial === "true") control.value = "on";
       if (initial === false || initial === "false") control.value = "off";
       fields[argument.dest] = () => control.value === "default" ? null : control.value === "on";
-    } else if (argument.choices && !(argument.nargs === "+" || argument.nargs === "*")) {
+    } else if (choices && !(argument.nargs === "+" || argument.nargs === "*")) {
       control = Panel.element("select", {}, [Panel.element("option", {value: ""},
-        [`default (${argument.default ?? "none"})`]),
-        ...argument.choices.map((choice) => Panel.element("option", {value: String(choice)}, [String(choice)]))]);
+        [`default (${argument.default ?? "see the help"})`]),
+        ...choices.map((choice) => Panel.element("option", {value: String(choice)}, [String(choice)]))]);
       if (initial !== undefined) control.value = String(initial);
       fields[argument.dest] = () => control.value;
     } else {
@@ -472,9 +699,22 @@ Panel.argumentForm = function (parser, initialValues = {}, onChange = null) {
         ? `default: ${Array.isArray(argument.default) ? argument.default.join(" ") : argument.default}`
         : (argument.nargs === "+" || argument.nargs === "*" ? "values separated by spaces" : "");
       const initialText = Array.isArray(initial) ? initial.join(" ") : (initial ?? "");
+      const isRunFolder = /(experiment_folder|run_folder|^run$|teacher)/.test(argument.dest);
+      const isConfiguration = /configuration/.test(argument.dest);
       if (pathMode && !(argument.nargs === "+" || argument.nargs === "*")) {
         control = Panel.pathInput({value: initialText, mode: pathMode, placeholder,
-          extensions: /configuration/.test(argument.dest) ? ".yaml,.yml" : ""});
+          extensions: isConfiguration ? ".yaml,.yml" : "",
+          suggestions: isRunFolder && pathMode === "folder" ? "runs" : (isConfiguration ? "configurations" : null)});
+        fields[argument.dest] = () => control.input.value;
+        if (isRunFolder && pathMode === "folder" && !runField) runField = control.input;
+      } else if (/^(iteration|iterations|checkpoint_iteration)$/.test(argument.dest) &&
+        !(argument.nargs === "+" || argument.nargs === "*")) {
+        const offersAll = /\ball\b/.test(argument.help || "");
+        control = Panel.combobox({value: initialText, placeholder: placeholder || "Choose a checkpoint",
+          options: async () => [...(offersAll ? [{value: "all", label: "All checkpoints",
+            detail: "Every checkpoint, from the last saved one"}] : []), ...await Panel.suggestCheckpoints(
+            runField?.value)], emptyText: "Choose the run first"});
+        checkpointFields.push(control);
         fields[argument.dest] = () => control.input.value;
       } else {
         control = Panel.element("input", {type: "text", value: initialText, placeholder});
@@ -483,20 +723,35 @@ Panel.argumentForm = function (parser, initialValues = {}, onChange = null) {
     }
     control.addEventListener?.("change", () => onChange && onChange());
     control.addEventListener?.("input", () => onChange && onChange());
-    rows.push(Panel.element("div", {class: "form-row" + (argument.required ? " required" : "")}, [
-      Panel.element("label", {}, [label, argument.required ? Panel.element("span", {class: "required-mark"}, [" *"]) : ""]),
-      control, Panel.element("div", {class: "form-help"}, [argument.help])]));
+    const row = Panel.element("div", {class: "form-row" + (argument.required ? " required" : "")}, [
+      Panel.element("label", {}, [Panel.humanizeName(argument.dest),
+        argument.required ? Panel.element("span", {class: "required-mark", title: "Required"}, [" *"]) : "",
+        Panel.element("span", {class: "flag"}, [flag])]),
+      control, argument.help ? Panel.element("div", {class: "form-help"}, [argument.help]) : null]);
+    (argument.required || initial !== undefined ? requiredRows : optionalRows).push(row);
   }
-  const form = Panel.element("div", {class: "argument-form"}, rows);
+
+  // The checkpoints offered again for the run chosen
+  if (runField) {
+    runField.addEventListener("change", () => checkpointFields.forEach((field) => field.setOptions(null)));
+    checkpointFields.forEach((field) => field.setOptions(null));
+  }
+  const optionalGroup = optionalRows.length ? Panel.element("details", {class: "argument-group",
+    open: !requiredRows.length}, [Panel.element("summary", {}, [Panel.icon("sliders-horizontal"),
+    `Optional settings (${optionalRows.length})`, Panel.element("span", {class: "muted", style: {fontWeight: 400}},
+      [" · their defaults are used when left empty"])]), Panel.element("div", {class: "argument-form"}, optionalRows)])
+    : null;
+  const form = Panel.element("div", {}, [requiredRows.length ? Panel.element("div", {class: "argument-form"},
+    requiredRows) : null, optionalGroup]);
   form.getValues = () => Object.fromEntries(Object.entries(fields).map(([dest, read]) => [dest, read()]));
   return form;
 };
 
 // Conversion of a console text to HTML: colours of the ANSI codes, links of the OSC 8 sequences (local files opened
 // through the file route), and the progress lines rewritten in place (carriage returns) kept at their last state
-Panel.ansiColours = {30: "#7f7f7f", 31: "#e03131", 32: "#2f9e44", 33: "#e8a700", 34: "#2a78d6", 35: "#ae3ec9",
-  36: "#1098ad", 37: "inherit", 90: "#868e96", 91: "#ff6b6b", 92: "#51cf66", 93: "#fcc419", 94: "#4dabf7", 95: "#da77f2",
-  96: "#3bc9db", 97: "inherit"};
+Panel.ansiColours = {30: "#5f7e97", 31: "#ef5350", 32: "#addb67", 33: "#ecc48d", 34: "#82aaff", 35: "#c792ea",
+  36: "#7fdbca", 37: "inherit", 90: "#637777", 91: "#ff5874", 92: "#c5e478", 93: "#ffcb8b", 94: "#a5c2ff", 95: "#d6a7f0",
+  96: "#9ee8da", 97: "inherit"};
 Panel.escapeHtml = function (text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 };
@@ -546,16 +801,19 @@ Panel.jobConsole = function (jobIdentifier, {height = "60vh", onStatus = null} =
         job.ended ? ` · ended ${Panel.format.date(job.ended)}` : "",
         job.return_code !== null && job.return_code !== undefined ? ` · exit code ${job.return_code}` : ""]),
       Panel.element("span", {class: "spacer"}),
-      job.status === "running" ? Panel.element("button", {class: "small", onclick: async () => {
+      job.status === "running" ? Panel.element("button", {class: "small", title: "Send Ctrl+C: a training saves a " +
+        "checkpoint, then stops", onclick: async () => {
         await Panel.api("/api/jobs/stop", {body: {job: jobIdentifier, force: false}});
         Panel.toast("Interrupt sent: the job saves and stops.");
-      }}, ["Stop (Ctrl+C)"]) : null,
+      }}, [Panel.icon("circle-stop"), "Stop"]) : null,
       job.status === "running" ? Panel.element("button", {class: "small danger", onclick: async () => {
         if (await Panel.confirm("Terminate the job", "The job is terminated without saving. Continue?", "Terminate")) {
           await Panel.api("/api/jobs/stop", {body: {job: jobIdentifier, force: true}});
         }
-      }}, ["Terminate"]) : null,
-      Panel.element("a", {class: "button small", href: Panel.href("jobs", {job: jobIdentifier})}, ["Job page"]));
+      }}, [Panel.icon("x"), "Terminate"]) : null,
+      Panel.copyButton(() => pre.textContent, {label: "Copy", className: "small"}),
+      Panel.element("a", {class: "button small", href: Panel.href("jobs", {job: jobIdentifier})},
+        [Panel.icon("external-link"), "Job page"]));
   };
   const poll = async () => {
     if (stopped || !document.body.contains(container) && offset !== null) { stopped = true; return; }
@@ -631,8 +889,8 @@ Panel.showImage = function (paths, startIndex) {
 
   // Previous and next buttons inside the dialog, so that moving never closes it
   const navigation = Panel.element("div", {class: "row", style: {justifyContent: "center", marginTop: "8px"}}, [
-    Panel.element("button", {class: "small", onclick: () => move(-1)}, ["Previous"]),
-    Panel.element("button", {class: "small", onclick: () => move(1)}, ["Next"])]);
+    Panel.element("button", {class: "small", onclick: () => move(-1)}, [Panel.icon("chevron-left"), "Previous"]),
+    Panel.element("button", {class: "small", onclick: () => move(1)}, ["Next", Panel.icon("chevron-right")])]);
   Panel.modal({title: "Image", content: Panel.element("div", {class: "lightbox"}, [image, caption,
     paths.length > 1 ? navigation : null]), wide: true, buttons: [{label: "Close", value: null}]})
     .then(() => document.removeEventListener("keydown", onKey));
@@ -653,16 +911,21 @@ Panel.showTextFile = async function (path) {
   }
 };
 
-// Button running an asynchronous action, disabled while it runs and showing its error as a toast
-Panel.actionButton = function (label, action, {kind = "", title = ""} = {}) {
+// Button running an asynchronous action, disabled with a spinner while it runs and showing its error as a toast
+Panel.actionButton = function (label, action, {kind = "", title = "", icon = null} = {}) {
+  const content = () => [icon ? Panel.icon(icon) : null, label];
   const button = Panel.element("button", {class: kind, title, onclick: async () => {
     button.disabled = true;
-    try { await action(); } catch (error) { Panel.toast(error.message, "error"); } finally { button.disabled = false; }
-  }}, [label]);
+    button.replaceChildren(Panel.icon("loader-circle", "spinning"), label);
+    try { await action(); } catch (error) { Panel.toast(error.message, "error"); } finally {
+      button.disabled = false;
+      button.replaceChildren(...content());
+    }
+  }}, content());
   return button;
 };
 
 // Loading placeholder of a part of a page
 Panel.loading = function (text = "Loading…") {
-  return Panel.element("div", {class: "loading muted"}, [text]);
+  return Panel.element("div", {class: "loading muted"}, [Panel.icon("loader-circle", "spinning"), text]);
 };

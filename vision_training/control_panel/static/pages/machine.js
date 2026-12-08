@@ -213,7 +213,8 @@ Panel.renderMachineStorage = async function (panel) {
 };
 
 Panel.registerPage({
-  id: "machine", section: "overview", title: "Machine", order: 3,
+  id: "machine", section: "overview", title: "Machine", order: 3, icon: "cpu",
+  description: "Memory by application, GPU, containers and disk space of the machine.",
   async render(container, parameters) {
     container.append(Panel.tabs([
       {id: "memory", title: "Memory", render: (panel) => Panel.renderMachineMemory(panel)},

@@ -19,6 +19,21 @@ Panel.formatHeadline = function (metric, value) {
   return Panel.isPercentCurve(metric || "") ? Panel.format.percent(value) : Panel.format.number(value, 3);
 };
 
+// Score cell: the value, with a meter under it for the rates
+Panel.scoreCell = function (metric, value, iteration) {
+  if (value === null || value === undefined) return Panel.element("span", {class: "muted"}, ["–"]);
+  const rate = Panel.isPercentCurve(metric || "");
+  return Panel.element("div", {title: `${metric} at iteration ${Panel.format.integer(iteration)}`}, [
+    Panel.formatHeadline(metric, value), rate ? Panel.element("div", {class: "meter", style: {marginTop: "4px",
+      minWidth: "70px"}}, [Panel.element("span", {style: {width: `${Math.max(0, Math.min(1, value)) * 100}%`}})])
+      : null]);
+};
+
+// Short name of a run: its experiments folder and group ('imagenet_experiments / large'), its folder name otherwise
+Panel.runShortName = function (run) {
+  return [run.experiments_root.split("/").pop(), run.group].filter(Boolean).join(" / ") || run.run_name;
+};
+
 // Table of runs, shared with the dashboard; with 'selectable', a checkbox per run for the comparison
 Panel.runsTable = function (runs, {filter = true, selectable = false, notes = {}, onSelectionChange = null} = {}) {
   const compared = new Set(Panel.readComparedRuns());
@@ -40,32 +55,33 @@ Panel.runsTable = function (runs, {filter = true, selectable = false, notes = {}
         }}, ["★"])});
   }
   columns.push(
-    {title: "Task", value: (run) => run.task_code, render: (run) => Panel.element("span", {class: "task-badge",
-      title: run.task}, [run.task_code])},
-    {title: "Run", value: (run) => `${run.run_name} ${run.group}`, render: (run) => Panel.element("div", {}, [
-      Panel.element("a", {href: Panel.href("run", {run: run.run_folder})}, [run.run_name]),
-      Panel.element("div", {class: "muted", style: {fontSize: "12px"}}, [
-        [run.experiments_root.split("/").pop(), run.group].filter(Boolean).join(" / "),
-        notes[run.run_folder]?.note ? ` · ${notes[run.run_folder].note.slice(0, 80)}` : ""])]), class: "wrap"},
+    {title: "Task", value: (run) => run.task_code, render: (run) => Panel.element("span",
+      {class: `task-badge task-${run.task_code}`, title: run.task}, [run.task_code])},
+    {title: "Run", value: (run) => `${Panel.runShortName(run)} ${run.run_name}`, render: (run) => Panel.element("div",
+      {style: {minWidth: 0}}, [
+      Panel.element("a", {class: "run-name", href: Panel.href("run", {run: run.run_folder})}, [Panel.runShortName(run)]),
+      notes[run.run_folder]?.note ? Panel.element("span", {class: "muted", style: {fontSize: "12px"}},
+        [` · ${notes[run.run_folder].note.slice(0, 80)}`]) : null,
+      Panel.element("div", {class: "run-name-detail", title: run.run_name}, [run.run_name])])},
     {title: "Best test", value: (run) => run.headline.best_value, class: "numeric",
-      render: (run) => run.headline.metric ? Panel.element("span", {title: `${run.headline.metric} at iteration ` +
-        `${run.headline.best_iteration}`}, [Panel.formatHeadline(run.headline.metric, run.headline.best_value)]) : "–"},
+      render: (run) => Panel.scoreCell(run.headline.metric, run.headline.best_value, run.headline.best_iteration)},
     {title: "Last test", value: (run) => run.headline.last_value, class: "numeric",
-      render: (run) => run.headline.metric ? Panel.element("span", {title: `${run.headline.metric} at iteration ` +
-        `${run.headline.last_iteration}`}, [Panel.formatHeadline(run.headline.metric, run.headline.last_value)]) : "–"},
+      render: (run) => Panel.scoreCell(run.headline.metric, run.headline.last_value, run.headline.last_iteration)},
     {title: "Metric", value: (run) => run.headline.metric || "", render: (run) => Panel.element("span",
       {class: "muted"}, [run.headline.metric || "–"])},
-    {title: "Last checkpoint", value: (run) => run.last_checkpoint, class: "numeric",
-      render: (run) => run.last_checkpoint === null ? "–" : `${Panel.format.integer(run.last_checkpoint)} ` +
-        `(${run.checkpoint_count})`},
+    {title: "Checkpoints", value: (run) => run.last_checkpoint, class: "numeric",
+      render: (run) => run.last_checkpoint === null ? Panel.element("span", {class: "muted"}, ["none"])
+        : Panel.element("div", {}, [Panel.format.integer(run.last_checkpoint), Panel.element("div",
+          {class: "muted", style: {fontSize: "11.5px"}}, [`${run.checkpoint_count} saved`])])},
     {title: "Progress", value: (run) => run.number_iterations && run.number_iterations < 1e9 && run.last_checkpoint !== null
       ? run.last_checkpoint / run.number_iterations : null,
       render: (run) => run.number_iterations && run.number_iterations < 1e9
         ? Panel.progressBar((run.last_checkpoint || 0) / run.number_iterations,
           `${Panel.format.integer(run.last_checkpoint || 0)} / ${Panel.format.integer(run.number_iterations)}`)
-        : Panel.element("span", {class: "muted"}, ["unbounded"])},
-    {title: "Activity", value: (run) => run.last_activity, render: (run) => Panel.element("span", {}, [
-      run.active ? Panel.statusBadge("active") : "", " ", Panel.format.ago(run.last_activity)])},
+        : Panel.element("span", {class: "muted", title: "Trains until stopped", style: {whiteSpace: "nowrap"}},
+          ["until stopped"])},
+    {title: "Activity", value: (run) => run.last_activity, render: (run) => run.active ? Panel.statusBadge("active")
+      : Panel.element("span", {class: "muted", style: {whiteSpace: "nowrap"}}, [Panel.format.ago(run.last_activity)])},
   );
   return Panel.table({columns, rows: runs, filterPlaceholder: filter ? "Filter runs (name, task, folder, metric)" : null,
     emptyText: "No run found in the experiments folders."});
@@ -94,19 +110,26 @@ Panel.renderExperimentsRoots = async function (container, onChange) {
 };
 
 Panel.registerPage({
-  id: "runs", section: "explore", title: "Runs", order: 1, activeFor: ["run"],
+  id: "runs", section: "explore", title: "Runs", order: 1, activeFor: ["run"], icon: "flask-conical",
+  description: "Every run of the experiments folders with its best and last test score.",
   async render(container) {
     const token = Panel.renderToken;
     const filters = {task: "", root: "", activeOnly: false, starredOnly: false};
     let runs = [], notes = {};
     const tableHolder = Panel.element("div", {}, [Panel.loading("Searching the experiments folders…")]);
     const compareButton = Panel.element("a", {class: "button primary", href: Panel.href("compare")}, []);
+    const clearButton = Panel.element("button", {class: "ghost", onclick: () => {
+      Panel.writeComparedRuns([]); updateCompareButton([]); draw(); }}, [Panel.icon("x"), "Clear"]);
     const updateCompareButton = (selection) => {
-      compareButton.textContent = `Compare ${selection.length} selected run${selection.length === 1 ? "" : "s"}`;
+      compareButton.replaceChildren(Panel.icon("git-compare"), selection.length ? `Compare ${selection.length} ` +
+        `run${selection.length === 1 ? "" : "s"}` : "Tick runs to compare them");
+      compareButton.classList.toggle("primary", selection.length > 1);
+      clearButton.hidden = !selection.length;
     };
     updateCompareButton(Panel.readComparedRuns());
     const taskSelect = Panel.element("select", {onchange: (event) => { filters.task = event.target.value; draw(); }});
-    const rootSelect = Panel.element("select", {onchange: (event) => { filters.root = event.target.value; draw(); }});
+    const rootSelect = Panel.element("select", {style: {maxWidth: "300px"}, onchange: (event) => {
+      filters.root = event.target.value; draw(); }});
     const draw = () => {
       const shown = runs.filter((run) => (!filters.task || run.task === filters.task) &&
         (!filters.root || run.experiments_root === filters.root) && (!filters.activeOnly || run.active) &&
@@ -130,17 +153,15 @@ Panel.registerPage({
       draw();
     };
     const rootsHolder = Panel.element("div", {}, [Panel.loading()]);
+    const shownSelect = Panel.segmented([{value: "all", label: "All"}, {value: "active", label: "Active",
+      icon: "activity"}, {value: "starred", label: "Starred", icon: "star"}], "all", (value) => {
+      filters.activeOnly = value === "active"; filters.starredOnly = value === "starred"; draw(); });
     container.append(Panel.card("Runs", [
-      Panel.element("div", {class: "row", style: {marginBottom: "10px"}}, [taskSelect, rootSelect,
-        Panel.element("label", {}, [Panel.element("input", {type: "checkbox", onchange: (event) => {
-          filters.activeOnly = event.target.checked; draw(); }}), " active"]),
-        Panel.element("label", {}, [Panel.element("input", {type: "checkbox", onchange: (event) => {
-          filters.starredOnly = event.target.checked; draw(); }}), " starred"]),
+      Panel.element("div", {class: "table-toolbar"}, [taskSelect, rootSelect, shownSelect,
         Panel.element("span", {class: "spacer"}),
-        Panel.actionButton("Search again", () => load(true)), compareButton,
-        Panel.element("button", {onclick: () => { Panel.writeComparedRuns([]); updateCompareButton([]); draw(); }},
-          ["Clear selection"])]),
-      tableHolder]),
+        Panel.actionButton("Search again", () => load(true), {icon: "refresh-cw", kind: "ghost",
+          title: "Search the experiments folders again for new runs"}), clearButton, compareButton]),
+      tableHolder], [], {icon: "flask-conical"}),
     Panel.element("details", {class: "card"}, [Panel.element("summary", {class: "card-header"},
       [Panel.element("h2", {}, ["Experiments folders searched"])]), Panel.element("div", {class: "card-body"},
       [rootsHolder])]));
