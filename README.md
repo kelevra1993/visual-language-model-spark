@@ -25,6 +25,7 @@
 - [Tasks](#tasks)
   - [Label Files](#label-files)
 - [Evaluating Checkpoints](#evaluating-checkpoints)
+- [Control Panel](#control-panel)
 - [Tutorials](#tutorials)
 - [Deployment](#deployment)
   - [From A Checkpoint To A Served Model](#from-a-checkpoint-to-a-served-model)
@@ -335,6 +336,23 @@ Other tools read a run folder:
 | compare the launches of a hyperparameter stage | `scripts/evaluation/collect_experiment_results.py`, `compare_best_evaluations.py`, `plot_experiment_comparisons.py` | [tools reference](documentation/reference/tools_reference.md#comparing-launches) |
 | cluster near-identical images | `scripts/embedding/cluster_image_embeddings.py` | [tools reference](documentation/reference/tools_reference.md#clustering-image-embeddings) |
 
+## Control Panel
+If you would rather work from a browser than from terminals, the control panel creates, checks and launches the configurations of every task, queues the trainings, follows the runs with their curves, evaluations and images, and runs the evaluation, export, inference, serving and dataset tools ([reference](documentation/reference/control_panel_reference.md)).
+
+```bash
+# Serve the panel on http://127.0.0.1:8095/
+uv run python -m vision_training.control_panel.serve_control_panel
+
+# From another computer: forward its port, then open http://localhost:8095/
+ssh -N -L 8095:localhost:8095 <user>@<machine>
+```
+
+Its launches run detached from the server: stopping the panel leaves the trainings running.
+
+<p align="center">
+  <img src="README/control_panel.png" width="100%" />
+</p>
+
 ## Tutorials
 If you would rather watch than read, narrated videos cover every task; `tutorials/README.md` explains how to rebuild them.
 
@@ -588,7 +606,7 @@ To find your way in the code, the diagram follows the packages along the path of
 ├── documentation/
 │   ├── architecture_benchmarking/     # Experiment plans, copies of their results, stage figures, experiment_comparisons.yaml
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it
-│   ├── reference/                     # Training, tasks, configurations, tools and pretraining (ImageNet-22k, Open Images V7, order of the S, M and L sizes) in detail
+│   ├── reference/                     # Training, tasks, configurations, tools, control panel and pretraining (ImageNet-22k, Open Images V7, order of the S, M and L sizes) in detail
 │   ├── task workflows/                # One run of every task followed function by function
 │   └── suggestions.md                 # Proposed improvements not implemented yet
 ├── vision_training/                   # Training framework
@@ -604,9 +622,10 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── evaluation/                    # Metrics, reports and checkpoint evaluation
 │   ├── tracking/                      # MLflow tracking
 │   ├── deployment/                    # Export, export size estimates, input contract, Triton server, throughput measurement
+│   ├── control_panel/                 # Browser control panel: server, routes of every page, detached jobs, page scripts in static/
 │   └── utilities/                     # File, tensor, mask and visualization helpers
 ├── pretrained_models/                 # Shared pretrained models: manifest.json and README.md tracked, the downloaded models git-ignored
-├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check), embedding, evaluation, model drawing and pretrained model publication and download scripts
+├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check and estimate), embedding, evaluation, model drawing and pretrained model publication and download scripts
 ├── tests/                             # Tests, mirroring vision_training/ and scripts/
 └── tutorials/                         # Narrated tutorial videos: storyboards, figure scripts, run snapshots, README.md of the build
 ```

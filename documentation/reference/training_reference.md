@@ -91,7 +91,7 @@ So that a run can be checked against what it was fed, `Input_Samples/` is writte
 - **Cost**: 0.2 to 0.9 seconds for the tiny synthetic runs, 1.0 second at 1024 pixels for detection.
 
 ## Console Output
-Each time a run starts, the console prints the run name with links to its files, the changes since the last start, the transferred components, the splits, the main settings, the model summary and the Export Sizes. A transferred component shows its source and learning rate:
+Each time a run starts, the console prints the run name with links to its files, the changes since the last start, the transferred components, the splits, the main settings, the model summary and the Export Sizes. The Export Sizes of launch files can be printed without training them by `scripts/deployment/estimate_export_sizes.py` ([Export Sizes](control_panel_reference.md#export-sizes)). A transferred component shows its source and learning rate:
 
 ```text
 - Pretrained Backbone     : file:///…/experiments/CLS_IN-KAR-256_…_HFLAT.512.256-HLN-CWB_MC1000

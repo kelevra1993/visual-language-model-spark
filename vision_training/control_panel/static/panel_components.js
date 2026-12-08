@@ -621,14 +621,20 @@ Panel.showImage = function (paths, startIndex) {
     caption.replaceChildren(`${index + 1} / ${paths.length} · `,
       Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"}, [paths[index]]));
   };
+  const move = (step) => { index = (index + step + paths.length) % paths.length; draw(); };
   const onKey = (event) => {
-    if (event.key === "ArrowRight") { index = (index + 1) % paths.length; draw(); }
-    if (event.key === "ArrowLeft") { index = (index - 1 + paths.length) % paths.length; draw(); }
+    if (event.key === "ArrowRight") move(1);
+    if (event.key === "ArrowLeft") move(-1);
   };
   document.addEventListener("keydown", onKey);
   draw();
-  Panel.modal({title: "Image", content: Panel.element("div", {class: "lightbox"}, [image, caption]), wide: true,
-    buttons: [{label: "Previous", value: "previous"}, {label: "Close", value: null}]})
+
+  // Previous and next buttons inside the dialog, so that moving never closes it
+  const navigation = Panel.element("div", {class: "row", style: {justifyContent: "center", marginTop: "8px"}}, [
+    Panel.element("button", {class: "small", onclick: () => move(-1)}, ["Previous"]),
+    Panel.element("button", {class: "small", onclick: () => move(1)}, ["Next"])]);
+  Panel.modal({title: "Image", content: Panel.element("div", {class: "lightbox"}, [image, caption,
+    paths.length > 1 ? navigation : null]), wide: true, buttons: [{label: "Close", value: null}]})
     .then(() => document.removeEventListener("keydown", onKey));
 };
 

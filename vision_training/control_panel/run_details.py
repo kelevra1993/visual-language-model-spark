@@ -189,17 +189,24 @@ def list_run_files(run_folder: Path) -> Dict[str, Any]:
 
 def read_data_record(run_folder: Path) -> Optional[Dict[str, Any]]:
     """
-    Reads the data record of a run (data.json: its classes with their category identifiers and the images of every
-    split), None when the run has none.
+    Reads the data record of a run (data.json: its classes with their category identifiers and image counts, and its
+    splits) for the overview of the run page, the lists of the images of every split left out: tens of megabytes for a
+    sequence run, which the page does not show.
 
     Args:
         run_folder (Path): The run folder.
 
     Returns:
-        Optional[Dict[str, Any]]: The record.
+        Optional[Dict[str, Any]]: The record, every split without its 'images' list, None when the run has none.
     """
     data_record_path = run_folder / "data.json"
-    return json.loads(data_record_path.read_text()) if data_record_path.is_file() else None
+    if not data_record_path.is_file():
+        return None
+    data_record = json.loads(data_record_path.read_text())
+    if isinstance(data_record.get("splits"), dict):
+        data_record["splits"] = {split_name: {key: value for key, value in split.items() if key != "images"}
+                                 for split_name, split in data_record["splits"].items()}
+    return data_record
 
 
 def find_image_groups(run_folder: Path) -> List[Dict[str, Any]]:
