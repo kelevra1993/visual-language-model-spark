@@ -1305,6 +1305,18 @@ def teach_without_distillation_weight(configuration: Dict[str, Any]) -> None:
     configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0.0})
 
 
+def teach_without_unlabelled_images(configuration: Dict[str, Any]) -> None:
+    """
+    Gives a teacher run to a classifier without folder of images without labels, the only images its teacher
+    classifies, so that it would teach nothing.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0.5,
+                                          "unlabelled_data_folder": None})
+
+
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
     (use_binary_labels, ["'Data.label_mapping.mode' must be 'multi_class' for the classification tasks"]),
     (set_invalid_head, ["'ClassificationHead.global_pooling' must be one of ['average', 'max', 'flatten'], got "
@@ -1327,7 +1339,11 @@ def teach_without_distillation_weight(configuration: Dict[str, Any]) -> None:
                                         "decorrelated features are measured over the images of a batch."]),
     (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
                                          "'Distillation.teacher_experiment_folder' is set: the classifier learns from "
-                                         "its teacher through the distillation loss only."])])
+                                         "its teacher through the distillation loss only."]),
+    (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
+                                       "'Distillation.teacher_experiment_folder' is set: the teacher of the classifier "
+                                       "only classifies the images without labels, the labelled images learning from "
+                                       "their labels."])])
 def test_inconsistent_classification_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                                modify_function: Callable[[Dict[str, Any]], None],
                                                                expected_messages: List[str]) -> None:
