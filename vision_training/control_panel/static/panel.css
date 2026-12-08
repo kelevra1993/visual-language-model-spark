@@ -258,3 +258,7 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .document pre code { background: none; }
 .document blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding: 2px 12px; }
 .document table { margin: 8px 0; }
+.form-row-grid { display: grid; grid-template-columns: 200px 1fr; gap: 8px 14px; align-items: center; }
+.form-row-grid > p { margin: 0; }
+.sweep-setting { display: grid; grid-template-columns: minmax(260px, 360px) 1fr auto; gap: 8px; margin-bottom: 6px; }
+.sweep-setting input[type=text] { width: 100%; }

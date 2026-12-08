@@ -168,6 +168,7 @@ Panel.renderConfigurationEditor = async function (holder, path, onSaved) {
     Panel.actionButton("Launch now", async () => { requireSaved(); await Panel.launchConfiguration(path, false); },
       {kind: "primary"}),
     Panel.actionButton("Add to queue", async () => { requireSaved(); await Panel.launchConfiguration(path, true); }),
+    Panel.element("a", {class: "button", href: Panel.href("sweeps", {path})}, ["Sweep"]),
   ]);
 
   // Text editor of the whole file
