@@ -6,6 +6,15 @@ the formatting of numbers, sizes, durations and dates. The components shared by 
 */
 "use strict";
 
+// The pages build their content with optional parts ('condition ? element : null'): appending such a missing part adds
+// nothing instead of the text "null"
+for (const methodName of ["append", "prepend", "replaceChildren"]) {
+  const originalMethod = Element.prototype[methodName];
+  Element.prototype[methodName] = function (...nodes) {
+    return originalMethod.apply(this, nodes.filter((node) => node !== null && node !== undefined && node !== false));
+  };
+}
+
 const Panel = {
   // Sections of the sidebar in their order, each page naming its section
   sections: [
@@ -109,25 +118,36 @@ Panel.navigate = function (pageId, parameters = {}) {
   window.location.hash = Panel.href(pageId, parameters);
 };
 
-// Page and parameters of the current address
-Panel.readRoute = function () {
-  const hash = window.location.hash.replace(/^#\/?/, "");
+// Page and parameters of an address, and of the current one
+Panel.readRouteOf = function (hashText) {
+  const hash = hashText.replace(/^#\/?/, "");
   const [pageId, queryText] = hash.split("?");
   return {pageId: pageId || "dashboard", parameters: Object.fromEntries(new URLSearchParams(queryText || ""))};
+};
+Panel.readRoute = function () {
+  return Panel.readRouteOf(window.location.hash);
 };
 
 // Sidebar: one group per section, its pages in their order, the current page marked
 Panel.renderNavigation = function () {
   const navigation = document.getElementById("navigation");
   navigation.replaceChildren();
-  const {pageId} = Panel.readRoute();
+  const {pageId, parameters} = Panel.readRoute();
+
+  // A page entry with its own address (a category of the scripts page) is the current one when the address holds its
+  // parameters; the page itself is current otherwise
+  const hrefPageMatches = Object.values(Panel.pages).filter((page) => page.href && Panel.readRouteOf(page.href).pageId
+    === pageId && Object.entries(Panel.readRouteOf(page.href).parameters).every(([name, value]) =>
+      parameters[name] === value));
+  const isActive = (page) => page.href ? hrefPageMatches.includes(page)
+    : !hrefPageMatches.length && (page.id === pageId || page.activeFor?.includes(pageId));
   for (const section of Panel.sections) {
     const sectionPages = Object.values(Panel.pages).filter((page) => page.section === section.id && !page.hidden)
       .sort((first, second) => first.order - second.order);
     if (!sectionPages.length) continue;
     const links = sectionPages.map((page) => Panel.element("a", {
       href: page.href || Panel.href(page.id),
-      class: "navigation-link" + ((page.id === pageId || page.activeFor?.includes(pageId)) ? " active" : ""),
+      class: "navigation-link" + (isActive(page) ? " active" : ""),
     }, [page.title]));
     navigation.append(Panel.element("div", {class: "navigation-section"}, [
       Panel.element("div", {class: "navigation-section-title"}, [section.title]), ...links]));

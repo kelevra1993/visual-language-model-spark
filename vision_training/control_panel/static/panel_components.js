@@ -299,8 +299,8 @@ Panel.lineChart = function ({title, series, logarithmic = false, smoothing = 0, 
     : null;
   const lastValues = visibleSeries.length === 1
     ? ` · last ${formatValue(visibleSeries[0].values[visibleSeries[0].values.length - 1])}` : "";
-  container.append(Panel.element("div", {class: "chart-title", title}, [title,
-    Panel.element("span", {class: "muted"}, [lastValues])]), svg, tooltip, legend);
+  container.append(...[Panel.element("div", {class: "chart-title", title}, [title,
+    Panel.element("span", {class: "muted"}, [lastValues])]), svg, tooltip, legend].filter(Boolean));
   return container;
 };
 

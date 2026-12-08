@@ -30,15 +30,18 @@ from vision_training.configuration_processing.configuration_values import Config
 from vision_training.configuration_processing.run_name import build_run_name
 from vision_training.control_panel.job_manager import get_job_manager
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest, check_readable_path
-from vision_training.control_panel.run_discovery import ACTIVE_RUN_SECONDS, find_last_activity
+from vision_training.control_panel.run_discovery import (ACTIVE_RUN_SECONDS, RUN_CONFIGURATION_FILE_NAME,
+                                                         check_run_folder, find_last_activity)
 from vision_training.trainers.checkpointing import get_checkpoint_iterations
 
 # Folders of the launch files, relative to the repository, and the folders of backups left out
 LAUNCH_FILE_FOLDERS = ["vision_training/configurations", "tutorials/run_configurations"]
 SKIPPED_FOLDER_NAMES = {"previous_configurations", "__pycache__"}
 
-# Folder of the copies of the overwritten files, in the state folder
+# Folders of the copies of the overwritten files and of the saved configurations of the resumed runs, in the state
+# folder
 BACKUP_FOLDER_NAME = "configuration_backups"
+RESUME_FOLDER_NAME = "resume_configurations"
 
 # Line of a setting ('<indent><key>: <value> # <comment>'), a comment line and an item of a block list
 SETTING_LINE_PATTERN = re.compile(pattern=r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.\-]+):(?P<rest>.*)$")
@@ -479,6 +482,64 @@ def route_launch_training(request: PanelRequest) -> Dict[str, Any]:
     return {"job": manager.launch_training(configuration_path=path, title=title, related=related), "launch": launch}
 
 
+def route_describe_run_launch(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Answers what relaunching a run from its saved configuration would do: the run it trains (its own folder) and the
+    checkpoint it resumes from, shown before the resume button launches it.
+
+    Args:
+        request (PanelRequest): The request, with the 'run' folder.
+
+    Returns:
+        Dict[str, Any]: The description of describe_launch for the saved configuration of the run.
+    """
+    run_folder = check_run_folder(path_text=request.require_query(name="run"), context=request.context)
+    return describe_launch(configuration_path=run_folder / RUN_CONFIGURATION_FILE_NAME)
+
+
+def route_resume_run(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Resumes the training of a run from its saved configuration: the configuration is copied to
+    '<state folder>/resume_configurations/' (the trainer replaces the saved configuration of the run at every launch,
+    which it cannot do with the file it reads) and launched, once checked to give the same run folder, at once or
+    through the queue; a run active within ACTIVE_RUN_SECONDS is refused unless 'force' is set.
+
+    Args:
+        request (PanelRequest): The request, with the 'run' folder and optional 'queue' and 'force' in the body.
+
+    Returns:
+        Dict[str, Any]: 'job' or 'queued', and the 'launch' description.
+
+    Raises:
+        PanelError: If the saved configuration no longer loads, gives another run folder, or the run is active.
+    """
+    context = request.context
+    run_folder = check_run_folder(path_text=request.require_body(name="run"), context=context)
+    copy_folder = context.state_folder / RESUME_FOLDER_NAME
+    copy_folder.mkdir(parents=True, exist_ok=True)
+    copy_path = copy_folder / f"{run_folder.name[:150]}_{datetime.now():%Y%m%d-%H%M%S}.yaml"
+    shutil.copy2(src=run_folder / RUN_CONFIGURATION_FILE_NAME, dst=copy_path)
+    launch = describe_launch(configuration_path=copy_path)
+    if not launch["valid"]:
+        raise PanelError(message="The saved configuration of the run does not load (convert it with "
+                                 "scripts/configuration_processing/convert_fixed_settings.py): " +
+                                 " | ".join(launch["errors"]))
+    if Path(launch["run_folder"]).resolve() != run_folder.resolve():
+        raise PanelError(message=f"The saved configuration gives the run folder {launch['run_folder']}, not "
+                                 f"{run_folder}: the run name rules changed since the run was trained.")
+    if launch["active"] and not request.body.get("force", False):
+        raise PanelError(message=f"The run {launch['run_name']} was written to less than {ACTIVE_RUN_SECONDS:.0f} "
+                                 f"seconds ago: a training may be running on it.", status=HTTPStatus.CONFLICT)
+    manager = get_job_manager(context=context)
+    title = f"Resume {launch['run_name']}"
+    related = {"run_folder": str(run_folder), "task": launch["task"]}
+    if request.body.get("queue", False):
+        return {"queued": manager.add_to_queue(configuration_path=copy_path, title=title, related=related),
+                "launch": launch}
+    return {"job": manager.launch_training(configuration_path=copy_path, title=title, related=related),
+            "launch": launch}
+
+
 def route_list_backups(request: PanelRequest) -> Dict[str, Any]:
     """
     Answers the backups of the configuration files overwritten from the panel, the newest first.
@@ -503,4 +564,6 @@ ROUTES = {("GET", "/api/configurations/list"): route_list_configurations,
           ("POST", "/api/configurations/check_paths"): route_check_paths,
           ("GET", "/api/configurations/compare"): route_compare_configurations,
           ("POST", "/api/configurations/launch"): route_launch_training,
-          ("GET", "/api/configurations/backups"): route_list_backups}
+          ("GET", "/api/configurations/backups"): route_list_backups,
+          ("GET", "/api/configurations/describe_run"): route_describe_run_launch,
+          ("POST", "/api/configurations/resume_run"): route_resume_run}

@@ -67,8 +67,9 @@ def read_csv_table(path: Path) -> Dict[str, Any]:
 def measure_training_progress(run_folder: Path, number_iterations: Optional[float]) -> Dict[str, Any]:
     """
     Measures the progress of a run from the wall times of its training loss: the last iteration logged, the speed in
-    iterations per second over the last SPEED_POINTS points, and the time left to the configured iterations (none for
-    an unbounded run, configured with a huge number of iterations).
+    iterations per second over the last SPEED_POINTS points (evaluations and pauses left out), and the time left to
+    the configured iterations at that speed, evaluations not counted (none for an unbounded run, configured with a huge
+    number of iterations).
 
     Args:
         run_folder (Path): The run folder.
@@ -85,17 +86,18 @@ def measure_training_progress(run_folder: Path, number_iterations: Optional[floa
         return progress
     progress["last_iteration"], progress["last_time"] = curve["steps"][-1], curve["wall_times"][-1]
 
-    # Speed over the last points of the current launch (a pause between two launches is left out by keeping the
-    # points after the largest gap)
+    # Speed over the last points, the intervals far longer than the usual one left out (an evaluation, a pause
+    # between two launches), so that the speed is the one of the training steps
     steps, wall_times = curve["steps"][-SPEED_POINTS:], curve["wall_times"][-SPEED_POINTS:]
     if len(steps) >= 2:
-        gaps = [later - earlier for earlier, later in zip(wall_times[:-1], wall_times[1:])]
-        median_gap = sorted(gaps)[len(gaps) // 2]
-        start_index = max([index + 1 for index, gap in enumerate(gaps) if gap > 20 * max(median_gap, 1e-3)],
-                          default=0)
-        if len(steps) - start_index >= 2 and wall_times[-1] > wall_times[start_index]:
-            progress["iterations_per_second"] = (steps[-1] - steps[start_index]) / (wall_times[-1] -
-                                                                                     wall_times[start_index])
+        intervals = [(later_step - earlier_step, later_time - earlier_time) for earlier_step, later_step, earlier_time,
+                     later_time in zip(steps[:-1], steps[1:], wall_times[:-1], wall_times[1:])]
+        median_seconds = sorted(seconds for _, seconds in intervals)[len(intervals) // 2]
+        kept_intervals = [(step_count, seconds) for step_count, seconds in intervals
+                          if 0 < seconds <= 5 * max(median_seconds, 1e-3)]
+        kept_seconds = sum(seconds for _, seconds in kept_intervals)
+        if kept_seconds > 0:
+            progress["iterations_per_second"] = sum(step_count for step_count, _ in kept_intervals) / kept_seconds
     if number_iterations is not None and number_iterations < 1e9:
         progress["fraction_done"] = min(1.0, steps[-1] / number_iterations)
         if progress["iterations_per_second"]:
@@ -129,7 +131,8 @@ def list_evaluation_folders(run_folder: Path) -> List[Dict[str, Any]]:
         evaluations.append({"name": folder.name, "path": str(folder),
                             "iterations": sorted(iterations, key=lambda item: item["iteration"]),
                             "summary_path": str(summary_path) if summary_path.is_file() else None})
-    return evaluations
+    # The evaluations of the training first, then those of evaluate_checkpoint.py
+    return sorted(evaluations, key=lambda evaluation: (evaluation["name"] != "Evaluation", evaluation["name"]))
 
 
 def list_checkpoints(run_folder: Path) -> List[Dict[str, Any]]:

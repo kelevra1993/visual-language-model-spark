@@ -248,3 +248,13 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .file-entry.active .muted { color: var(--accent-text); }
 .star { cursor: pointer; color: var(--text-secondary); font-size: 15px; }
 .star.on { color: #f0b400; }
+
+/* Documents */
+.document { max-width: 980px; line-height: 1.55; }
+.document h2, .document h3, .document h4 { margin: 18px 0 8px; }
+.document h2 { font-size: 20px; }
+.document h3 { font-size: 16px; }
+.document code { background: var(--grid); padding: 0 4px; border-radius: 3px; }
+.document pre code { background: none; }
+.document blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding: 2px 12px; }
+.document table { margin: 8px 0; }
