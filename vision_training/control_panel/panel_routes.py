@@ -57,7 +57,8 @@ def route_panel_information(request: PanelRequest) -> Dict[str, Any]:
     page_scripts = sorted(f"pages/{path.name}" for path in (STATIC_FOLDER / "pages").glob("*.js"))
     return {"page_scripts": page_scripts, "hostname": hostname, "port": context.port,
             "repository_root": str(context.repository_root), "state_folder": str(context.state_folder),
-            "python": str(context.python_executable), "git": read_git_description(repository_root=context.repository_root),
+            "python": str(context.python_executable),
+            "git": read_git_description(repository_root=context.repository_root),
             "tunnel_command": f"ssh -N -L {context.port}:localhost:{context.port} {os.environ.get('USER', 'user')}@"
                               f"{hostname}",
             "experiments_roots": [str(root) for root in context.experiments_roots],

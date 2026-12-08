@@ -33,7 +33,8 @@ EXCLUDED_PREFIXES = ("vision_training.control_panel.",)
 # Category of every folder of scripts, the first matching prefix giving it
 CATEGORY_PREFIXES = [("vision_training.main", "Training"), ("vision_training.check_configuration", "Configurations"),
                      ("scripts.configuration_processing", "Configurations"), ("vision_training.data", "Data"),
-                     ("scripts.data", "Data"), ("scripts.evaluation", "Evaluation"), ("scripts.embedding", "Evaluation"),
+                     ("scripts.data", "Data"), ("scripts.evaluation", "Evaluation"),
+                     ("scripts.embedding", "Evaluation"),
                      ("vision_training.deployment", "Deployment"), ("scripts.deployment", "Deployment"),
                      ("scripts.models", "Models")]
 

@@ -262,3 +262,23 @@ td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .form-row-grid > p { margin: 0; }
 .sweep-setting { display: grid; grid-template-columns: minmax(260px, 360px) 1fr auto; gap: 8px; margin-bottom: 6px; }
 .sweep-setting input[type=text] { width: 100%; }
+
+/* Export sizes */
+.table-scroll { overflow-x: auto; }
+.size-comparison td { vertical-align: top; min-width: 130px; }
+.size-bar { height: 5px; background: var(--grid); border-radius: 3px; margin-top: 3px; }
+.size-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.small-text { font-size: 11.5px; }
+.error-text { color: var(--danger); margin: 6px 0; }
+
+/* Machine */
+.memory-bar { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin: 14px 0 6px;
+              border: 1px solid var(--border); }
+.memory-bar > span { display: block; height: 100%; }
+.disk-row { display: grid; grid-template-columns: minmax(260px, 420px) 1fr; gap: 12px; align-items: center;
+            margin-bottom: 8px; }
+.disk-name { overflow-wrap: anywhere; font-size: 13px; }
+.kind-training { color: var(--accent); border-color: var(--accent); }
+.kind-container, .kind-viewer, .kind-job, .kind-panel { color: #ae3ec9; border-color: #ae3ec9; }
+.chart-selection { fill: var(--accent); opacity: 0.15; }
+.chart-svg { cursor: crosshair; user-select: none; }

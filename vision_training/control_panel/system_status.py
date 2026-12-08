@@ -31,18 +31,26 @@ BYTES_PER_GIGABYTE = 1024 ** 3
 
 def read_memory_status() -> Dict[str, float]:
     """
-    Reads the total and available memory of the machine from /proc/meminfo, the available memory being the one the
-    queue compares with its margin before launching a training.
+    Reads the memory of the machine from /proc/meminfo: the total and available memory (the available memory being the
+    one the queue compares with its margin before launching a training) and how the kernel splits it, for the machine
+    page: the memory of the processes (anonymous), the page cache, the shared memory, the reclaimable kernel caches, the
+    free memory and the swap.
 
     Returns:
-        Dict[str, float]: 'total_gigabytes', 'available_gigabytes' and 'used_gigabytes'.
+        Dict[str, float]: 'total_gigabytes', 'available_gigabytes', 'used_gigabytes', 'free_gigabytes',
+            'anonymous_gigabytes', 'page_cache_gigabytes', 'shared_gigabytes', 'reclaimable_kernel_gigabytes',
+            'swap_total_gigabytes' and 'swap_used_gigabytes'.
     """
     values = {}
     for line in Path("/proc/meminfo").read_text().splitlines():
         name, value = line.split(":", maxsplit=1)
         values[name] = int(value.split()[0]) * 1024 / BYTES_PER_GIGABYTE
     return {"total_gigabytes": values["MemTotal"], "available_gigabytes": values["MemAvailable"],
-            "used_gigabytes": values["MemTotal"] - values["MemAvailable"]}
+            "used_gigabytes": values["MemTotal"] - values["MemAvailable"], "free_gigabytes": values["MemFree"],
+            "anonymous_gigabytes": values["AnonPages"], "page_cache_gigabytes": values["Cached"] + values["Buffers"],
+            "shared_gigabytes": values["Shmem"], "reclaimable_kernel_gigabytes": values["SReclaimable"],
+            "swap_total_gigabytes": values["SwapTotal"],
+            "swap_used_gigabytes": values["SwapTotal"] - values["SwapFree"]}
 
 
 def parse_gpu_value(text: str) -> Optional[float]:
@@ -262,8 +270,9 @@ def read_load_status() -> Dict[str, float]:
 
 class SystemMonitor:
     """
-    Samples the GPU utilization, the GPU power and the available memory every SAMPLING_INTERVAL_SECONDS in a background
-    thread, keeping the last hour for the curves of the dashboard.
+    Samples the GPU utilization, power and temperature, the available memory, the page cache, the swap used and the
+    load every SAMPLING_INTERVAL_SECONDS in a background thread, keeping the last hour for the curves of the dashboard
+    and of the machine page.
     """
 
     def __init__(self) -> None:
@@ -286,7 +295,11 @@ class SystemMonitor:
                 self.history.append({"time": time.time(),
                                      "gpu_utilization_percent": gpus[0]["utilization_percent"] if gpus else None,
                                      "gpu_power_watts": gpus[0]["power_watts"] if gpus else None,
-                                     "available_memory_gigabytes": memory["available_gigabytes"]})
+                                     "gpu_temperature_celsius": gpus[0]["temperature_celsius"] if gpus else None,
+                                     "available_memory_gigabytes": memory["available_gigabytes"],
+                                     "page_cache_gigabytes": memory["page_cache_gigabytes"],
+                                     "swap_used_gigabytes": memory["swap_used_gigabytes"],
+                                     "load_one_minute": os.getloadavg()[0]})
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"System sample failed: {error}", flush=True)
             time.sleep(SAMPLING_INTERVAL_SECONDS)
@@ -327,7 +340,8 @@ def route_system_status(request: PanelRequest) -> Dict[str, Any]:
 
 def route_system_history(request: PanelRequest) -> Dict[str, Any]:
     """
-    Answers the samples of the last hour (GPU utilization and power, available memory).
+    Answers the samples of the last hour (GPU utilization, power and temperature, available memory, page cache, swap,
+    load).
 
     Args:
         request (PanelRequest): The request.

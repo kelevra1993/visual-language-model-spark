@@ -454,7 +454,8 @@ def route_evaluation_summary(request: PanelRequest) -> Dict[str, Any]:
         Dict[str, Any]: 'columns' and 'rows' (dictionaries of texts).
     """
     run_folder = check_run_folder(path_text=request.require_query(name="run"), context=request.context)
-    evaluation_folder = check_run_subfolder(run_folder=run_folder, relative_path=request.require_query(name="evaluation"))
+    evaluation_folder = check_run_subfolder(run_folder=run_folder,
+                                            relative_path=request.require_query(name="evaluation"))
     summary_path = evaluation_folder / EVALUATION_SUMMARY_FILE_NAME
     if not summary_path.is_file():
         return {"columns": [], "rows": []}
@@ -487,18 +488,18 @@ def route_run_notes(request: PanelRequest) -> Dict[str, Any]:
     return {"notes": notes}
 
 
-def route_run_size(request: PanelRequest) -> Dict[str, Any]:
+def measure_run_parts(run_folder: Path) -> Dict[str, float]:
     """
-    Measures the disk space of a run, split by its top folders (checkpoints, evaluations, TensorBoard, exports), so
-    that the user sees what to clean; measured on demand since a run of many checkpoints takes a while to walk.
+    Measures the disk space of a run split by its top folders (checkpoints, evaluations, TensorBoard, exports), for
+    the size of the run page and the storage table of the machine page (machine_resources.py); a file removed while
+    the run is walked is left out.
 
     Args:
-        request (PanelRequest): The request, with the 'run' folder.
+        run_folder (Path): The run folder.
 
     Returns:
-        Dict[str, Any]: 'total_megabytes' and 'parts' (name and megabytes), the largest first.
+        Dict[str, float]: The bytes of every top folder, the files of the run folder itself under '(run folder files)'.
     """
-    run_folder = check_run_folder(path_text=request.require_query(name="run"), context=request.context)
     parts: Dict[str, float] = {}
     for current_folder, _, file_names in os.walk(top=run_folder):
         relative_parts = Path(current_folder).relative_to(run_folder).parts
@@ -508,6 +509,22 @@ def route_run_size(request: PanelRequest) -> Dict[str, Any]:
                 parts[part_name] = parts.get(part_name, 0.0) + os.path.getsize(Path(current_folder) / file_name)
             except OSError:
                 continue
+    return parts
+
+
+def route_run_size(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Measures the disk space of a run, split by its top folders (measure_run_parts), so that the user sees what to
+    clean; measured on demand since a run of many checkpoints takes a while to walk.
+
+    Args:
+        request (PanelRequest): The request, with the 'run' folder.
+
+    Returns:
+        Dict[str, Any]: 'total_megabytes' and 'parts' (name and megabytes), the largest first.
+    """
+    run_folder = check_run_folder(path_text=request.require_query(name="run"), context=request.context)
+    parts = measure_run_parts(run_folder=run_folder)
     return {"total_megabytes": sum(parts.values()) / 1024 ** 2,
             "parts": [{"name": name, "megabytes": size / 1024 ** 2}
                       for name, size in sorted(parts.items(), key=lambda item: item[1], reverse=True)]}

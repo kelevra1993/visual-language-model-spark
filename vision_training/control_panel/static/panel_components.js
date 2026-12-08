@@ -189,9 +189,10 @@ Panel.smoothValues = function (values, factor) {
 };
 
 // Line chart of curves: series of {name, steps, values, colour}, a title, optional logarithmic axis, smoothing and
-// percent display; the values of every series at the hovered iteration shown in a tooltip
-Panel.lineChart = function ({title, series, logarithmic = false, smoothing = 0, percent = false, height = 240,
-                             xLabel = "iteration"}) {
+// percent display; the values of every series at the hovered iteration shown in a tooltip, the iterations selected by
+// dragging zoomed in (fullSeries keeping every point), a double click going back to every iteration
+Panel.lineChart = function (options) {
+  const {title, series, logarithmic = false, smoothing = 0, percent = false, height = 240, fullSeries = null} = options;
   const width = 560, margin = {left: 58, right: 12, top: 26, bottom: 30};
   const container = Panel.element("div", {class: "chart"});
   const visibleSeries = series.filter((item) => item.steps.length);
@@ -293,14 +294,53 @@ Panel.lineChart = function ({title, series, logarithmic = false, smoothing = 0, 
     tooltip.style.top = `${event.clientY - box.top + 12}px`;
   });
   svg.addEventListener("mouseleave", () => { hoverLine.setAttribute("visibility", "hidden"); tooltip.hidden = true; });
+
+  // Zoom on the iterations selected by dragging, drawn as a shaded band while the mouse moves
+  const selection = add("rect", {y: margin.top, height: plotHeight, class: "chart-selection", visibility: "hidden"});
+  const readStep = (event) => {
+    const box = svg.getBoundingClientRect();
+    const mouseX = Math.min(Math.max((event.clientX - box.left) / box.width * width, margin.left), width - margin.right);
+    return {mouseX, step: minimumStep + (mouseX - margin.left) / plotWidth * (maximumStep - minimumStep)};
+  };
+  svg.addEventListener("mousedown", (event) => {
+    const start = readStep(event);
+    event.preventDefault();
+    const moveSelection = (moveEvent) => {
+      const current = readStep(moveEvent);
+      selection.setAttribute("x", Math.min(start.mouseX, current.mouseX));
+      selection.setAttribute("width", Math.abs(current.mouseX - start.mouseX));
+      selection.setAttribute("visibility", "visible");
+    };
+    window.addEventListener("mousemove", moveSelection);
+    window.addEventListener("mouseup", (upEvent) => {
+      window.removeEventListener("mousemove", moveSelection);
+      selection.setAttribute("visibility", "hidden");
+      const end = readStep(upEvent);
+      if (Math.abs(end.mouseX - start.mouseX) < 6) return;
+      const lowest = Math.min(start.step, end.step), highest = Math.max(start.step, end.step);
+      const zoomedSeries = series.map((item) => {
+        const kept = item.steps.map((step, index) => index).filter((index) => item.steps[index] >= lowest &&
+          item.steps[index] <= highest);
+        return {...item, steps: kept.map((index) => item.steps[index]), values: kept.map((index) => item.values[index])};
+      });
+      if (zoomedSeries.some((item) => item.steps.length)) {
+        container.replaceWith(Panel.lineChart({...options, series: zoomedSeries, fullSeries: fullSeries || series}));
+      }
+    }, {once: true});
+  });
+  if (fullSeries) {
+    svg.addEventListener("dblclick", () => container.replaceWith(Panel.lineChart({...options, series: fullSeries,
+      fullSeries: null})));
+  }
   const legend = visibleSeries.length > 1 ? Panel.element("div", {class: "chart-legend"}, visibleSeries.map((item, index) =>
     Panel.element("span", {}, [Panel.element("span", {class: "swatch",
       style: {background: item.colour || Panel.seriesColours[index % Panel.seriesColours.length]}}), item.name])))
     : null;
   const lastValues = visibleSeries.length === 1
     ? ` · last ${formatValue(visibleSeries[0].values[visibleSeries[0].values.length - 1])}` : "";
+  const zoomNote = fullSeries ? " · zoomed, double-click to see every iteration" : "";
   container.append(...[Panel.element("div", {class: "chart-title", title}, [title,
-    Panel.element("span", {class: "muted"}, [lastValues])]), svg, tooltip, legend].filter(Boolean));
+    Panel.element("span", {class: "muted"}, [lastValues + zoomNote])]), svg, tooltip, legend].filter(Boolean));
   return container;
 };
 

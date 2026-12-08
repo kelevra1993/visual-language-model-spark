@@ -4,7 +4,8 @@ tutorial run configurations) listed by task and folder, read as text and as a li
 above each one, edited setting by setting (the value of its line replaced, every comment kept) or as a whole text,
 created from another file, checked as a training would load them (the run name and the run folder they give, whether
 that run exists and where it would resume), compared with another configuration (a launch file with the saved
-configuration of a run), and launched as a training, at once or through the training queue (job_manager.py). Every
+configuration of a run), and launched as a training, at once or through the training queue (job_manager.py); the
+saved configuration of a run is relaunched from a copy in '<state folder>/resume_configurations/' to resume it. Every
 overwritten file is first copied to '<state folder>/configuration_backups/'.
 """
 
@@ -450,7 +451,8 @@ def route_check_paths(request: PanelRequest) -> Dict[str, Any]:
         Dict[str, Any]: 'valid' (exit code 0) and 'output'.
     """
     path = check_configuration_path(path_text=request.require_body(name="path"), context=request.context)
-    completed = subprocess.run(args=[str(request.context.python_executable), "-m", "vision_training.check_configuration",
+    completed = subprocess.run(args=[str(request.context.python_executable), "-m",
+                                     "vision_training.check_configuration",
                                      f"--configuration_path={path}", "--check_paths"],
                                cwd=request.context.repository_root, capture_output=True, text=True, timeout=600)
     return {"valid": completed.returncode == 0, "output": completed.stdout + completed.stderr}

@@ -70,7 +70,8 @@ def describe_action(parser: argparse.ArgumentParser, action: argparse.Action) ->
     return {"dest": action.dest, "option_strings": list(action.option_strings), "help": help_text, "kind": kind,
             "default": describe_value(value=action.default), "required": bool(action.required),
             "choices": describe_value(value=list(action.choices)) if action.choices is not None else None,
-            "nargs": action.nargs if isinstance(action.nargs, (str, int)) or action.nargs is None else str(action.nargs),
+            "nargs": action.nargs if isinstance(action.nargs, (str, int)) or action.nargs is None
+            else str(action.nargs),
             "type": type_name, "metavar": describe_value(value=action.metavar)}
 
 
