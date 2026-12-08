@@ -1,10 +1,11 @@
 """
 Tests of scripts/models/publish_pretrained_model.py, the publication of the pretrained models by the owner of the
-bucket, gcloud being replaced by a copy into a local folder served over HTTP: a run and a name are uploaded, downloaded
-back, installed and recorded in the manifest and the README, a model already published from the last checkpoint of its
-run is left alone and the script launched without arguments publishes again every model whose run holds a newer
-checkpoint. Without a bucket the models are installed on this machine only, a dry run builds nothing that stays, and
-the free storage guard and a refused confirmation upload nothing. The command line requires a run and a name
+shared Google Drive folder, rclone being replaced by a copy into a local folder served over HTTP: a run and a name are
+uploaded under '<task>/<name>/iteration_<n>/', the folder shared, the model downloaded back by its Drive file
+identifiers, installed and recorded in the manifest and the README, a model already published from the last checkpoint
+of its run is left alone and the script launched without arguments publishes again every model whose run holds a newer
+checkpoint. Without a Drive folder the models are installed on this machine only, a dry run builds nothing that stays,
+and the free space guard and a refused confirmation upload nothing. The command line requires a run and a name
 together, and refuses a name that is not lowercase words joined by dashes before anything is built.
 """
 
@@ -17,44 +18,48 @@ from pathlib import Path
 from typing import List
 
 from scripts.models import publish_pretrained_model
-from scripts.models.publish_pretrained_model import (FREE_TIER_STORAGE_BYTES, parse_publication_arguments,
-                                                     publish_pretrained_models)
-from vision_training.models.pretrained_models import (PUBLICATION_RECORD_NAME, ensure_pretrained_model,
-                                                      get_model_storage_path, read_manifest)
+from scripts.models.publish_pretrained_model import parse_publication_arguments, publish_pretrained_models
+from vision_training.models.pretrained_models import (DRIVE_FILE_IDENTIFIER_KEY, PUBLICATION_RECORD_NAME,
+                                                      ensure_pretrained_model, get_model_storage_path, read_manifest)
 from vision_training.trainers.checkpointing import get_checkpoint_path
-from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_BUCKET_NAME, copy_bucket_object,
-                                                      list_models_folder, move_models_folder, save_later_checkpoint,
-                                                      serve_folder, write_classifier_run)
+from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_DRIVE_FOLDER, copy_drive_file,
+                                                      list_models_folder, map_drive_path, move_models_folder,
+                                                      save_later_checkpoint, serve_folder, write_classifier_run)
 
 # Name of the published model of the tests
 MODEL_NAME = "shapes-classification-small"
 
+# Public link the stand-in of rclone gives the shared folder
+LOCAL_FOLDER_URL = "https://drive.google.com/open?id=local-folder"
 
-class FakeGcloud:
+
+class FakeRclone:
     """
-    Stands for the gcloud commands of the publication: the size of the bucket ('storage du'), the account
-    ('config get-value account') and the uploads ('storage cp --no-clobber'), copied into the served folder and
-    recorded.
+    Stands for the rclone commands of the publication: the free space of the Drive ('about'), the creation and sharing
+    of the folder ('mkdir', 'link'), the uploads ('copyto --checksum'), copied into the served folder and
+    recorded, and the listing of a version folder ('lsjson'), the Drive file identifier of a file being its path in the
+    served folder.
     """
 
-    def __init__(self, served_folder: Path, stored_bytes: int) -> None:
+    def __init__(self, served_folder: Path, free_bytes: int) -> None:
         """
         Prepares the fake commands.
 
         Args:
-            served_folder (Path): The served folder holding the local bucket.
-            stored_bytes (int): The bytes the bucket is said to hold.
+            served_folder (Path): The served folder standing for the shared Drive folder.
+            free_bytes (int): The free bytes the Drive is said to have.
         """
         self.served_folder = served_folder
-        self.stored_bytes = stored_bytes
-        self.uploaded_objects: List[str] = []
+        self.free_bytes = free_bytes
+        self.uploaded_paths: List[str] = []
+        self.shared_folders: List[str] = []
 
     def __call__(self, arguments: List[str]) -> str:
         """
-        Answers one gcloud command as gcloud prints it.
+        Answers one rclone command as rclone prints it.
 
         Args:
-            arguments (List[str]): The arguments of gcloud.
+            arguments (List[str]): The arguments of rclone.
 
         Returns:
             str: The standard output of the command.
@@ -62,51 +67,91 @@ class FakeGcloud:
         Raises:
             ValueError: If the command is not one of the publication.
         """
-        if arguments[:3] == ["storage", "du", "--summarize"]:
-            return f"{self.stored_bytes}  {arguments[3]}\n"
-        if arguments == ["config", "get-value", "account"]:
-            return "owner@example.com\n"
-        if arguments[:3] == ["storage", "cp", "--no-clobber"]:
-            copy_bucket_object(source_path=Path(arguments[3]), served_folder=self.served_folder,
-                               object_url=arguments[4])
-            self.uploaded_objects.append(arguments[4])
+        if arguments[0] == "about" and arguments[2:] == ["--json"]:
+            return json.dumps(obj={"total": 10 * self.free_bytes, "used": 0, "free": self.free_bytes})
+        if arguments[0] == "mkdir":
+            map_drive_path(remote_path=arguments[1], served_folder=self.served_folder).mkdir(parents=True,
+                                                                                            exist_ok=True)
             return ""
-        raise ValueError(f"Unexpected gcloud command: {arguments}")
+        if arguments[0] == "link":
+            self.shared_folders.append(arguments[1])
+            return f"{LOCAL_FOLDER_URL}\n"
+        if arguments[0] == "copyto" and arguments[3:] == ["--checksum"]:
+            copy_drive_file(source_path=Path(arguments[1]), served_folder=self.served_folder, remote_path=arguments[2])
+            self.uploaded_paths.append(arguments[2])
+            return ""
+        if arguments[0] == "lsjson" and arguments[2:] == ["--recursive", "--files-only"]:
+            version_folder = map_drive_path(remote_path=arguments[1], served_folder=self.served_folder)
+            return json.dumps(obj=[{"Path": file_path.relative_to(version_folder).as_posix(),
+                                    "ID": file_path.relative_to(self.served_folder).as_posix()}
+                                   for file_path in sorted(version_folder.rglob(pattern="*")) if file_path.is_file()])
+        raise ValueError(f"Unexpected rclone command: {arguments}")
+
+
+def replace_rclone(monkeypatch: pytest.MonkeyPatch, served_folder: Path, free_bytes: int) -> FakeRclone:
+    """
+    Replaces rclone by its stand-in and removes the wait of the first sharing, for every publication test.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the functions of the script.
+        served_folder (Path): The served folder standing for the shared Drive folder.
+        free_bytes (int): The free bytes the Drive is said to have.
+
+    Returns:
+        FakeRclone: The stand-in, recording the uploads and the sharings.
+    """
+    fake_rclone = FakeRclone(served_folder=served_folder, free_bytes=free_bytes)
+    monkeypatch.setattr(target=publish_pretrained_model, name="run_rclone", value=fake_rclone)
+    monkeypatch.setattr(target=publish_pretrained_model, name="SHARING_PROPAGATION_SECONDS", value=0.0)
+    return fake_rclone
 
 
 def test_publication_uploads_records_and_publishes_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                          capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies the publication of a run under a name: its files uploaded under '<name>/iteration_<n>/', the model
-    downloaded back and installed with its record, the manifest and the README naming it; a second call is a no-op,
-    and after a newer checkpoint the call without arguments publishes it again, both versions staying in the bucket.
+    Verifies the publication of a run under a name: the folder shared, its files uploaded under
+    '<task>/<name>/iteration_<n>/' (a leftover of a failed upload replaced), the model downloaded back by its Drive
+    file identifiers and installed with its record, the manifest and the README naming it and the link of the folder;
+    a second call is a no-op, and after a newer checkpoint the call without arguments publishes it again, both versions
+    staying in the folder.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
-        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder and replacing gcloud.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder and replacing rclone.
         capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
     """
     _, classifier, _ = write_classifier_run(run_folder=tmp_path / "run")
-    fake_gcloud = FakeGcloud(served_folder=tmp_path / "served", stored_bytes=0)
-    monkeypatch.setattr(target=publish_pretrained_model, name="run_gcloud", value=fake_gcloud)
+    fake_rclone = replace_rclone(monkeypatch=monkeypatch, served_folder=tmp_path / "served", free_bytes=10 ** 12)
+
+    # A leftover of an upload that failed earlier, replaced by the publication
+    leftover_path = tmp_path / "served" / get_model_storage_path(task="classification", model_name=MODEL_NAME,
+                                                                 iteration=FIRST_RUN_ITERATION) / "data.json"
+    leftover_path.parent.mkdir(parents=True)
+    leftover_path.write_text(data="{}")
     with serve_folder(folder=tmp_path / "served") as storage_url:
         models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                            storage_url=storage_url)
         assert publish_pretrained_models(experiment_folder=tmp_path / "run", model_name=MODEL_NAME, dry_run=False,
                                          assume_yes=True, models_folder=models_folder) == 0
 
-        # The upload, the manifest entry, the installed copy and the README
+        # The sharing, the upload, the manifest entry with its file identifiers, the installed copy and the README
         manifest = read_manifest(manifest_path=models_folder / "manifest.json")
         model_entry = manifest["models"][MODEL_NAME]
+        assert (manifest["drive_folder"], manifest["drive_folder_url"]) == (LOCAL_DRIVE_FOLDER, LOCAL_FOLDER_URL)
+        assert fake_rclone.shared_folders == [LOCAL_DRIVE_FOLDER]
         assert (model_entry["iteration"], model_entry["weights"], model_entry["task"]) == \
             (FIRST_RUN_ITERATION, "averaged", "classification")
         assert model_entry["source_experiment_folder"] == str(tmp_path / "run")
-        storage_path = get_model_storage_path(model_name=MODEL_NAME, iteration=FIRST_RUN_ITERATION)
-        assert sorted(fake_gcloud.uploaded_objects) == sorted(f"gs://{LOCAL_BUCKET_NAME}/{storage_path}/{path}"
-                                                              for path in model_entry["files"])
+        storage_path = get_model_storage_path(task="classification", model_name=MODEL_NAME,
+                                              iteration=FIRST_RUN_ITERATION)
+        assert sorted(fake_rclone.uploaded_paths) == sorted(f"{LOCAL_DRIVE_FOLDER}/{storage_path}/{path}"
+                                                            for path in model_entry["files"])
+        assert {path: file_description[DRIVE_FILE_IDENTIFIER_KEY] for path, file_description in
+                model_entry["files"].items()} == {path: f"{storage_path}/{path}" for path in model_entry["files"]}
         assert json.loads(s=(models_folder / MODEL_NAME / PUBLICATION_RECORD_NAME).read_text()) == model_entry
-        assert f"| {MODEL_NAME} | classification | run | 3 | averaged |" in \
-            (models_folder / "README.md").read_text()
+        models_readme = (models_folder / "README.md").read_text()
+        assert f"| {MODEL_NAME} | classification | run | 3 | averaged |" in models_readme
+        assert f"[shared Google Drive folder]({LOCAL_FOLDER_URL})" in models_readme
         assert list_models_folder(models_folder=models_folder) == ["README.md", "manifest.json", MODEL_NAME]
 
         # Nothing newer to publish, then a newer checkpoint published again without arguments
@@ -121,25 +166,25 @@ def test_publication_uploads_records_and_publishes_again(tmp_path: Path, monkeyp
     assert manifest["models"][MODEL_NAME]["iteration"] == FIRST_RUN_ITERATION + 2
     assert get_checkpoint_path(experiment_folder=models_folder / MODEL_NAME, iteration=None).name == \
         f"model_{FIRST_RUN_ITERATION + 2:06}.pt"
-    assert sorted(path.name for path in (tmp_path / "served" / LOCAL_BUCKET_NAME / MODEL_NAME).iterdir()) == \
+    assert sorted(path.name for path in (tmp_path / "served" / "classification" / MODEL_NAME).iterdir()) == \
         [f"iteration_{FIRST_RUN_ITERATION}", f"iteration_{FIRST_RUN_ITERATION + 2}"]
 
 
-def test_publication_without_bucket_installs_on_this_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_publication_without_drive_folder_installs_on_this_machine(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    Verifies that without a bucket in the manifest nothing is uploaded: the model is installed on this machine only,
-    without publication record, so that the launches use it as it is, the manifest staying empty; and that a dry run
-    leaves nothing.
+    Verifies that without a Drive folder in the manifest nothing is uploaded: the model is installed on this machine
+    only, without publication record, so that the launches use it as it is, the manifest staying empty; and that a
+    dry run leaves nothing.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
-        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder and replacing gcloud.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder and replacing rclone.
     """
     write_classifier_run(run_folder=tmp_path / "run")
-    fake_gcloud = FakeGcloud(served_folder=tmp_path / "served", stored_bytes=0)
-    monkeypatch.setattr(target=publish_pretrained_model, name="run_gcloud", value=fake_gcloud)
+    fake_rclone = replace_rclone(monkeypatch=monkeypatch, served_folder=tmp_path / "served", free_bytes=10 ** 12)
     models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
-                                       storage_url="http://127.0.0.1:9", bucket=None)
+                                       storage_url="http://127.0.0.1:9", drive_folder=None)
 
     assert publish_pretrained_models(experiment_folder=tmp_path / "run", model_name=MODEL_NAME, dry_run=True,
                                      assume_yes=True, models_folder=models_folder) == 0
@@ -147,42 +192,42 @@ def test_publication_without_bucket_installs_on_this_machine(tmp_path: Path, mon
 
     assert publish_pretrained_models(experiment_folder=tmp_path / "run", model_name=MODEL_NAME, dry_run=False,
                                      assume_yes=True, models_folder=models_folder) == 0
-    assert fake_gcloud.uploaded_objects == []
+    assert fake_rclone.uploaded_paths == [] and fake_rclone.shared_folders == []
     assert read_manifest(manifest_path=models_folder / "manifest.json")["models"] == {}
     assert list_models_folder(models_folder=models_folder) == ["manifest.json", MODEL_NAME]
     assert not (models_folder / MODEL_NAME / PUBLICATION_RECORD_NAME).exists()
     assert not ensure_pretrained_model(model_folder=models_folder / MODEL_NAME, manifest={
-        "bucket": None, "models": {}}, models_folder=models_folder)
+        "drive_folder": None, "drive_folder_url": None, "models": {}}, models_folder=models_folder)
 
 
-@pytest.mark.parametrize(argnames=["stored_bytes", "answer", "expected_exit_code"], argvalues=[
-    (FREE_TIER_STORAGE_BYTES - 1000, "y", 1), (0, "n", 0), (0, "", 0)])
+@pytest.mark.parametrize(argnames=["free_bytes", "answer", "expected_exit_code"], argvalues=[
+    (1000, "y", 1), (10 ** 12, "n", 0), (10 ** 12, "", 0)])
 def test_guard_and_refused_confirmation_upload_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                       stored_bytes: int, answer: str,
-                                                       expected_exit_code: int) -> None:
+                                                       free_bytes: int, answer: str, expected_exit_code: int) -> None:
     """
-    Verifies that a publication taking the bucket beyond the free storage is refused, and that a confirmation answered
-    no or left empty uploads nothing, the manifest staying empty and no staging folder being left.
+    Verifies that a publication larger than the free space of the Drive is refused, and that a confirmation answered
+    no or left empty uploads and shares nothing, the manifest staying empty and no staging folder being left.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
-        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder, replacing gcloud and the answer.
-        stored_bytes (int): The bytes the bucket is said to hold.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture moving the models folder, replacing rclone and the answer.
+        free_bytes (int): The free bytes the Drive is said to have.
         answer (str): The answer to the confirmation.
         expected_exit_code (int): The exit code of the publication.
     """
     write_classifier_run(run_folder=tmp_path / "run")
-    fake_gcloud = FakeGcloud(served_folder=tmp_path / "served", stored_bytes=stored_bytes)
-    monkeypatch.setattr(target=publish_pretrained_model, name="run_gcloud", value=fake_gcloud)
+    fake_rclone = replace_rclone(monkeypatch=monkeypatch, served_folder=tmp_path / "served", free_bytes=free_bytes)
     monkeypatch.setattr(target=sys, name="stdin", value=io.StringIO(initial_value=f"{answer}\n"))
     models_folder = move_models_folder(monkeypatch=monkeypatch, repository_root=tmp_path / "repository",
                                        storage_url="http://127.0.0.1:9")
 
     assert publish_pretrained_models(experiment_folder=tmp_path / "run", model_name=MODEL_NAME, dry_run=False,
                                      assume_yes=False, models_folder=models_folder) == expected_exit_code
-    assert fake_gcloud.uploaded_objects == []
+    assert fake_rclone.uploaded_paths == [] and fake_rclone.shared_folders == []
     assert read_manifest(manifest_path=models_folder / "manifest.json")["models"] == {}
     assert list_models_folder(models_folder=models_folder) == ["manifest.json"]
+
+
 
 
 @pytest.mark.parametrize(argnames="model_name", argvalues=["Shapes-Small", "shapes_small", "-shapes", "shapes--small"])

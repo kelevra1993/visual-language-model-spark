@@ -1,21 +1,24 @@
 """
-Publication of the pretrained models shared with the users of the repository, run by the owner of the public Google
-Cloud Storage bucket named in 'pretrained_models/manifest.json'. Given a trained run and a name, the last checkpoint of
-the run is trimmed into a published model folder (build_published_folder of vision_training/models/pretrained_models.py:
-the moving average of the weights when the run kept one, its trained weights otherwise, without the optimizer state),
-uploaded with gcloud under '<name>/iteration_<n>/', downloaded back over public HTTPS to check it, installed into
-'pretrained_models/<name>' and recorded in the manifest and in 'pretrained_models/README.md'. Launched without
-arguments, every published model whose run of this machine holds a newer checkpoint is published again. The users then
-receive the new versions after a 'git pull', at their next training (ensure_pretrained_models) or with
-scripts/models/download_pretrained_models.py. Without a bucket in the manifest nothing is uploaded: the models are
-installed for this machine only.
+Publication of the pretrained models shared with the users of the repository, run by the owner of the Google Drive
+folder named in 'pretrained_models/manifest.json' ('drive_folder', an rclone path of their machine). Given a trained run
+and a name, the last checkpoint of the run is trimmed into a published model folder (build_published_folder of
+vision_training/models/pretrained_models.py: the moving average of the weights when the run kept one, its trained
+weights otherwise, without the optimizer state), uploaded with rclone under '<task>/<name>/iteration_<n>/' of the
+folder, which is shared with anyone who has its link, downloaded back over public HTTPS without account to check it,
+installed into 'pretrained_models/<name>' and recorded in the manifest (with the Drive file identifier of every file)
+and in 'pretrained_models/README.md'. Launched without arguments, every published model whose run of this machine holds
+a newer checkpoint is published again. The users then receive the new versions after a 'git pull', at their next
+training (ensure_pretrained_models) or with scripts/models/download_pretrained_models.py. Without a Drive folder in the
+manifest nothing is uploaded: the models are installed for this machine only.
 """
 
 import argparse
 import datetime
+import json
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 
 from pathlib import Path
@@ -23,18 +26,18 @@ from typing import Any, Dict, List, Optional
 
 from vision_training.core.contracts import EvaluationTable
 from vision_training.evaluation.report_formatting import build_table_renderables, print_report
-from vision_training.models.pretrained_models import (MANIFEST_FILE_NAME, MODEL_NAME_PATTERN,
-                                                      PRETRAINED_MODELS_FOLDER, PRETRAINED_MODELS_FOLDER_NAME,
-                                                      build_published_folder, count_model_bytes,
-                                                      download_pretrained_model, get_model_storage_path,
-                                                      get_storage_base_url, read_manifest, write_manifest)
+from vision_training.models.pretrained_models import (DRIVE_FILE_IDENTIFIER_KEY, MANIFEST_FILE_NAME,
+                                                      MODEL_NAME_PATTERN, PRETRAINED_MODELS_FOLDER,
+                                                      PRETRAINED_MODELS_FOLDER_NAME, build_published_folder,
+                                                      count_model_bytes, download_pretrained_model,
+                                                      get_model_storage_path, read_manifest, write_manifest)
 from vision_training.trainers.checkpointing import get_last_checkpoint_iteration
 from vision_training.trainers.metric_tracking import MetricTracker
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
-# Free Standard storage of Google Cloud Storage per billing account, in the regions us-east1, us-west1 and us-central1,
-# beyond which a publication is refused, the older versions kept in the bucket counting too
-FREE_TIER_STORAGE_BYTES = 5_000_000_000
+# Wait after the Drive folder is first shared, the files inside it becoming readable without account after about 20
+# seconds, before they are downloaded back
+SHARING_PROPAGATION_SECONDS = 30.0
 
 # README of the published models, written again from the manifest at every publication
 MODELS_README_NAME = "README.md"
@@ -213,81 +216,112 @@ def build_publication_table(publications: List[Dict[str, Any]]) -> EvaluationTab
             "legend": "Weights: 'averaged' for the moving average of the weights of the run, 'trained' otherwise."}
 
 
-def run_gcloud(arguments: List[str]) -> str:
+def run_rclone(arguments: List[str]) -> str:
     """
-    Runs a gcloud command of the publication (bucket size, account, upload) with the account logged in on this
-    machine, the owner of the bucket.
+    Runs an rclone command of the publication (free space, folder creation and sharing, upload, listing) with the
+    Google Drive remote configured on this machine, the account owning the shared folder.
 
     Args:
-        arguments (List[str]): The arguments of gcloud, e.g. ["storage", "du", "--summarize", "gs://<bucket>"].
+        arguments (List[str]): The arguments of rclone, e.g. ["about", "google_drive:", "--json"].
 
     Returns:
         str: The standard output of the command.
 
     Raises:
-        FileNotFoundError: If gcloud is not installed.
+        FileNotFoundError: If rclone is not installed.
         RuntimeError: If the command fails, with its error output.
     """
-    if shutil.which(cmd="gcloud") is None:
-        raise FileNotFoundError("gcloud is not installed: the publication uploads with the Google Cloud CLI "
-                                "(https://cloud.google.com/sdk/docs/install).")
-    completed_process = subprocess.run(args=["gcloud", *arguments], capture_output=True, text=True, check=False)
+    if shutil.which(cmd="rclone") is None:
+        raise FileNotFoundError("rclone is not installed: the publication uploads to Google Drive with rclone "
+                                "(https://rclone.org/install/), its remote created once with 'rclone config create "
+                                "google_drive drive scope=drive'.")
+    completed_process = subprocess.run(args=["rclone", *arguments], capture_output=True, text=True, check=False)
     if completed_process.returncode != 0:
-        raise RuntimeError(f"'gcloud {' '.join(arguments)}' failed: {completed_process.stderr.strip()}")
+        raise RuntimeError(f"'rclone {' '.join(arguments)}' failed: {completed_process.stderr.strip()}")
     return completed_process.stdout
 
 
-def measure_bucket_bytes(bucket: str) -> int:
+def read_drive_free_bytes(drive_folder: str) -> int:
     """
-    Measures the bytes stored in the bucket of the published models, every version kept, so that a publication never
-    takes the bucket beyond the free storage (FREE_TIER_STORAGE_BYTES).
+    Reads the free space of the Drive holding the shared folder, so that a publication never fills the Drive of the
+    owner, every version of the models being kept.
 
     Args:
-        bucket (str): The name of the bucket.
+        drive_folder (str): The shared folder, an rclone path '<remote>:<folder>'.
 
     Returns:
-        int: The bytes stored, 0 for an empty bucket.
+        int: The free bytes of the Drive.
 
     Raises:
-        ValueError: If gcloud prints a size that is not a number of bytes.
+        ValueError: If rclone does not give the free space.
     """
-    # 'gcloud storage du --summarize' prints '<bytes>  gs://<bucket>', an empty output being read as an empty bucket
-    output = run_gcloud(arguments=["storage", "du", "--summarize", f"gs://{bucket}"]).split()
-    if not output:
-        return 0
-    if not output[0].isdigit():
-        raise ValueError(f"Expected 'gcloud storage du --summarize gs://{bucket}' to start with a number of bytes, "
-                         f"got {' '.join(output)!r}.")
-    return int(output[0])
+    # 'rclone about <remote>: --json' gives the quota of the whole Drive of the remote
+    remote = drive_folder.split(":", maxsplit=1)[0] + ":"
+    quota = json.loads(s=run_rclone(arguments=["about", remote, "--json"]))
+    if not isinstance(quota.get("free"), int):
+        raise ValueError(f"Expected 'rclone about {remote} --json' to give the free bytes, got {quota}.")
+    return quota["free"]
 
 
-def upload_published_folder(published_folder: Path, bucket: str, model_name: str, iteration: int) -> None:
+def share_drive_folder(drive_folder: str) -> str:
     """
-    Uploads the files of a built model folder to its version folder of the bucket ('<name>/iteration_<n>/'), file by
-    file at their path in the folder. An object already there is never overwritten (--no-clobber), the download that
-    follows checking it against the manifest entry.
+    Creates the shared folder when it does not exist and shares it with anyone who has its link, read only, so that
+    every file uploaded inside it is downloaded without account by its Drive file identifier. Sharing an already shared
+    folder changes nothing.
+
+    Args:
+        drive_folder (str): The shared folder, an rclone path '<remote>:<folder>'.
+
+    Returns:
+        str: The public link of the folder, e.g. 'https://drive.google.com/open?id=<identifier>'.
+    """
+    run_rclone(arguments=["mkdir", drive_folder])
+    return run_rclone(arguments=["link", drive_folder]).strip()
+
+
+def upload_published_folder(published_folder: Path, drive_folder: str, storage_path: str) -> Dict[str, str]:
+    """
+    Uploads the files of a built model folder to its version folder in the shared Drive folder
+    ('<task>/<name>/iteration_<n>/'), file by file at their path in the folder, then lists them to read their Drive file
+    identifiers, from which the users download them. A file already there with the same size and MD5 is skipped
+    (--checksum) and any other is replaced, so that a publication launched again after a failed upload replaces its
+    leftovers; the download that follows checks every file against the manifest entry.
 
     Args:
         published_folder (Path): The built model folder.
-        bucket (str): The name of the bucket.
-        model_name (str): The name of the model.
-        iteration (int): The published iteration.
+        drive_folder (str): The shared folder, an rclone path '<remote>:<folder>'.
+        storage_path (str): The version folder inside the shared folder (get_model_storage_path).
+
+    Returns:
+        Dict[str, str]: The Drive file identifier of every file, keyed by its path in the model folder.
+
+    Raises:
+        RuntimeError: If an uploaded file is missing from the listing of the version folder.
     """
-    storage_path = get_model_storage_path(model_name=model_name, iteration=iteration)
-    for file_path in sorted(published_folder.rglob(pattern="*")):
-        if file_path.is_file():
-            relative_path = file_path.relative_to(published_folder).as_posix()
-            print_color(color="blue", output=f"Uploading {relative_path} ({file_path.stat().st_size / 1e6:.1f} "
-                                             f"Megabytes)", indent=1)
-            run_gcloud(arguments=["storage", "cp", "--no-clobber", str(file_path),
-                                  f"gs://{bucket}/{storage_path}/{relative_path}"])
+    version_folder = f"{drive_folder}/{storage_path}"
+    relative_paths = [file_path.relative_to(published_folder).as_posix()
+                      for file_path in sorted(published_folder.rglob(pattern="*")) if file_path.is_file()]
+    for relative_path in relative_paths:
+        print_color(color="blue", output=f"Uploading {relative_path} "
+                                         f"({(published_folder / relative_path).stat().st_size / 1e6:.1f} Megabytes)",
+                    indent=1)
+        run_rclone(arguments=["copyto", str(published_folder / relative_path), f"{version_folder}/{relative_path}",
+                              "--checksum"])
+
+    # Drive file identifier of every uploaded file, from the listing of the version folder
+    listing = json.loads(s=run_rclone(arguments=["lsjson", version_folder, "--recursive", "--files-only"]))
+    file_identifiers = {listed_file["Path"]: listed_file["ID"] for listed_file in listing}
+    missing_paths = [relative_path for relative_path in relative_paths if relative_path not in file_identifiers]
+    if missing_paths:
+        raise RuntimeError(f"The files {missing_paths} are missing from {version_folder} after their upload.")
+    return {relative_path: file_identifiers[relative_path] for relative_path in relative_paths}
 
 
 def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
     """
     Writes the README of the published models from the manifest, at every publication, so that the users find the
-    models, their sizes and the commands to download and use them next to the downloaded folders, and the owner of the
-    bucket the commands of a publication.
+    models, their sizes, the shared Drive folder and the commands to download and use them next to the downloaded
+    folders, and the owner of the Drive folder the commands of a publication.
 
     Args:
         manifest (Dict[str, Any]): The manifest of the published models.
@@ -301,7 +335,9 @@ def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
     models_table = "\n".join(["| Name | Task | Run | Iteration | Weights | Megabytes | Published |",
                               "| --- | --- | --- | ---: | --- | ---: | --- |", *model_rows]) if model_rows else \
         "No model is published yet."
-    bucket_text = f"`gs://{manifest['bucket']}`" if manifest["bucket"] is not None else "not set yet"
+    folder_link = f"[shared Google Drive folder]({manifest['drive_folder_url']})" \
+        if manifest["drive_folder_url"] is not None else "Google Drive folder shared with anyone who has its link"
+    drive_folder_text = f"`{manifest['drive_folder']}`" if manifest["drive_folder"] is not None else "not set yet"
 
     readme_lines = [
         "# Pretrained Models",
@@ -317,9 +353,9 @@ def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
         "- [Publishing A Model](#publishing-a-model)",
         "",
         "## Description",
-        "This folder holds the models trained for this repository and shared with its users. Git tracks only "
-        "`manifest.json` and this file. The model folders are downloaded from a public Google Cloud Storage bucket, "
-        "without an account.",
+        f"This folder holds the models trained for this repository and shared with its users. Git tracks only "
+        f"`manifest.json` and this file. The model folders are downloaded from a {folder_link}, one subfolder per "
+        f"task, without an account.",
         "",
         "Each model is the last checkpoint of a training run. It keeps the moving average of the weights when the run "
         "kept one (`averaged`), and the trained weights otherwise (`trained`). The optimizer state is left out.",
@@ -362,33 +398,27 @@ def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
         "`check_configuration --check_paths` does the same.",
         "",
         "## Publishing A Model",
-        f"Only the owner of the bucket publishes. The bucket is {bucket_text}.",
+        f"Only the owner of the Drive folder publishes. The folder is {drive_folder_text}, as rclone names it on the "
+        f"machine of the owner.",
         "",
-        "Before the first publication, the owner creates the bucket once, in a region of the free tier, and lets "
-        "anyone read it.",
+        "Before the first publication, the owner installs rclone and connects it to their Google Drive once. On a "
+        "machine without a browser, rclone prints an `rclone authorize` command to run on one that has a browser.",
         "",
         "```bash",
-        "# Log in with the account that owns the bucket",
-        "gcloud auth login",
+        "# Install rclone",
+        "sudo -v ; curl https://rclone.org/install.sh | sudo bash",
         "",
-        "# Create the bucket in a free tier region, without soft delete",
-        "gcloud storage buckets create gs://<bucket> --project=<project> --location=us-central1 "
-        "--default-storage-class=STANDARD --uniform-bucket-level-access --soft-delete-duration=0",
-        "",
-        "# Let anyone read the models over HTTPS",
-        "gcloud storage buckets add-iam-policy-binding gs://<bucket> --member=allUsers "
-        "--role=roles/storage.objectViewer",
-        "",
-        "# Get an email if the bill of the billing account reaches one dollar",
-        "gcloud billing budgets create --billing-account=<billing account> --display-name=pretrained-models "
-        "--budget-amount=1USD --threshold-rule=percent=0.5",
+        "# Connect it to the Google Drive of the owner",
+        "rclone config create google_drive drive scope=drive",
         "```",
         "",
-        "Then write the bucket name in `manifest.json` (`\"bucket\": \"<bucket>\"`) and commit it. Until then, the "
-        "script installs the models on this machine only.",
+        "Then write the folder in `manifest.json` (`\"drive_folder\": \"google_drive:<folder>\"`) and commit it. Until "
+        "then, the script installs the models on this machine only. The first publication creates the folder and "
+        "shares it with anyone who has its link.",
         "",
         "Each time a run should be shared, publish its last checkpoint. The script shows the models, asks for a "
-        "confirmation, uploads them, downloads them back to check them, and updates `manifest.json` and this file.",
+        "confirmation, uploads them, downloads them back without an account to check them, and updates "
+        "`manifest.json` and this file.",
         "",
         "```bash",
         "# Publish the last checkpoint of a run under a name",
@@ -401,10 +431,9 @@ def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
         "uv run python -m scripts.models.publish_pretrained_model --dry_run",
         "```",
         "",
-        f"Every version stays in the bucket under `<name>/iteration_<n>/`, so that an older commit still downloads "
-        f"its models. A publication taking the bucket beyond {FREE_TIER_STORAGE_BYTES / 1e9:.0f} gigabytes, the free "
-        f"storage, is refused. Delete an old version with `gcloud storage rm --recursive "
-        f"gs://<bucket>/<name>/iteration_<n>`.",
+        "Every version stays in the folder under `<task>/<name>/iteration_<n>/`, so that an older commit still "
+        "downloads its models. A publication larger than the free space of the Drive is refused. Delete an old "
+        "version with `rclone purge \"google_drive:<folder>/<task>/<name>/iteration_<n>\"`.",
         "",
         "Commit `manifest.json` and this file after a publication. The users receive the new versions after a "
         "`git pull`.",
@@ -415,7 +444,7 @@ def write_models_readme(manifest: Dict[str, Any], readme_path: Path) -> None:
 def install_published_folder(published_folder: Path, model_folder: Path) -> None:
     """
     Installs a built model folder at its place in the models folder of this machine, replacing the previous copy, for
-    a publication without bucket: the folder holds no publication record, so that the launches use it as it is.
+    a publication without Drive folder: the folder holds no publication record, so that the launches use it as it is.
 
     Args:
         published_folder (Path): The built model folder.
@@ -427,10 +456,10 @@ def install_published_folder(published_folder: Path, model_folder: Path) -> None
 
 def confirm_upload(question: str) -> bool:
     """
-    Asks the owner of the bucket to confirm the upload shown in the table, an empty answer refusing it.
+    Asks the owner of the Drive folder to confirm the upload shown in the table, an empty answer refusing it.
 
     Args:
-        question (str): The question, naming the account, the bucket and the size.
+        question (str): The question, naming the folder and the size.
 
     Returns:
         bool: Whether the answer is yes.
@@ -443,10 +472,11 @@ def publish_pretrained_models(experiment_folder: Optional[Path], model_name: Opt
     """
     Publishes pretrained models, the entry point of the script: plans the publications (a run and its name, or every
     published model whose run holds a newer checkpoint), builds every model folder in a hidden staging folder of the
-    models folder and shows them. Without a bucket in the manifest, the folders are installed for this machine only.
-    With one, after the free storage guard and the confirmation, every model is uploaded, downloaded back over public
-    HTTPS into the models folder (which checks every file against its new manifest entry and installs it), then
-    recorded in the manifest and the README. The staging folders are always removed.
+    models folder and shows them. Without a Drive folder in the manifest, the folders are installed for this machine
+    only. With one, after the free space guard and the confirmation, the folder is shared with anyone who has its link,
+    then every model is uploaded, downloaded back over public HTTPS without account into the models folder (which
+    checks every file against its new manifest entry and installs it), then recorded in the manifest and the README.
+    The staging folders are always removed.
 
     Args:
         experiment_folder (Optional[Path]): The absolute run folder to publish, None to publish again every model whose
@@ -458,10 +488,10 @@ def publish_pretrained_models(experiment_folder: Optional[Path], model_name: Opt
 
     Returns:
         int: The exit code, 0 when every planned model is published or nothing needs it, 1 when the upload is refused
-            by the free storage guard.
+            by the free space guard.
 
     Raises:
-        RuntimeError: If a gcloud command fails, or if an uploaded model cannot be downloaded back over public HTTPS.
+        RuntimeError: If an rclone command fails, or if an uploaded model cannot be downloaded back over public HTTPS.
     """
     manifest_path = models_folder / MANIFEST_FILE_NAME
     manifest = read_manifest(manifest_path=manifest_path)
@@ -494,52 +524,60 @@ def publish_pretrained_models(experiment_folder: Optional[Path], model_name: Opt
             print_color(color="green", output="Dry Run: Nothing Uploaded Or Installed")
             return 0
 
-        # Without a bucket, the models are installed for this machine only
-        if manifest["bucket"] is None:
+        # Without a Drive folder, the models are installed for this machine only
+        if manifest["drive_folder"] is None:
             for publication in publications:
                 install_published_folder(published_folder=publication["staging_folder"],
                                          model_folder=models_folder / publication["name"])
                 print_color(color="green", output=f"Installed On This Machine Only : "
                                                   f"{format_path_link(path=models_folder / publication['name'])}")
-            print_color(color="yellow", output=f"No bucket is set in {format_path_link(path=manifest_path)}: nothing "
-                                               f"was uploaded, the models are installed on this machine only.")
+            print_color(color="yellow", output=f"No Drive folder is set in {format_path_link(path=manifest_path)}: "
+                                               f"nothing was uploaded, the models are installed on this machine only.")
             return 0
 
-        # The bucket stays within the free storage, every version kept
-        bucket = manifest["bucket"]
+        # The Drive of the owner keeps room for the new models, every version kept
+        drive_folder = manifest["drive_folder"]
         new_bytes = sum(count_model_bytes(model_entry=publication["entry"]) for publication in publications)
-        bucket_bytes = measure_bucket_bytes(bucket=bucket)
-        if bucket_bytes + new_bytes > FREE_TIER_STORAGE_BYTES:
-            print_color(color="red", output=f"Publication refused: the bucket holds {bucket_bytes / 1e6:.1f} Megabytes "
-                                            f"and would exceed the {FREE_TIER_STORAGE_BYTES / 1e6:.0f} Megabytes of "
-                                            f"free storage. Delete old versions first: gcloud storage rm --recursive "
-                                            f"gs://{bucket}/<name>/iteration_<n>")
+        free_bytes = read_drive_free_bytes(drive_folder=drive_folder)
+        if new_bytes > free_bytes:
+            print_color(color="red", output=f"Publication refused: {new_bytes / 1e6:.1f} Megabytes to upload, the "
+                                            f"Drive has {free_bytes / 1e6:.1f} Megabytes free. Delete old versions "
+                                            f"first: rclone purge \"{drive_folder}/<task>/<name>/iteration_<n>\"")
             return 1
 
-        # The owner confirms the account, the bucket and the size
-        account = run_gcloud(arguments=["config", "get-value", "account"]).strip()
+        # The owner confirms the folder and the size
         if not assume_yes and not confirm_upload(question=f"Upload {len(publications)} model(s), "
-                                                          f"{new_bytes / 1e6:.1f} Megabytes, to gs://{bucket} as "
-                                                          f"{account}?"):
+                                                          f"{new_bytes / 1e6:.1f} Megabytes, to {drive_folder}, "
+                                                          f"shared with anyone who has its link?"):
             print_color(color="yellow", output="Nothing Uploaded")
             return 0
 
+        # The folder shared with anyone who has its link, the first sharing reaching the files after some seconds
+        drive_folder_url = share_drive_folder(drive_folder=drive_folder)
+        first_sharing = manifest["drive_folder_url"] is None
+        print_color(color="blue", output=f"Shared Folder : {drive_folder_url}")
+
         # Every model uploaded, checked by its public download, then recorded, one model at a time
-        base_url = get_storage_base_url(manifest=manifest)
         for publication in publications:
-            storage_path = get_model_storage_path(model_name=publication["name"], iteration=publication["iteration"])
-            print_color(color="blue", output=f"Uploading {publication['name']} To gs://{bucket}/{storage_path}")
-            upload_published_folder(published_folder=publication["staging_folder"], bucket=bucket,
-                                    model_name=publication["name"], iteration=publication["iteration"])
-            published_manifest = {"bucket": bucket, "models": {**manifest["models"],
-                                                               publication["name"]: publication["entry"]}}
+            storage_path = get_model_storage_path(task=publication["entry"]["task"], model_name=publication["name"],
+                                                  iteration=publication["iteration"])
+            print_color(color="blue", output=f"Uploading {publication['name']} To {drive_folder}/{storage_path}")
+            file_identifiers = upload_published_folder(published_folder=publication["staging_folder"],
+                                                       drive_folder=drive_folder, storage_path=storage_path)
+            for relative_path, file_identifier in file_identifiers.items():
+                publication["entry"]["files"][relative_path][DRIVE_FILE_IDENTIFIER_KEY] = file_identifier
+            if first_sharing:
+                time.sleep(SHARING_PROPAGATION_SECONDS)
+                first_sharing = False
+            published_manifest = {"drive_folder": drive_folder, "drive_folder_url": drive_folder_url,
+                                  "models": {**manifest["models"], publication["name"]: publication["entry"]}}
             try:
                 download_pretrained_model(model_name=publication["name"], manifest=published_manifest,
-                                          models_folder=models_folder, base_url=base_url)
-            except urllib.error.URLError as download_error:
+                                          models_folder=models_folder)
+            except (urllib.error.URLError, ValueError) as download_error:
                 raise RuntimeError(f"{publication['name']} was uploaded but cannot be downloaded over public HTTPS "
-                                   f"({download_error}): the bucket must let anyone read it "
-                                   f"(roles/storage.objectViewer for allUsers).") from download_error
+                                   f"without account ({download_error}): the folder {drive_folder} must be shared "
+                                   f"with anyone who has its link.") from download_error
             manifest = published_manifest
             write_manifest(manifest=manifest, manifest_path=manifest_path)
             write_models_readme(manifest=manifest, readme_path=models_folder / MODELS_README_NAME)

@@ -1,9 +1,10 @@
 """
 Fixtures of the tests of the published pretrained models (vision_training/models/pretrained_models.py and the
 publication and download scripts of scripts/models/): a trained classifier run holding a moving average of its weights,
-a local folder served over HTTP standing for the public Google Cloud Storage bucket, so that the downloads run without
-network, the publication of a run into that local bucket with its manifest entry, and the models folder of the
-repository moved into the temporary folder of a test.
+a local folder served over HTTP standing for the shared Google Drive folder and its public download address (a file
+read by its Drive file identifier, a web page answered for an unknown identifier as Drive answers its sign-in page),
+so that the downloads run without network, the publication of a run into that local folder with its manifest entry,
+and the models folder of the repository moved into the temporary folder of a test.
 """
 
 import contextlib
@@ -12,6 +13,7 @@ import functools
 import http.server
 import shutil
 import threading
+import urllib.parse
 import pytest
 import torch
 
@@ -20,26 +22,58 @@ from typing import Any, Dict, Iterator, List, Tuple
 
 from vision_training.models import pretrained_models
 from vision_training.models.classification.image_classifier import ImageClassifier
-from vision_training.models.pretrained_models import (MANIFEST_FILE_NAME, PRETRAINED_MODELS_FOLDER_NAME,
-                                                      build_published_folder, get_model_storage_path,
-                                                      write_manifest)
+from vision_training.models.pretrained_models import (DRIVE_FILE_IDENTIFIER_KEY, MANIFEST_FILE_NAME,
+                                                      PRETRAINED_MODELS_FOLDER_NAME, build_published_folder,
+                                                      get_model_storage_path, write_manifest)
 from vision_training.trainers.checkpointing import save_checkpoint
 from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY, NUMBER_UPDATES_KEY
 from tests.fixtures.configuration_fixtures import get_detection_model_configuration
 from tests.models.test_model_transfer import get_classifier_configuration, write_source_run
 
-# Name of the local bucket, the folder of the served folder holding the published models
-LOCAL_BUCKET_NAME = "local-bucket"
+# Shared Drive folder of the tests, as rclone would name it, standing for the served folder; a file of the served folder
+# has its path in it as Drive file identifier
+LOCAL_DRIVE_FOLDER = "local_drive:Pretrained Models"
 
 # Iteration of the first checkpoint of the classifier runs (write_source_run of tests/models/test_model_transfer.py)
 FIRST_RUN_ITERATION = 3
 
+# Page answered for an unknown file identifier, as Drive answers its sign-in page for a file that is not shared
+SIGN_IN_PAGE = b"<html><head><title>Google Drive: Sign-in</title></head></html>"
 
-class QuietRequestHandler(http.server.SimpleHTTPRequestHandler):
+
+class DriveRequestHandler(http.server.BaseHTTPRequestHandler):
     """
-    Serves the files of the local bucket without printing a line per request, so that the output captured by the
-    tests holds only the messages of the code under test.
+    Answers the public download address of Drive ('/download?id=<identifier>&export=download&confirm=t') from the
+    served folder, the identifier being the path of the file in it, and the sign-in page of Drive for an unknown
+    identifier, without printing a line per request, so that the output captured by the tests holds only the messages
+    of the code under test.
     """
+
+    def __init__(self, *arguments: Any, served_folder: Path) -> None:
+        """
+        Keeps the served folder, then answers the request.
+
+        Args:
+            *arguments (Any): The request, client address and server of BaseHTTPRequestHandler.
+            served_folder (Path): The folder standing for the shared Drive folder.
+        """
+        self.served_folder = served_folder
+        super().__init__(*arguments)
+
+    def do_GET(self) -> None:
+        """
+        Answers a download: the bytes of the file named by the 'id' of the query, or the sign-in page.
+        """
+        parsed_url = urllib.parse.urlparse(url=self.path)
+        identifiers = urllib.parse.parse_qs(qs=parsed_url.query).get("id", [""])
+        file_path = self.served_folder / identifiers[0]
+        found = parsed_url.path == "/download" and identifiers[0] != "" and file_path.is_file()
+        body = file_path.read_bytes() if found else SIGN_IN_PAGE
+        self.send_response(code=200)
+        self.send_header(keyword="Content-Type", value="application/octet-stream" if found else "text/html")
+        self.send_header(keyword="Content-Length", value=str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, format: str, *arguments: Any) -> None:
         """
@@ -54,18 +88,19 @@ class QuietRequestHandler(http.server.SimpleHTTPRequestHandler):
 @contextlib.contextmanager
 def serve_folder(folder: Path) -> Iterator[str]:
     """
-    Serves a folder over HTTP on a free local port for the duration of a test, standing for the public address of
-    Google Cloud Storage, the buckets being the folders of the served folder.
+    Serves a folder over HTTP on a free local port for the duration of a test, standing for the public download address
+    of Google Drive, its files being the files of the shared folder.
 
     Args:
         folder (Path): The served folder.
 
     Yields:
-        str: The address of the served folder, e.g. 'http://127.0.0.1:43210'.
+        str: The address of the server, e.g. 'http://127.0.0.1:43210'.
     """
+    folder.mkdir(parents=True, exist_ok=True)
     server = http.server.ThreadingHTTPServer(server_address=("127.0.0.1", 0),
-                                             RequestHandlerClass=functools.partial(QuietRequestHandler,
-                                                                                   directory=str(folder)))
+                                             RequestHandlerClass=functools.partial(DriveRequestHandler,
+                                                                                   served_folder=folder))
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     try:
@@ -116,54 +151,60 @@ def save_later_checkpoint(run_folder: Path, model: torch.nn.Module, iteration: i
                                                       NUMBER_UPDATES_KEY: iteration})
 
 
-def publish_to_local_bucket(run_folder: Path, model_name: str, iteration: int, served_folder: Path) -> Dict[str, Any]:
+def publish_to_local_drive(run_folder: Path, model_name: str, iteration: int, served_folder: Path) -> Dict[str, Any]:
     """
-    Publishes a checkpoint of a run into the local bucket as the publication script uploads it, its files at
-    '<bucket>/<name>/iteration_<n>/', and gives its manifest entry.
+    Publishes a checkpoint of a run into the local Drive folder as the publication script uploads it, its files at
+    '<task>/<name>/iteration_<n>/', and gives its manifest entry, the Drive file identifier of every file being its path
+    in the served folder.
 
     Args:
         run_folder (Path): The trained run folder.
         model_name (str): The name of the published model.
         iteration (int): The published iteration.
-        served_folder (Path): The served folder holding the local bucket.
+        served_folder (Path): The served folder standing for the shared Drive folder.
 
     Returns:
         Dict[str, Any]: The manifest entry of the published model.
     """
-    storage_folder = (served_folder / LOCAL_BUCKET_NAME /
-                      get_model_storage_path(model_name=model_name, iteration=iteration))
+    # Built aside, then moved to the version folder of its task, read from its checkpoint
+    building_folder = served_folder / ".building"
     published_folder = build_published_folder(experiment_folder=run_folder, iteration=iteration,
-                                              output_folder=storage_folder)
+                                              output_folder=building_folder)
+    storage_path = get_model_storage_path(task=published_folder["task"], model_name=model_name, iteration=iteration)
+    (served_folder / storage_path).parent.mkdir(parents=True, exist_ok=True)
+    building_folder.rename(target=served_folder / storage_path)
+    files = {relative_path: {**file_description, DRIVE_FILE_IDENTIFIER_KEY: f"{storage_path}/{relative_path}"}
+             for relative_path, file_description in published_folder["files"].items()}
     return {"task": published_folder["task"], "run_name": run_folder.name,
             "source_experiment_folder": str(run_folder), "iteration": iteration,
-            "weights": published_folder["weights"], "published": datetime.date.today().isoformat(),
-            "files": published_folder["files"]}
+            "weights": published_folder["weights"], "published": datetime.date.today().isoformat(), "files": files}
 
 
 def move_models_folder(monkeypatch: pytest.MonkeyPatch, repository_root: Path, storage_url: str,
-                       bucket: str | None = LOCAL_BUCKET_NAME) -> Path:
+                       drive_folder: str | None = LOCAL_DRIVE_FOLDER) -> Path:
     """
     Moves the published models folder of the repository into the temporary folder of a test, with an empty manifest
-    naming the local bucket, and points the public storage address to the local server, so that the configuration
-    loader, the trainings and the configuration check resolve, download and read the models of the test.
+    naming the local Drive folder, and points the public download address to the local server, so that the
+    configuration loader, the trainings and the configuration check resolve, download and read the models of the test.
 
     Args:
         monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the constants of the module.
         repository_root (Path): The folder standing for the repository root.
-        storage_url (str): The address of the served folder (serve_folder).
-        bucket (str | None): The bucket of the manifest, None for a manifest without bucket. Defaults to
-            LOCAL_BUCKET_NAME.
+        storage_url (str): The address of the server (serve_folder).
+        drive_folder (str | None): The Drive folder of the manifest, None for a manifest without Drive folder. Defaults
+            to LOCAL_DRIVE_FOLDER.
 
     Returns:
         Path: The models folder, holding the manifest.
     """
     models_folder = repository_root / PRETRAINED_MODELS_FOLDER_NAME
     models_folder.mkdir(parents=True)
-    write_manifest(manifest={"bucket": bucket, "models": {}}, manifest_path=models_folder / MANIFEST_FILE_NAME)
+    write_manifest(manifest={"drive_folder": drive_folder, "drive_folder_url": None, "models": {}},
+                   manifest_path=models_folder / MANIFEST_FILE_NAME)
     monkeypatch.setattr(target=pretrained_models, name="REPOSITORY_ROOT", value=repository_root)
     monkeypatch.setattr(target=pretrained_models, name="PRETRAINED_MODELS_FOLDER", value=models_folder)
     monkeypatch.setattr(target=pretrained_models, name="MANIFEST_PATH", value=models_folder / MANIFEST_FILE_NAME)
-    monkeypatch.setattr(target=pretrained_models, name="PUBLIC_STORAGE_URL", value=storage_url)
+    monkeypatch.setattr(target=pretrained_models, name="PUBLIC_DOWNLOAD_URL", value=f"{storage_url}/download")
     monkeypatch.setattr(target=pretrained_models, name="FIRST_RETRY_WAIT_SECONDS", value=0.0)
     return models_folder
 
@@ -183,18 +224,38 @@ def list_models_folder(models_folder: Path) -> List[str]:
     return sorted(path.name for path in models_folder.iterdir() if not path.name.endswith(".lock"))
 
 
-def copy_bucket_object(source_path: Path, served_folder: Path, object_url: str) -> None:
+def map_drive_path(remote_path: str, served_folder: Path) -> Path:
     """
-    Copies a file to an object of the local bucket, as 'gcloud storage cp --no-clobber' uploads it, an existing object
-    being kept.
+    Gives the file or folder of the served folder that an rclone path inside the local Drive folder names, for the
+    stand-in of rclone of the publication tests.
+
+    Args:
+        remote_path (str): The rclone path, '<LOCAL_DRIVE_FOLDER>/<path>' or LOCAL_DRIVE_FOLDER itself.
+        served_folder (Path): The served folder standing for the shared Drive folder.
+
+    Returns:
+        Path: The local path.
+
+    Raises:
+        ValueError: If the path is outside the local Drive folder.
+    """
+    if remote_path != LOCAL_DRIVE_FOLDER and not remote_path.startswith(f"{LOCAL_DRIVE_FOLDER}/"):
+        raise ValueError(f"Expected a path inside {LOCAL_DRIVE_FOLDER}, got {remote_path}.")
+    return served_folder / remote_path.removeprefix(LOCAL_DRIVE_FOLDER).lstrip("/")
+
+
+def copy_drive_file(source_path: Path, served_folder: Path, remote_path: str) -> None:
+    """
+    Copies a file into the local Drive folder, as 'rclone copyto --checksum' uploads it, an existing file with the same
+    content being kept and any other replaced.
 
     Args:
         source_path (Path): The uploaded file.
-        served_folder (Path): The served folder holding the local bucket.
-        object_url (str): The object, 'gs://<bucket>/<path>'.
+        served_folder (Path): The served folder standing for the shared Drive folder.
+        remote_path (str): The rclone path of the uploaded file.
     """
-    object_path = served_folder / object_url.removeprefix("gs://")
-    if object_path.exists():
+    file_path = map_drive_path(remote_path=remote_path, served_folder=served_folder)
+    if file_path.is_file() and file_path.read_bytes() == source_path.read_bytes():
         return
-    object_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src=source_path, dst=object_path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src=source_path, dst=file_path)

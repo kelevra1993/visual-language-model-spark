@@ -1,8 +1,9 @@
 """
 Download of the pretrained models shared with the users of the repository, for a newcomer or a machine that will
 train offline: the models named in the tracked 'pretrained_models/manifest.json' (every one by default) are downloaded
-over public HTTPS from the bucket of the manifest into the git-ignored 'pretrained_models/<name>/' folders, each file
-checked against its size and SHA-256, a model already holding its published version being left as it is
+over public HTTPS without account from the shared Google Drive folder (the Drive file identifier of every file in the
+manifest) into the git-ignored 'pretrained_models/<name>/' folders, each file checked against its size and SHA-256, a
+model already holding its published version being left as it is
 (ensure_pretrained_model of vision_training/models/pretrained_models.py, also called by a new training). With --list,
 the published models are listed with their state on this machine. The models are published by
 scripts/models/publish_pretrained_model.py.
@@ -20,7 +21,7 @@ from vision_training.evaluation.report_formatting import build_table_renderables
 from vision_training.models.pretrained_models import (MANIFEST_FILE_NAME, PRETRAINED_MODELS_FOLDER,
                                                       PRETRAINED_MODELS_FOLDER_NAME, count_model_bytes,
                                                       describe_unknown_model, ensure_pretrained_model,
-                                                      get_storage_base_url, is_model_up_to_date, read_manifest)
+                                                      is_model_up_to_date, read_manifest)
 from vision_training.trainers.metric_tracking import MetricTracker
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
@@ -131,13 +132,12 @@ def download_pretrained_models(model_names: Optional[List[str]], list_only: bool
         return 1
 
     # Every model downloaded unless it already holds its published version, a failure reported without stopping
-    base_url = get_storage_base_url(manifest=manifest)
     failed_names = []
     for model_name in selected_names:
         model_folder = models_folder / model_name
         try:
             downloaded = ensure_pretrained_model(model_folder=model_folder, manifest=manifest,
-                                                 models_folder=models_folder, base_url=base_url)
+                                                 models_folder=models_folder)
         except (urllib.error.URLError, OSError, ValueError) as download_error:
             print_color(color="red", output=f"{model_name} could not be downloaded: {download_error}")
             failed_names.append(model_name)

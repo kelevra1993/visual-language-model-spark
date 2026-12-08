@@ -488,13 +488,13 @@ In short:
 ## Pretrained Models
 Before publishing or downloading a shared model, these details complete the [Pretrained Models](../../README.md#pretrained-models) section of the README. The code is in `vision_training/models/pretrained_models.py`.
 
-- **Manifest**: `pretrained_models/manifest.json` is tracked. It names the `bucket` (null until it exists) and, per model, its `task`, `run_name`, `source_experiment_folder`, `iteration`, `weights` (`averaged` or `trained`), `published` date, and the `bytes` and `sha256` of every file. The rest of `pretrained_models/` is git-ignored.
+- **Manifest**: `pretrained_models/manifest.json` is tracked. It names the `drive_folder` (the rclone path of the shared Google Drive folder on the machine of its owner, null for none) and its public link `drive_folder_url`. Per model, it gives the `task`, `run_name`, `source_experiment_folder`, `iteration`, `weights` (`averaged` or `trained`), `published` date, and the `bytes`, `sha256` and `drive_file_id` of every file. The rest of `pretrained_models/` is git-ignored.
 - **Published folder**: a trimmed run folder, read by the transfer as any run. It holds `training_configuration.yaml`, `data.json` and `label_dictionary.json` when the run has them, the `Weights/full-checkpoint` registry, and one checkpoint. Its `model_state` holds the averaged weights when the run kept a moving average, the trained weights otherwise, named by `published_weights`. The optimizer state is left out. NaN or infinite weights are refused.
-- **Bucket layout**: every version stays at `gs://<bucket>/<name>/iteration_<n>/`, read over `https://storage.googleapis.com/<bucket>/...` without an account.
+- **Drive layout**: one subfolder per task, every version kept at `<drive_folder>/<task>/<name>/iteration_<n>/`. The folder is shared with anyone who has its link, so every file is read without an account at `https://drive.usercontent.google.com/download?id=<drive_file_id>`. When Drive answers a web page instead of a file (a file that is not shared, or the daily download quota of a file reached), the download fails with that reason.
 - **Download**: every file goes to a `.partial` file, then is checked against its size and SHA-256, with 3 attempts. The model is assembled in `.<name>.download/` and replaces the previous copy only once complete, so a failed download keeps the previous copy. `publication.json` in the folder records the manifest entry it came from. A launch compares it with the manifest to download a newer version.
-- **Automatic download**: a new run (`BaseTrainer.initialise_pretrained_components`) and `check_configuration --check_paths` download every `pretrained_models/<name>` they name. A resumed run never does. Two trainings launched together download a model once, the second one waiting on `.<name>.lock`. A folder of `pretrained_models/` absent from the manifest is used as it is, so a model installed before the bucket exists still trains. A missing one is refused with the closest published names.
+- **Automatic download**: a new run (`BaseTrainer.initialise_pretrained_components`) and `check_configuration --check_paths` download every `pretrained_models/<name>` they name. A resumed run never does. Two trainings launched together download a model once, the second one waiting on `.<name>.lock`. A folder of `pretrained_models/` absent from the manifest is used as it is, so a model installed on this machine only still trains. A missing one is refused with the closest published names.
 
-In order to publish, the owner of the bucket runs `scripts/models/publish_pretrained_model.py` with gcloud logged in on their account.
+In order to publish, the owner of the Drive folder runs `scripts/models/publish_pretrained_model.py` with an rclone remote of their Google Drive (`rclone config create google_drive drive scope=drive`).
 
 ```bash
 # Publish the last checkpoint of a run under a name
@@ -508,8 +508,8 @@ uv run python -m scripts.models.publish_pretrained_model --dry_run
 ```
 
 - **Names**: lowercase words of letters and digits joined by dashes, `<dataset>-<task>-<size>`.
-- **Steps**: the script builds every model in `.<name>.publish/` and shows a table. It then refuses a bucket that would exceed `FREE_TIER_STORAGE_BYTES` (5 gigabytes, `gcloud storage du`) and asks for a confirmation naming the account (`--yes` skips it). It uploads with `gcloud storage cp --no-clobber` and downloads the model back over public HTTPS to check it. Last, it writes the manifest and `pretrained_models/README.md`. Commit both afterwards.
-- **No bucket**: while `bucket` is null, the models are installed in `pretrained_models/<name>` on this machine only, without upload.
+- **Steps**: the script builds every model in `.<name>.publish/` and shows a table. It refuses a publication larger than the free space of the Drive (`rclone about`) and asks for a confirmation naming the folder (`--yes` skips it). It shares the folder (`rclone link`), uploads every file with `rclone copyto --checksum` (a leftover of a failed upload is replaced), reads the file identifiers with `rclone lsjson`, and downloads the model back without an account to check it. Last, it writes the manifest and `pretrained_models/README.md`. Commit both afterwards.
+- **No Drive folder**: while `drive_folder` is null, the models are installed in `pretrained_models/<name>` on this machine only, without upload.
 
 Should you need the models before a training, `scripts/models/download_pretrained_models.py` downloads them.
 
