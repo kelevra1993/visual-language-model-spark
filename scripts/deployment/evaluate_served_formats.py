@@ -159,7 +159,7 @@ def run_served_evaluations(models: List[Dict[str, Any]], benchmark_folder: Path,
 
         # Reference: the eager inference model of the checkpoint (its trained weights, as exported) in the process
         inference_model, export_specification = load_local_inference_model(
-            experiment_folder=model["experiment_folder"], iteration=model["iteration"])
+            experiment_folder=model["experiment_folder"], iteration=model["iteration"], use_averaged_weights=False)
         output_names = [output["name"] for output in export_specification["outputs"]]
         if (model["name"], EAGER_ROW_NAME) not in measured_rows:
             evaluate_row(trainer=trainer, model=model, row_name=EAGER_ROW_NAME,

@@ -1,17 +1,17 @@
 """
 Inference worker of the control panel: one process per inference session of the inference page, started by
-inference_sessions.py with the run, checkpoint and weights of the session, which loads the trained model once on the
-GPU (load_trained_model, the inference model of its task as exported, with the score thresholds of the evaluation of
-the checkpoint for the detectors and the saved temperature for the classifiers) and then answers the requests of the
-page as JSON lines: the images uploaded from the browser, the images of a folder of the machine or samples of the test
-split of the run, preprocessed like the deployment (preprocess_image, compute_image_window), run through the model one
-image (or sequence, or pair) at a time with its milliseconds measured, decoded for the task (boxes and keypoints mapped
-back to the original image, the class map restored to it, the frames of a sequence captioned) and drawn with the
-drawing functions of the evaluation samples (utilities/visualization.py) into PNG files of the session folder, which
-the page shows. A detection, instance segmentation or keypoint result is redrawn at another score threshold without
-running the model again. The requests come on the standard input and the answers leave on the original standard
-output, everything the repository prints going to the standard error, the log of the session; the worker ends when its
-standard input closes, the panel stopping or ending.
+inference_sessions.py with the run, checkpoint and weights of the session, which loads the trained model once on the GPU
+(load_local_inference_model of deployment/deployment_utilities.py: the inference model of its task as exported, with the
+score thresholds of the evaluation of the checkpoint for the detectors, and the saved temperature for the classifiers)
+and then answers the requests of the page as JSON lines: the images uploaded from the browser, the images of a folder of
+the machine or samples of the test split of the run, preprocessed like the deployment (preprocess_image,
+compute_image_window), run through the model one image (or sequence, or pair) at a time with its milliseconds measured,
+decoded for the task (boxes and keypoints mapped back to the original image, the class map restored to it, the frames of
+a sequence captioned) and drawn with the drawing functions of the evaluation samples (utilities/visualization.py) into
+PNG files of the session folder, which the page shows. A detection, instance segmentation or keypoint result is redrawn
+at another score threshold without running the model again. The requests come on the standard input and the answers
+leave on the original standard output, everything the repository prints going to the standard error, the log of the
+session; the worker ends when its standard input closes, the panel stopping or ending.
 """
 
 import argparse
@@ -36,20 +36,19 @@ from vision_training.data.preprocessing import (compute_image_window, preprocess
                                                 restore_boxes_to_original_image,
                                                 restore_prediction_to_original_image)
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS
-from vision_training.deployment.deployment_utilities import run_local_inference
-from vision_training.deployment.detection_deployment import apply_class_score_thresholds
+from vision_training.deployment.deployment_utilities import (load_decoding_settings, load_local_inference_model,
+                                                             run_local_inference)
+from vision_training.deployment.detection_deployment import build_class_score_thresholds
 from vision_training.deployment.export_model import read_saved_temperature
 from vision_training.deployment.export_specifications import (IMAGE_WINDOWS_INPUT_NAME, SEQUENCE_TASKS,
-                                                              TASK_INPUT_NAMES, build_inference_model,
-                                                              create_random_inputs, get_export_specification)
-from vision_training.deployment.frame_selection_deployment import THRESHOLDS_FILE_NAME, build_decoding_settings
+                                                              TASK_INPUT_NAMES, create_random_inputs)
+from vision_training.deployment.frame_selection_deployment import THRESHOLDS_FILE_NAME
 from vision_training.evaluation.checkpoint_evaluation import find_evaluation_file
 from vision_training.evaluation.classification.temperature_explorer import SAVED_THRESHOLDS_FILE_NAME
 from vision_training.models.detection.inference_detector import InferenceDetector
 from vision_training.models.instance_segmentation.mask_operations import paste_instance_masks
 from vision_training.models.keypoints.keypoint_detector import build_keypoint_channel_table
 from vision_training.models.keypoints.keypoint_grouping import group_keypoint_candidates
-from vision_training.models.model_loading import load_trained_model
 from vision_training.models.model_transfer import read_source_class_names
 from vision_training.models.sequence.frame_selection_decoding import (NO_FRAME, get_wanted_class_indices,
                                                                       run_frame_selection)
@@ -223,13 +222,12 @@ class InferenceWorker:
                              f"one tile of the image scaled by Data.tiling.scale, a photo needing many, and the "
                              f"inference page only letterboxes whole images.")
 
-        # Trained or averaged weights of the checkpoint in the inference model of the task, as exported
+        # Trained or averaged weights of the checkpoint in the inference model of the task, as exported, the iteration
+        # read once so that a checkpoint saved meanwhile by a running training is not mixed in
         self.checkpoint_path = get_checkpoint_path(experiment_folder=run_folder, iteration=iteration)
         self.iteration = get_checkpoint_iteration(checkpoint_path=self.checkpoint_path)
-        model = load_trained_model(configuration_path=configuration_path, checkpoint_path=self.checkpoint_path,
-                                   device=self.device, use_averaged_weights=use_averaged_weights)
-        self.inference_model = build_inference_model(task=self.task, model=model)
-        self.specification = get_export_specification(task=self.task, inference_model=self.inference_model)
+        self.inference_model, self.specification = load_local_inference_model(
+            experiment_folder=run_folder, iteration=self.iteration, use_averaged_weights=use_averaged_weights)
         self.class_names = read_source_class_names(source_folder=run_folder)
         self.prepare_task_settings()
 
@@ -264,11 +262,16 @@ class InferenceWorker:
                                  f"its model predicts {number_classes}.")
             self.class_colours = build_class_colours(number_classes=len(self.class_names))
 
-        # Detectors: the thresholds of the evaluation recorded, the model keeping every detection from the floor
+        # Detectors: the thresholds of the evaluation (built in by load_local_inference_model) recorded, the model
+        # then keeping every detection from the floor
         if isinstance(self.inference_model, InferenceDetector):
-            self.thresholds = apply_class_score_thresholds(
-                inference_model=self.inference_model, experiment_folder=self.run_folder,
-                checkpoint_path=self.checkpoint_path, use_averaged_weights=self.use_averaged_weights)
+            self.thresholds = build_class_score_thresholds(
+                thresholds_path=find_evaluation_file(experiment_folder=self.run_folder,
+                                                     checkpoint_path=self.checkpoint_path,
+                                                     use_averaged_weights=self.use_averaged_weights,
+                                                     file_name=THRESHOLDS_FILE_NAME),
+                configured_score_threshold=self.inference_model.score_threshold,
+                number_classes=self.inference_model.number_classes)
             self.configured_score_threshold = float(self.inference_model.score_threshold)
             self.minimum_score = min([MINIMUM_DETECTION_SCORE, self.configured_score_threshold] +
                                      [class_record["score_threshold"] for class_record in self.thresholds["classes"]])
@@ -310,13 +313,11 @@ class InferenceWorker:
             if thresholds_path is not None:
                 self.thresholds = self.read_class_thresholds(thresholds_path=thresholds_path, logit_temperature=1.0)
 
-        # Frame selector: the decoding of its Triton ensembles, with the thresholds of the evaluation
-        if self.task == "frame_selection":
-            self.decoding_settings = build_decoding_settings(
-                experiment_configuration=self.experiment_configuration, model_configuration=self.model_configuration,
-                unselected_class_index=self.inference_model.model.get_unselected_class_index(),
-                checkpoint_path=self.checkpoint_path, experiment_folder=self.run_folder,
-                use_averaged_weights=self.use_averaged_weights)
+        # Frame selector: the decoding of its Triton ensembles, with the thresholds of the evaluation (None for the
+        # other tasks)
+        self.decoding_settings = load_decoding_settings(experiment_folder=self.run_folder, iteration=self.iteration,
+                                                        inference_model=self.inference_model,
+                                                        use_averaged_weights=self.use_averaged_weights)
 
     def read_class_thresholds(self, thresholds_path: Path, logit_temperature: float) -> Dict[str, Any]:
         """

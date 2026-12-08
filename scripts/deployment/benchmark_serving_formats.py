@@ -557,7 +557,8 @@ def measure_in_process_row(experiment_folder: Path, iteration: int, torchscript_
     torch.cuda.synchronize()
     available_before_gigabytes = read_available_gigabytes()
 
-    inference_model, _ = load_local_inference_model(experiment_folder=experiment_folder, iteration=iteration)
+    inference_model, _ = load_local_inference_model(experiment_folder=experiment_folder, iteration=iteration,
+                                                    use_averaged_weights=False)
     if torchscript_path is not None:
         inference_model = torch.jit.load(str(torchscript_path), map_location=torch.device("cuda"))
     inference_model.eval()

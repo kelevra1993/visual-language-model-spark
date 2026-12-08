@@ -51,9 +51,9 @@ def measure_inference_throughput(experiment_folder: Path, image_folder: Path, ur
     # Local run, the inference model in this process without Triton, followed by the decoding of the selection for a
     # frame selector
     inference_model, specification = load_local_inference_model(experiment_folder=experiment_folder,
-                                                                iteration=iteration)
+                                                                iteration=iteration, use_averaged_weights=False)
     decoding_settings = load_decoding_settings(experiment_folder=experiment_folder, iteration=iteration,
-                                               inference_model=inference_model)
+                                               inference_model=inference_model, use_averaged_weights=False)
     measure_local_throughput(inputs=inputs, inference_model=inference_model, decoding_settings=decoding_settings,
                              number_iterations=number_iterations, number_warmup_iterations=number_warmup_iterations)
 
