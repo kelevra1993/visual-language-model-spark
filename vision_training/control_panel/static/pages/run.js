@@ -310,14 +310,25 @@ Panel.renderRunEvaluations = async function (panel, overview) {
   };
   for (const evaluation of overview.evaluations) {
     const summaryHolder = Panel.element("div");
-    const iterationButtons = Panel.element("div", {class: "row"}, evaluation.iterations.slice().reverse().flatMap((item) => [
-      Panel.element("button", {class: "small", onclick: () => showIteration(`${evaluation.name}/Iteration_${item.iteration}`)},
-        [Panel.format.integer(item.iteration)]),
-      item.has_averaged_weights ? Panel.element("button", {class: "small", onclick: () =>
-        showIteration(`${evaluation.name}/Iteration_${item.iteration}/EMA`)}, ["EMA"]) : null]));
+    // One evaluated iteration opened from a dropdown, newest first, with the weights evaluated beside it
+    const iterations = evaluation.iterations.slice().reverse();
+    const iterationSelect = Panel.element("select", {}, iterations.map((item) => Panel.element("option",
+      {value: item.iteration}, [`Iteration ${Panel.format.integer(item.iteration)}`])));
+    const weightsChoice = Panel.element("select", {}, [Panel.element("option", {value: ""}, ["trained weights"]),
+      Panel.element("option", {value: "EMA"}, ["averaged weights (EMA)"])]);
+    const drawWeightsChoice = () => {
+      const item = iterations.find((entry) => String(entry.iteration) === iterationSelect.value);
+      weightsChoice.disabled = !item?.has_averaged_weights;
+      if (weightsChoice.disabled) weightsChoice.value = "";
+    };
+    iterationSelect.addEventListener("change", drawWeightsChoice);
+    drawWeightsChoice();
+    const iterationPicker = Panel.element("div", {class: "row", style: {marginTop: "14px"}}, [
+      Panel.element("span", {class: "muted"}, ["Open the files of"]), iterationSelect, weightsChoice,
+      Panel.element("button", {onclick: () => showIteration(`${evaluation.name}/Iteration_${iterationSelect.value}` +
+        (weightsChoice.value ? "/EMA" : ""))}, [Panel.icon("folder-open"), "Open"])]);
     panel.append(Panel.card(`${evaluation.name} · ${evaluation.iterations.length} evaluated iterations`,
-      [summaryHolder, Panel.element("div", {style: {marginTop: "10px"}}, [Panel.element("span", {class: "muted"},
-        ["Open an iteration: "]), iterationButtons])]));
+      [summaryHolder, iterations.length ? iterationPicker : null], [], {icon: "clipboard-check"}));
     if (evaluation.summary_path) {
       const summary = await Panel.api("/api/run/evaluation_summary", {query: {run, evaluation: evaluation.name}});
       const perClassPrefixes = Panel.groupRunCurves({Test: summary.columns.map((column) => column.replace(/^ema_/, ""))})
@@ -460,7 +471,9 @@ Panel.registerPage({
       container.append(Panel.element("p", {}, ["No run given: open one from the runs page."]));
       return;
     }
+    const token = Panel.renderToken;
     const overview = await Panel.api("/api/run/overview", {query: {run: parameters.run}});
+    if (!Panel.isCurrentRender(token)) return;
     const summary = overview.summary;
     const shortName = [summary.run_folder.split("/").slice(-3, -2)[0], summary.run_folder.split("/").slice(-2, -1)[0]]
       .join(" / ");

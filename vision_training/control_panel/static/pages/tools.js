@@ -93,8 +93,8 @@ Panel.registerPage({
       parameters.category.toLowerCase());
     drawList = () => {
       const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
-      const shown = inCategory.filter((tool) => words.every((word) => `${tool.module} ${tool.category} ` +
-        `${tool.parser.description || ""}`.toLowerCase().includes(word)));
+      const shown = inCategory.filter((tool) => words.every((word) => (`${tool.module} ${tool.category} ` +
+        `${tool.parser.description || ""}`).toLowerCase().includes(word)));
       const categories = [...new Set(shown.map((tool) => tool.category))];
       listHolder.replaceChildren(...(shown.length ? categories.flatMap((category) => [
         Panel.element("div", {class: "file-group-title"}, [category]),

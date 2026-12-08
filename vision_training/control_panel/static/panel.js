@@ -241,13 +241,15 @@ Panel.renderRoute = async function () {
   content.scrollTop = 0;
 
   // A loading line shown above the page until its render ends, the pages waiting for a slow answer before drawing
-  // (the run page reading the events of a large run) showing it alone
+  // (the run page reading the events of a large run) showing it alone; the page draws into a holder of its own, so
+  // that a render overtaken by another address draws into a detached holder rather than under the new page
   const pageLoading = Panel.loading();
-  content.replaceChildren(pageLoading);
+  const pageHolder = Panel.element("div", {class: "page-holder"});
+  content.replaceChildren(pageLoading, pageHolder);
   try {
-    await page.render(content, parameters);
+    await page.render(pageHolder, parameters);
   } catch (error) {
-    content.append(Panel.errorBox(error));
+    pageHolder.append(Panel.errorBox(error));
   } finally {
     pageLoading.remove();
   }

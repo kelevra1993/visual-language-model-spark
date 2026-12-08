@@ -217,13 +217,14 @@ Panel.serving.renderServer = async function (panel, state) {
 
   actionsHolder.append(addressLabel, addressInput, buttonsHolder);
   panel.append(
-    Panel.card("Triton server", [statusHolder], [actionsHolder]),
+    Panel.card("Triton server", [statusHolder], [actionsHolder], {icon: "server"}),
     Panel.card("Served models", [Panel.element("p", {class: "muted"}, ["Click a model for its inputs, outputs, " +
-      "configuration and statistics."]), modelsHolder], [Panel.actionButton("Refresh", refresh, {kind: "small"})]),
-    Panel.card("Triton containers of the machine", [containersHolder]),
+      "configuration and statistics."]), modelsHolder], [Panel.actionButton("Refresh", refresh, {kind: "small ghost",
+      icon: "refresh-cw"})], {icon: "boxes"}),
+    Panel.card("Triton containers of the machine", [containersHolder], [], {icon: "box"}),
     Panel.card("Container log", [logText], [logContainerSelect, logLinesSelect,
       Panel.element("label", {}, [logAutomaticCheckbox, " follow"]),
-      Panel.actionButton("Read", loadLog, {kind: "small"})]));
+      Panel.actionButton("Read", loadLog, {kind: "small", icon: "file-text"})], {icon: "terminal"}));
   Panel.every(5000, refresh, false);
   await refresh();
   await loadLog();
@@ -375,8 +376,8 @@ Panel.serving.renderRepository = async function (panel, state) {
   repositorySelect.addEventListener("change", () => load(repositorySelect.value));
   panel.append(Panel.card("Model repository", [
     Panel.element("div", {class: "row", style: {marginBottom: "10px"}}, [repositorySelect, pathField,
-      Panel.actionButton("Show", () => load(pathField.input.value))]),
-    holder]));
+      Panel.actionButton("Show", () => load(pathField.input.value), {icon: "eye"})]),
+    holder], [], {icon: "folder-open"}));
   await load(state.repositoryPath || state.defaults.repository);
 };
 
@@ -507,7 +508,7 @@ Panel.serving.renderExports = async function (panel, state) {
   });
   panel.append(
     Panel.element("div", {class: "row", style: {marginBottom: "10px"}}, [runSelect,
-      Panel.actionButton("Read again", load),
+      Panel.actionButton("Read again", load, {kind: "ghost", icon: "refresh-cw"}),
       Panel.serving.toolLink("Export another run", "vision_training.deployment.export_model", {})]),
     holder);
   await load();
@@ -665,7 +666,7 @@ Panel.serving.renderTestRequest = async function (panel, state) {
     Panel.element("div", {class: "argument-form"}, [
       Panel.element("div", {class: "form-row required"}, [Panel.element("label", {}, ["Served model"]),
         Panel.element("div", {class: "row"}, [modelInput, modelList,
-          Panel.actionButton("Read the models", loadServer, {kind: "small"})]),
+          Panel.actionButton("Read the models", loadServer, {kind: "small ghost", icon: "refresh-cw"})]),
         Panel.element("div", {class: "form-help"}, ["A model of the server, e.g. image_classifier_onnx; a frame " +
           "selector is queried through its ensemble."])]),
       Panel.element("div", {class: "form-row required"}, [Panel.element("label", {}, ["Run"]),
@@ -676,7 +677,8 @@ Panel.serving.renderTestRequest = async function (panel, state) {
         Panel.element("div", {}, [sourceSelect, imagePathField, uploadInput, preview]),
         Panel.element("div", {class: "form-help"}, [`One request per image, at most ` +
           `${state.defaults.maximum_test_requests}; a folder is one sequence for the sequence tasks.`])])]),
-    Panel.element("div", {class: "row"}, [Panel.actionButton("Send", send, {kind: "primary"})])]),
+    Panel.element("div", {class: "launch-bar"}, [Panel.element("span", {class: "spacer"}),
+      Panel.actionButton("Send", send, {kind: "primary", icon: "send"})])], [], {icon: "send"}),
   resultHolder);
   drawSource();
   await Promise.all([loadServer(), Panel.api("/api/runs/list")
@@ -852,8 +854,8 @@ Panel.serving.renderBenchmark = async function (panel, state) {
       Panel.actionButton("Read the folder", async () => {
         drawForms();
         await load({folder: folderField.input.value});
-      }),
-      formsHolder])]), holder);
+      }, {icon: "folder-open"}),
+      formsHolder])], [], {icon: "gauge"}), holder);
   drawForms();
   try {
     sources = (await Panel.api("/api/serving/benchmark_sources")).sources;

@@ -180,18 +180,19 @@ Panel.renderDatasetList = async function (container) {
     Panel.element("p", {class: "muted"}, ["In order to browse a split no configuration names, pick its folder: it is " +
       "added to the list below."]),
     Panel.element("div", {class: "row"}, [Panel.element("div", {style: {flex: "1"}}, [splitField]),
-      Panel.actionButton("Open the split", openSplit, {kind: "primary"})])],
+      Panel.actionButton("Open the split", openSplit, {kind: "primary", icon: "folder-open"})])],
   [Panel.datasetScriptLink("Create a synthetic dataset", Panel.datasetScripts.synthetic, {},
     "Opens the form of create_synthetic_dataset.py"),
-  Panel.actionButton("Search again", () => load(true))]), listHolder);
+  Panel.actionButton("Search again", () => load(true), {kind: "ghost", icon: "refresh-cw"})], {icon: "folder-search"}),
+  listHolder);
 
   const load = async (refresh) => {
     const answer = await Panel.api("/api/datasets/list", {query: {refresh: refresh ? 1 : 0}});
     if (!Panel.isCurrentRender(token)) return;
-    const blocks = [Panel.element("div", {class: "warning-box"}, [
-      `Left out: ${answer.excluded_folders.join(", ")} and everything under them are never listed, read or ` +
-      `computed on by this page (${answer.excluded_references} references of the launch files and runs point ` +
-      "there)."])];
+    const blocks = [Panel.element("div", {class: "information-box", title: answer.excluded_folders.join("\n")}, [
+      Panel.icon("shield"), Panel.element("div", {}, [`${answer.excluded_folders.map((folder) =>
+        folder.split("/").pop()).join(", ")} are never listed, read or computed on by this page, nor anything under ` +
+      `them (${answer.excluded_references} references of the launch files and runs point there).`])])];
     if (answer.unreadable.length) {
       blocks.push(Panel.element("details", {class: "warning-box"}, [Panel.element("summary", {},
         [`${answer.unreadable.length} configuration files could not be read`]),
@@ -207,8 +208,10 @@ Panel.renderDatasetList = async function (container) {
     for (const task of [...tasks, ...otherTasks]) {
       const datasets = answer.datasets.filter((dataset) => dataset.tasks.includes(task));
       const presentCount = datasets.filter((dataset) => dataset.exists).length;
-      blocks.push(Panel.card(`${Panel.datasetTaskTitle(task)} · ${presentCount} of ${datasets.length} on this machine`,
-        [Panel.table({rows: datasets, initialSort: null, emptyText: "No dataset.", columns: [
+      blocks.push(Panel.card(`${Panel.datasetTaskTitle(task)}`, [Panel.element("p", {class: "muted",
+        style: {marginTop: 0}}, [`${presentCount} of ${datasets.length} dataset${datasets.length === 1 ? "" : "s"} ` +
+        "on this machine"]),
+        Panel.table({rows: datasets, initialSort: null, emptyText: "No dataset.", columns: [
           {title: "Dataset", value: (dataset) => dataset.dataset_folder, class: "wrap", render: (dataset) =>
             Panel.element("div", {}, [Panel.element("strong", {}, [dataset.name]),
               Panel.element("div", {class: "muted", style: {fontSize: "12px"}}, [dataset.dataset_folder])])},
@@ -223,7 +226,7 @@ Panel.renderDatasetList = async function (container) {
             render: (dataset) => Panel.element("span", {title: [...dataset.configurations, ...dataset.runs].join("\n")},
               [`${dataset.configuration_count} launch file${dataset.configuration_count === 1 ? "" : "s"} · ` +
                `${dataset.run_count} run${dataset.run_count === 1 ? "" : "s"}`])},
-        ]})]));
+        ]})], [], {icon: "database"}));
     }
 
     // Splits opened from the path picker, with their removal
@@ -231,10 +234,10 @@ Panel.renderDatasetList = async function (container) {
       blocks.push(Panel.card("Splits opened from the path picker", [Panel.element("ul", {},
         answer.picked_splits.map((split) => Panel.element("li", {}, [
           Panel.element("a", {href: Panel.href("datasets", {split})}, [split]), " ",
-          Panel.element("button", {class: "small", onclick: async () => {
+          Panel.element("button", {class: "small ghost", onclick: async () => {
             await Panel.api("/api/datasets/picked", {body: {action: "remove", split}});
             await load(false);
-          }}, ["Remove from the list"])])))]));
+          }}, [Panel.icon("x"), "Remove from the list"])])))], [], {icon: "folder-open"}));
     }
     listHolder.replaceChildren(...blocks);
   };

@@ -12,22 +12,37 @@ Panel.registerPage({
   async render(container) {
     const token = Panel.renderToken;
     const runFolders = Panel.readComparedRuns();
+
+    // Dropdown adding a run of the experiments folders to the comparison
+    const runPicker = Panel.combobox({placeholder: "Add a run: type a part of its name", options: Panel.suggestRuns,
+      emptyText: "No run found in the experiments folders"});
+    runPicker.style.minWidth = "380px";
+    runPicker.input.addEventListener("change", () => {
+      const folder = runPicker.input.value.trim();
+      if (!folder || runFolders.includes(folder)) return;
+      Panel.writeComparedRuns([...runFolders, folder]);
+      Panel.renderRoute();
+    });
     if (!runFolders.length) {
-      container.append(Panel.card(null, [Panel.element("p", {}, ["No run picked: tick runs on the ",
-        Panel.element("a", {href: Panel.href("runs")}, ["runs page"]), " to compare them."])]));
+      container.append(Panel.card(null, [Panel.emptyState("git-compare", "No run to compare yet", "Add runs with the " +
+        "dropdown below, or tick them on the runs page: their scores, settings and curves are then shown side by side.",
+      [runPicker, Panel.element("a", {class: "button ghost", href: Panel.href("runs")}, [Panel.icon("flask-conical"),
+        "Open the runs"])])]));
       return;
     }
     const allRuns = (await Panel.api("/api/runs/list")).runs;
     const runs = runFolders.map((folder) => allRuns.find((run) => run.run_folder === folder)).filter(Boolean);
     const colourOf = (run) => Panel.seriesColours[runs.indexOf(run) % Panel.seriesColours.length];
-    const shortName = (run) => run.run_name.length > 48 ? `…${run.run_name.slice(-46)}` : run.run_name;
+    const shortName = (run) => Panel.runShortName(run);
 
     // Runs with their colour, headline metric and removal
     container.append(Panel.card(`${runs.length} runs`, [Panel.table({columns: [
       {title: "", render: (run) => Panel.element("span", {class: "swatch", style: {background: colourOf(run)}})},
-      {title: "Task", value: (run) => run.task_code},
-      {title: "Run", value: (run) => run.run_name, render: (run) => Panel.element("a",
-        {href: Panel.href("run", {run: run.run_folder})}, [run.run_name]), class: "wrap"},
+      {title: "Task", value: (run) => run.task_code, render: (run) => Panel.element("span",
+        {class: `task-badge task-${run.task_code}`}, [run.task_code])},
+      {title: "Run", value: (run) => run.run_name, render: (run) => Panel.element("div", {}, [
+        Panel.element("a", {class: "run-name", href: Panel.href("run", {run: run.run_folder})}, [shortName(run)]),
+        Panel.element("div", {class: "run-name-detail", title: run.run_name}, [run.run_name])])},
       {title: "Metric", value: (run) => run.headline.metric || "–"},
       {title: "Best test", value: (run) => run.headline.best_value, class: "numeric",
         render: (run) => `${Panel.formatHeadline(run.headline.metric, run.headline.best_value)} @ ` +
@@ -36,22 +51,26 @@ Panel.registerPage({
         render: (run) => Panel.formatHeadline(run.headline.metric, run.headline.last_value)},
       {title: "Last checkpoint", value: (run) => run.last_checkpoint, class: "numeric",
         render: (run) => Panel.format.integer(run.last_checkpoint)},
-      {title: "", render: (run) => Panel.element("button", {class: "small", onclick: () => {
-        Panel.writeComparedRuns(runFolders.filter((folder) => folder !== run.run_folder));
-        Panel.renderRoute();
-      }}, ["Remove"])}],
-    rows: runs})], [Panel.actionButton("TensorBoard on all", () => Panel.openService("/api/services/start",
-      {service: "tensorboard", options: {runs: runs.map((run) => run.run_folder)}}), {kind: "small"}),
-      Panel.element("button", {class: "small", onclick: () => { Panel.writeComparedRuns([]); Panel.renderRoute(); }},
-        ["Clear"])]));
+      {title: "", render: (run) => Panel.element("button", {class: "icon-button", title: "Remove from the comparison",
+        onclick: () => {
+          Panel.writeComparedRuns(runFolders.filter((folder) => folder !== run.run_folder));
+          Panel.renderRoute();
+        }}, [Panel.icon("x")])}],
+    rows: runs}), Panel.element("div", {class: "row", style: {marginTop: "12px"}}, [runPicker])],
+    [Panel.actionButton("TensorBoard on all", () => Panel.openService("/api/services/start",
+      {service: "tensorboard", options: {runs: runs.map((run) => run.run_folder)}}), {kind: "small ghost",
+      icon: "chart-line"}),
+    Panel.element("button", {class: "small ghost", onclick: () => { Panel.writeComparedRuns([]); Panel.renderRoute(); }},
+      [Panel.icon("x"), "Clear"])], {icon: "git-compare"}));
 
     // Settings that differ from the first run
     const settingsHolder = Panel.element("div", {}, [Panel.loading()]);
-    container.append(Panel.card("Settings that differ from the first run", [settingsHolder]));
+    container.append(Panel.card("Settings that differ from the first run", [settingsHolder], [],
+      {icon: "sliders-horizontal"}));
     const chartsHolder = Panel.element("div", {class: "charts"});
     const tagPicker = Panel.element("div", {class: "row"});
     container.append(Panel.card("Curves", [tagPicker, Panel.element("div", {style: {marginTop: "10px"}},
-      [chartsHolder])]));
+      [chartsHolder])], [], {icon: "chart-line"}));
     const differences = {};
     for (const run of runs.slice(1)) {
       const answer = await Panel.api("/api/configurations/compare", {query: {
@@ -64,7 +83,7 @@ Panel.registerPage({
     if (!Panel.isCurrentRender(token)) return;
     const differenceRows = Object.entries(differences).map(([key, values]) => ({key, values}));
     settingsHolder.replaceChildren(Panel.table({columns: [{title: "Setting", value: (row) => row.key},
-      ...runs.map((run, index) => ({title: `${index + 1}`, value: (row) => row.values[run.run_folder] ??
+      ...runs.map((run, index) => ({title: `${index + 1} · ${shortName(run)}`, value: (row) => row.values[run.run_folder] ??
         row.values[runs[0].run_folder], class: "wrap",
         render: (row) => Panel.element("span", {style: {color: colourOf(run)}},
           [String(row.values[run.run_folder] ?? row.values[runs[0].run_folder])])}))],
@@ -108,8 +127,9 @@ Panel.registerPage({
       if (select.value) { chosen.add(select.value); drawTagChips(); drawCharts(); select.value = ""; }
     });
     const drawTagChips = () => tagPicker.replaceChildren(select, ...[...chosen].map((key) => Panel.element("span",
-      {class: "badge"}, [key.replace("|", " · "), " ", Panel.element("button", {class: "link-button", onclick: () => {
-        chosen.delete(key); drawTagChips(); drawCharts(); }}, ["×"])])));
+      {class: "chip removable"}, [key.replace("|", " · "), Panel.element("button", {class: "icon-button",
+        title: "Remove this curve", onclick: () => { chosen.delete(key); drawTagChips(); drawCharts(); }},
+      [Panel.icon("x")])])));
     drawTagChips();
     await drawCharts();
   },

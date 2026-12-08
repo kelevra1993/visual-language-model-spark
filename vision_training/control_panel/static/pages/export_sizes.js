@@ -66,10 +66,11 @@ Panel.registerPage({
     const pathsHolder = Panel.element("div");
     const pathFields = [];
     const addPath = (value = "") => {
-      const field = Panel.pathInput({value, mode: "file", extensions: ".yaml,.yml", placeholder: "Configuration file"});
-      const row = Panel.element("div", {class: "row", style: {marginBottom: "6px"}}, [field,
-        Panel.element("button", {class: "small", onclick: () => { pathFields.splice(pathFields.indexOf(field), 1);
-          row.remove(); }}, ["Remove"])]);
+      const field = Panel.pathInput({value, mode: "file", extensions: ".yaml,.yml", suggestions: "configurations",
+        placeholder: "Choose a launch file or type its path"});
+      const row = Panel.element("div", {class: "row", style: {marginBottom: "6px", flexWrap: "nowrap"}}, [field,
+        Panel.element("button", {class: "icon-button", title: "Remove this file", onclick: () => {
+          pathFields.splice(pathFields.indexOf(field), 1); row.remove(); }}, [Panel.icon("trash-2")])]);
       field.style.flex = "1";
       pathFields.push(field);
       pathsHolder.append(row);
@@ -80,7 +81,8 @@ Panel.registerPage({
     // The model size files of a task (small, medium, large) added at once
     const files = (await Panel.api("/api/configurations/list")).files;
     const tasks = [...new Set(files.map((file) => file.task).filter(Boolean))].sort();
-    const taskSelect = Panel.element("select", {}, tasks.map((task) => Panel.element("option", {value: task}, [task])));
+    const taskSelect = Panel.element("select", {}, tasks.map((task) => Panel.element("option", {value: task},
+      [Panel.humanizeName(task)])));
     const addTaskFiles = () => {
       const taskFiles = files.filter((file) => file.task === taskSelect.value && /_model\.ya?ml$/.test(file.path));
       if (!taskFiles.length) { Panel.toast(`No *_model.yaml launch file for ${taskSelect.value}.`); return; }
@@ -91,23 +93,38 @@ Panel.registerPage({
 
     // Variants of one launch file
     const variantBase = Panel.pathInput({value: "", mode: "file", extensions: ".yaml,.yml",
-      placeholder: "Launch file varied (optional)"});
-    const variantMode = Panel.element("select", {}, [Panel.element("option", {value: "grid"}, ["every combination"]),
-      Panel.element("option", {value: "paired"}, ["values taken together"])]);
+      suggestions: "configurations", placeholder: "Choose the launch file to vary (optional)"});
+    const variantMode = Panel.segmented([
+      {value: "grid", label: "Every combination", icon: "grid-3x3"},
+      {value: "paired", label: "Values taken together", icon: "link"}], "grid", () => {});
     const variantRows = [];
     const variantHolder = Panel.element("div");
+    let keyOptions = [];
     const addVariantRow = (key = "", values = "") => {
-      const keyInput = Panel.element("input", {type: "text", value: key, placeholder: "Setting, e.g. Data.image_settings.size"});
+      const keyField = Panel.combobox({value: key, options: keyOptions, monospace: true, emptyText: "Choose the " +
+        "launch file to vary first", placeholder: "Setting, e.g. Data.image_settings.size"});
       const valuesInput = Panel.element("input", {type: "text", value: values,
         placeholder: "Values separated by commas, e.g. 256, 512, 1024"});
-      const entry = {keyInput, valuesInput};
-      const row = Panel.element("div", {class: "sweep-setting"}, [keyInput, valuesInput,
-        Panel.element("button", {class: "small", onclick: () => { variantRows.splice(variantRows.indexOf(entry), 1);
-          row.remove(); }}, ["Remove"])]);
+      const entry = {keyInput: keyField.input, valuesInput, keyField};
+      const row = Panel.element("div", {class: "sweep-setting"}, [keyField, valuesInput,
+        Panel.element("button", {class: "icon-button", title: "Remove this setting", onclick: () => {
+          variantRows.splice(variantRows.indexOf(entry), 1); row.remove(); }}, [Panel.icon("trash-2")])]);
       variantRows.push(entry);
       variantHolder.append(row);
     };
     addVariantRow("Data.image_settings.size", "");
+
+    // Settings of the varied file offered by the setting dropdowns, with their current value
+    variantBase.input.addEventListener("change", async () => {
+      if (!variantBase.input.value.trim()) return;
+      try {
+        const configuration = await Panel.api("/api/configurations/read", {query: {path: variantBase.input.value}});
+        keyOptions = configuration.settings.filter((setting) => setting.kind === "value").map((setting) => ({
+          value: setting.key, label: setting.key.split(".").slice(1).join("."), group: setting.key.split(".")[0],
+          detail: setting.value_text}));
+        for (const row of variantRows) row.keyField.setOptions(keyOptions);
+      } catch (error) { Panel.toast(error.message, "error"); }
+    });
 
     const resultHolder = Panel.element("div");
     const estimate = async () => {
@@ -116,34 +133,39 @@ Panel.registerPage({
         row.valuesInput.value.split(",").map((value) => value.trim()).filter(Boolean)]));
       const answer = await Panel.api("/api/export_sizes/estimate", {body: {
         paths: pathFields.map((field) => field.input.value.trim()).filter(Boolean),
-        variant_base_path: variantBase.input.value.trim() || null, settings, mode: variantMode.value}});
+        variant_base_path: variantBase.input.value.trim() || null, settings, mode: variantMode.getValue()}});
       const comparison = Panel.element("div");
       resultHolder.replaceChildren(Panel.jobConsole(answer.job.job_identifier, {height: "220px"}), comparison);
       Panel.followEstimate(comparison, answer.identifier);
       renderEarlier();
     };
-    container.append(Panel.card("Configurations", [
-      Panel.element("p", {class: "muted"}, ["The models are built on the CPU with random weights, which give the " +
-        "sizes of the trained ones; nothing is trained nor written into the runs."]),
+    container.append(Panel.card("What to estimate", [
+      Panel.informationBox("The models are built on the CPU with random weights, which give the sizes of the " +
+        "trained ones; nothing is trained nor written into the runs, and the GPU is left to the trainings."),
+      Panel.element("h3", {class: "form-part-title"}, [Panel.icon("files"), "Launch files compared"]),
       pathsHolder,
       Panel.element("div", {class: "row", style: {marginTop: "6px"}}, [
-        Panel.element("button", {class: "small", onclick: () => addPath()}, ["Add a file"]),
-        Panel.element("span", {class: "muted"}, ["or the model size files of"]), taskSelect,
-        Panel.element("button", {class: "small", onclick: addTaskFiles}, ["Add them"])]),
-      Panel.element("h3", {}, ["Variants of one launch file"]),
-      Panel.element("div", {class: "row", style: {marginBottom: "6px"}}, [variantBase, variantMode]),
-      variantHolder,
-      Panel.element("div", {class: "row", style: {marginTop: "6px"}}, [
-        Panel.element("button", {class: "small", onclick: () => addVariantRow()}, ["Add a setting"]),
-        Panel.element("span", {class: "spacer"}), Panel.actionButton("Estimate", estimate, {kind: "primary"})]),
-    ]), Panel.card("Sizes", [resultHolder]));
-    variantBase.style.flex = "1";
+        Panel.element("button", {class: "small ghost", onclick: () => addPath()}, [Panel.icon("plus"), "Add a file"]),
+        Panel.element("span", {class: "muted"}, ["or the Small, Medium and Large files of"]), taskSelect,
+        Panel.element("button", {class: "small", onclick: addTaskFiles}, [Panel.icon("list-plus"), "Add them"])]),
+      Panel.element("h3", {class: "form-part-title"}, [Panel.icon("sliders-horizontal"),
+        "Variants of one launch file", Panel.element("span", {class: "muted"}, ["optional"])]),
+      Panel.element("div", {class: "form-row-grid"}, [
+        Panel.element("label", {}, ["Launch file varied"]), variantBase,
+        Panel.element("label", {}, ["Combinations"]), Panel.element("div", {}, [variantMode]),
+        Panel.element("label", {style: {alignSelf: "start", paddingTop: "8px"}}, ["Varied settings"]),
+        Panel.element("div", {}, [variantHolder, Panel.element("button", {class: "small ghost",
+          onclick: () => addVariantRow()}, [Panel.icon("plus"), "Add a setting"])])]),
+      Panel.element("div", {class: "launch-bar"}, [Panel.element("span", {class: "spacer"}),
+        Panel.actionButton("Estimate", estimate, {kind: "primary", icon: "ruler"})]),
+    ], [], {icon: "files"}), Panel.card("Sizes", [resultHolder], [], {icon: "ruler"}));
     if (parameters.estimate) Panel.followEstimate(resultHolder, parameters.estimate);
-    else resultHolder.append(Panel.element("p", {class: "muted"}, ["Choose configurations, then Estimate."]));
+    else resultHolder.append(Panel.emptyState("ruler", "No estimate shown", "Choose launch files or variants above, " +
+      "then Estimate; an earlier estimate opens here when clicked below."));
 
     // Estimates made before
     const earlierHolder = Panel.element("div", {}, [Panel.loading()]);
-    container.append(Panel.card("Earlier estimates", [earlierHolder]));
+    container.append(Panel.card("Earlier estimates", [earlierHolder], [], {icon: "history"}));
     const renderEarlier = async () => {
       const estimates = (await Panel.api("/api/export_sizes/list")).estimates;
       earlierHolder.replaceChildren(Panel.table({columns: [

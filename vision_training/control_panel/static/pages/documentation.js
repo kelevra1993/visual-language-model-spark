@@ -124,23 +124,30 @@ Panel.registerPage({
     const root = answer.repository_root;
     const listHolder = Panel.element("div", {class: "file-list"});
     const documentHolder = Panel.element("div", {class: "document"});
-    const search = Panel.element("input", {type: "search", class: "table-filter", placeholder: "Filter documents"});
+    const search = Panel.searchField("Search the documents", () => drawList(), {width: "100%"});
+
+    // Documents grouped by folder, every group open, each document as its title over its file name
     const drawList = () => {
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const words = search.input.value.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = answer.documents.filter((document) => words.every((word) =>
         `${document.path} ${document.title}`.toLowerCase().includes(word)));
       const folders = [...new Set(shown.map((document) => document.folder))];
-      listHolder.replaceChildren(...folders.flatMap((folder) => [
-        Panel.element("div", {class: "file-group-title"}, [folder === "." ? "repository" : folder]),
-        ...shown.filter((document) => document.folder === folder).map((document) => Panel.element("div", {
-          class: "file-entry" + ((parameters.path || "README.md") === document.path ? " active" : ""),
-          onclick: () => Panel.navigate("documentation", {path: document.path})}, [document.title,
-          Panel.element("div", {class: "muted"}, [document.path.split("/").pop()])]))]));
+      listHolder.replaceChildren(...(folders.length ? folders.map((folder) => Panel.element("details",
+        {class: "file-group", open: true, title: folder}, [
+          Panel.element("summary", {class: "file-group-title"}, [Panel.icon("chevron-right"), folder === "."
+            ? "Repository" : Panel.humanizeName(folder.split("/").pop()), Panel.element("span", {class: "count"},
+            [String(shown.filter((document) => document.folder === folder).length)])]),
+          ...shown.filter((document) => document.folder === folder).map((document) => Panel.element("div", {
+            class: "file-entry stacked" + ((parameters.path || "README.md") === document.path ? " active" : ""),
+            title: document.path, onclick: () => Panel.navigate("documentation", {path: document.path})}, [
+            Panel.element("span", {class: "file-name"}, [document.title]),
+            Panel.element("span", {class: "file-detail"}, [document.path.split("/").pop()])]))]))
+        : [Panel.emptyState("search-x", "No document matches", "Search another word of its title or file name.")]));
     };
-    search.addEventListener("input", drawList);
     drawList();
     container.append(Panel.element("div", {class: "columns"}, [
-      Panel.element("div", {class: "column-side"}, [Panel.card("Documents", [search, listHolder])]),
+      Panel.element("div", {class: "column-side"}, [Panel.card("Documents", [Panel.element("div", {class: "stack"},
+        [search]), listHolder], [], {icon: "book-open"})]),
       Panel.element("div", {class: "column-main"}, [Panel.card(null, [documentHolder])])]));
     const document_ = await Panel.api("/api/documentation/read", {query: {path: parameters.path || "README.md"}});
     const folder = document_.path.includes("/") ? document_.path.split("/").slice(0, -1).join("/") : "";
