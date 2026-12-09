@@ -721,3 +721,11 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .file-entry:fo
 .image-overlay svg { width: 100%; height: 100%; }
 .score-slider { width: 160px; accent-color: #82aaff; }
 .training-progress { margin-top: 8px; font-size: 12px; display: grid; gap: 4px; max-width: 520px; }
+
+/* Column chooser of the runs table */
+.column-choices { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 14px; }
+.setting-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 4px 18px;
+                   max-height: 46vh; overflow: auto; margin-top: 10px; font-size: 12.5px; }
+.setting-choices .checkbox-label { overflow-wrap: anywhere; }
+.setting-cell { font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 220px; overflow: hidden;
+                text-overflow: ellipsis; }

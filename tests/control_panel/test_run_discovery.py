@@ -2,12 +2,13 @@
 Tests of the runs of the control panel (vision_training/control_panel/run_discovery.py and run_details.py) on a
 temporary experiments folder: the run folders are found below their groups without searching inside a run, each is
 summarized with its task, iterations and headline test metric read from its evaluation summary, and the speed and time
-left of a run are measured from its training loss with the evaluation pauses left out, and a training process is
-matched to the run it writes.
+left of a run are measured from its training loss with the evaluation pauses left out, a training process is matched
+to the run it writes, and the settings of the runs are listed for the setting columns of the runs table.
 """
 
 import csv
 import os
+import sys
 import time
 
 import pytest
@@ -16,9 +17,10 @@ import yaml
 from pathlib import Path
 from torch.utils.tensorboard import SummaryWriter
 
+from vision_training.control_panel.panel_server import PanelContext, PanelRequest
 from vision_training.control_panel.run_details import SPEED_CURVE, find_training_run, measure_training_progress
-from vision_training.control_panel.run_discovery import (RUN_CONFIGURATION_FILE_NAME, find_run_folders,
-                                                         summarize_run)
+from vision_training.control_panel.run_discovery import (RUN_CONFIGURATION_FILE_NAME, RUNS_LIST_CACHE, find_run_folders,
+                                                         route_runs_settings, summarize_run)
 from vision_training.evaluation.evaluation_curves import EVALUATION_SUMMARY_FILE_NAME, ITERATION_COLUMN
 
 # Iterations configured for the run, logged every LOG_INTERVAL iterations taking SECONDS_PER_LOG seconds, with one
@@ -136,3 +138,29 @@ def test_find_training_run_matches_the_launch_file_then_the_start_time(tmp_path:
     assert find_training_run(training=training, active_runs=active_runs,
                              matched_folders=[])["run_folder"] == str(second_run)
     assert find_training_run(training=training, active_runs=active_runs, matched_folders=[str(second_run)]) is None
+
+
+def test_runs_settings_list_the_keys_and_give_the_chosen_values(tmp_path: Path) -> None:
+    """
+    The settings of the runs table list every key of the saved configurations, the one differing between two runs
+    first, and give the values of the chosen keys for every run.
+
+    Args:
+        tmp_path (Path): The experiments folder and the state folder of the panel.
+    """
+    first_run, second_run = tmp_path / "CLS_first", tmp_path / "CLS_second"
+    write_run_folder(run_folder=first_run)
+    write_run_folder(run_folder=second_run)
+    (second_run / RUN_CONFIGURATION_FILE_NAME).write_text(yaml.safe_dump(data={"ExperimentConfiguration": {
+        "task": "classification", "number_iterations": 2 * NUMBER_ITERATIONS}}))
+    context = PanelContext(repository_root=tmp_path, python_executable=Path(sys.executable),
+                           experiments_roots=[tmp_path], readable_roots=[tmp_path], state_folder=tmp_path / "state",
+                           host="127.0.0.1", port=0)
+    (tmp_path / "state").mkdir()
+    RUNS_LIST_CACHE["time"] = 0.0
+    answer = route_runs_settings(request=PanelRequest(path="/api/runs/settings", body={}, context=context,
+                                                      query={"keys": "ExperimentConfiguration.number_iterations"}))
+    assert answer["keys"] == [{"key": "ExperimentConfiguration.number_iterations", "runs": 2, "varying": True},
+                              {"key": "ExperimentConfiguration.task", "runs": 2, "varying": False}]
+    assert answer["values"] == {str(first_run): {"ExperimentConfiguration.number_iterations": NUMBER_ITERATIONS},
+                                str(second_run): {"ExperimentConfiguration.number_iterations": 2 * NUMBER_ITERATIONS}}

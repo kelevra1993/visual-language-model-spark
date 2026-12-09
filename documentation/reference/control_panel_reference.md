@@ -150,6 +150,8 @@ Its buttons start TensorBoard, MLflow or the temperature explorer on the run, re
 
 The filters of the runs page (task, folder, active or starred) are kept in the address.
 
+Say you compare runs that differ by one setting. **Columns** on the runs page hides columns and adds settings of the runs as columns, read in their `training_configuration.yaml`. The settings that differ between runs are listed first, and a search finds the others. The choice is kept in the browser.
+
 ## TensorBoard, MLflow And The Temperature Explorer
 If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers already listening on these ports are listed too.
 
