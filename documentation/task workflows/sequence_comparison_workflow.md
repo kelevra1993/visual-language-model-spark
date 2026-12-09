@@ -110,7 +110,7 @@ Whenever a run is launched, or saves and evaluates a checkpoint, its run folder 
 | `data.json` | The `pairs` of every class in every split, and the frames of both members of every pair. |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | One row per evaluated iteration; the accuracy curve with the best iteration ringed (`update_evaluation_curves()` of `base_trainer.py`, Step 4.11). |
 | `Input_Samples/` | Before the first iteration (a resume with unchanged configuration and data keeps the folder), the first 10 pairs of every split drawn as in Step 2.22 into `Training/`, `Validation/` and `Test/`, with `samples.json` (`{"pair": "train_000000"}`). |
-| `Tensorboard/Test` | 16 scalars and 12 images (Step 4.11); `Train` and `Validation` as in M2O. |
+| `Tensorboard/Test` | 11 scalars and 12 images in the sections starting with `Test` (Step 4.11); `Train` and `Validation` as in M2O (`Loss/Total`, `Loss/Classification`, `Accuracy`). |
 
 The console summary gives the `Pairs Per Second` and the real `Frames Per Second` of both members, sent to MLflow as `train/throughput` and `train/frame_throughput`.
 
@@ -513,6 +513,7 @@ classification_head    -> (4, 2)        classification_loss = 0.7293
 Total Loss   1: 0.7293, 2: 0.6944, ..., 11: 0.5966, 12: 0.5344
 Accuracy     1: 0.2500, 2: 0.5000, ..., 11: 1.0000, 12: 1.0000
 ```
+The current code writes the losses as `Loss/Total` and `Loss/Classification` (also at the validation pass of Step 3.15).
 
 ### Step 3.15 — `training_loss.backward()` + `step_optimizer()` + validation pass
 **Example output**
@@ -590,7 +591,7 @@ metrics           = {'Accuracy': 0.46, 'Balanced Accuracy': 0.5, 'Macro F1': 0.3
 headline_metric   = 'Accuracy'
 class_scalars     = 6: Precision/loss_of_object, Recall/loss_of_object, F1/loss_of_object, Precision/same_number_of_objects, ...
 ```
-Current results also hold `Macro ROC AUC`, `Macro Average Precision`, the three curve images and 10 class scalars.
+Current results also hold the three curve images and 8 class scalars (`Average Precision/<class>` added); their TensorBoard `scalars` leave out the top-k accuracy.
 
 ### Step 4.8 — `compute_confusion_matrix()` + `compute_metrics_from_confusion_matrix()`
 The matrix and metrics of CLS (`classification_workflow.md`, Steps 4.9 and 4.10); above 1,000 classes (`MAXIMUM_DENSE_CONFUSION_CLASSES`), only non-zero cells in `confusion_cells.csv`.
@@ -663,7 +664,7 @@ Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ─────────�
    same_number_of_objects       102   93.14 %   86.37 %   97.20 %
 ```
 
-The evaluation writes 16 scalars to `Tensorboard/Test` (6 global + 10 per class) and 12 images (8 samples, `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`, `Precision Recall Thresholds`). MLflow gets the `test/` metrics (with `test/best_Accuracy`), 10 `test_class/` scalars and the three curve images.
+The current code no longer prints the `Macro ROC AUC` and `Macro Average Precision` line. The evaluation writes 11 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 8 per class as `Test <metric>/<class>`, the top-k accuracy and the per-class ROC AUC staying in the block) and 12 images (8 samples as `Test Samples/<pair>`, then `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`, `Precision Recall Thresholds` as `Test Images/<name>`). MLflow gets the `test/` metrics (with `test/best_Accuracy`), 8 `test_class/` scalars and the three curve images.
 
 After the tracking, `update_evaluation_curves()` writes the row of the iteration into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again (best iteration ringed). It prints `  - Evaluation Curves : file:///.../evaluation_curves.png` under the block and, with tracking on, sends both files to the root of the MLflow run.
 

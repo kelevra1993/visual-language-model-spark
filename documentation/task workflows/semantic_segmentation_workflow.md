@@ -35,7 +35,7 @@ losses         1.0 x cross entropy + 1.0 x soft Dice (Lovász and boundary at 0)
 batch metrics  argmax -> pixel confusion matrix -> Pixel Accuracy, Mean IoU (console, TensorBoard, MLflow)
 evaluation     summed on the device over the test split: confusion [10, 10], boundary counts [10, 6], histograms
                [10, 2, 10000] -> Mean IoU (headline), Mean Dice, Mean Boundary IoU / F1, Pixel Accuracy,
-               Frequency Weighted IoU, Macro ROC AUC, Macro Average Precision, the same per class, the 95 %
+               Frequency Weighted IoU, the same per class with ROC AUC and average precision, the 95 %
                interval of every recall (Korn-Graubard, bootstrap over the test images)
 export         InferenceSegmenter: images [B, 3, 512, 512] -> class_map [B, 512, 512] int64,
                class_probabilities [B, 10, 512, 512]; the input contract of the run (keep_ratio, 512, BGR, version 2)
@@ -108,7 +108,7 @@ Whenever you look for a result of the run, the table lists what training and eva
 | `Evaluation/Iteration_<n>/` | `class_metrics.csv` (Step 4.10), `confusion_matrix.csv`; with `per_class_report` `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`; `Samples/` (2060x560 at 512 pixels); `Predicted_Masks/` with `save_predicted_masks`; no `EMA/` (moving average off) |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, every scalar (per class with `per_class_report`); the mean IoU per iteration, redrawn after each evaluation (Step 4.14) |
 | `class_pixel_counts.json` | with `class_weighting: "balanced"` |
-| TensorBoard | `Train` and `Validation`: losses, `Pixel Accuracy`, `Mean IoU`; `Test`: 88 scalars and 11 images in the 9-class run of `tutorials/run_snapshots/readme_screenshots` (Step 4.13) |
+| TensorBoard | `Train` and `Validation`: the losses as `Loss/<name>` (`Loss/Total`, `Loss/Cross Entropy`, `Loss/Dice`), `Pixel Accuracy`, `Mean IoU`; `Test`: the scalars as `Test/<name>` and `Test <metric>/<class>`, the images as `Test Samples/<sample>` and `Test Images/<name>`, 88 scalars and 11 images in the 9-class run of `tutorials/run_snapshots/readme_screenshots` (Step 4.13), 86 scalars with the current code |
 | `Weights/Iteration_<n>/model_<n>.pt` | about 9.6 MB: 3.15 MB of weights and the two Adam moments |
 
 ### Pitfalls
@@ -406,7 +406,7 @@ The loop of every task (`classification_workflow.md`, Step 3.1). The table shows
 | Test evaluation | | | | | | ✔ | | | | | | ✔ | nothing |
 
 ### Step 3.2 — `setup_tensorboard_writers()`
-After the run, `Tensorboard/Train/` holds `Total Loss`, `Cross Entropy Loss`, `Dice Loss`, `Pixel Accuracy`, `Mean IoU` and `Learning Rate` (iterations 1 to 12), and `Tensorboard/Validation/` the same without the learning rate (iteration 10).
+After the run, `Tensorboard/Train/` holds `Total Loss`, `Cross Entropy Loss`, `Dice Loss`, `Pixel Accuracy`, `Mean IoU` and `Learning Rate` (iterations 1 to 12), and `Tensorboard/Validation/` the same without the learning rate (iteration 10). The current code writes the losses as `Loss/Total`, `Loss/Cross Entropy` and `Loss/Dice` (also in Steps 3.17 and 3.19).
 
 ### Step 3.3 — `initialize_training_loop_state()` + `MetricTracker.create_trackers()`
 It creates one zero tracker per tracked metric (`total_loss`, `segmentation_loss`, `dice_loss`, `pixel_accuracy`, `mean_iou`) with `interval_batches` and `start_time`.
@@ -573,7 +573,7 @@ For every fixed sample in the batch, `build_sample_image()` lays out four panels
 - `Missed` (yellow): a pixel of a class predicted as background.
 - Ignored pixels are gray; background predicted as background stays dark.
 
-Large tiled images are reduced to 1024 pixels. The image goes to `Samples/` and TensorBoard.
+Large tiled images are reduced to 1024 pixels. The image goes to `Samples/` and to TensorBoard as `Test Samples/<sample>`.
 
 For example, `Evaluation/Iteration_12/Samples/test_000028.png` is 268 x 112 pixels, four 64 x 64 panels captioned `Pixel Accuracy 90.06 %` (titles cut at this size).
 
@@ -585,7 +585,7 @@ After the loop it computes the metrics (Steps 4.8 and 4.9), writes the files (St
 metrics = {'Mean IoU': 0.079, 'Mean Dice': 0.0939, 'Mean Boundary IoU': 0.0195, 'Mean Boundary F1': 0.0608,
            'Pixel Accuracy': 0.7222, 'Frequency Weighted IoU': 0.6748}
 ```
-The 819,200 labelled pixels are 200 × 64 × 64 (no padding). With the curves, `metrics` adds `'Macro ROC AUC'` and `'Macro Average Precision'`, with their files and scalars (Step 4.13).
+The 819,200 labelled pixels are 200 × 64 × 64 (no padding). With the curves, the per-class rows add `roc_auc` and `average_precision`, with their files and scalars (Step 4.13); `metrics` keeps these six.
 
 ### Step 4.8 — `compute_segmentation_metrics()`
 All region metrics come from the pixel confusion matrix (rows true, columns predicted), as the table defines.
@@ -629,7 +629,7 @@ Mean Boundary IoU 0.0195   Mean Boundary F1 0.0608
 ### Step 4.10 — `build_segmentation_class_rows()` + `write_class_metrics_file()`
 Pixels of an image are correlated (a missed object loses all its pixels), so an exact interval over pixels would be far too narrow. `compute_bootstrap_recall_intervals()` instead gives a Korn-Graubard interval per class: 1000 resamples of whole test images (fixed seed) give the recall variance, hence an effective sample size `p (1 - p) / variance`, and the bounds are the Clopper-Pearson interval at that size. A recall of 0 or 1, or a single image holding the class, falls back to the exact interval over those images.
 
-The bounds join the row as `recall_lower` and `recall_upper` after `recall`, empty for a class without true pixels. `class_metrics.csv` holds one row per class, in index order, at every evaluation. With `per_class_report`, `compute_histogram_score_curves()` turns the histograms into one-against-rest ROC and precision-recall curves, exact at the bin edges. Each class gets `roc_auc` and `average_precision`, and their means (`compute_macro_curve_metrics()`) become `Macro ROC AUC` and `Macro Average Precision`. A class without pixels has neither; a class covering every labelled pixel has no ROC AUC. The example predates `recall_lower`, `recall_upper`, `roc_auc` and `average_precision`.
+The bounds join the row as `recall_lower` and `recall_upper` after `recall`, empty for a class without true pixels. `class_metrics.csv` holds one row per class, in index order, at every evaluation. With `per_class_report`, `compute_histogram_score_curves()` turns the histograms into one-against-rest ROC and precision-recall curves, exact at the bin edges. Each class gets `roc_auc` and `average_precision`. A class without pixels has neither; a class covering every labelled pixel has no ROC AUC. The example predates `recall_lower`, `recall_upper`, `roc_auc` and `average_precision`.
 
 **Example: `Evaluation/Iteration_12/class_metrics.csv`**
 ```text
@@ -642,13 +642,13 @@ class_index,class,pixels,iou,dice,boundary_iou,boundary_f1,precision,recall
 ```
 
 ### Step 4.11 — `save_confusion_matrix_table()` + `save_confusion_matrix_image()`
-`confusion_matrix.csv` is the pixel confusion matrix of Step 4.8. With `per_class_report`, the image (`Pixel Confusion Matrix · Iteration N · Mean IoU ... · Pixel Accuracy ...`) shows only the share of every true class (`74.64 %`), counts being too large. `save_score_curve_images()` then draws the curves as for the classification (`classification_workflow.md`, Step 4.15) into `roc_curves.png` and `precision_recall_curves.png`, also logged to TensorBoard and MLflow.
+`confusion_matrix.csv` is the pixel confusion matrix of Step 4.8. With `per_class_report`, the image (`Pixel Confusion Matrix · Iteration N · Mean IoU ... · Pixel Accuracy ...`) shows only the share of every true class (`74.64 %`), counts being too large. `save_score_curve_images()` then draws the curves as for the classification (`classification_workflow.md`, Step 4.15) into `roc_curves.png` and `precision_recall_curves.png`, also logged to TensorBoard (`Test Images/ROC Curves`, `Test Images/Precision Recall Curves`) and MLflow.
 
 ### Step 4.12 — the notes and the predicted masks
 The notes name what was scored: the labelled pixel count and the resolution (`network resolution`, `original resolution of the images`, or `images scaled by <scale>, segmented tile by tile`), and the boundary tolerance. With `save_predicted_masks`, the `Predicted_Masks` folder and its image count are added.
 
 ### Step 4.13 — `build_segmentation_class_table()` + `build_segmentation_class_scalars()`
-The per-class table sorts classes by IoU, worst first. `build_recall_interval_table()` adds the `Per Class Recall` table (true pixels, recall, `95 % Lower`, `95 % Upper`), worst recall first. Rates print as percentages (`percent_columns`, `percent_metrics`). With `per_class_report` only, each class with pixels gets 6 scalars (`IoU`, `Dice`, `Boundary IoU`, `Boundary F1`, `Precision`, `Recall`): 60 for 10 classes. `ROC AUC` and `Average Precision` raise this to 80, plus 8 headline metrics, in the 512 pixel run of `tutorials/run_snapshots/readme_screenshots`.
+The per-class table sorts classes by IoU, worst first. `build_recall_interval_table()` adds the `Per Class Recall` table (true pixels, recall, `95 % Lower`, `95 % Upper`), worst recall first. Rates print as percentages (`percent_columns`, `percent_metrics`). With `per_class_report` only, each class with pixels gets 6 scalars (`IoU`, `Dice`, `Boundary IoU`, `Boundary F1`, `Precision`, `Recall`): 60 for 10 classes. `ROC AUC` and `Average Precision` raise this to 80, plus 8 headline metrics, in the 512 pixel run of `tutorials/run_snapshots/readme_screenshots`; the current code writes 6 headline metrics, without the macro curve metrics. TensorBoard gets them as `Test/<name>` (`Test/Mean IoU`) and `Test <metric>/<class>` (`Test IoU/square`).
 
 ### Step 4.14 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
 **Example output: the block of iteration 12** (also appended to `Results.txt`)
@@ -670,7 +670,7 @@ Iteration 12 · 200 Test Images · 2026-10-09 10:04 ═════════�
   - Results : Results.txt
   ...
 ```
-File names are terminal links. With the curves, the block adds the macro curve line, two columns and the two curve images.
+File names are terminal links. With the curves, the block adds two columns (`ROC AUC`, `Average Precision`) and the two curve images.
 
 **Example: the run folder, TensorBoard and MLflow after the two evaluations**
 ```text
@@ -681,7 +681,7 @@ Tensorboard/Test: 66 scalars (6 global + 60 per class), 9 images (8 samples + Co
 MLflow: test/Mean IoU, ..., test/best_Mean IoU (steps 6, 12), 60 test_class/<metric>/<class>,
         artifacts evaluation/iteration_6/ and iteration_12/: class_metrics.csv, confusion_matrix.png
 ```
-The current code then runs `update_evaluation_curves()`: it writes the row of the iteration into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again, both also sent to MLflow.
+The current code names these curves `Test/Mean IoU`, `Test IoU/<class>`, `Test Samples/<sample>` and `Test Images/Confusion Matrix`. It then runs `update_evaluation_curves()`: it writes the row of the iteration into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again, both also sent to MLflow.
 
 Iteration 6 predicted `square` almost everywhere (pixel accuracy 1.96 %, square recall 99.66 %); iteration 12 learned that most pixels are background.
 
@@ -716,7 +716,7 @@ iteration,Mean IoU,Mean Dice,...
 12,0.07127240554791028,0.08981075670647244, ...
 9,0.054483986969393404,0.0767030110689235, ...
 ```
-The current summary also has `Macro ROC AUC` and `Macro Average Precision` after `Frequency Weighted IoU`, and the per-class curve columns. Its rows now come in increasing iteration order, and the console adds an `Evaluation Curves : evaluation_curves.png` line.
+The current summary also has the per-class curve columns (`ROC AUC/<class>`, `Average Precision/<class>`). Its rows now come in increasing iteration order, and the console adds an `Evaluation Curves : evaluation_curves.png` line.
 
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
 **Example output: the block of iteration 12 on the 40 images** (shortened)

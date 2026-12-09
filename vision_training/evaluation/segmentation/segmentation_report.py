@@ -112,7 +112,8 @@ def build_segmentation_class_scalars(class_rows: List[Dict[str, Any]]) -> Dict[s
         class_rows (List[Dict[str, Any]]): The metrics of every class (build_segmentation_class_rows).
 
     Returns:
-        Dict[str, float]: The per-class scalars, keyed by TensorBoard tag.
+        Dict[str, float]: The per-class scalars, keyed by scalar name ('IoU/<class>', written to TensorBoard as
+            'Test IoU/<class>').
     """
     class_scalars = {}
     for class_row in class_rows:

@@ -129,7 +129,7 @@ The run page has six tabs:
 | Tab | Content |
 |---|---|
 | Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
-| Curves | every training, validation and test curve, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
+| Curves | every training, validation and test curve under the names of the reports (`Total Loss`, `Accuracy`, `Precision/<class>`), whether the run wrote the TensorBoard tags with the `Loss` and `Test` sections (`Loss/Total`, `Test/Accuracy`) or before them, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
 | Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
 | Configuration | the saved configuration, compared with a launch file |

@@ -35,7 +35,6 @@ from vision_training.evaluation.classification.class_metrics_report import (buil
 from vision_training.evaluation.classification.confusion_matrix import (save_confusion_matrix_image,
                                                                         save_confusion_matrix_table)
 from vision_training.evaluation.classification.score_curves import (compute_class_score_curves,
-                                                                     compute_macro_curve_metrics,
                                                                      save_score_curve_images)
 from vision_training.evaluation.classification.threshold_finder import (build_class_thresholds_file,
                                                                         find_class_thresholds)
@@ -772,13 +771,14 @@ class ClassificationTrainer(BaseTrainer):
         Computes the classification metrics of the test split and organises them for the report: the headline metrics
         (with the extra metrics of the task), the error images as a note, the per-class table (shown with the per-class
         report, worst F1 first), the recall table with the confidence interval of the recall of every class (shown with
-        the per-class report, worst recall first) and the per-class scalars. The threshold of every class reaching the
-        target precision, the metrics of every class, the confusion matrix table (multi-class mode) and, when asked,
-        the predictions of every sample are saved in the evaluation folder of the checkpoint,
+        the per-class report, worst recall first) and the per-class scalars. The headline metrics are also the
+        TensorBoard scalars, except the top-k accuracy, kept in the report only. The threshold of every class reaching
+        the target precision, the metrics of every class, the confusion matrix table (multi-class mode) and, when
+        asked, the predictions of every sample are saved in the evaluation folder of the checkpoint,
         '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', whatever the per-class report. Only with it, the confusion
         matrix image (multi-class mode) and the ROC and precision-recall curves of every class, one against the rest,
-        are saved and logged to TensorBoard, the curves adding the macro ROC AUC and average precision to the headline
-        metrics and the ROC AUC and average precision of every class to its metrics. Above
+        are saved and logged to TensorBoard, the curves adding the ROC AUC and average precision of every class to its
+        metrics. Above
         MAXIMUM_DENSE_CONFUSION_CLASSES classes, the confusion matrix is sparse: the same metrics from its non-zero
         cells, saved as 'confusion_cells.csv', without the image.
 
@@ -804,9 +804,10 @@ class ClassificationTrainer(BaseTrainer):
                                                         number_classes=number_classes,
                                                         sparse=number_classes > MAXIMUM_DENSE_CONFUSION_CLASSES)
             metrics = compute_metrics_from_confusion_matrix(confusion_matrix=confusion_matrix)
+            top_k_name = f"Top-{self.top_k} Accuracy"
             headline_metrics = {"Accuracy": metrics["accuracy"], "Balanced Accuracy": metrics["balanced_accuracy"],
                                 "Macro F1": metrics["macro_f1"],
-                                f"Top-{self.top_k} Accuracy": compute_top_k_accuracy(
+                                top_k_name: compute_top_k_accuracy(
                                     top_classes=torch.cat(tensors=accumulator["top_classes"], dim=0), labels=labels)}
             # One-hot positives for the class thresholds, set as booleans without the int64 one-hot table, and the
             # confusion matrix saved as a table (its non-zero cells in 'confusion_cells.csv' when sparse)
@@ -821,6 +822,7 @@ class ClassificationTrainer(BaseTrainer):
                                                   threshold=MULTI_LABEL_THRESHOLD)
             headline_metrics = {"Subset Accuracy": metrics["subset_accuracy"], "Micro F1": metrics["micro_f1"],
                                 "Macro F1": metrics["macro_f1"]}
+            top_k_name = None
             positive_masks = labels >= 0.5
             support_column = "Positives"
 
@@ -838,13 +840,12 @@ class ClassificationTrainer(BaseTrainer):
         thresholds_path.write_text(data=json.dumps(obj=thresholds_file, indent=4))
         files["Class Thresholds"] = thresholds_path
 
-        # ROC and precision-recall curves of every class with the per-class report, their macro means following the
-        # headline metrics, the thresholds being marked on the precision-recall curves
+        # ROC and precision-recall curves of every class with the per-class report, the thresholds being marked on the
+        # precision-recall curves
         class_curves = None
         if self.per_class_report:
             class_curves = compute_class_score_curves(probabilities=probabilities, positive_masks=positive_masks,
                                                       class_thresholds=class_thresholds)
-            headline_metrics.update(compute_macro_curve_metrics(class_curves=class_curves))
 
         # Extra metrics of the task, e.g. the sequence exact match of the sequence labelling task
         headline_metrics.update(self.compute_extra_headline_metrics(accumulator=accumulator))
@@ -924,7 +925,9 @@ class ClassificationTrainer(BaseTrainer):
 
         return {"evaluated_samples": self.describe_evaluated_samples(accumulator=accumulator),
                 "metrics": headline_metrics, "notes": notes, "tables": tables,
-                "scalars": dict(headline_metrics),
+                # Curves of the headline metrics in TensorBoard, without the top-k accuracy of the report
+                "scalars": {metric_name: value for metric_name, value in headline_metrics.items()
+                            if metric_name != top_k_name},
                 "class_scalars": build_class_metric_scalars(class_names=self.class_names, metrics=metrics,
                                                             class_curves=class_curves),
                 "images": images, "files": files,

@@ -450,7 +450,8 @@ class FrameSelectionTrainer(SequenceLabellingTrainer):
         saved in the evaluation folder of the checkpoint whatever the per-class report; the confusion matrix image only
         with it, also logged to TensorBoard. The report, the confusion matrix image and the best checkpoint line write
         every rate as a percentage ("94.03 %"), the mean rank of the true frames and the thresholds keeping their
-        values; the scalars and the saved files keep the rates between 0 and 1.
+        values; the scalars and the saved files keep the rates between 0 and 1. The headline metrics are also the
+        TensorBoard scalars, except the top-k selection accuracy, kept in the report only.
 
         Args:
             accumulator (Dict[str, Any]): The probabilities, true classes and identifiers of the test sequences.
@@ -496,7 +497,8 @@ class FrameSelectionTrainer(SequenceLabellingTrainer):
         frame_metrics = compute_metrics_from_confusion_matrix(confusion_matrix=compute_confusion_matrix(
             predicted_labels=torch.from_numpy(np.concatenate(probabilities)).argmax(dim=1), labels=all_labels,
             number_classes=number_classes))
-        headline_metrics.update({f"Top-{self.top_k} Selection Accuracy": ranking_metrics["top_k_accuracy"],
+        top_k_name = f"Top-{self.top_k} Selection Accuracy"
+        headline_metrics.update({top_k_name: ranking_metrics["top_k_accuracy"],
                                  MEAN_RANK_METRIC: ranking_metrics["mean_rank"],
                                  "Frame Accuracy": frame_metrics["accuracy"],
                                  "Frame Balanced Accuracy": frame_metrics["balanced_accuracy"],
@@ -596,7 +598,10 @@ class FrameSelectionTrainer(SequenceLabellingTrainer):
                                                                   f"wanted class: the share of its true frames chosen "
                                                                   f"for it, its recall. ", in_percent=True)]
         return {"evaluated_samples": self.describe_evaluated_samples(accumulator=accumulator),
-                "metrics": headline_metrics, "notes": notes, "tables": tables, "scalars": dict(headline_metrics),
+                "metrics": headline_metrics, "notes": notes, "tables": tables,
+                # Curves of the headline metrics in TensorBoard, without the top-k selection accuracy of the report
+                "scalars": {metric_name: value for metric_name, value in headline_metrics.items()
+                            if metric_name != top_k_name},
                 "class_scalars": class_scalars, "images": images, "files": files,
                 "headline_metric": f"{self.decoding.capitalize()} Selection Accuracy",
                 # Every headline metric is a rate written as a percentage, except the mean rank of the true frames

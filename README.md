@@ -201,6 +201,8 @@ So that a run can be followed live, every evaluation prints its report into `Res
 uv run tensorboard --logdir <experiment_folder>/<run name>/Tensorboard
 ```
 
+TensorBoard shows the training and validation curves first, with every loss in the `Loss` section. The test curves and images come last, in the sections starting with `Test` (`Test/Accuracy`, `Test Precision/<class>`, `Test Images/Confusion Matrix`).
+
 <p align="center">
   <img src="README/tensorboard.png" width="100%" />
 </p>

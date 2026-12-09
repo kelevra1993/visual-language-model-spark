@@ -117,8 +117,8 @@ Whenever a checkpoint is evaluated, the run folder, TensorBoard and MLflow recei
 |---|---|
 | `Results.txt` | one block per checkpoint and kind of weights: `Matched Objects`, `PCK@0.05`, `Mean OKS`, `Mean Keypoint Error (pixels)`, the OKS mAP tables; with `per_class_report` the OKS AP per class, `OKS Per Class Recall` with its 95 % interval, the keypoint accuracy per class and per keypoint (Step 4.10). Rates as percentages (`94.17 %`); files, TensorBoard and MLflow keep 0 to 1 |
 | `Evaluation/Iteration_<n>/` | `class_metrics.csv` (per class: `oks_` average precisions, `oks_recall_50` to `oks_recall_75_upper`, keypoint accuracy), `keypoint_metrics.csv` (per keypoint: labelled, found, PCK, mean error), `Samples/<image>.png` (Ground Truth next to Prediction, 1028x560), `EMA/` with the same for the averaged weights. No confusion matrix, no error images |
-| `Tensorboard/Test`, `Tensorboard/Test_EMA` | the OKS mAPs (overall and per size, none for a size without objects), mARs, keypoint accuracy and per-class AP@0.5 (71 scalars with the three COCO sizes of the examples, 65 without small objects), and 16 sample images |
-| `Tensorboard/Train` (`Validation` only with `validation_iteration_ratio` above 0) | `Total Loss`, `Heatmap Loss`, `Tag Pull Loss`, `Tag Push Loss` (and `Learning Rate`) |
+| `Tensorboard/Test`, `Tensorboard/Test_EMA` | the OKS mAPs (overall and per size, none for a size without objects), mARs, keypoint accuracy and per-class AP@0.5 as `Test <name>` (`Test OKS mAP@0.5/area`, `Test Keypoint Accuracy/Matched Objects`; 71 scalars with the three COCO sizes of the examples, 65 without small objects), and 16 sample images as `Test Samples/<image>` |
+| `Tensorboard/Train` (`Validation` only with `validation_iteration_ratio` above 0) | `Loss/Total`, `Loss/Heatmap`, `Loss/Tag Pull`, `Loss/Tag Push` (and `Learning Rate`) |
 | `Weights/Iteration_<n>/model_<n>.pt` | about 51 MB, four times the 12.50 MB of weights (averaged weights and two Adam moments), with the source runs of `Backbone`, `HRNet` and `KeypointHead` |
 
 So that you know what a trained model reaches: the tutorial run of `keypoint_focal_synthetic/experiments` (from scratch, 2026-11-19, dataset of 2026-11-18, 6000 iterations, cosine decay over 5500, first 1024 test images: 3,174 objects with keypoints, 264 small) gives at iteration 6000 `OKS mAP@0.5/area` 96.58 % (96.29 % averaged weights), `OKS mAP@0.95/area` 72.79 % (72.89 %), `Matched Objects` 97.32 %, `PCK@0.05` 93.47 %, `Mean OKS` 92.99 % and a mean keypoint error of 4.7397 pixels. Iteration 2000 gives 92.24 % and 54.63 % for the two mAPs.
@@ -556,7 +556,7 @@ Last Checkpoint Saved At Iteration 60. Exiting Training.
 Tensorboard/Test/         65 scalars and 16 sample images per evaluation                             (iterations 30 and 60)
 Tensorboard/Test_EMA/     64 scalars and 16 sample images per evaluation                             (iterations 30 and 60)
 ```
-Test_EMA lacks `Keypoint Accuracy/Mean Keypoint Error (pixels)`: the averaged weights matched no object, so they have no error to log.
+Test_EMA lacks `Keypoint Accuracy/Mean Keypoint Error (pixels)`: the averaged weights matched no object, so they have no error to log. The current code writes these scalars as `Test <name>` (`Test OKS mAP@0.5/area`) and the samples as `Test Samples/<image>`.
 
 ---
 

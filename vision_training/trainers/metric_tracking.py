@@ -3,11 +3,12 @@ Metric tracking of the general trainer: the averages of the training and validat
 every console interval, divided by the number of batches the interval really ran (fewer than information_dump in the
 first interval of a resumed run), the throughput of the interval, the console summary printed at every information
 dump (its counts and speeds with their digits grouped by three, "6 656 000", and the change of every value since the
-previous summary) and the TensorBoard curves. The interval averages and the throughput are also sent to the MLflow run
-of the training by the general trainer. The rates listed by every task (get_percent_tracked_metrics of its trainer,
-such as the batch accuracy of the classification-like tasks) are printed as the percentages of the reports, "94.03 %",
-their changes in percentage points written "+0.52 %", the losses and other values with 4 decimals, their decimal points
-and best markers aligned in columns; TensorBoard and MLflow keep every value between 0 and 1.
+previous summary) and the TensorBoard curves, the losses in one 'Loss' section (tensorboard_tags.py). The interval
+averages and the throughput are also sent to the MLflow run of the training by the general trainer. The rates listed
+by every task (get_percent_tracked_metrics of its trainer, such as the batch accuracy of the classification-like tasks)
+are printed as the percentages of the reports, "94.03 %", their changes in percentage points written "+0.52 %", the
+losses and other values with 4 decimals, their decimal points and best markers aligned in columns; TensorBoard and
+MLflow keep every value between 0 and 1.
 """
 
 import time
@@ -18,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.evaluation.report_formatting import (PERCENT_DECIMALS, PERCENT_SIGN, format_percentage,
                                                           round_percentage)
+from vision_training.tracking.tensorboard_tags import build_training_tag
 from vision_training.utilities.os_utilities import color_text
 
 # Smallest width of the console summary, whose header spans the separator lines from end to end
@@ -92,7 +94,7 @@ class MetricTracker:
                 in percentage points, e.g. ['accuracy'], the others printed with 4 decimals.
 
         Raises:
-            ValueError: If a percent key is not a tracked key.
+            ValueError: If a percent key is not a tracked key, or a loss has a display name not ending with ' Loss'.
         """
         unknown_keys = [metric_key for metric_key in percent_metric_keys if metric_key not in tracked_metrics_mapping]
         if unknown_keys:
@@ -100,6 +102,10 @@ class MetricTracker:
                              f"got {unknown_keys}.")
         self.tracked_metrics_mapping = tracked_metrics_mapping
         self.percent_metric_keys = percent_metric_keys
+
+        # TensorBoard tag of every tracked metric, the losses in the 'Loss' section, checked before the training starts
+        self.tensorboard_tags = {metric_key: build_training_tag(metric_key=metric_key, display_name=display_name)
+                                 for metric_key, display_name in tracked_metrics_mapping.items()}
         self.batch_size = batch_size
         self.validation_iteration_ratio = validation_iteration_ratio
         self.sample_name = sample_name
@@ -177,7 +183,9 @@ class MetricTracker:
     def log_to_tensorboard(self, writer: Optional[SummaryWriter], iteration: int,
                            metric_dictionary: Dict[str, torch.Tensor]) -> None:
         """
-        Writes the tracked metrics of one batch to TensorBoard, under their display names.
+        Writes the tracked metrics of one batch to TensorBoard, the losses in the 'Loss' section ('Loss/Total') and
+        the other metrics under their display names ('Accuracy'), so that the training and validation curves of a
+        metric share a chart above the test sections.
 
         Args:
             writer (Optional[SummaryWriter]): The TensorBoard writer to use. If None, writing is skipped.
@@ -187,8 +195,9 @@ class MetricTracker:
         if writer is None:
             return
 
-        for metric_key, display_name in self.tracked_metrics_mapping.items():
-            writer.add_scalar(display_name, metric_dictionary[metric_key].item(), iteration)
+        for metric_key, tensorboard_tag in self.tensorboard_tags.items():
+            writer.add_scalar(tag=tensorboard_tag, scalar_value=metric_dictionary[metric_key].item(),
+                              global_step=iteration)
 
     @staticmethod
     def format_time_interval(duration_seconds: float) -> str:

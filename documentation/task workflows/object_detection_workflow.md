@@ -137,7 +137,7 @@ So that a run folder can be read without opening the code, this table lists the 
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | after every evaluation | one row per checkpoint (averaged weights in `ema_` columns), and its curves |
 | `Evaluation/Iteration_<n>/` | every `weight_saving_iterations` checkpoint | `class_metrics.csv` (Step 4.11), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (Step 4.12), `proposal_recall.csv` (Step 4.15), `Samples/<image>.png` (Step 4.6), `Errors/` with `error_dumps`, `predictions.jsonl` with `save_predictions` (Step 4.7), the same files in `EMA/` |
 | `Results.txt` | every evaluation | one block per evaluation, two with the moving average (Step 4.13) |
-| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss, the four losses and the learning rate, with a teacher also `Distillation Loss`; the evaluation scalars (72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples and the confusion matrix |
+| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss and the four losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, `Loss/RPN Regression`, `Loss/Detection Classification`, `Loss/Detection Regression`) and the learning rate, with a teacher also `Loss/Distillation`; the evaluation scalars as `Test <name>` (`Test mAP@0.5/area`, `Test AP@0.5/<class>`; 72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples as `Test Samples/<image>` and the confusion matrix as `Test Images/Confusion Matrix` |
 
 This table gives the iteration 5000 results of the two runs this document quotes. Both were evaluated before the confusion matrix took the class thresholds, so the counts are at 0.5 for every class.
 
@@ -562,7 +562,7 @@ The loop of every task (`classification_workflow.md`, Step 3.1). The table below
 | Test evaluation, trained then averaged weights | | ✔ | | ✔ | | ✔ | ... | ✔ | | ✔ | nothing |
 
 ### Step 3.2 — `setup_tensorboard_writers()` / `initialize_training_loop_state()`
-The run writes `Tensorboard/Train/` (the five losses and the learning rate), `Tensorboard/Test/` and `Tensorboard/Test_EMA/` (Step 4.13), and no `Validation` writer.
+The run writes `Tensorboard/Train/` (the five losses in the `Loss` section and the learning rate), `Tensorboard/Test/` and `Tensorboard/Test_EMA/` (Step 4.13), and no `Validation` writer.
 
 ### Step 3.3 — `start_experiment_tracking()`
 **Example output**
@@ -736,6 +736,7 @@ RPN Classification Loss        1: 0.6982, 1000: 0.0368, 2000: 0.0167, 3000: 0.01
 Detection Classification Loss  1: 2.9319, 1000: 0.6279, 2000: 0.4690, 3000: 0.3291, 4000: 0.2349, 5000: 0.2072
 Detection Regression Loss      1: 0.4050, 1000: 0.1307, 2000: 0.0898, 3000: 0.0727, 4000: 0.0752, 5000: 0.0717
 ```
+The current code writes these curves as `Loss/Total`, `Loss/RPN Classification`, `Loss/Detection Classification` and `Loss/Detection Regression` (also at the validation pass of Step 3.21).
 At iteration 1 the losses are those of untrained logits (ln 2 = 0.6931, ln 21 = 3.0445). The region proposal loss falls below 0.04 within 1000 iterations; the detection classification loss still falls at 5000.
 
 ### Step 3.20 — `training_loss.backward()` + `step_optimizer()`
@@ -923,7 +924,7 @@ class_index,class,ground_truths,average_precision_50,average_precision_75,averag
 From the AP@0.5 matching, `find_score_threshold()` (shared with the classification) keeps the score reaching the target precision with the highest recall over every ground truth box of the class. `evaluation.target_precision: null` skips the class thresholds: every class keeps `Detector.inference.score_threshold`. `save_error_analysis()` writes:
 - `class_thresholds.json`, in the format of the classification tasks (`null` when the precision is never reached), the thresholds the export builds into the model; without target precision, `target_precision` and every class are `null`;
 - `confusion_matrix.csv`, rows the true classes, columns the predicted ones, background first, from the detections the exported detector returns: those reaching the threshold of their class (`build_deployed_score_thresholds()`), or `Detector.inference.score_threshold` for a class without one, matched as in Step 4.5 and counted by `add_to_confusion_matrix()`;
-- with the per-class report, `confusion_matrix.png`, logged to TensorBoard (shares as `94.03 %`, cells of 0.65 inch per class, the background cell blank).
+- with the per-class report, `confusion_matrix.png`, logged to TensorBoard as `Test Images/Confusion Matrix` (shares as `94.03 %`, cells of 0.65 inch per class, the background cell blank).
 
 The report gets a note of four lines on the confusion matrix: its title, which detections are kept, how they are matched (`Matched: IoU >= 0.5 on the boxes`) and the counts (`Right · Wrong Class · False Positives · Missed`, digits grouped by three). The kept line names the configured threshold with its value:
 - `Kept: score >= the class threshold for 17 of 20 classes (precision 99 % reached), >= 0.50 (Detector.inference.score_threshold) for the others`;
@@ -1007,6 +1008,7 @@ Tensorboard/Test: 72 scalars (12 mAP, 6 by size, 16 mAR, 18 proposal recall, 20 
     scalar mAP@0.5/area             500: 0.0496, 1000: 0.1347, 2000: 0.3241, 3000: 0.5031, 4000: 0.6440, 5000: 0.7151
 MLflow: 154 metrics, among them test/best_mAP_at_0.5/area (0.7151 at step 5000); the evaluation files under evaluation/iteration_<n>/
 ```
+The current code names these curves `Test mAP@0.5/area`, `Test AP@0.5/<class>`, `Test Samples/<image>` and `Test Images/Confusion Matrix`, so that they come after the `Loss` section in TensorBoard; MLflow keeps the plain names.
 `sanitise_metric_name()` writes `@` as `_at_`, drops brackets and writes `:` as `-` (`mAP@[0.5:0.95]/area` becomes `mAP_at_0.5-0.95/area`); `metric_names.json` keeps the originals. `best_` follows the headline metric only. `update_evaluation_curves()` then prints `Evaluation Curves : <run>/evaluation_curves.png` and sends `evaluation_summary.csv` and `evaluation_curves.png` to the MLflow run.
 
 ### Step 4.14 — `select_object_size_detections()` + `build_mean_average_precision_table()`

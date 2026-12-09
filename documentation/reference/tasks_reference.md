@@ -123,10 +123,10 @@ If one wishes to predict the class of an image, use `ClassificationHead.output_m
 - `fully_connected`: the hidden layers. With `fully_connected_normalization` `"batch"` or `"layer"`, each is linear, normalization, ReLU. Batch normalization needs a `batch_size` of at least 2.
 - `output_mode`, `label_smoothing`, `class_weighting`.
 - `pretrained.class_layer`: False (default) loads only the hidden layers of the source head; True also loads the class layer ([transfer](training_reference.md#transfer-between-runs)). The sequence tasks share it.
-- `decorrelation`: adds the DeCov penalty ([Cogswell et al., 2016](https://arxiv.org/abs/1511.06068)), `weight` times the squared correlations of the units of layer `hidden_layer`. Tracked as `Decorrelation Loss` and `Hidden Feature Correlation`. No run name token.
+- `decorrelation`: adds the DeCov penalty ([Cogswell et al., 2016](https://arxiv.org/abs/1511.06068)), `weight` times the squared correlations of the units of layer `hidden_layer`. Tracked as `Decorrelation Loss` and `Hidden Feature Correlation` (`Loss/Decorrelation` and `Hidden Feature Correlation` in TensorBoard). No run name token.
 
 **Evaluation**
-- Accuracy, balanced accuracy, macro F1 and top-5 accuracy (multi-label: subset accuracy, micro and macro F1), and per-class precision, recall (with Clopper-Pearson 95 % interval) and F1.
+- Accuracy, balanced accuracy, macro F1 and top-5 accuracy (multi-label: subset accuracy, micro and macro F1), and per-class precision, recall (with Clopper-Pearson 95 % interval) and F1. The top-5 accuracy is in the report only, not a TensorBoard or MLflow scalar.
 - `class_thresholds.json`: the threshold of every class reaching `target_precision`, with its recall. With a list such as `[0.99, 0.95, 0.90]`, the first is the main target read by the deployment, the others in `additional_targets`.
 - With `per_class_report`: per-class ROC AUC and average precision, `roc_curves.png`, `precision_recall_curves.png`, and `precision_recall_thresholds.png`, which writes every threshold so it can be read from the image.
 - `predictions.csv` (`save_predictions`) gives probabilities with 9 significant digits.
@@ -448,7 +448,7 @@ For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 
 **Evaluation**
 - `Hungarian Selection Accuracy` and `Greedy Selection Accuracy`: the share of true frames chosen for their class; the one of `Selection.decoding` is the headline metric, with Korn-Graubard intervals per class.
 - `<Decoding> Fully Right Sequences`, `<Decoding> Background Picks` and `<Decoding> Swapped Picks`: wrong picks that took a frame to leave unselected, or a true frame of another class.
-- `Top-<k> Selection Accuracy` and `Mean True Frame Rank`: whether a wrong choice was close.
+- `Top-<k> Selection Accuracy` and `Mean True Frame Rank`: whether a wrong choice was close. The first is in the report only, not a TensorBoard or MLflow scalar.
 - `Frame Accuracy`, `Frame Balanced Accuracy` and `Frame Macro F1`, before decoding.
 - `class_thresholds.json`: the probability from which every class reaches `target_precision`; the deployed model flags lower choices as low confidence.
 - `selections.csv` (`save_predictions`) and `Errors/<CLASS>/<sequence>.png` (`error_dumps.activated`).

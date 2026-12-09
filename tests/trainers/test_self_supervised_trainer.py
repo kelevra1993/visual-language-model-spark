@@ -32,6 +32,7 @@ from vision_training.data.grouped_batch_sampler import build_grouped_batch_sampl
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
 from vision_training.evaluation.classification.classification_metrics import compute_confusion_matrix
 from vision_training.evaluation.report_formatting import build_report_renderables, render_report_text
+from vision_training.tracking.tensorboard_tags import build_training_tag
 from vision_training.trainers import self_supervised_trainer
 from vision_training.trainers.self_supervised_trainer import (METHOD_PERCENT_TRACKED_METRICS, METHOD_TRACKED_METRICS,
                                                               SelfSupervisedTrainer)
@@ -155,11 +156,13 @@ def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, ca
     assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4",
                                                                                  "Iteration_5"]
 
-    # Loss and batch metrics of the method tracked in training and validation
+    # Loss and batch metrics of the method tracked in training and validation, the losses in the 'Loss' section
     for split_name in ["Train", "Validation"]:
         split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
         split_events.Reload()
-        assert set(METHOD_TRACKED_METRICS[method].values()) <= set(split_events.Tags()["scalars"]), split_name
+        assert {build_training_tag(metric_key=metric_key, display_name=display_name)
+                for metric_key, display_name in METHOD_TRACKED_METRICS[method].items()} <= set(
+            split_events.Tags()["scalars"]), split_name
 
     # Report of the evaluated checkpoint: the k-NN metrics of the 6 labelled test images first, then the collapse
     # metrics of the representations, all finite

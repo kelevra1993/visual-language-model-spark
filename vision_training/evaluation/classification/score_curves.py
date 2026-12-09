@@ -1,14 +1,13 @@
 """
 ROC and precision-recall curves of an evaluated checkpoint, every class being treated one against the rest: the curves
 of every class, its area under the ROC curve (ROC AUC) and its average precision (the area under its step-wise
-precision-recall curve, as scikit-learn computes it), their macro means over the classes defining them, and the
-roc_curves.png and precision_recall_curves.png images, also logged to TensorBoard. Computed only with the per-class
-report, by the classification trainer (and the sequence trainers inheriting its evaluation) from the class
-probabilities of the test samples, exactly, and by the segmentation trainer from the histograms of the probabilities
-of the labelled test pixels (segmentation_metrics.py), exactly at the edges of their bins. With the thresholds of the
-classifiers at their target precisions, every threshold is marked on the precision-recall curves, and
-precision_recall_thresholds.png zooms on them with every threshold written in the colour of its curve, so that a
-threshold can be chosen from the image. The classification and segmentation images write their rates as the
+precision-recall curve, as scikit-learn computes it), and the roc_curves.png and precision_recall_curves.png images,
+also logged to TensorBoard. Computed only with the per-class report, by the classification trainer (and the sequence
+trainers inheriting its evaluation) from the class probabilities of the test samples, exactly, and by the segmentation
+trainer from the histograms of the probabilities of the labelled test pixels (segmentation_metrics.py), exactly at the
+edges of their bins. With the thresholds of the classifiers at their target precisions, every threshold is marked on
+the precision-recall curves, and precision_recall_thresholds.png zooms on them with every threshold written in the
+colour of its curve, so that a threshold can be chosen from the image. The classification and segmentation images write their rates as the
 percentages of the reports (axes "20 %", ROC AUC and average precision "98.58 %", target precisions "99 %"), the
 thresholds staying between 0 and 1; without in_percent the images keep the earlier 4 decimals and axes from 0 to 1.
 """
@@ -30,10 +29,8 @@ from vision_training.evaluation.classification.confusion_matrix import IMAGE_DOT
 from vision_training.evaluation.report_formatting import (format_percentage_label, format_percentage_tick,
                                                           format_report_value)
 
-# Names of the macro means in the headline metrics, and names of the curve metrics of every class in the per-class
-# tables and TensorBoard scalars, keyed by their column in class_metrics.csv
-MACRO_ROC_AUC_NAME = "Macro ROC AUC"
-MACRO_AVERAGE_PRECISION_NAME = "Macro Average Precision"
+# Names of the curve metrics of every class in the per-class tables and TensorBoard scalars, keyed by their column in
+# class_metrics.csv
 CURVE_METRIC_NAMES = {"roc_auc": "ROC AUC", "average_precision": "Average Precision"}
 
 # Images of the curves: their name in TensorBoard (the files of the report adding ' Image'), file, title, axes, the
@@ -41,14 +38,14 @@ CURVE_METRIC_NAMES = {"roc_auc": "ROC AUC", "average_precision": "Average Precis
 CURVE_IMAGES = {
     "ROC Curves": {"file_name": "roc_curves.png", "title": "ROC Curves", "x_label": "False Positive Rate",
                    "y_label": "True Positive Rate", "x_key": "false_positive_rates", "y_key": "true_positive_rates",
-                   "metric_key": "roc_auc", "macro_name": MACRO_ROC_AUC_NAME},
+                   "metric_key": "roc_auc"},
     "Precision Recall Curves": {"file_name": "precision_recall_curves.png", "title": "Precision-Recall Curves",
                                 "x_label": "Recall", "y_label": "Precision", "x_key": "recalls", "y_key": "precisions",
-                                "metric_key": "average_precision", "macro_name": MACRO_AVERAGE_PRECISION_NAME},
+                                "metric_key": "average_precision"},
     "Precision Recall Thresholds": {"file_name": "precision_recall_thresholds.png",
                                     "title": "Precision-Recall Thresholds", "x_label": "Recall",
                                     "y_label": "Precision", "x_key": "recalls", "y_key": "precisions",
-                                    "metric_key": "average_precision", "macro_name": MACRO_AVERAGE_PRECISION_NAME}}
+                                    "metric_key": "average_precision"}}
 
 # Image zooming on the thresholds of the target precisions, drawn only for the evaluations giving thresholds
 THRESHOLDS_IMAGE_NAME = "Precision Recall Thresholds"
@@ -300,27 +297,6 @@ def compute_histogram_score_curves(score_histograms: torch.Tensor) -> List[Score
             thresholds=filled_bins.to(dtype=torch.float64) / number_bins,
             positive_counts=class_histograms[1, filled_bins], negative_counts=class_histograms[0, filled_bins]))
     return class_curves
-
-
-def compute_macro_curve_metrics(class_curves: List[ScoreCurves]) -> Dict[str, float]:
-    """
-    Computes the headline means of the curve metrics of an evaluated checkpoint: the ROC AUC averaged over the classes
-    with positives and negatives, and the average precision averaged over the classes with positives, like the macro
-    averages of the other metrics leaving out the classes absent from the test split. A mean without any class is
-    NaN, written "—" in the report.
-
-    Args:
-        class_curves (List[ScoreCurves]): The curves and metrics of every class.
-
-    Returns:
-        Dict[str, float]: The 'Macro ROC AUC' and the 'Macro Average Precision'.
-    """
-    macro_metrics = {}
-    for metric_key, macro_name in [("roc_auc", MACRO_ROC_AUC_NAME),
-                                   ("average_precision", MACRO_AVERAGE_PRECISION_NAME)]:
-        defined_values = [curves[metric_key] for curves in class_curves if curves[metric_key] is not None]
-        macro_metrics[macro_name] = float(np.mean(a=defined_values)) if defined_values else float("nan")
-    return macro_metrics
 
 
 def select_drawn_classes(class_curves: List[ScoreCurves], metric_key: str) -> List[int]:
@@ -597,8 +573,7 @@ def save_score_curve_images(class_curves: List[ScoreCurves], class_names: List[s
     'roc_curves.png', 'precision_recall_curves.png' and, for the evaluations giving thresholds, the zoom on the
     thresholds 'precision_recall_thresholds.png' in its evaluation folder, for the per-class report, which also logs
     the returned images to TensorBoard: both come from the same arrays, so the saved images and the logged ones are
-    identical. Every title gives its macro mean on a second line, so that the longest titles (the pixels of a
-    segmentation evaluation) stay within the width of the single plot.
+    identical.
 
     Args:
         class_curves (List[ScoreCurves]): The curves and metrics of every class.
@@ -616,20 +591,17 @@ def save_score_curve_images(class_curves: List[ScoreCurves], class_names: List[s
             and, with thresholds, 'Precision Recall Thresholds').
     """
     output_folder.mkdir(parents=True, exist_ok=True)
-    macro_metrics = compute_macro_curve_metrics(class_curves=class_curves)
     image_paths, images = {}, {}
     for image_name, image_settings in CURVE_IMAGES.items():
         # The thresholds image only for the evaluations giving thresholds
         if image_name == THRESHOLDS_IMAGE_NAME and not target_precisions:
             continue
 
-        # Draw the curves with their macro mean on the second line of the title, then save them as the TensorBoard image
-        macro_name = image_settings["macro_name"]
+        # Draw the curves, then save them as the TensorBoard image
         images[image_name] = draw_score_curves(
             class_curves=class_curves, class_names=class_names, image_name=image_name,
-            title=f"{image_settings['title']}{title_suffix}\n{macro_name} "
-                  f"{format_report_value(value=macro_metrics[macro_name], in_percent=in_percent)}",
-            target_precisions=target_precisions, in_percent=in_percent)
+            title=f"{image_settings['title']}{title_suffix}", target_precisions=target_precisions,
+            in_percent=in_percent)
         image_paths[f"{image_name} Image"] = output_folder / image_settings["file_name"]
         cv2.imwrite(filename=str(image_paths[f"{image_name} Image"]),
                     img=cv2.cvtColor(src=images[image_name], code=cv2.COLOR_RGB2BGR))
