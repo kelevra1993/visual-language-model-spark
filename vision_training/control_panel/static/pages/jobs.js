@@ -19,6 +19,10 @@ Panel.jobsTable = function (jobs, {filter = false} = {}) {
         new Date(job.started)) / 1000 : null,
         render: (job) => job.started ? Panel.format.duration(((job.ended ? new Date(job.ended) : new Date()) -
           new Date(job.started)) / 1000) : "–"},
+      {title: "Time left", value: (job) => job.training_progress?.seconds_left ?? null,
+        render: (job) => job.training_progress?.seconds_left != null ? Panel.element("span",
+          {title: `iteration ${Panel.format.integer(job.training_progress.last_iteration)}`},
+          [Panel.format.duration(job.training_progress.seconds_left)]) : ""},
       {title: "Run", value: (job) => job.related?.run_folder || "",
         render: (job) => job.related?.run_folder ? Panel.element("a",
           {href: Panel.href("run", {run: job.related.run_folder})}, [job.related.run_folder.split("/").pop()]) : "",

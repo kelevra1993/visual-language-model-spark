@@ -38,7 +38,10 @@ Panel.renderTrainingRows = function (trainings) {
             `running for ${Panel.format.duration(Date.now() / 1000 - training.started)}`]),
           Panel.element("span", {}, [Panel.icon("memory-stick"),
             `${Panel.format.gigabytes(training.resident_gigabytes)} + ${training.worker_count} loader workers`]),
-          Panel.element("span", {}, [Panel.icon("cpu"), `process ${training.process_identifier}`])])]),
+          Panel.element("span", {}, [Panel.icon("cpu"), `process ${training.process_identifier}`]),
+          training.run_folder ? Panel.element("a", {href: Panel.href("run", {run: training.run_folder}),
+            title: training.run_folder}, [Panel.icon("flask-conical"), "run"]) : null]),
+        Panel.trainingProgress(training.progress)]),
       Panel.element("button", {class: "small", title: "Send Ctrl+C: the training saves a checkpoint, then exits",
         onclick: async () => {
           if (!await Panel.confirm("Stop the training", `Send Ctrl+C to process ${training.process_identifier}? ` +
@@ -49,6 +52,18 @@ Panel.renderTrainingRows = function (trainings) {
           } catch (error) { Panel.toast(error.message, "error"); }
         }}, [Panel.icon("circle-stop"), "Stop"])]);
   }));
+};
+
+// Progress of a training: its bar, its iteration and its time left at the speed of its last points; nothing when its
+// run or speed is unknown
+Panel.trainingProgress = function (progress) {
+  if (!progress || progress.last_iteration === null) return null;
+  const parts = [`iteration ${Panel.format.integer(progress.last_iteration)}`,
+    progress.iterations_per_second ? `${Panel.format.number(progress.iterations_per_second, 2)} iterations per second`
+      : null, progress.seconds_left !== null ? `${Panel.format.duration(progress.seconds_left)} left` : null];
+  return Panel.element("div", {class: "training-progress"}, [
+    progress.fraction_done !== null ? Panel.progressBar(progress.fraction_done) : null,
+    Panel.element("div", {class: "muted"}, [parts.filter(Boolean).join(" · ")])]);
 };
 
 // Shortcuts to the main pages, each with what it is for

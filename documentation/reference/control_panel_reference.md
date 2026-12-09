@@ -86,6 +86,8 @@ Each time the panel launches something (a training, a script, a viewer, an estim
 - **Remove** deletes the job folder of an ended job. The outputs of the job stay.
 - **Run again with changes** opens the form of the script of the job, filled with the arguments of its command.
 
+To see when a training ends, the training cards of the **Dashboard** and the **Time left** column of the jobs show its iteration, its speed over its last points and its time left. A training process names no run, so the panel takes the active run whose saved `training_configuration.yaml` is the launch file of the process. When the launch file was edited since, it takes the active run whose configuration was saved within half an hour after the start of the process.
+
 The console of a job keeps the end of the log in view while lines arrive. Scrolling up pauses it and counts the new lines; **Following** goes back to the end. **Search the log** marks every match, `Enter` and `Shift Enter` move between them. The error lines (tracebacks, exceptions, CUDA errors, out of memory) are marked in red, and a failed job opens at the first one. **Download** saves the log as text.
 
 So that the trainings do not slow each other down, **Add to queue** waits for room before launching. The queue launches its next training when:
