@@ -49,6 +49,9 @@ PREDICTIONS_CACHE_LOCK = threading.Lock()
 # sequence labelling, the first frame of a classified sequence, the pair of the comparison
 IDENTITY_COLUMNS = ["sample", "sequence", "frame", "first_frame", "last_frame", "pair"]
 
+# Detections of an evaluated detection iteration, read by the detection explorer (detection_explorer.py)
+DETECTION_PREDICTIONS_FILE_NAME = "predictions.jsonl"
+
 # Tasks writing a predictions file with 'evaluation.save_predictions' (the frame selection writes its selections, the
 # detection its detections as JSON lines)
 PREDICTIONS_FILE_TASKS = ["classification", "sequence_classification", "sequence_labelling", "sequence_comparison"]
@@ -341,7 +344,8 @@ def route_explorer(request: PanelRequest) -> Dict[str, Any]:
         Dict[str, Any]: 'confusion' (or None), 'predictions' (None without file, else 'count', 'class_names',
             'multi_label', 'scores' whether the class scores are kept, 'images' whether the samples have images,
             'error' when the file cannot be explored), 'predictions_supported' (whether the task of the run writes a
-            predictions file), 'class_thresholds' (class name to threshold, or None) and 'target_precision'.
+            predictions file), 'detections' (whether the iteration holds the detections of an object detection
+            run), 'class_thresholds' (class name to threshold, or None) and 'target_precision'.
     """
     run_folder, iteration_folder = read_iteration_folders(request=request)
     predictions_path = iteration_folder / PREDICTIONS_FILE_NAME
@@ -363,7 +367,9 @@ def route_explorer(request: PanelRequest) -> Dict[str, Any]:
                         if entry} if thresholds else None
     task = read_experiment_configuration(run_folder=run_folder).get("task")
     return {"confusion": read_confusion_matrix(iteration_folder=iteration_folder), "predictions": predictions_answer,
-            "predictions_supported": task in PREDICTIONS_FILE_TASKS, "class_thresholds": class_thresholds,
+            "predictions_supported": task in PREDICTIONS_FILE_TASKS,
+            "detections": (iteration_folder / DETECTION_PREDICTIONS_FILE_NAME).is_file(),
+            "class_thresholds": class_thresholds,
             "target_precision": thresholds.get("target_precision")}
 
 

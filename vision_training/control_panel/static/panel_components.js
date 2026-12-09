@@ -1172,14 +1172,18 @@ Panel.zoomableImage = function (image) {
   return {frame, controls, reset};
 };
 
-Panel.showImage = function (paths, startIndex, captions = null) {
+Panel.showImage = function (paths, startIndex, captions = null, {overlay = null} = {}) {
   let index = startIndex;
   const image = Panel.element("img", {class: "lightbox-image", draggable: false});
-  const zoom = Panel.zoomableImage(image);
+  // An overlay over the image (the boxes of a detection), its holder zoomed and moved with the image
+  const overlayHolder = overlay ? Panel.element("div", {class: "image-overlay"}) : null;
+  const zoom = Panel.zoomableImage(overlay ? Panel.element("div", {class: "overlaid-image"}, [image, overlayHolder])
+    : image);
   const caption = Panel.element("div", {class: "muted lightbox-caption"});
   const draw = () => {
     zoom.reset();
     image.src = Panel.fileUrl(paths[index]);
+    if (overlay) overlayHolder.replaceChildren(overlay(index));
     caption.replaceChildren(captions ? Panel.element("div", {class: "lightbox-title"}, [captions[index]]) : "",
       `${index + 1} / ${paths.length} · `, Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"},
         [paths[index]]));

@@ -3,7 +3,9 @@ Tests of the evaluation explorer of the control panel (vision_training/control_p
 run whose evaluated iteration holds a confusion matrix, a predictions file and class thresholds, the explorer answers
 the heatmap and the most frequent confusions, the gallery selects the samples of a confusion cell, an outcome and a
 confidence range with the images of the evaluated split, and the threshold curve counts the true positives, false
-positives and false negatives of a class as the probabilities give them.
+positives and false negatives of a class as the probabilities give them. On an evaluated detection iteration, the
+detection explorer (vision_training/control_panel/detection_explorer.py) matches the detections with the objects of the
+split at the chosen score as the average precision at 0.5 does.
 """
 
 import csv
@@ -15,6 +17,7 @@ import pytest
 from pathlib import Path
 from typing import Any, Callable, Dict, Tuple
 
+from vision_training.control_panel.detection_explorer import route_detections
 from vision_training.control_panel.evaluation_explorer import (route_class_threshold_curve, route_explorer,
                                                                route_predictions)
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
@@ -171,3 +174,76 @@ def test_threshold_curve_and_score_filter_count_one_class_against_the_rest(examp
     assert [row["name"] for row in missed["rows"]] == ["image_1.png"]
     with pytest.raises(PanelError, match="Unknown class"):
         ask(route=route_class_threshold_curve, context=context, query={**query, "class": "horse"})
+
+
+# Detection example: three images of 100 x 100 pixels, their objects as COCO boxes [x, y, width, height] with their
+# category and crowd flag, and their detections as [x1, y1, x2, y2] with their class and score
+DETECTION_OBJECTS = {1: [([10, 10, 30, 30], 1, 0), ([60, 60, 30, 30], 1, 0), ([0, 50, 40, 50], 1, 1)],
+                     2: [([0, 0, 50, 50], 2, 0)], 3: []}
+DETECTIONS = {1: [([11, 11, 40, 40], "cat", 0.9), ([70, 0, 95, 20], "cat", 0.8), ([0, 52, 40, 100], "cat", 0.7),
+                  ([60, 60, 90, 89], "cat", 0.3)],
+              2: [([0, 0, 50, 50], "dog", 0.95)], 3: []}
+
+
+def write_detection_iteration(run_folder: Path) -> str:
+    """
+    Writes an evaluated detection iteration as the detection trainer leaves it with 'evaluation.save_predictions'
+    (predictions.jsonl) and the 'labels.json' of its test split: in image 1, a cat found at 0.9, a false cat at 0.8,
+    a cat on a crowd object at 0.7 and a cat found at 0.3 only; in image 2, a dog found; image 3 empty.
+
+    Args:
+        run_folder (Path): The example run, whose configuration names the test split.
+
+    Returns:
+        str: The iteration folder relative to the run.
+    """
+    iteration_folder = run_folder / "Evaluation" / "Iteration_200"
+    iteration_folder.mkdir(parents=True)
+    split_folder = run_folder.parent / "data_split"
+    split_folder.mkdir(exist_ok=True)
+    annotations = []
+    for image_id, objects in DETECTION_OBJECTS.items():
+        for box, category, crowd in objects:
+            annotations.append({"id": len(annotations), "image_id": image_id, "category_id": category, "bbox": box,
+                                "iscrowd": crowd})
+    (split_folder / "labels.json").write_text(json.dumps({
+        "images": [{"id": image_id, "file_name": f"truck/image_{image_id}.jpg", "width": 100, "height": 100}
+                   for image_id in DETECTION_OBJECTS],
+        "annotations": annotations, "categories": [{"id": 1, "name": "cat"}, {"id": 2, "name": "dog"}]}))
+    with open(file=iteration_folder / "predictions.jsonl", mode="w") as predictions_file:
+        for image_id, detections in DETECTIONS.items():
+            predictions_file.write(json.dumps({"image_id": image_id, "file_name": f"truck/image_{image_id}.jpg",
+                                               "width": 100, "height": 100, "detections": [
+                                                   {"box": box, "score": score, "class_name": class_name}
+                                                   for box, class_name, score in detections]}) + "\n")
+    return "Evaluation/Iteration_200"
+
+
+def test_detections_match_the_objects_at_the_chosen_score(example: ExampleRun) -> None:
+    """
+    At a score of 0.5, image 1 has one cat missed and one false detection (the one on the crowd object counting as
+    neither), image 2 none; at 0.2 the last cat is found; the images of errors come first and a class keeps its images.
+
+    Args:
+        example (ExampleRun): The context and query of the example run.
+    """
+    context, query = example
+    query = {**query, "folder": write_detection_iteration(run_folder=Path(query["run"]))}
+    assert ask(route=route_explorer, context=context, query=query)["detections"]
+    every_image = ask(route=route_detections, context=context, query=query)
+    assert every_image["counts"] == {"objects": 3, "found": 2, "missed": 1, "false_detections": 1}
+    first = every_image["rows"][0]
+    assert first["image"] == str(Path(every_image["test_data_folder"]) / "data" / "truck" / "image_1.jpg")
+    assert [detection["status"] for detection in first["detections"]] == ["found", "false", "crowd"]
+    assert [object_entry["status"] for object_entry in first["objects"]] == ["found", "missed", "crowd"]
+    assert first["objects"][0]["box"] == [10, 10, 40, 40]
+
+    # Images of errors, a lower score, one class
+    errors = ask(route=route_detections, context=context, query={**query, "show": "errors", "sort": "errors"})
+    assert [row["file_name"] for row in errors["rows"]] == ["truck/image_1.jpg"]
+    low_score = ask(route=route_detections, context=context, query={**query, "minimum_score": "0.2"})
+    assert low_score["counts"] == {"objects": 3, "found": 3, "missed": 0, "false_detections": 1}
+    dogs = ask(route=route_detections, context=context, query={**query, "class": "dog", "show": "right"})
+    assert [row["file_name"] for row in dogs["rows"]] == ["truck/image_2.jpg"] and dogs["counts"]["found"] == 1
+    with pytest.raises(PanelError, match="Unknown class"):
+        ask(route=route_detections, context=context, query={**query, "class": "horse"})

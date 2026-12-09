@@ -4,7 +4,9 @@ heatmap in counts or shares of the true or predicted class, a click on a cell op
 predictions of the iteration ('predictions.csv') as a gallery filtered by outcome, true and predicted class and
 confidence (a histogram of the confidence whose bars set the range), sorted by confidence or by the probability of the
 true class; and the precision, recall and F1 of one class at every threshold of its score, with the threshold saved by
-the evaluation and the best F1 marked, its false positives and negatives opened in the gallery.
+the evaluation and the best F1 marked, its false positives and negatives opened in the gallery; and, for an object
+detection run, the images of its 'predictions.jsonl' with their true and detected boxes drawn over them, each object
+found or missed and each detection right or false at a chosen score.
 */
 "use strict";
 
@@ -13,8 +15,10 @@ the evaluation and the best F1 marked, its false positives and negatives opened 
 Panel.renderEvaluationExplorer = async function (holder, run, folder) {
   const explorer = await Panel.api("/api/evaluation/explorer", {query: {run, folder}});
   const predictions = explorer.predictions && !explorer.predictions.error ? explorer.predictions : null;
-  if (!explorer.confusion && !explorer.predictions) return;
-  const state = {view: explorer.confusion ? "confusion" : "predictions", offset: 0,
+  if (!explorer.confusion && !explorer.predictions && !explorer.detections) return;
+  const state = {view: explorer.confusion ? "confusion" : explorer.detections ? "detections" : "predictions", offset: 0,
+    detectionOffset: 0, detectionFilters: {class: "", minimum_score: 0.5, show: "all", sort: "evaluation",
+      truth: true, detections: true, labels: false, opacity: 0.9},
     filters: {outcome: "wrong", true_class: "", predicted_class: "", minimum_confidence: 0, maximum_confidence: 1,
       sort: "confidence_descending", score_class: "", score_threshold: 0.5, score_outcome: ""}};
   const viewHolder = Panel.element("div", {class: "explorer-view"});
@@ -22,12 +26,14 @@ Panel.renderEvaluationExplorer = async function (holder, run, folder) {
     explorer.confusion ? {value: "confusion", label: "Confusion matrix", icon: "grid-3x3"} : null,
     explorer.predictions ? {value: "predictions", label: "Predictions", icon: "image"} : null,
     predictions?.scores ? {value: "threshold", label: "Class threshold", icon: "sliders-horizontal"} : null,
+    explorer.detections ? {value: "detections", label: "Detections", icon: "scan"} : null,
   ].filter(Boolean);
   const viewChoice = Panel.segmented(views, state.view, (value) => { state.view = value; draw(); });
   const draw = () => {
     viewChoice.setValue(state.view);
     if (state.view === "confusion") Panel.explorer.drawConfusion(viewHolder, explorer, state, draw);
     else if (state.view === "predictions") Panel.explorer.drawPredictions(viewHolder, run, folder, explorer, state, draw);
+    else if (state.view === "detections") Panel.explorer.drawDetections(viewHolder, run, folder, state);
     else Panel.explorer.drawThreshold(viewHolder, run, folder, explorer, state, draw);
   };
   const note = explorer.predictions?.error ? Panel.element("div", {class: "warning-box"}, [explorer.predictions.error])
@@ -46,9 +52,19 @@ Panel.explorer = {};
 // cell opens the predictions of its true and predicted class when the iteration has a predictions file
 Panel.explorer.drawConfusion = function (holder, explorer, state, redraw) {
   const confusion = explorer.confusion;
-  const clickable = Boolean(explorer.predictions && !explorer.predictions.error && !confusion.background);
+  const detections = Boolean(explorer.detections && confusion.background);
+  const clickable = Boolean(explorer.predictions && !explorer.predictions.error && !confusion.background) || detections;
   const openCell = (trueClass, predictedClass) => {
     if (!clickable) return;
+    // A detection cell: the false detections of a class (true background), else the images missing the true class
+    if (detections) {
+      Object.assign(state.detectionFilters, trueClass === "background" ? {class: predictedClass,
+        show: "false_detections", sort: "false_detections"} : {class: trueClass, show: "missed", sort: "missed"});
+      state.detectionOffset = 0;
+      state.view = "detections";
+      redraw();
+      return;
+    }
     Object.assign(state.filters, {outcome: "all", true_class: trueClass, predicted_class: predictedClass,
       minimum_confidence: 0, maximum_confidence: 1, score_class: "", score_outcome: ""});
     state.offset = 0;
@@ -124,7 +140,9 @@ Panel.explorer.drawConfusion = function (holder, explorer, state, redraw) {
   mode, (value) => { mode = value; state.confusionMode = value; drawGrid(); });
   drawGrid();
   holder.replaceChildren(Panel.element("div", {class: "row", style: {marginBottom: "10px"}}, [modeChoice,
-    Panel.element("span", {class: "muted"}, [clickable ? "Click a cell to see its images." : (confusion.background
+    Panel.element("span", {class: "muted"}, [detections ? "Click a cell to see the images missing its true " +
+      "class, or the false detections of the background row." : clickable ? "Click a cell to see its images." :
+      (confusion.background
       ? "Detection matrix: the background row and column count the missed objects and the false detections." :
       "")])]), grid, Panel.element("details", {style: {marginTop: "12px"}}, [Panel.element("summary", {},
     ["Most frequent confusions"]), pairsHolder]));
@@ -344,4 +362,144 @@ Panel.explorer.drawThreshold = async function (holder, run, folder, explorer, st
   drawState();
   body.replaceChildren(tiles, Panel.element("div", {class: "row", style: {margin: "12px 0 6px"}}, [
     Panel.element("span", {class: "muted"}, ["Threshold"]), slider]), chartHolder, actions);
+};
+
+// Element of the SVG namespace, for the boxes drawn over the images of a detection iteration
+Panel.explorer.svgElement = function (tag, attributes = {}, text = null) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+  if (text !== null) node.textContent = text;
+  return node;
+};
+
+// Boxes of one image in the pixels of the original image: its objects (found, missed or crowd) and its detections
+// (right, false or on a crowd), the class and score written above them in the lightbox or when the labels are shown
+Panel.explorer.detectionBoxes = function (row, filters, large) {
+  const svg = Panel.explorer.svgElement("svg", {class: "detection-boxes", viewBox: `0 0 ${row.width} ${row.height}`,
+    preserveAspectRatio: "none", opacity: filters.opacity});
+  const fontSize = Math.max(row.width, row.height) / (large ? 70 : 40);
+  const colours = {"object-found": "#addb67", "object-missed": "#ffcb6b", "object-crowd": "#9ca3af",
+    "detection-found": "#82aaff", "detection-false": "#ef5350", "detection-crowd": "#9ca3af"};
+  const drawBox = (box, kind, label) => {
+    const [x1, y1, x2, y2] = box;
+    svg.append(Panel.explorer.svgElement("rect", {x: x1, y: y1, width: Math.max(x2 - x1, 1), height: Math.max(y2 - y1, 1),
+      class: kind}));
+    if (large || filters.labels) svg.append(Panel.explorer.svgElement("text", {x: x1 + 2, y: Math.max(y1 - fontSize * 0.3,
+      fontSize), "font-size": fontSize, fill: colours[kind]}, label));
+  };
+  if (filters.truth) row.objects.forEach((object) => drawBox(object.box, `object-${object.status}`,
+    `${object.class_name}${object.status === "missed" ? " missed" : ""}`));
+  if (filters.detections) row.detections.forEach((detection) => drawBox(detection.box, `detection-${detection.status}`,
+    `${detection.class_name} ${detection.score.toFixed(2)}`));
+  return svg;
+};
+
+// Detections of an object detection iteration: the class, score and image filters, the counts of the shown images,
+// one page of the images with their objects and detections drawn over them, and the toggles of the boxes, which redraw
+// the boxes without asking the server again
+Panel.explorer.drawDetections = async function (holder, run, folder, state) {
+  const filters = state.detectionFilters, pageSize = 48;
+  const reload = () => { state.detectionOffset = 0; Panel.explorer.drawDetections(holder, run, folder, state); };
+  if (!holder.querySelector(".detection-figure")) holder.replaceChildren(Panel.loading("Reading the detections…"));
+  let answer;
+  try {
+    answer = await Panel.api("/api/evaluation/detections", {query: {run, folder, class: filters.class,
+      minimum_score: filters.minimum_score, show: filters.show, sort: filters.sort, offset: state.detectionOffset,
+      limit: pageSize}});
+  } catch (error) {
+    holder.replaceChildren(Panel.errorBox(error));
+    return;
+  }
+
+  // Filters asking the server, then the toggles of the drawn boxes
+  const choice = (options, value, onchange) => {
+    const select = Panel.element("select", {onchange: (event) => onchange(event.target.value)},
+      options.map(([optionValue, label]) => Panel.element("option", {value: optionValue}, [label])));
+    select.value = value;
+    return select;
+  };
+  const classSelect = choice([["", "Every class"], ...answer.class_names.map((name) => [name, name])], filters.class,
+    (value) => { filters.class = value; reload(); });
+  const showSelect = answer.has_truth ? choice([["all", "Every image"], ["errors", "Images with an error"],
+    ["missed", "Images with a missed object"], ["false_detections", "Images with a false detection"],
+    ["right", "Images without error"]], filters.show, (value) => { filters.show = value; reload(); }) : null;
+  const sortSelect = choice([["evaluation", "Evaluation order"], ...(answer.has_truth ? [["errors",
+    "Most errors first"], ["missed", "Most missed objects first"], ["false_detections", "Most false detections first"]]
+    : []), ["name", "By name"]], filters.sort, (value) => { filters.sort = value; reload(); });
+  const scoreLabel = Panel.element("span", {class: "muted"}, [`score from ${filters.minimum_score.toFixed(2)}`]);
+  const scoreSlider = Panel.element("input", {type: "range", class: "score-slider", min: 0, max: 0.95, step: 0.05,
+    value: filters.minimum_score, title: "Detections kept from this score, matched again when released",
+    oninput: (event) => { scoreLabel.textContent = `score from ${Number(event.target.value).toFixed(2)}`; },
+    onchange: (event) => { filters.minimum_score = Number(event.target.value); reload(); }});
+  const overlays = [];
+  const redrawBoxes = () => overlays.forEach(({holder: overlayHolder, row}) => overlayHolder.replaceChildren(
+    Panel.explorer.detectionBoxes(row, filters, false)));
+  const toggle = (key, label) => Panel.element("label", {class: "checkbox-label"}, [Panel.element("input",
+    {type: "checkbox", checked: filters[key], onchange: (event) => { filters[key] = event.target.checked;
+      redrawBoxes(); }}), ` ${label}`]);
+  const opacitySlider = Panel.element("input", {type: "range", class: "score-slider", min: 0.2, max: 1, step: 0.1,
+    value: filters.opacity, title: "Opacity of the boxes", oninput: (event) => {
+      filters.opacity = Number(event.target.value); redrawBoxes(); }});
+  const toolbar = Panel.element("div", {class: "table-toolbar"}, [classSelect, showSelect, sortSelect, scoreSlider,
+    scoreLabel]);
+  const toggles = Panel.element("div", {class: "row", style: {gap: "14px", margin: "6px 0"}}, [
+    answer.has_truth ? toggle("truth", "objects") : null, toggle("detections", "detections"),
+    toggle("labels", "labels"), Panel.element("span", {class: "muted"}, ["opacity"]), opacitySlider]);
+  const legendItem = (colour, text) => Panel.element("span", {style: {"--legend-colour": colour}}, [text]);
+  const legend = Panel.element("div", {class: "detection-legend"}, answer.has_truth ? [
+    legendItem("#addb67", "object found"), legendItem("#ffcb6b", "object missed"),
+    legendItem("#82aaff", "right detection"), legendItem("#ef5350", "false detection"),
+    legendItem("#9ca3af", "crowd object, or a detection on one")] : [legendItem("#82aaff", "detection")]);
+  const note = answer.has_truth ? null : Panel.informationBox("No labels.json found for the evaluated split: the " +
+    "detections are drawn alone.");
+
+  // Counts of the shown images at the chosen score
+  const counts = answer.counts;
+  const summary = Panel.element("div", {class: "row", style: {margin: "4px 0 10px"}}, [
+    Panel.element("strong", {}, [Panel.format.integer(answer.matched)]),
+    Panel.element("span", {class: "muted"}, [` of ${Panel.format.integer(answer.total)} images` + (answer.has_truth
+      ? ` · ${Panel.format.integer(counts.found)} of ${Panel.format.integer(counts.objects)} objects found ` +
+        `(${Panel.format.percent(counts.objects ? counts.found / counts.objects : 0, 1)}), ` +
+        `${Panel.format.integer(counts.missed)} missed, ${Panel.format.integer(counts.false_detections)} false ` +
+        `detections at an overlap of 0.5` : "")]), Panel.element("span", {class: "spacer"})]);
+  if (!answer.rows.length) {
+    holder.replaceChildren(toolbar, toggles, note || "", summary, Panel.emptyState("search-x", "No image matches",
+      "Choose another class or image filter."));
+    return;
+  }
+
+  // One page of images, each with its boxes; a click opens the lightbox with the boxes and their labels
+  const page = Math.floor(state.detectionOffset / pageSize) + 1, pages = Math.ceil(answer.matched / pageSize);
+  const move = (step) => { state.detectionOffset += step * pageSize; Panel.explorer.drawDetections(holder, run, folder,
+    state); };
+  summary.append(Panel.element("span", {class: "muted"}, [`page ${page} of ${pages}`]),
+    Panel.element("button", {class: "small", disabled: state.detectionOffset === 0, onclick: () => move(-1)},
+      [Panel.icon("chevron-left"), "Previous"]),
+    Panel.element("button", {class: "small", disabled: state.detectionOffset + pageSize >= answer.matched,
+      onclick: () => move(1)}, ["Next", Panel.icon("chevron-right")]));
+  const shownRows = answer.rows.filter((row) => row.image);
+  const captionOf = (row) => `${row.file_name} · ${row.detections.length} detections` + (answer.has_truth
+    ? ` · ${row.objects.length} objects · ${row.missed} missed · ${row.false_detections} false` : "");
+  const gallery = Panel.element("div", {class: "gallery", style: {"--thumbnail-size": "240px"}}, answer.rows.map((row) => {
+    const overlayHolder = Panel.element("div", {class: "image-overlay"}, [Panel.explorer.detectionBoxes(row, filters,
+      false)]);
+    overlays.push({holder: overlayHolder, row});
+    const image = row.image ? Panel.element("img", {src: Panel.fileUrl(row.image), loading: "lazy", alt: row.file_name})
+      : null;
+    if (image) image.addEventListener("error", () => image.replaceWith(Panel.element("div", {class: "thumbnail-missing",
+      title: row.image, style: {position: "absolute", inset: 0}}, [Panel.icon("image-off"), "image not found"])));
+    const errors = answer.has_truth ? [row.missed ? `${row.missed} missed` : null, row.false_detections
+      ? `${row.false_detections} false` : null].filter(Boolean).join(" · ") : `${row.detections.length} detections`;
+    return Panel.element("figure", {class: "thumbnail", title: captionOf(row), onclick: () => {
+      if (row.image) Panel.showImage(shownRows.map((shown) => shown.image), shownRows.indexOf(row),
+        shownRows.map(captionOf), {overlay: (index) => Panel.explorer.detectionBoxes(shownRows[index], filters, true)});
+    }}, [
+      Panel.element("div", {class: "detection-figure", style: {aspectRatio: `${row.width} / ${row.height}`}},
+        [image, overlayHolder]),
+      Panel.element("figcaption", {}, [Panel.element("div", {class: "prediction-classes"}, [row.file_name.split("/")
+        .pop()]), Panel.element("div", {class: errors && answer.has_truth ? "delta-down" : "muted"},
+        [errors || "no error"])])]);
+  }));
+  summary.insertBefore(Panel.thumbnailSizeSlider(gallery), summary.querySelector(".spacer").nextSibling);
+  holder.replaceChildren(toolbar, toggles, legend, note || "", summary, gallery);
 };
