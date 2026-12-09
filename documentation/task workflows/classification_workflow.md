@@ -111,7 +111,8 @@ Before changing the synthetic configuration, this table shows the keys that chan
 | `ClassificationHead.label_smoothing` | `0.0` | above 0 gives `LS<rate>`; the smoothed target stays the optimum of every image whatever the class weights (Step 3.18) |
 | `ClassificationHead.decorrelation` | `activated: False` | adds the squared off-diagonal correlations of one hidden layer to the loss, no run name token; on, the training loader drops its last incomplete batch and batches of one image are refused |
 | `Distillation.teacher_experiment_folder` | `null` | a trained CLS run teaches this one (`KD`): total loss = (1 − `weight`) × classification loss + `weight` × distillation loss at `temperature` (defaults 0.5 and 2.0); the teacher checkpoint is `teacher_iteration` (null: the last) with `teacher_averaged_weights` |
-| `Distillation.unlabelled_data_folder` | `null` | required with a teacher: `unlabelled_batch_size` (32) images without labels of this folder added to every training batch, the only images the teacher classifies, learnt from the teacher only |
+| `Distillation.unlabelled_data_folder` | `null` | with a teacher: `unlabelled_batch_size` (32) images without labels of this folder added to every training batch, learnt from the teacher only |
+| `Distillation.unlabelled_images_only` | `False` | `True`: the teacher classifies the images without labels only (`KD-U`), which needs `unlabelled_data_folder`; `False`: every image of a training batch |
 | `ExperimentConfiguration.evaluation.target_precision` | `0.99` | threshold of every class in `class_thresholds.json` and the `@ P99 %` columns; a list such as `[0.99, 0.95, 0.90]` adds the other precisions (Step 4.13) |
 | `ExperimentConfiguration.evaluation.per_class_report` | `True` | per-class tables and scalars, confusion matrix image, ROC and precision-recall curves, temperature explorer with its logits |
 
@@ -187,7 +188,7 @@ main()                                         entry point of every task: --conf
 │       │       ├── ClassificationDataset.__init__()  manifest read, categories mapped, list shuffled once (not the test split)
 │       │       └── build_native_loader()      DataLoader, 1 persistent worker, 2 batches ahead
 │       ├── check_loaders_give_batches()       refuses a split that gives no batch
-│       ├── get_unlabelled_dataloader()        with a teacher (Distillation.unlabelled_data_folder required)
+│       ├── get_unlabelled_dataloader()        with a teacher and Distillation.unlabelled_data_folder
 │       ├── save_data_record()                 data.json: classes, folders, SHA-256 of every labels.json
 │       ├── get_test_sample_classes() + choose_sample_identifiers()  fixed sample images for every evaluation
 │       ├── build_model()                      hook: ImageClassifier, balanced class weights
@@ -451,7 +452,7 @@ This table reads the run name of `configuration_example.yaml` token by token.
 | `HLN` | `fully_connected_normalization: "layer"` (`HBN` for `"batch"`) |
 | `CWB` | `class_weighting: "balanced"` |
 | `MC1000` | `multi_class` output, 1000 classes (`MC21841` with the current file) |
-| `KD` | only with `Distillation.teacher_experiment_folder` set, after the optimizer section and before the suffix (`DISTILLATION_TOKEN`); absent here |
+| `KD` | only with `Distillation.teacher_experiment_folder` set, after the optimizer section and before the suffix (`DISTILLATION_TOKEN`), `KD-U` with `Distillation.unlabelled_images_only` True; absent here |
 
 ```text
 CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.4x64.5x64.5x64_HFLAT.512.256-HLN-CWB_MC1000
@@ -563,7 +564,7 @@ It wraps the dataset in a PyTorch `DataLoader`.
 - Pinned memory only with a discrete GPU (`uses_pinned_memory()`); an integrated GPU such as the GB10 of the DGX Spark shares its memory.
 - `number_workers` 0 (embedding clustering script, tests) loads in the main process.
 - The training loader drops its last incomplete batch (`drop_last`) when its training needs full batches (`ClassificationTrainer.drops_last_training_batch()`): with `fully_connected_normalization: "batch"`, since a one-image batch has no batch statistics, and with `ClassificationHead.decorrelation.activated`, since correlations measured on a few leftover images are mostly chance (their floor D (D - 1) / (N - 1), D the decorrelated units and N the images, is about 64 times higher for 5 images than for 256 at 256 units). An epoch is then `floor(training samples / batch size)` and a training split smaller than a batch is refused. Validation and test loaders always keep it.
-- With a teacher, which requires `Distillation.unlabelled_data_folder`, `get_unlabelled_dataloader()` builds a fourth loader over `UnlabelledImageDataset` (`vision_training/data/unlabelled_dataset.py`). It lists every image of the folder and its subfolders (`get_image_paths()`, other files left out), reads and resizes them like the splits, shuffles them every pass and drops the last incomplete batch of `unlabelled_batch_size`. A folder holding fewer images than one batch raises a `ValueError`.
+- With a teacher and `Distillation.unlabelled_data_folder` set, `get_unlabelled_dataloader()` builds a fourth loader over `UnlabelledImageDataset` (`vision_training/data/unlabelled_dataset.py`). It lists every image of the folder and its subfolders (`get_image_paths()`, other files left out), reads and resizes them like the splits, shuffles them every pass and drops the last incomplete batch of `unlabelled_batch_size`. A folder holding fewer images than one batch raises a `ValueError`.
 
 The training loader below was recorded with 8 workers, when this was a setting.
 ```text
@@ -697,7 +698,7 @@ It creates `Optimization.optimizer` (`adam`, `adamw`, or `sgd` with Nesterov mom
 It prints the launch panel so the settings can be checked before anything long starts.
 - Run name and clickable folders (with a diagnosis mode, `- Run Folder Not Created  : The Diagnosis Mode Exits Without Training` in yellow); for a resume, the changed settings and data.
 - One block per transferred component (`print_pretrained_components()`), one line per split (Step 2.23), iterations per epoch (`ceil`, or `floor` when the last batch is dropped), checkpoint frequencies, optimization settings, MLflow backend. Split sizes and iterations per epoch are kept for MLflow.
-- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given. The lines have this form (no run shown here had a teacher):
+- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`ClassificationTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
 
 ```text
 - Distillation Teacher    : <teacher run folder>
@@ -706,6 +707,7 @@ It prints the launch panel so the settings can be checked before anything long s
     - Temperature         : 2
     - Loss Weights        : distillation 0.5, ground truth classification x 0.5
 - Unlabelled Data Folder  : <folder> (<n> images, 32 per training batch)
+- Distilled Images        : every image
 ```
 
 The panel below is the ImageNet-1k launch (folder and split names are links).
@@ -989,7 +991,7 @@ changed per image: [False, False, True, True, True, True, False, False]      pix
 ### Step 3.14 — `forward_pass()` → `ImageClassifier.forward()`
 It calls the model with images and labels, so the loss is returned too. Steps 3.15 to 3.18 happen inside the model. A test batch uses `predict_batch()` without labels (4.4).
 
-Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then, without gradient, the teacher classifies the augmented images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). It never runs on the labelled images of a training batch. Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images only, against the student logits of the same images (Step 3.18).
+Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then, without gradient, the teacher classifies every augmented image of the batch, or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images (Step 3.18).
 
 The dictionary below was recorded before the forward pass always ran in bfloat16 autocast; logits now come out as `torch.bfloat16` (probabilities too on the CPU), the loss as `torch.float32`.
 ```text
@@ -1039,7 +1041,7 @@ classification_loss = 2.2124        (ln 9 = 2.1972)
 ### Step 3.19 — `compute_batch_metrics()`
 Accuracy from the logits already computed, without a second forward pass or gradients: the share of images whose highest logit is the true class (`multi_label`: the share of right class decisions at 0.5). Monitoring only; the loss is optimized. With the decorrelation on it passes on `hidden_feature_correlation`.
 
-In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` is the share of the images the teacher classified (the unlabelled ones of a training batch, `select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
+In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` is the share of the images the teacher classified (`select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
 
 The batch of Step 3.8 gives:
 ```text

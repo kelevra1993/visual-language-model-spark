@@ -88,7 +88,8 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch.
 - `teacher_iteration`: null for the last checkpoint, or an integer of at least 1.
 - `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS with a teacher.
-- `unlabelled_data_folder`: null without teacher, set with a CLS teacher (it only classifies these images). `unlabelled_batch_size`: an integer of at least 1.
+- `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
+- `unlabelled_images_only` (CLS): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images.
 - `pseudo_label_score_threshold` (DET): within ]0, 1].
 
 **KPT**
@@ -260,6 +261,7 @@ The table lists every token, the setting it comes from and its tasks.
 | Classes | `MC<classes>` | the foreground classes | KPT |
 | Optimizer | `ADAMW`, `SGD`, `WD<decay>` | optimizer other than adam, weight decay above 0 | all |
 | Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET |
+| Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS |
 | Suffix | `<suffix>` | `ExperimentConfiguration.run_name_suffix` | all |
 
 The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2_v1`.

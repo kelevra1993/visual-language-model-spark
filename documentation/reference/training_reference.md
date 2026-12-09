@@ -355,10 +355,11 @@ The student learns the teacher probabilities as follows:
 - The teacher runs frozen, in evaluation mode, on the augmented images the student sees, resized to its own input size.
 - Both logits are divided by the temperature T. The distillation loss is the KL divergence from the teacher probabilities to the student ones, times T² (`compute_distillation_loss` of `vision_training/losses/distillation_losses.py`).
 - A higher T spreads the probabilities, so the student also learns which wrong classes the teacher finds close.
-- CLS: the teacher classifies the images without labels only, never the labelled ones, so a CLS teacher needs `unlabelled_data_folder`. The distillation loss compares the two on those images. The total loss is (1 − `weight`) × the classification loss of the labelled images + `weight` × the distillation loss.
+- CLS: the teacher classifies every image of a training batch. With `unlabelled_images_only` True, it classifies the images without labels only, which needs `unlabelled_data_folder`. The distillation loss compares the two on the images it classified. The total loss is (1 − `weight`) × the classification loss of the labelled images + `weight` × the distillation loss.
+- CLS with `unlabelled_images_only` True: both losses are means, so the few unlabelled images carry `weight` of the total loss. With 320 labelled and 32 unlabelled images, each unlabelled image weighs about 10 times a labelled one.
 - DET: the teacher classifies the proposals sampled by the student, background included, each at the level of its best teacher anchor (`TwoStageDetector.classify_proposals`). `detection_classification_loss` is multiplied by 1 − `weight`, the distillation loss weighs `weight`, and the box losses are unchanged.
 
-In case you have images without labels, `unlabelled_data_folder` adds them to the training (required with a CLS teacher):
+In case you have images without labels, `unlabelled_data_folder` adds them to the training (required with a CLS teacher on the unlabelled images only):
 - Every image of the folder and its subfolders is read; other files (a `labels.json`, notes) are left out.
 - Every training batch gets `unlabelled_batch_size` of them, resized like the splits and augmented with the labelled images. The folder must hold at least one batch.
 - CLS: they get the distillation loss only.
@@ -371,9 +372,9 @@ The teacher must match the student:
 - A teacher run written before the section is converted first ([Fixed Settings](configuration_reference.md#fixed-settings)).
 
 What the run shows:
-- The run name gets the `KD` section. The teacher, temperature, weight and unlabelled images give no token, so they can change between two resumptions.
-- The console names the teacher, its checkpoint, its input size, the loss weights and the unlabelled folder.
-- TensorBoard tracks `Loss/Distillation`, and for CLS `Teacher Agreement`, the share of the images the teacher classified (the unlabelled ones of a training batch) whose most probable class is the one of the teacher.
+- The run name gets the `KD` section, `KD-U` for a CLS teacher on the unlabelled images only, so the two never resume each other's run. The teacher, temperature, weight and unlabelled images give no token, so they can change between two resumptions.
+- The console names the teacher, its checkpoint, its input size, the loss weights and the unlabelled folder, and for CLS the images the teacher classifies.
+- TensorBoard tracks `Loss/Distillation`, and for CLS `Teacher Agreement`, the share of the images the teacher classified whose most probable class is the one of the teacher.
 - MLflow tags the run with `distillation_teacher`.
 
 The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, DET batches of 4 with a teacher score of 0.7) are usual starting points, not values tuned on this repository.

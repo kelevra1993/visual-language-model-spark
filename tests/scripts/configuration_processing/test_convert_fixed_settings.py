@@ -2,21 +2,20 @@
 Tests of scripts/configuration_processing/convert_fixed_settings.py, the conversion of the configuration files written
 before the fixed settings and the added sections and settings: the values changed by a conversion, the neck section
 added to the detection files, the 'Distillation' section without teacher added to the classification and object
-detection files, the box loss added to their detector section, the box loss of their region proposal
-section removed (a CIoU one leaving the file as it is), the turned off gradient clipping norm removed (a clipping file
-left as it is), the final NMS settings added to their detector section, the proposal selection added to their region
-proposal section, the anchors centred on the cell corners removed (a file centring them on the cell centres left as
-it is), the instance index maps (one mask per object) added to the data section of the instance segmentation files,
-the finer inputs of the mask heads (none) added to their mask heads section, the region proposal and detection heads
-shared by the levels (one head per level) added to their sections, the speed benchmark diagnosis mode (off)
-added to the diagnosis modes of every task (a partial draft without them left as it is), the training target viewer
-(off) added to the diagnosis modes of the detection tasks only, the class layer flag added to
+detection files, with the 'unlabelled_images_only' setting of the classification, the box loss added to their detector
+section, the box loss of their region proposal section removed (a CIoU one leaving the file as it is), the turned off
+gradient clipping norm removed (a clipping file left as it is), the final NMS settings added to their detector section,
+the proposal selection added to their region proposal section, the anchors centred on the cell corners removed (a file
+centring them on the cell centres left as it is), the instance index maps (one mask per object) added to the data
+section of the instance segmentation files, the finer inputs of the mask heads (none) added to their mask heads section,
+the region proposal and detection heads shared by the levels (one head per level) added to their sections, the speed
+benchmark diagnosis mode (off) added to the diagnosis modes of every task (a partial draft without them left as it is),
+the training target viewer (off) added to the diagnosis modes of the detection tasks only, the class layer flag added to
 the classification heads and to the detection, mask and keypoint heads (True for heads transferred from another run,
 False otherwise), the class layer flag of the segmentation decoder renamed, and the refusals of a conversion changing
 another setting or the backbone. The script prints its help when launched without arguments, reads every setting of
 convert_fixed_settings from its command line, only listing the files and taking DEFAULT_BACKUP_SUFFIX unless told
-otherwise, refuses a command line without any folder or with a missing one, and converts the folders its arguments
-name.
+otherwise, refuses a command line without any folder or with a missing one, and converts the folders its arguments name.
 """
 
 import inspect
@@ -28,6 +27,8 @@ from pathlib import Path
 from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
+from scripts.configuration_processing.convert_fixed_settings import (
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -1249,6 +1250,38 @@ def test_conversion_adds_the_class_layer_flag_to_the_classification_heads(tmp_pa
         configuration_text=transferred_text, class_layer="True")
     assert (run_folder / "training_configuration_before_class_layer.yaml").read_text(
         encoding="utf-8") == transferred_text
+
+
+def test_conversion_adds_the_unlabelled_images_only_setting_to_the_classification_files(tmp_path: Path) -> None:
+    """
+    Verifies that the conversion writes 'unlabelled_images_only: False', with its comment lines, right after
+    'unlabelled_batch_size' in the 'Distillation' section of a classification file written before it, the teacher of
+    its runs classifying every image, and that the 'Distillation' section of the object detection gets nothing.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    setting_text = "".join(f"  {line}\n" for line in DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
+
+    # A classification section without the setting gets it after the unlabelled batch size
+    converted_classification_text = write_class_layer_text(configuration_text=add_distillation_section(
+        configuration_text=CLASSIFICATION_HEAD_TEXT.format(task="classification", experiment_folder="null"),
+        task="classification"), class_layer="False")
+    assert converted_classification_text.count(setting_text) == 1
+    original_text = converted_classification_text.replace(setting_text, "")
+    converted_text = add_required_settings(configuration_text=original_text, task="classification",
+                                           configuration_path=configuration_path)
+    assert converted_text == converted_classification_text
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task="classification",
+                            configuration_path=configuration_path) == []
+
+    # The object detection section holds no such setting
+    detection_text = add_distillation_section(configuration_text=CLASSIFICATION_HEAD_TEXT.format(
+        task="object_detection", experiment_folder="null"), task="object_detection")
+    assert "unlabelled_images_only" not in add_required_settings(configuration_text=detection_text,
+                                                                 task="object_detection",
+                                                                 configuration_path=configuration_path)
 
 
 # Transferable heads of the detection tasks and of the keypoint detection written before their class layer flag, with

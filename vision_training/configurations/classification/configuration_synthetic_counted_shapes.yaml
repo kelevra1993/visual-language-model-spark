@@ -99,8 +99,8 @@ Optimization:
     # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
     decay: 0.999
 
-# Knowledge distillation: the student learns the teacher probabilities of the unlabelled images, softened by a
-# temperature (Hinton et al., 2015), the labelled images keeping their labels; needs unlabelled_data_folder.
+# Knowledge distillation: the student learns the teacher probabilities of its training images, softened by a
+# temperature (Hinton et al., 2015), the labelled images also learning their labels.
 Distillation:
   # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
   # size), null for none (KD run name section); read at every training launch.
@@ -120,6 +120,9 @@ Distillation:
   unlabelled_data_folder: null
   # Unlabelled images added to every training batch, with unlabelled_data_folder.
   unlabelled_batch_size: 32
+  # Teacher on the images without labels only (needs unlabelled_data_folder, KD-U run name section), False on
+  # every image of the training batch.
+  unlabelled_images_only: False
 
 Data:
   image_settings:

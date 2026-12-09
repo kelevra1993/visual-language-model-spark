@@ -62,6 +62,9 @@ Distillation:
   unlabelled_data_folder: null
   # Unlabelled images added to every training batch, with unlabelled_data_folder.
   unlabelled_batch_size: 32
+  # Teacher on the images without labels only (needs unlabelled_data_folder, KD-U run name section), False on
+  # every image of the training batch.
+  unlabelled_images_only: False
 
 Data:
   image_settings:

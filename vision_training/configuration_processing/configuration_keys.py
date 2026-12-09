@@ -115,11 +115,13 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
         "activated", "weight", "hidden_layer"]},
 
     # Knowledge distillation from a teacher run of the classification and object detection, the score of the boxes
-    # of the unlabelled images being a setting of the detection only
+    # of the unlabelled images being a setting of the detection only, the teacher on the unlabelled images only one of
+    # the classification only
     **{f"Distillation.{key_name}": DISTILLATION_TASKS for key_name in [
         "teacher_experiment_folder", "teacher_iteration", "teacher_averaged_weights", "temperature", "weight",
         "unlabelled_data_folder", "unlabelled_batch_size"]},
     "Distillation.pseudo_label_score_threshold": ("object_detection",),
+    "Distillation.unlabelled_images_only": ("classification",),
 
     # Detection levels keyed by their backbone block numbers, the neck, the region proposal and detection heads
     **{f"DetectionLevels.{ANY_KEY}.{key_name}": DETECTION_TASKS for key_name in [

@@ -21,7 +21,9 @@ keypoint detection, True for heads transferred from another run, which loaded th
 the 'pretrained' block of the 'Neck' section of the detection tasks, a neck starting from random weights; the
 'shared' setting of the 'RegionProposal' and 'Detector' sections of the detection tasks, one head per level; the
 'save_predictions' setting of the 'evaluation' of the object detection, off; the 'size_report' setting of the
-'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only), and
+'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only; the
+'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
+image), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -151,15 +153,19 @@ DISTILLATION_UNLABELLED_LINES = [
     'unlabelled_data_folder: null',
     '# Unlabelled images added to every training batch, with unlabelled_data_folder.']
 
-# Lines of the 'Distillation' section of the classification, its description, then its distillation loss weight and its
-# number of unlabelled images per batch around the shared lines
+# Lines of the 'Distillation' section of the classification, its description, then its distillation loss weight, its
+# number of unlabelled images per batch around the shared lines and its teacher on every image
 DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES = [
-    '# Knowledge distillation: the student learns the teacher probabilities of the unlabelled images, softened by a',
-    '# temperature (Hinton et al., 2015), the labelled images keeping their labels; needs unlabelled_data_folder.']
+    '# Knowledge distillation: the student learns the teacher probabilities of its training images, softened by a',
+    '# temperature (Hinton et al., 2015), the labelled images also learning their labels.']
 DISTILLATION_CLASSIFICATION_WEIGHT_LINES = [
     '# Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the',
     '# labelled images weighing 1 - a.',
     'weight: 0.5']
+DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES = [
+    '# Teacher on the images without labels only (needs unlabelled_data_folder, KD-U run name section), False on',
+    '# every image of the training batch.',
+    'unlabelled_images_only: False']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -182,7 +188,8 @@ DISTILLATION_SECTION_TEXTS = {
     "classification": "\n".join(
         DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_CLASSIFICATION_WEIGHT_LINES +
-            DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 32']]) + "\n",
+            DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 32'] +
+            DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES]) + "\n",
     "object_detection": "\n".join(
         DISTILLATION_DETECTION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
@@ -381,7 +388,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                   "ExperimentConfiguration.evaluation.size_report": {
                       "tasks": ["object_detection", "instance_segmentation", "keypoint_detection"],
                       "after": "ExperimentConfiguration.evaluation.per_class_report",
-                      "lines": EVALUATION_SIZE_REPORT_LINES}}
+                      "lines": EVALUATION_SIZE_REPORT_LINES},
+                  "Distillation.unlabelled_images_only": {
+                      "tasks": ["classification"], "after": "Distillation.unlabelled_batch_size",
+                      "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
