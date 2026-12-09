@@ -658,3 +658,43 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .file-entry:fo
 
 /* Code of a served model: one block, scrolled sideways rather than wrapped */
 .code-snippet { white-space: pre; overflow-x: auto; color: var(--console-text); font-size: 12px; line-height: 1.55; }
+
+/* Evaluation explorer: confusion heatmap, confidence histogram, prediction thumbnails, threshold slider */
+.confusion-scroll { overflow: auto; max-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-small); }
+.confusion-table { border-collapse: separate; border-spacing: 2px; font-size: 12px; margin: 4px; }
+.confusion-table th, .confusion-table td { border: none; padding: 0; }
+.confusion-corner { font-size: 10.5px; color: var(--text-tertiary); font-weight: 500; text-align: left; vertical-align: bottom;
+                    padding: 4px 6px !important; white-space: nowrap; position: sticky; left: 0; top: 0; z-index: 2;
+                    background: var(--surface); }
+.confusion-column-name { height: 110px; vertical-align: bottom; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.confusion-column-name span { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); max-height: 104px;
+                              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary);
+                              font-weight: 500; text-transform: none; letter-spacing: 0; padding: 2px 0; }
+.confusion-row-name { text-align: right; padding: 0 8px !important; white-space: nowrap; max-width: 180px; overflow: hidden;
+                      text-overflow: ellipsis; color: var(--text-secondary); font-weight: 500; position: sticky; left: 0;
+                      background: var(--surface); z-index: 1; text-transform: none; letter-spacing: 0; }
+.confusion-cell { min-width: 44px; height: 34px; text-align: center; border-radius: 4px; color: var(--text-primary);
+                  font-variant-numeric: tabular-nums; outline: 1px solid rgba(255, 255, 255, 0.03); }
+.confusion-table.compact .confusion-cell { min-width: 26px; height: 24px; font-size: 10.5px; }
+.confusion-cell.diagonal { font-weight: 600; }
+.confusion-cell.clickable { cursor: pointer; }
+.confusion-cell.clickable:hover { outline: 2px solid var(--accent); }
+.explorer-histogram { margin: 6px 0 12px; }
+.histogram-title { font-size: 12px; margin-bottom: 6px; }
+.histogram-bars { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; height: 92px; max-width: 640px; }
+.histogram-bar { display: flex; flex-direction: column; align-items: stretch; background: none; border: 1px solid transparent;
+                 padding: 2px; border-radius: 6px; cursor: pointer; height: 100%; }
+.histogram-bar:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.histogram-bar.selected { border-color: var(--accent); background: rgba(130, 170, 255, 0.08); }
+.histogram-stack { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; }
+.histogram-right { background: #addb67; border-radius: 2px 2px 0 0; }
+.histogram-wrong { background: #ef5350; border-radius: 2px 2px 0 0; }
+.histogram-label { font-size: 10.5px; color: var(--text-tertiary); text-align: center; margin-top: 2px; }
+.prediction-thumbnail { border-width: 2px; }
+.prediction-thumbnail.right { border-color: rgba(173, 219, 103, 0.45); }
+.prediction-thumbnail.wrong { border-color: rgba(239, 83, 80, 0.6); }
+.prediction-classes { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thumbnail-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+                     aspect-ratio: 1; color: var(--text-tertiary); font-size: 12px; background: var(--page); }
+.threshold-slider { width: min(520px, 100%); accent-color: #ecc48d; }
+.lightbox-title { color: var(--text-primary); font-size: 13px; margin-bottom: 4px; }

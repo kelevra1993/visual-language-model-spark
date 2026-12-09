@@ -113,6 +113,7 @@ Panel.segmented = function (options, value, onChange) {
     }}, [option.icon ? Panel.icon(option.icon) : null, option.label])));
   draw();
   control.getValue = () => value;
+  control.setValue = (newValue) => { value = newValue; draw(); };
   return control;
 };
 
@@ -273,7 +274,7 @@ Panel.smoothValues = function (values, factor) {
 Panel.chartCursor = new EventTarget();
 Panel.lineChart = function (options) {
   const {title, series, logarithmic = false, smoothing = 0, percent = false, height = 240, fullSeries = null,
-    ignoreOutliers = false, syncGroup = null, hiddenNames = new Set()} = options;
+    ignoreOutliers = false, syncGroup = null, hiddenNames = new Set(), markers = []} = options;
   const width = 560, margin = {left: 58, right: 12, top: 26, bottom: 30};
   const container = Panel.element("div", {class: "chart"});
   // Colours given before the series hidden from the legend are dropped, so that a series keeps its colour
@@ -311,6 +312,8 @@ Panel.lineChart = function (options) {
   const padding = (maximumValue - minimumValue) * 0.05;
   minimumValue = minimumValue >= 0 && !logarithmic ? Math.max(0, minimumValue - padding) : minimumValue - padding;
   maximumValue += padding;
+  // Rates never above 100 %: the padding stops at the top of the scale
+  if (percent && !logarithmic && Math.max(...allValues) <= 1) maximumValue = Math.min(maximumValue, 1);
   const plotWidth = width - margin.left - margin.right, plotHeight = height - margin.top - margin.bottom;
   const x = (step) => margin.left + (step - minimumStep) / (maximumStep - minimumStep) * plotWidth;
   const y = (value) => margin.top + (1 - (transform(value) - minimumValue) / (maximumValue - minimumValue)) * plotHeight;
@@ -356,6 +359,15 @@ Panel.lineChart = function (options) {
       Math.abs(stepAtTick) >= 1e4 ? `${(stepAtTick / 1000).toFixed(Math.abs(stepAtTick) >= 1e5 ? 0 : 1)}k`
         : shortRange ? stepAtTick.toFixed(1) : Math.round(stepAtTick));
   }
+
+  // Vertical markers at given steps (a chosen threshold), their label at the top of the plot
+  markers.filter((marker) => marker.step >= minimumStep && marker.step <= maximumStep).forEach((marker, index) => {
+    add("line", {x1: x(marker.step), x2: x(marker.step), y1: margin.top, y2: margin.top + plotHeight,
+      stroke: marker.colour, "stroke-width": 1.4, "stroke-dasharray": "4 3"});
+    add("text", {x: Math.min(Math.max(x(marker.step), margin.left + 30), width - margin.right - 30),
+      y: margin.top + 12 + index * 13, class: "chart-axis-label", "text-anchor": "middle", fill: marker.colour,
+      style: `fill: ${marker.colour}`}, marker.label);
+  });
 
   // One line per series, its points sampled down to the width of the chart and clipped to the plot
   Panel.chartCount = (Panel.chartCount || 0) + 1;
@@ -1160,7 +1172,7 @@ Panel.zoomableImage = function (image) {
   return {frame, controls, reset};
 };
 
-Panel.showImage = function (paths, startIndex) {
+Panel.showImage = function (paths, startIndex, captions = null) {
   let index = startIndex;
   const image = Panel.element("img", {class: "lightbox-image", draggable: false});
   const zoom = Panel.zoomableImage(image);
@@ -1168,8 +1180,9 @@ Panel.showImage = function (paths, startIndex) {
   const draw = () => {
     zoom.reset();
     image.src = Panel.fileUrl(paths[index]);
-    caption.replaceChildren(`${index + 1} / ${paths.length} · `,
-      Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"}, [paths[index]]));
+    caption.replaceChildren(captions ? Panel.element("div", {class: "lightbox-title"}, [captions[index]]) : "",
+      `${index + 1} / ${paths.length} · `, Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"},
+        [paths[index]]));
   };
   const move = (step) => { index = (index + step + paths.length) % paths.length; draw(); };
   const onKey = (event) => {

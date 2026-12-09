@@ -130,10 +130,18 @@ The run page has six tabs:
 |---|---|
 | Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
 | Curves | every training, validation and test curve, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
-| Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights |
+| Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights, and the explorer of its predictions (below) |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
 | Configuration | the saved configuration, compared with a launch file |
 | Notes | a note on the run, kept in `<state folder>/run_notes.json` |
+
+Suppose a class is often mistaken for another. The opened iteration of a run shows **Explore the predictions**: the whole explorer for CLS, M2O, M2M and CMP, the confusion matrix alone for SEL, DET, INS and SEG.
+
+- **Confusion matrix** draws the matrix in counts, in shares of the true class (recall on the diagonal) or of the predicted class (precision on the diagonal). A click on a cell opens its images. Above 60 classes, the most frequent confusions are listed instead.
+- **Predictions** shows the images of the predictions, filtered by right or wrong, true class, predicted class and confidence, sorted by confidence or by the probability of the true class (likely label errors first). A bar of the confidence histogram keeps its tenth only.
+- **Class threshold** gives the precision, recall and F1 of one class at every threshold of its score, with the threshold saved by the evaluation and the best F1 marked. Its buttons open the false positives, the missed samples and the found ones at the chosen threshold.
+
+The images and the threshold need the `predictions.csv` of the iteration, written with `evaluation.save_predictions: True` or `evaluate_checkpoint.py --save_predictions True`. Without it, the matrix shows its counts only. The images are read in the `data` folder of the evaluated split.
 
 Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve.
 
