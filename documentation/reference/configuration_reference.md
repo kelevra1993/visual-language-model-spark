@@ -176,6 +176,8 @@ The table lists every output, the tasks writing it and when.
 | `Predicted_Masks/<image>.png` | SEG | `save_predicted_masks` |
 | `evaluation_summary.csv` (one row per iteration, `ema_` columns) and `evaluation_curves.png` ([Run Folder](training_reference.md#run-folder)) | all | always |
 
+The Test scalars and images go to `Tensorboard/Test` (`Test_EMA` for the moving average) in the sections starting with `Test` ([TensorBoard Monitoring](training_reference.md#tensorboard-monitoring)). The top-k accuracy of CLS, M2O, M2M and CMP and the top-k selection accuracy of SEL stay in the report: they are not Test scalars.
+
 The table shows the columns of `class_metrics.csv` per task.
 
 | Tasks | Columns |
@@ -293,7 +295,7 @@ The table shows what is logged per task.
 | `test/best_<headline metric>`, `Results.txt`, the configuration, `evaluation_summary.csv`, `evaluation_curves.png` | all |
 | Input samples under `Input_Samples/<split>/` | all |
 | `test_ema/` and `test_ema_class/` metrics | all, with the moving average on |
-| The test metrics of the task under `test/` and `test_class/` ([Metrics Reference](metrics_reference.md)), `class_metrics.csv`, `class_thresholds.json` and the curve images | all |
+| The test metrics of the task under `test/` and `test_class/` (the Test scalars, [Metrics Reference](metrics_reference.md)), `class_metrics.csv`, `class_thresholds.json` and the curve images | all |
 
 - `test_class/` metrics and the curve and confusion images need `evaluation.per_class_report: True`.
 - MLflow writes `@` as `_at_` and `[0.5:0.95]` as `0.5-0.95`.

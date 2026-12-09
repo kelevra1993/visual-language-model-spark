@@ -36,7 +36,7 @@ SequenceClassifier.forward(input_tensor, sequence_mask, labels)
    ClassificationHead: Dropout, Linear 64, ReLU, Dropout, Linear 4 ─► class_logits [16, 4] ─► softmax
 loss: classification_loss = cross entropy (no class weights, no label smoothing) = total_loss; batch accuracy
 every weight_saving_iterations (1000): the whole test split ─► accuracy, balanced accuracy, macro F1, top-5,
-   macro ROC AUC, macro average precision, per-class metrics (recall with its 95 % interval) and thresholds at
+   per-class metrics (recall with its 95 % interval, ROC AUC, average precision) and thresholds at
    precision 0.99
    ─► Results.txt, Tensorboard/Test, Evaluation/Iteration_<n>/ (confusion matrix, class_metrics.csv, curves,
       class_thresholds.json, predictions.csv, Samples/ as grids of the real frames, 4 columns; Errors/ off here)
@@ -99,7 +99,7 @@ Each time a run is launched, saved or evaluated, it writes the files of this tab
 
 | Output | Contents |
 |---|---|
-| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Sequences · <date>`, as CLS: `Accuracy` (headline), `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`, with `per_class_report` the curves metrics, the per-class table and `Per Class Recall` (Step 4.13) |
+| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Sequences · <date>`, as CLS: `Accuracy` (headline), `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`, with `per_class_report` the per-class table (with the ROC AUC and average precision of every class) and `Per Class Recall` (Step 4.13) |
 | `Evaluation/Iteration_<n>/` | the files of CLS without `temperature_explorer.html` nor `class_logits.npz`; `predictions.csv` with `sequence`, `first_frame` and `last_frame` columns; `Samples/` and `Errors/<TRUE>-TO-<PREDICTED>/` as frame grids of 4 columns (Step 4.5) |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, the accuracy curve (Step 4.13) |
 | `Input_Samples/` | the first 10 sequences of every split as frame grids, with `samples.json` (Step 3.1) |
@@ -460,6 +460,7 @@ This table shows what happens at each iteration of the run.
 Tensorboard/Train/        Total Loss, Classification Loss, Accuracy, Learning Rate    (iterations 1 to 12)
 Tensorboard/Validation/   Total Loss, Classification Loss, Accuracy                   (iteration 10)
 ```
+The current code writes the losses as `Loss/Total` and `Loss/Classification` (also in Steps 3.18 and 3.20), and the test curves in sections starting with `Test` (Step 4.13).
 
 ### Step 3.3 — `initialize_training_loop_state()` + `MetricTracker.create_trackers()`
 
@@ -665,7 +666,7 @@ report line: "Error Images : 6 in 3 class pairs, at most 2 per pair"
 ```
 
 ### Step 4.6 — `save_sample_images()` → `build_sample_image()`
-For every fixed sample sequence of Step 2.11, the classification hook draws the frame grid of `build_input_image()` under a caption bar with the true class, the predicted class and its probability, green when right and red when wrong. It is saved as `Samples/<sequence name>.png` and sent to TensorBoard.
+For every fixed sample sequence of Step 2.11, the classification hook draws the frame grid of `build_input_image()` under a caption bar with the true class, the predicted class and its probability, green when right and red when wrong. It is saved as `Samples/<sequence name>.png` and sent to TensorBoard as `Test Samples/<sequence name>`.
 
 **Example: the sample images of the checkpoint of iteration 12**
 ```text
@@ -674,7 +675,7 @@ sizes: 96 x 276 (4 frames or less), 164 x 276, 232 x 276 (9 to 12 frames)
 ```
 
 ### Step 4.7 — `compute_evaluation_results()`
-The results of the classification (`classification_workflow.md`, Step 4.8). The headline metric, used by Stage 5 and MLflow to choose the best checkpoint, is the accuracy. The current results also hold `Macro ROC AUC`, `Macro Average Precision`, the three curve images and 20 class scalars (`ROC AUC/<class>` and `Average Precision/<class>` added).
+The results of the classification (`classification_workflow.md`, Step 4.8). The headline metric, used by Stage 5 and MLflow to choose the best checkpoint, is the accuracy. The current results also hold the three curve images and 16 class scalars (`Average Precision/<class>` added); their TensorBoard `scalars` leave out the top-k accuracy.
 
 **Example: the results of iteration 6**
 ```text
@@ -758,7 +759,7 @@ test_000077,test_000077/000000.png,test_000077/000001.png,moving_down,moving_dow
 
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the 128 pixel README run evaluated again with main fa41856, in the current layout.
+The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the 128 pixel README run evaluated again with main fa41856, in the current layout; the current code no longer prints its `Macro ROC AUC` and `Macro Average Precision` line.
 
 **Example output: the block of iteration 500** (shortened)
 ```text
@@ -783,7 +784,7 @@ Iteration 500 · 200 Test Sequences · 2026-11-12 20:53 ────────
   ...
   - Sample Images : file:///.../Checkpoint_Evaluation/Iteration_500/Samples
 ```
-The short run of Stage 3 gives at iteration 12 `Accuracy 23.50 %`, `Top-2 Accuracy 46.00 %` and only `moving_down` with a non-zero F1 (38.06 %). The current evaluation writes 26 scalars to `Tensorboard/Test` (6 global + 20 per class) and 12 images (8 samples, `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`, `Precision Recall Thresholds`), and sends the matching `test/` and `test_class/` metrics and figures to MLflow.
+The short run of Stage 3 gives at iteration 12 `Accuracy 23.50 %`, `Top-2 Accuracy 46.00 %` and only `moving_down` with a non-zero F1 (38.06 %). The current evaluation writes 19 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 16 per class as `Test <metric>/<class>`) and 12 images (8 samples as `Test Samples/<sample>`, then `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`, `Precision Recall Thresholds` as `Test Images/<name>`), and sends the matching `test/` and `test_class/` metrics and figures to MLflow.
 
 ---
 
@@ -815,7 +816,7 @@ MLflow Run Created In The Experiment 'sequence_classification' : 4338612f50f144f
 ```
 
 ### Step 5.5 — `summarise_checkpoint_evaluations()`
-So that the checkpoint to keep can be chosen, every evaluation adds its row to `Checkpoint_Evaluation/evaluation_summary.csv` (increasing iteration order) and draws `evaluation_curves.png` (Step 4.13). The summary gives their links, then the best checkpoint by headline metric; on a tie every tied iteration is listed. The columns are the scalars of every evaluation (`build_summary_columns()`), the per-class ones only with `per_class_report`; the current code writes `Top-5 Accuracy`, `Macro ROC AUC`, `Macro Average Precision` and the per-class `ROC AUC` and `Average Precision`.
+So that the checkpoint to keep can be chosen, every evaluation adds its row to `Checkpoint_Evaluation/evaluation_summary.csv` (increasing iteration order) and draws `evaluation_curves.png` (Step 4.13). The summary gives their links, then the best checkpoint by headline metric; on a tie every tied iteration is listed. The columns are the scalars of every evaluation (`build_summary_columns()`), the per-class ones only with `per_class_report`; the current code adds the per-class `Average Precision` and writes no top-k accuracy column (`Top-2 Accuracy` below).
 
 **Example output** (every checkpoint predicts `moving_down` for the 40 sequences)
 ```text

@@ -6,7 +6,9 @@ windows of the moving average follow the decay of its last update, given by its 
 of the decay, those of the highest averaged evaluation whatever the order of the evaluations, the configured window
 of 1 / (1 − decay) iterations carrying about 63 % of its weight once the warm-up is over; a tiny classification run
 keeping a moving average writes its summary, with the number of updates of its averaged weights, and draws its curves
-after each evaluation, and a run evaluated before the summary existed starts it from its TensorBoard test curves.
+after each evaluation, and a run evaluated before the summary existed starts it from its TensorBoard test curves;
+the test curves are read under the plain names of the evaluation results, a run resumed across the 'Test' sections
+merging the points of its two tags.
 """
 
 import csv
@@ -21,6 +23,7 @@ from matplotlib.patches import Rectangle
 from pathlib import Path
 from PIL import Image
 from torch import nn
+from torch.utils.tensorboard import SummaryWriter
 from typing import Dict, List, Optional, Tuple
 
 from tests.trainers.test_base_trainer import build_dummy_trainer
@@ -145,6 +148,24 @@ def test_windows_follow_the_highest_averaged_evaluation_whatever_the_order(tmp_p
     curves = read_summary_curves(column_names=column_names, summary_rows=summary_rows, metric_name="Accuracy")
     assert read_moving_average_state(averaged_curve=curves["ema"], summary_rows=summary_rows,
                                      moving_average_decay=0.9998) is None
+
+
+def test_test_curves_are_read_under_their_plain_names(tmp_path: Path) -> None:
+    """
+    Verifies that the test curves of a run resumed across the 'Test' sections are read under the names of the
+    evaluation results: the accuracy written as 'Accuracy' at iteration 4 then as 'Test/Accuracy' at iterations 4
+    (evaluated again after a restart, the later value kept) and 8, and the recall of a class as 'Test Recall/circle'.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    test_folder = tmp_path / "Tensorboard" / "Test"
+    writer = SummaryWriter(log_dir=str(test_folder))
+    for tag, iteration, value, wall_time in [("Accuracy", 4, 0.25, 100.0), ("Test/Accuracy", 4, 0.5, 200.0),
+                                             ("Test/Accuracy", 8, 0.75, 300.0), ("Test Recall/circle", 8, 1.0, 300.0)]:
+        writer.add_scalar(tag=tag, scalar_value=value, global_step=iteration, walltime=wall_time)
+    writer.close()
+    assert read_test_curves(test_folder=test_folder) == {"Accuracy": {4: 0.5, 8: 0.75}, "Recall/circle": {8: 1.0}}
 
 
 def test_best_iterations_keep_their_ties_and_skip_missing_values() -> None:

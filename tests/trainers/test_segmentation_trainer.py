@@ -24,6 +24,7 @@ from vision_training.evaluation.classification.confusion_matrix import save_conf
 from vision_training.evaluation.classification.score_curves import save_score_curve_images
 from vision_training.evaluation.report_formatting import format_percentage
 from vision_training.losses.classification_losses import compute_balanced_class_weights
+from vision_training.tracking.tensorboard_tags import build_test_image_tag, build_test_scalar_tag
 from vision_training.trainers.segmentation_trainer import CLASS_PIXEL_COUNTS_FILE_NAME, SegmentationTrainer
 from vision_training.utilities.visualization import build_segmentation_sample_grid
 from tests.fixtures.evaluation_checks import read_results_blocks
@@ -164,8 +165,7 @@ def test_segmentation_training_saves_evaluates_and_resumes(tmp_path: Path, capsy
     assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [
         (4, f"{NUMBER_TEST_IMAGES} Test Images")]
     assert list(results["metrics"]) == ["Mean IoU", "Mean Dice", "Mean Boundary IoU", "Mean Boundary F1",
-                                        "Pixel Accuracy", "Frequency Weighted IoU", "Macro ROC AUC",
-                                        "Macro Average Precision"]
+                                        "Pixel Accuracy", "Frequency Weighted IoU"]
     assert all(0.0 <= metric_value <= 1.0 for metric_value in results["metrics"].values())
     assert results["headline_metric"] == "Mean IoU" and "Per Class Metrics" in results_blocks[0]["text"]
 
@@ -223,12 +223,14 @@ def test_segmentation_training_saves_evaluates_and_resumes(tmp_path: Path, capsy
     assert int(predicted_mask.max()) < len(trainer.class_names)
     assert len(list((evaluation_folder / "Samples").glob("*.png"))) == 2
 
-    # TensorBoard of the test evaluations: the global and per-class scalars, the confusion matrix, the ROC and
-    # precision-recall curves and the sample grids
+    # TensorBoard of the test evaluations in the 'Test' sections: the global and per-class scalars, the confusion
+    # matrix, the ROC and precision-recall curves and the sample grids
     test_events = EventAccumulator(path=str(trainer.tensorboard_directory / "Test"))
     test_events.Reload()
-    assert set(results["metrics"]) <= set(test_events.Tags()["scalars"])
-    assert sorted(test_events.Tags()["images"]) == sorted(list(results["images"]) + list(results["sample_images"]))
+    assert {build_test_scalar_tag(scalar_name=metric_name) for metric_name in results["metrics"]} <= set(
+        test_events.Tags()["scalars"])
+    assert sorted(test_events.Tags()["images"]) == sorted(
+        build_test_image_tag(image_name=image_name) for image_name in [*results["images"], *results["sample_images"]])
 
     # Second run with the same settings: same run folder, resumed from iteration 5 with exactly its weights, the class
     # pixel counts being read back from the run folder

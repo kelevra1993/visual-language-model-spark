@@ -119,7 +119,7 @@ Whenever a run is launched or a checkpoint evaluated, the table below lists what
 | every evaluation | `Evaluation/evaluation_summary.csv` (one row per checkpoint, `ema_` columns) and `evaluation_curves.png` |
 | every `weight_saving_iterations` checkpoint | `Evaluation/Iteration_<n>/`: `class_metrics.csv` (box and `mask_` columns, Step 4.8), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (matched by mask IoU 0.5), `proposal_recall.csv`, `Samples/`, `Errors/` with `error_dumps`, the same in `EMA/` |
 | `Results.txt` | one report per evaluation (two with EMA), nine tables (Step 4.7) |
-| TensorBoard | `Train`: total loss, five losses, learning rate; `Test` and `Test_EMA`: 126 evaluation scalars for 20 classes, 8 samples, confusion matrix |
+| TensorBoard | `Train`: total loss and five losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, ..., `Loss/Mask`), learning rate; `Test` and `Test_EMA`: 126 evaluation scalars for 20 classes as `Test <name>` (`Test Mask mAP@0.5/area`), 8 samples as `Test Samples/<image>`, confusion matrix as `Test Images/Confusion Matrix` |
 
 The two runs this document quotes give the results below at their last checkpoint.
 
@@ -537,7 +537,7 @@ The loop of every task (`classification_workflow.md`, Step 3.1). Each iteration 
 | Test evaluation, trained then averaged weights | | ✔ | | ✔ | ... | ✔ | | ✔ | nothing |
 
 ### Step 3.2 — `setup_tensorboard_writers()` / `initialize_training_loop_state()`
-After the run, `Tensorboard/Train/` holds the six losses and the learning rate (iterations 1 to 5000), and `Test/` and `Test_EMA/` hold 126 scalars and 9 images per evaluation (500 to 5000, Step 4.10). There is no `Validation` writer.
+After the run, `Tensorboard/Train/` holds the six losses (`Loss/Total` to `Loss/Mask` with the current code) and the learning rate (iterations 1 to 5000), and `Test/` and `Test_EMA/` hold 126 scalars and 9 images per evaluation (500 to 5000, Step 4.10). There is no `Validation` writer.
 
 ### Step 3.3 — `start_experiment_tracking()`
 **Example output**
@@ -640,7 +640,7 @@ mask_loss 0.7130 torch.float32         <- close to ln 2 = 0.693, the loss of a l
 ```
 
 ### Step 3.14 — `compute_batch_metrics()` + `MetricTracker.accumulate()` + `log_to_tensorboard()`
-The 6 losses go to `Tensorboard/Train/` at every iteration; a few points of the run are shown below.
+The 6 losses go to `Tensorboard/Train/` at every iteration, in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, `Loss/RPN Regression`, `Loss/Detection Classification`, `Loss/Detection Regression`, `Loss/Mask`); a few points of the run are shown below.
 
 ```text
 iteration   total    RPN class.   RPN regr.   det. class.   det. regr.   mask
@@ -912,7 +912,7 @@ MLflow: 263 metrics: test/Mask mAP_at_0.5/area, test/best_Mask mAP_at_0.5/area (
         test_class/Mask AP_at_0.5/square, ..., the same under test_ema/ and test_ema_class/
         (test_ema/best_Mask mAP_at_0.5/area 0.7364, tag best_iteration_test_ema 5000)
 ```
-MLflow writes `@` as `_at_`. `best_` keeps the best headline value, its iteration in `best_iteration`. The 126 scalars are 54 for boxes (18 mAP, 16 mAR, 20 `AP@0.5/<class>`), the same 54 for masks and 18 proposal recall values.
+The current code writes these tags in the `Test` sections (`Test mAP@0.5/area`, `Test Mask AP@0.5/<class>`, `Test Samples/<image>`, `Test Images/Confusion Matrix`); MLflow keeps the plain names. MLflow writes `@` as `_at_`. `best_` keeps the best headline value, its iteration in `best_iteration`. The 126 scalars are 54 for boxes (18 mAP, 16 mAR, 20 `AP@0.5/<class>`), the same 54 for masks and 18 proposal recall values.
 
 ---
 

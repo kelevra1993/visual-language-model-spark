@@ -16,6 +16,7 @@ import torch
 import yaml
 
 from pathlib import Path, PurePosixPath
+from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 from typing import Any, Dict, Tuple
 from unittest.mock import patch
 
@@ -147,10 +148,8 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     # Report of the evaluated checkpoint: its block in Results.txt with the per-class table, and its per-class outputs
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
     assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [(4, "6 Test Images")]
-    assert list(results["metrics"]) == ["Accuracy", "Balanced Accuracy", "Macro F1", "Top-5 Accuracy",
-                                        "Macro ROC AUC", "Macro Average Precision"]
-    assert all(0.0 <= results["metrics"][metric_name] <= 1.0
-               for metric_name in ["Macro ROC AUC", "Macro Average Precision"])
+    assert list(results["metrics"]) == ["Accuracy", "Balanced Accuracy", "Macro F1", "Top-5 Accuracy"]
+    assert list(results["scalars"]) == ["Accuracy", "Balanced Accuracy", "Macro F1"]
     assert "Per Class Metrics" in results_blocks[0]["text"] and "ROC AUC" in results_blocks[0]["text"]
     assert [table["title"] for table in results["tables"]] == ["Per Class Metrics", "Per Class Recall",
                                                               "Per Class Thresholds"]
@@ -181,7 +180,7 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     class_rows = check_class_metrics_file(evaluation_folder=evaluation_folder, class_names=trainer.class_names,
                                           number_samples=6, per_class_report=True, additional_target_precisions=[0.1])
     assert len(results["class_scalars"]) == 3 * len(trainer.class_names) + sum(
-        row[metric_key] != "" for row in class_rows for metric_key in ["roc_auc", "average_precision"])
+        row["average_precision"] != "" for row in class_rows)
     rows = check_predictions_file(evaluation_folder=evaluation_folder, reported_accuracy=results["metrics"]["Accuracy"],
                                   expected_rows=6, class_names=trainer.class_names, identification_columns=["sample"])
     assert all(row["sample"].endswith(".png") for row in rows)
@@ -212,6 +211,22 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
                 for class_threshold in found_thresholds] == list(target_thresholds["classes"].values())
     assert any(threshold is not None for threshold in class_thresholds["additional_targets"][0]["classes"].values())
     assert sorted(path.name for path in trainer.tensorboard_directory.iterdir()) == ["Test", "Train", "Validation"]
+
+    # TensorBoard sections: the losses in 'Loss', every test curve and image in a section starting with 'Test', without
+    # the top-k accuracy and the ROC AUC of every class
+    training_events = EventAccumulator(path=str(trainer.tensorboard_directory / "Train"))
+    training_events.Reload()
+    assert {"Loss/Total", "Loss/Classification", "Accuracy", "Learning Rate"} <= set(training_events.Tags()["scalars"])
+    assert not any(tag.endswith(" Loss") for tag in training_events.Tags()["scalars"])
+    test_events = EventAccumulator(path=str(trainer.tensorboard_directory / "Test"))
+    test_events.Reload()
+    test_tags = test_events.Tags()["scalars"]
+    assert {tag for tag in test_tags if tag.startswith("Test/")} == {"Test/Accuracy", "Test/Balanced Accuracy",
+                                                                     "Test/Macro F1"}
+    assert {tag.split("/")[0] for tag in test_tags if not tag.startswith("Test/")} == {
+        "Test Precision", "Test Recall", "Test F1", "Test Average Precision"}
+    assert {tag.split("/")[0] for tag in test_events.Tags()["images"]} == {"Test Images", "Test Samples"}
+    assert "Test Images/Confusion Matrix" in test_events.Tags()["images"]
 
     # Second run with the same settings and a total of 7 iterations: same run folder, resumed from iteration 5 with
     # exactly its weights
