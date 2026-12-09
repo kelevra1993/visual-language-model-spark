@@ -1,8 +1,9 @@
 """
 Checks of the 'Distillation' section of the classification and object detection tasks, the knowledge distillation of
 a trained teacher run into the trained student: the teacher run and its checkpoint, the temperature and the weight of
-the distillation loss, the folder and batch size of the images without labels, and for the object detection the score
-from which a teacher detection becomes a box of an unlabelled image. Run by the checks of the two tasks
+the distillation loss, the folder and batch size of the images without labels, for the classification the flag
+keeping the teacher on the images without labels only, and for the object detection the score from which a teacher
+detection becomes a box of an unlabelled image. Run by the checks of the two tasks
 (classification_checks.py, detection_checks.py); the teacher run itself is only read when a training starts
 (load_distillation_teacher), so that a trained student can still be evaluated and exported once its teacher is gone.
 """
@@ -23,10 +24,10 @@ def check_distillation_configuration(model_configuration: Dict[str, Any], task: 
     Verifies the 'Distillation' section of a classification or object detection configuration: the teacher run folder
     or null, its checkpoint iteration or null for the last one, the flag of its averaged weights, a temperature above
     0, a distillation weight within [0, 1] (above 0 for the classification, whose teacher would otherwise teach
-    nothing), the folder of the unlabelled images or null, which needs a teacher to label them and which a
-    classification teacher needs (it only classifies the images without labels), and their positive batch size, and
-    for the object detection the score within (0, 1] from which a teacher detection becomes a box of an unlabelled
-    image.
+    nothing), the folder of the unlabelled images or null, which needs a teacher to label them, and their positive
+    batch size, for the classification the boolean 'unlabelled_images_only', which needs the folder (its teacher
+    classifies the images without labels only), and for the object detection the score within (0, 1] from which a
+    teacher detection becomes a box of an unlabelled image.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections, with the 'Distillation' section.
@@ -72,12 +73,20 @@ def check_distillation_configuration(model_configuration: Dict[str, Any], task: 
         errors.append("'Distillation.unlabelled_data_folder' must be null when "
                       "'Distillation.teacher_experiment_folder' is null: the teacher gives the unlabelled images their "
                       "targets.")
-    elif unlabelled_folder is None and teacher_folder is not None and task == "classification":
-        errors.append("'Distillation.unlabelled_data_folder' must be set when "
-                      "'Distillation.teacher_experiment_folder' is set: the teacher of the classifier only classifies "
-                      "the images without labels, the labelled images learning from their labels.")
     errors += check_positive_integers(configuration=model_configuration,
                                       key_paths=["Distillation.unlabelled_batch_size"], allow_zero=False)
+
+    # Teacher of the classifier on the images without labels only, which then needs their folder
+    if task == "classification":
+        flag_errors = check_boolean_flags(configuration=model_configuration,
+                                          key_paths=["Distillation.unlabelled_images_only"])
+        errors += flag_errors
+        unlabelled_images_only = get_configuration_value(configuration=model_configuration,
+                                                         key_path="Distillation.unlabelled_images_only")
+        if not flag_errors and unlabelled_images_only and teacher_folder is not None and unlabelled_folder is None:
+            errors.append("'Distillation.unlabelled_data_folder' must be set when "
+                          "'Distillation.unlabelled_images_only' is True: the teacher then only classifies the images "
+                          "without labels.")
 
     # Score of the teacher detections kept as the boxes of the unlabelled images, object detection only
     if task == "object_detection":

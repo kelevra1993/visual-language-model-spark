@@ -7,7 +7,8 @@ errors naming their path, the run name suffix being accepted null or made of let
 intermediate weight saving smaller than the evaluated weight saving, and the iteration counts converted by the loader
 taken as integers when written in an integral scientific notation but refused when not integral (instead of being
 truncated). The 'Distillation' section of the classification and object detection is checked (teacher, temperature,
-weight, unlabelled images and their batch size, score of the teacher boxes) and refused for the other tasks. The
+weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled images only, which
+needs their folder, or on every image, which does not, score of the teacher boxes) and refused for the other tasks. The
 augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
 jigsaw refuses an image size that is not a multiple of its grid size, a setting removed from the repository is refused
 alone, before the other checks, and so are the keys no code of the task reads (misspelled keys, a reverted setting, the
@@ -1307,14 +1308,36 @@ def teach_without_distillation_weight(configuration: Dict[str, Any]) -> None:
 
 def teach_without_unlabelled_images(configuration: Dict[str, Any]) -> None:
     """
-    Gives a teacher run to a classifier without folder of images without labels, the only images its teacher
-    classifies, so that it would teach nothing.
+    Gives a teacher run on the images without labels only to a classifier without folder of such images, so that its
+    teacher would teach nothing.
 
     Args:
         configuration (Dict[str, Any]): The raw classification configuration, modified in place.
     """
     configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0.5,
-                                          "unlabelled_data_folder": None})
+                                          "unlabelled_data_folder": None, "unlabelled_images_only": True})
+
+
+def quote_unlabelled_images_only(configuration: Dict[str, Any]) -> None:
+    """
+    Writes the flag of the teacher on the images without labels only as a text, which Python would read as True.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["Distillation"]["unlabelled_images_only"] = "yes"
+
+
+def teach_every_image_without_unlabelled_images(configuration: Dict[str, Any]) -> None:
+    """
+    Gives a teacher run on every image to a classifier without folder of images without labels, the teacher then
+    classifying the labelled images.
+
+    Args:
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0.5,
+                                          "unlabelled_data_folder": None, "unlabelled_images_only": False})
 
 
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
@@ -1341,9 +1364,9 @@ def teach_without_unlabelled_images(configuration: Dict[str, Any]) -> None:
                                          "'Distillation.teacher_experiment_folder' is set: the classifier learns from "
                                          "its teacher through the distillation loss only."]),
     (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
-                                       "'Distillation.teacher_experiment_folder' is set: the teacher of the classifier "
-                                       "only classifies the images without labels, the labelled images learning from "
-                                       "their labels."])])
+                                       "'Distillation.unlabelled_images_only' is True: the teacher then only "
+                                       "classifies the images without labels."]),
+    (quote_unlabelled_images_only, ["'Distillation.unlabelled_images_only' must be True or False, got 'yes'."])])
 def test_inconsistent_classification_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                                modify_function: Callable[[Dict[str, Any]], None],
                                                                expected_messages: List[str]) -> None:
@@ -1392,6 +1415,22 @@ def test_flattened_feature_map_is_accepted_for_classification(tmp_path: Path) ->
                                                   modify_function=flatten_final_feature_map)
     _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
     assert model_configuration["ClassificationHead"]["global_pooling"] == "flatten"
+
+
+def test_teacher_on_every_image_is_accepted_without_unlabelled_images(tmp_path: Path) -> None:
+    """
+    Verifies that a classifier whose teacher classifies every image ('Distillation.unlabelled_images_only' False)
+    needs no folder of images without labels, the teacher then classifying the labelled images.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = write_task_configuration(temporary_directory=tmp_path, task_folder="classification",
+                                                  configuration_name="configuration_synthetic_shapes.yaml",
+                                                  modify_function=teach_every_image_without_unlabelled_images)
+    _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
+    assert model_configuration["Distillation"]["unlabelled_data_folder"] is None
+    assert model_configuration["Distillation"]["unlabelled_images_only"] is False
 
 
 def test_classification_classes_must_be_contiguous(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -2966,6 +3005,17 @@ def add_teacher_box_score(configuration: Dict[str, Any]) -> None:
     configuration["Distillation"]["pseudo_label_score_threshold"] = 0.7
 
 
+def add_unlabelled_images_only(configuration: Dict[str, Any]) -> None:
+    """
+    Adds the flag of the classification teacher on the images without labels only to the 'Distillation' section of a
+    detector, whose teacher classifies the sampled proposals.
+
+    Args:
+        configuration (Dict[str, Any]): The raw object detection configuration, modified in place.
+    """
+    configuration["Distillation"]["unlabelled_images_only"] = True
+
+
 def add_distillation_section(configuration: Dict[str, Any]) -> None:
     """
     Copies the 'Distillation' section of the object detection example into an instance segmentation configuration,
@@ -2981,6 +3031,8 @@ def add_distillation_section(configuration: Dict[str, Any]) -> None:
                                    "reading_tasks"), argvalues=[
     ("classification", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
      "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+    ("object_detection", "configuration_synthetic_shapes.yaml", add_unlabelled_images_only,
+     "Distillation.unlabelled_images_only", ["classification"]),
     ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
      ["classification", "object_detection"])])
 def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
@@ -2989,7 +3041,8 @@ def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: py
                                                       reading_tasks: List[str]) -> None:
     """
     Verifies that the 'Distillation' section is read by the classification and the object detection only, the
-    instance segmentation refusing it, and that the score of the teacher boxes is read by the object detection only.
+    instance segmentation refusing it, that the score of the teacher boxes is read by the object detection only, and
+    the flag of the teacher on the images without labels only by the classification only.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

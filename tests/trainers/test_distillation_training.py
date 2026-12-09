@@ -4,8 +4,9 @@ section) on synthetic datasets: a tiny teacher run is trained, then a student at
 with a folder of images without labels. The student run gets the 'KD' run name section, the teacher is loaded frozen in
 evaluation mode at its own input size, sees the augmented images of the student resized to it, and keeps its weights;
 the unlabelled images join every training batch, and the distillation loss is finite on every batch. The classifier
-learns the softened probabilities of its unlabelled images only, its teacher never classifying the labelled ones, and
-the detector those of its sampled proposals, the teacher boxes of the unlabelled images becoming their ground truth. A teacher of another task, other classes or another way of resizing
+learns the softened probabilities of every image of its training batches, or of its unlabelled images only with
+'Distillation.unlabelled_images_only', and the detector those of its sampled proposals, the teacher boxes of the
+unlabelled images becoming their ground truth. A teacher of another task, other classes or another way of resizing
 the images, a folder without run and a run written before the 'Distillation' section are refused.
 """
 
@@ -185,9 +186,10 @@ def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: 
     """
     Verifies the distillation of a classifier: a teacher trained at twice the image size of the student teaches it
     with the validation images as images without labels. The student run name ends with the 'KD' section, the
-    experiment information names the teacher, its input size and the unlabelled folder, every training batch holds the
-    labelled images then the unlabelled ones, the teacher classifying the unlabelled ones only, at its own input size
-    (every image of a validation batch, which holds none), the distillation loss and the agreement with the teacher
+    experiment information names the teacher, its input size, the unlabelled folder and the images it classifies,
+    every training batch holds the labelled images then the unlabelled ones, the teacher classifying every one of them
+    at its own input size, or the unlabelled ones only with 'Distillation.unlabelled_images_only' (every image of a
+    validation batch, which holds none), the distillation loss and the agreement with the teacher
     are tracked and finite on the training and validation batches, the loss
     weights follow 'Distillation.weight', and the teacher keeps its weights, frozen in evaluation mode. The speed
     benchmark adds the unlabelled batch it keeps in memory instead of reading the loader.
@@ -242,14 +244,14 @@ def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: 
                          side_effect=partial(record_distillation_loss, records=distillation_records)):
         trainer.run_training_loop()
 
-    # Training batches of 4 labelled and 2 unlabelled images, the teacher classifying the 2 unlabelled ones only, and
-    # validation batches of 4 labelled images it classifies wholly, every image at its own size
+    # Training batches of 4 labelled and 2 unlabelled images, every one classified by the teacher, and validation
+    # batches of 4 labelled images it classifies wholly, every image at its own size
     batch_size = trainer.experiment_configuration["batch_size"]
     student_batch_sizes = [sample_count for sample_count, _ in distillation_records]
     distillation_losses_values = [loss for _, loss in distillation_records]
     assert batch_size != UNLABELLED_BATCH_SIZE
-    assert set(student_batch_sizes) == {UNLABELLED_BATCH_SIZE, batch_size}
-    assert student_batch_sizes.count(UNLABELLED_BATCH_SIZE) == 3
+    assert set(student_batch_sizes) == {batch_size + UNLABELLED_BATCH_SIZE, batch_size}
+    assert student_batch_sizes.count(batch_size + UNLABELLED_BATCH_SIZE) == 3
     assert [shape[0] for shape in teacher_inputs] == student_batch_sizes
     assert {shape[1:] for shape in teacher_inputs} == {(3, CLASSIFICATION_TEACHER_IMAGE_SIZE,
                                                         CLASSIFICATION_TEACHER_IMAGE_SIZE)}
@@ -261,6 +263,7 @@ def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: 
                for key, value in trainer.teacher_model.state_dict().items())
     printed_output = capsys.readouterr().out
     assert "Distillation Teacher" in printed_output and "Unlabelled Data Folder" in printed_output
+    assert "Distilled Images        : every image" in printed_output
     assert f"{CLASSIFICATION_TEACHER_IMAGE_SIZE} pixels" in printed_output
 
     # The speed benchmark adds the unlabelled batch it keeps in memory to every timed step, without the loader
@@ -271,14 +274,18 @@ def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: 
     assert merged_batch["labelled_mask"].tolist() == [True] * batch_size + [False] * UNLABELLED_BATCH_SIZE
     assert torch.equal(merged_batch["images"][batch_size:], trainer.benchmark_unlabelled_batch["images"])
 
-    # On that batch the teacher classifies the unlabelled images only, the agreement being measured on them
+    # On that batch the teacher classifies every image, then the unlabelled images only with
+    # 'Distillation.unlabelled_images_only', the agreement being measured on the images it classified
     prepared_batch = trainer.prepare_batch(batch=merged_batch)
-    with torch.no_grad():
-        model_outputs = trainer.forward_pass(batch=prepared_batch)
-    batch_metrics = trainer.compute_batch_metrics(batch=prepared_batch, model_outputs=model_outputs)
-    assert model_outputs["teacher_class_logits"].shape[0] == UNLABELLED_BATCH_SIZE
-    assert model_outputs["class_logits"].shape[0] == batch_size + UNLABELLED_BATCH_SIZE
-    assert 0.0 <= batch_metrics["teacher_agreement"].item() <= 1.0
+    for unlabelled_images_only, teacher_image_count in [(False, batch_size + UNLABELLED_BATCH_SIZE),
+                                                        (True, UNLABELLED_BATCH_SIZE)]:
+        trainer.distillation_configuration["unlabelled_images_only"] = unlabelled_images_only
+        with torch.no_grad():
+            model_outputs = trainer.forward_pass(batch=prepared_batch)
+        batch_metrics = trainer.compute_batch_metrics(batch=prepared_batch, model_outputs=model_outputs)
+        assert model_outputs["teacher_class_logits"].shape[0] == teacher_image_count
+        assert model_outputs["class_logits"].shape[0] == batch_size + UNLABELLED_BATCH_SIZE
+        assert 0.0 <= batch_metrics["teacher_agreement"].item() <= 1.0
 
     # Refusals of a teacher that cannot teach the student
     check_teacher_refusals(teacher_folder=teacher_folder, task="classification", class_names=list(SHAPE_CATEGORIES),

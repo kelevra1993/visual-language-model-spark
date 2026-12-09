@@ -289,7 +289,7 @@ uv run python -m scripts.models.download_pretrained_models
 ```
 
 ### Knowledge Distillation
-Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, on images without labels: a CLS teacher only classifies those, so CLS needs a folder of them ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, on its images and on images without labels. A CLS teacher classifies every training image, or the images without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
 
 ```yaml
 Distillation:
@@ -302,9 +302,11 @@ Distillation:
   temperature: 2.0
   # Weight of the distillation loss, the classification loss weighing 1 - weight
   weight: 0.5
-  # Folder of images without labels, a batch of them added to every training batch (required for CLS)
+  # Folder of images without labels, a batch of them added to every training batch
   unlabelled_data_folder: "/path/to/unlabelled_images"
   unlabelled_batch_size: 32
+  # CLS: True keeps the teacher on the images without labels only (KD-U run name section)
+  unlabelled_images_only: False
 ```
 
 ## Tasks
