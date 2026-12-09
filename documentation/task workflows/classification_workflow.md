@@ -121,13 +121,13 @@ Each time a checkpoint is evaluated, the run folder, TensorBoard and MLflow rece
 
 | Place | Content |
 |---|---|
-| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Images · <date>`: `Accuracy`, `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`; with `per_class_report` also `Macro ROC AUC`, `Macro Average Precision`, the per-class table (by F1, worst first) and the `Per Class Recall` table (recall with its 95 % interval, worst first). Rates as percentages (`81.76 %`), thresholds between 0 and 1. In the console, the first four metrics are badges on a background going from red (0 %) to green (100 %), and the rates of the per-class tables are written in those colours. |
+| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Images · <date>`: `Accuracy`, `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`; with `per_class_report` also the per-class table (by F1, worst first) and the `Per Class Recall` table (recall with its 95 % interval, worst first). Rates as percentages (`81.76 %`), thresholds between 0 and 1. In the console, the first four metrics are badges on a background going from red (0 %) to green (100 %), and the rates of the per-class tables are written in those colours. |
 | `Evaluation/Iteration_<n>/` | always `confusion_matrix.csv` (or `confusion_cells.csv`), `class_metrics.csv`, `class_thresholds.json`; with `per_class_report` the confusion matrix and curve images, `temperature_explorer.html`, `class_logits.npz`; `saved_temperature_thresholds.json` once saved; `predictions.csv`, `Errors/`, `Samples/` and `EMA/` when switched on (Steps 4.6 to 4.16) |
 | `Evaluation/evaluation_summary.csv` | one row per evaluated iteration with every scalar (`ema_` columns for averaged weights); `evaluation_curves.png` next to `Results.txt` redrawn after each evaluation (Step 4.18) |
-| `Tensorboard/Train`, `Tensorboard/Validation` | `Total Loss`, `Classification Loss`, `Accuracy` (`Learning Rate` in Train); with a teacher also `Distillation Loss` and `Teacher Agreement` |
-| `Tensorboard/Test` | headline metrics, per-class scalars, sample, confusion matrix and curve images |
+| `Tensorboard/Train`, `Tensorboard/Validation` | `Loss/Total`, `Loss/Classification`, `Accuracy` (`Learning Rate` in Train); with a teacher also `Loss/Distillation` and `Teacher Agreement` |
+| `Tensorboard/Test` | headline metrics as `Test/<metric>` (not `Top-5 Accuracy`), per-class scalars as `Test Precision/<class>`, `Test Recall/<class>`, `Test F1/<class>`, `Test Average Precision/<class>`, sample images as `Test Samples/<sample>`, confusion matrix and curve images as `Test Images/<name>` |
 | `Exports/Iteration_<n>[_EMA]_T<temperature>/` | one Triton model repository per export from the temperature explorer, with `export_record.json` and `export_log.txt` (Step 4.13) |
-| MLflow | `test/<metric>`, `test_class/<metric>/<class>`, `test/best_Accuracy`, tags `best_iteration` and `distillation_teacher` (`'None'` without teacher), files of `evaluation/iteration_<n>/` |
+| MLflow | `test/<metric>` (not `Top-5 Accuracy`), `test_class/<metric>/<class>`, `test/best_Accuracy`, tags `best_iteration` and `distillation_teacher` (`'None'` without teacher), files of `evaluation/iteration_<n>/` |
 
 Files, TensorBoard and MLflow keep every rate between 0 and 1.
 
@@ -254,7 +254,7 @@ run_test_evaluation(iteration) -> evaluate_test_split()  [STAGE 4]   whole test 
 │   ├── compute_top_k_accuracy()               (compute_multi_label_metrics in multi_label mode)
 │   ├── save_confusion_matrix_table()          confusion_matrix.csv or confusion_cells.csv
 │   ├── find_class_thresholds()                class_thresholds.json
-│   ├── compute_class_score_curves() + compute_macro_curve_metrics()   per_class_report only
+│   ├── compute_class_score_curves()           per_class_report only
 │   ├── compute_recall_intervals() -> compute_clopper_pearson_intervals()
 │   ├── build_class_metrics_rows() + write_class_metrics_file()        class_metrics.csv
 │   ├── save_confusion_matrix_image()          per_class_report, up to 1,000 classes
@@ -691,7 +691,7 @@ It creates `Optimization.optimizer` (`adam`, `adamw`, or `sgd` with Nesterov mom
 - With `Optimization.exponential_moving_average.activated`, an `ExponentialMovingAverage` (`vision_training/trainers/weight_averaging.py`) is created after the transfer: a copy of the model in `eval()` without gradients, updated after every step with `ema_weights = decay × ema_weights + (1 − decay) × current_weights`, evaluated next to the trained weights (Step 4.1).
 
 ### Step 2.21 — `get_tracked_metrics()` + `MetricTracker.__init__()`
-`get_tracked_metrics()` lists the keys followed on every training and validation batch with their display names; `decorrelation_loss` and `hidden_feature_correlation` are added when `ClassificationHead.decorrelation` is on, `distillation_loss` (`Distillation Loss`) and `teacher_agreement` (`Teacher Agreement`) with a teacher. `MetricTracker` stores them with `batch_size`, `validation_iteration_ratio`, the sample kind (`"Images"`) and the keys printed as percentages (`get_percent_tracked_metrics()`: `['accuracy']`, `['accuracy', 'teacher_agreement']` with a teacher; losses keep 4 decimals). It averages per console interval (Step 3.24), writes TensorBoard (Step 3.20), and keeps previous and best values for the changes.
+`get_tracked_metrics()` lists the keys followed on every training and validation batch with their display names; `decorrelation_loss` and `hidden_feature_correlation` are added when `ClassificationHead.decorrelation` is on, `distillation_loss` (`Distillation Loss`) and `teacher_agreement` (`Teacher Agreement`) with a teacher. `MetricTracker` stores them with `batch_size`, `validation_iteration_ratio`, the sample kind (`"Images"`) and the keys printed as percentages (`get_percent_tracked_metrics()`: `['accuracy']`, `['accuracy', 'teacher_agreement']` with a teacher; losses keep 4 decimals). It names the TensorBoard curve of every metric at construction (`build_training_tag()` of `vision_training/tracking/tensorboard_tags.py`: `Loss/<name>` for a loss, a loss whose display name does not end with ` Loss` raising a `ValueError`). It averages per console interval (Step 3.24), writes TensorBoard (Step 3.20), and keeps previous and best values for the changes.
 
 ### Step 2.22 — `print_experiment_information()`
 It prints the launch panel so the settings can be checked before anything long starts.
@@ -849,6 +849,8 @@ Tensorboard/Test/         created by the first evaluation (Stage 4)
 Tensorboard/Test_EMA/     created by the first evaluation of the moving average of the weights, when it is on
 ```
 
+The current code writes the losses in one `Loss` section (`Loss/Total`, `Loss/Classification`) and the test curves and images in sections starting with `Test` (Step 4.18), so that TensorBoard, which sorts its sections alphabetically, shows the training sections first.
+
 ### Step 3.3 — `initialize_training_loop_state()`
 It prepares the loop body: an iterator over the training loader, one over the validation loader when `validation_iteration_ratio > 0` (`None` otherwise), a validation flag, the trackers of Step 3.4 (validation `None` without validation) and the consecutive error counter.
 
@@ -894,7 +896,7 @@ artifacts:  Results.txt, configuration/training_configuration.yaml, metric_names
             evaluation/iteration_6/ and iteration_12/: class_metrics.csv, class_thresholds.json, confusion_matrix.png
 ```
 
-This run predates the data record and the curves. The current code also sends `data/data.json`, `Input_Samples/`, `evaluation_summary.csv`, `evaluation_curves.png`, `test/Macro ROC AUC`, `test/Macro Average Precision`, 5 `test_class/<metric>/<class>` per class, `test/Top-5 Accuracy` and, per iteration, the three curve images (see the 35-class README run `d6faf784de66494f8e7f18f8d82392ed` in `~/Data/tutorial_runs/readme_screenshots/mlflow.db`).
+This run predates the data record and the curves. The current code also sends `data/data.json`, `Input_Samples/`, `evaluation_summary.csv`, `evaluation_curves.png`, 4 `test_class/<metric>/<class>` per class (with `Average Precision`) and, per iteration, the three curve images (see the 35-class README run `d6faf784de66494f8e7f18f8d82392ed` in `~/Data/tutorial_runs/readme_screenshots/mlflow.db`, which still holds the macro curve metrics, the per-class `ROC AUC` and `test/Top-5 Accuracy` removed since). It no longer sends the top-k accuracy (`test/Top-2 Accuracy` here), kept in `Results.txt`.
 
 ### Step 3.6 — `save_model()` → `save_checkpoint()`
 It runs right after the step of an iteration that is a multiple of `weight_saving_iterations` (checkpoint then evaluated, Step 3.7) or `intermediate_weight_saving_iterations` (checkpoint only).
@@ -1047,7 +1049,7 @@ accuracy    = 0 / 8 = 0.0
 ```
 
 ### Step 3.20 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-`accumulate()` adds every tracked metric to the interval sums and counts the batch; untracked outputs are ignored. `log_to_tensorboard()` writes the batch metrics at every iteration to the split's writer.
+`accumulate()` adds every tracked metric to the interval sums and counts the batch; untracked outputs are ignored. `log_to_tensorboard()` writes the batch metrics at every iteration to the split's writer: the losses in the `Loss` section (`Total Loss` as `Loss/Total`), the other metrics under their display names (`Accuracy`).
 
 The console value is the mean of the TensorBoard points of the interval.
 ```text
@@ -1142,7 +1144,7 @@ Error encountered during iteration 7. Continuing... (Consecutive Errors: 1/5)   
 ## Stage 4 — Test Evaluation of a Checkpoint
 
 > The outputs below come from evaluating the checkpoints of iterations 6 and 12 of the Stage 3 run on its whole test split (5,000 images, 9 classes), with `per_class_report: True`, `number_sample_images: 8`, `save_predictions: True`, `error_dumps` on and MLflow on. After 12 steps the network predicts one class for every image, so metrics are near chance, but every file and line is real. Iteration 6 was captured when its checkpoint was saved before its step (after 5 steps; it now holds 6, Step 3.6).
-> These outputs predate the curves and the recall intervals (2026-11-01). With `per_class_report`, the current code adds `Macro ROC AUC` and `Macro Average Precision`, per-class `ROC AUC` and `Average Precision`, `roc_curves.png` and `precision_recall_curves.png` (shown with the README run in Steps 4.8, 4.14, 4.18, 4.19), `recall_lower` and `recall_upper` in `class_metrics.csv`, and a `Per Class Recall` table (Step 4.17).
+> These outputs predate the curves and the recall intervals (2026-11-01). With `per_class_report`, the current code adds per-class `ROC AUC` and `Average Precision`, `roc_curves.png` and `precision_recall_curves.png` (shown with the README run in Steps 4.8, 4.14, 4.18, 4.19), `recall_lower` and `recall_upper` in `class_metrics.csv`, and a `Per Class Recall` table (Step 4.17).
 
 ### Step 4.1 — `run_test_evaluation()`
 It scores the current weights on the whole test split and reports (`evaluate_test_split()`, once per kind of weights). The training loop calls it at every `weight_saving_iterations` checkpoint (3.7); Stage 5 calls it per checkpoint.
@@ -1200,7 +1202,7 @@ Evaluation/Iteration_6/Errors/
 ```
 
 ### Step 4.7 — `save_sample_images()` → `build_sample_image()`
-For every fixed sample of Step 2.11 in the batch, `build_sample_image()` draws the network input with a caption bar: true class, predicted class and its probability, green when right, red when wrong (in `multi_label`, the true and predicted classes with probabilities). A small image is padded on the right to fit the bar. `save_sample_images()` writes `Evaluation/Iteration_N/Samples/<sample name>.png` and keeps it in RGB for TensorBoard tag `Samples/<sample name>`, whose slider shows each prediction over training.
+For every fixed sample of Step 2.11 in the batch, `build_sample_image()` draws the network input with a caption bar: true class, predicted class and its probability, green when right, red when wrong (in `multi_label`, the true and predicted classes with probabilities). A small image is padded on the right to fit the bar. `save_sample_images()` writes `Evaluation/Iteration_N/Samples/<sample name>.png` and keeps it in RGB under the name `Samples/<sample name>`, written to TensorBoard as `Test Samples/<sample name>`, whose slider shows each prediction over training.
 
 The 8 samples of iteration 12 (one per class for the first 8 classes) are below.
 ```text
@@ -1226,7 +1228,7 @@ images            = Confusion Matrix        sample_images = Samples/test_000010,
 class_scalars     = 27: Precision/square, Recall/square, F1/square, Precision/circle, ...
 tables            = one table: title, columns, rows, sort_column, per_class, legend
 ```
-With `per_class_report` the current code adds `Macro ROC AUC`, `Macro Average Precision`, the three curve images and 5 scalars per class. The results also hold `percent_metrics` (the global metrics written as percentages: every headline metric of the classification) and each table's `percent_columns`; `metrics` and scalars stay between 0 and 1.
+With `per_class_report` the current code adds the three curve images and the `Average Precision/<class>` scalars (4 scalars per class). Its `scalars`, the TensorBoard curves of the headline metrics, leave out the top-k accuracy. The results also hold `percent_metrics` (the global metrics written as percentages: every headline metric of the classification) and each table's `percent_columns`; `metrics` and scalars stay between 0 and 1.
 
 ### Step 4.9 — `compute_confusion_matrix()`
 It counts test images for every (true, predicted) pair: a `[K, K]` table, rows true, columns predicted, correct predictions on the diagonal, from one `bincount` over `true × K + predicted`. Multi-class mode only.
@@ -1257,7 +1259,7 @@ macro F1          = (8 x 0.0 + 0.1975) / 9               = 0.0219
 ```
 
 ### Step 4.11 — `compute_top_k_accuracy()`
-The share of test images whose true class is among the 5 most probable classes (`TOP_K_ACCURACY_CLASSES` of `classification_metrics.py`, fixed for every classification-like task). It tells whether the right class is at least close. With fewer classes than k, k is clipped and the result is 1.
+The share of test images whose true class is among the 5 most probable classes (`TOP_K_ACCURACY_CLASSES` of `classification_metrics.py`, fixed for every classification-like task). It tells whether the right class is at least close. With fewer classes than k, k is clipped and the result is 1. It is written in `Results.txt` and the console report only: it is not a TensorBoard or MLflow scalar, nor a column of `evaluation_summary.csv`.
 
 The classes are ranked on the logits during the test loop (`select_top_classes()`, 4.5), not on the probabilities. The softmax keeps the order of the classes, but in `float32` it rounds every class more than about 103 below the top logit to exactly 0. Ranked on those tied zeros, the classes after the first would be picked in no order of their logits. Only the `[N, 5]` indices are kept, not the `[N, K]` logits.
 
@@ -1331,7 +1333,7 @@ The `class_thresholds.json` of iteration 6 is below (only `hexagon` reaches 0.99
 
 ### Step 4.14 — `build_class_metrics_rows()` + `write_class_metrics_file()`
 - **Recall intervals.** `compute_recall_intervals()` gives each class the exact (Clopper-Pearson) 95 % interval of its recall (`compute_clopper_pearson_intervals()` of `vision_training/evaluation/recall_intervals.py`), from its true positives and support; none without test image.
-- **Curves** (only with `per_class_report`). `compute_class_score_curves()` gives every class, one against the rest, its ROC curve and ROC AUC and its precision-recall curve and average precision, as scikit-learn computes them. `compute_macro_curve_metrics()` averages them into `Macro ROC AUC` and `Macro Average Precision`; rows then hold `roc_auc` and `average_precision` after `f1`.
+- **Curves** (only with `per_class_report`). `compute_class_score_curves()` gives every class, one against the rest, its ROC curve and ROC AUC and its precision-recall curve and average precision, as scikit-learn computes them. Rows then hold `roc_auc` and `average_precision` after `f1`.
 - **Rows.** `build_class_metrics_rows()` merges per class, in class index order: support, precision, recall, `recall_lower`, `recall_upper`, F1, threshold and recall at the target precision, then `threshold_at_precision_<p>` and `recall_at_precision_<p>` for every other target. With several targets, `build_class_thresholds_table()` adds the `Per Class Thresholds` table.
 - `write_class_metrics_file()` writes `class_metrics.csv` (6 decimals, empty cell when missing) at every evaluation, whatever `per_class_report`, so all classes stay on disk.
 
@@ -1355,11 +1357,11 @@ class_index,class,samples,precision,recall,f1,roc_auc,average_precision,threshol
 ```
 
 ### Step 4.15 — `save_confusion_matrix_image()` + `save_score_curve_images()`   (only with `per_class_report`)
-`save_score_curve_images()` writes `roc_curves.png` and `precision_recall_curves.png` and returns them for TensorBoard (`ROC Curves`, `Precision Recall Curves`, 4.18) and MLflow (4.19).
+`save_score_curve_images()` writes `roc_curves.png` and `precision_recall_curves.png` and returns them for TensorBoard (`Test Images/ROC Curves`, `Test Images/Precision Recall Curves`, 4.18) and MLflow (4.19). The ROC AUC or average precision of every class is in the legend or the title of its panel.
 - Up to 10 classes one plot, above one panel per class (10 per row, the 100 lowest above 100 classes). Precision-recall curves mark every target precision and the threshold point of 4.13.
-- `precision_recall_thresholds.png` (`Precision Recall Thresholds`) zooms on these points and writes every threshold, rounded to the fewest decimals selecting the same images.
+- `precision_recall_thresholds.png` (`Test Images/Precision Recall Thresholds`) zooms on these points and writes every threshold, rounded to the fewest decimals selecting the same images.
 
-`save_confusion_matrix_image()` writes `confusion_matrix.png` and returns it for TensorBoard.
+`save_confusion_matrix_image()` writes `confusion_matrix.png` and returns it for TensorBoard (`Test Images/Confusion Matrix`).
 - Each cell shows its count and share of the true class (white to dark blue); a right column gives recall, a bottom row precision (grey when never predicted), the corner accuracy, all as percentages.
 - Counts and shares are shown up to 20 classes, counts up to 40, names up to 60. Above 1,000 classes it is not drawn (sparse matrix, 3.8 GB of dense float64 otherwise).
 
@@ -1390,16 +1392,16 @@ The current code writes every probability with nine significant digits, so that 
 These prepare the display without displaying. The reporter shows their outputs only with `per_class_report`.
 - `build_class_metrics_table()`: the per-class table (with `per_class_report`, `ROC AUC` and `Average Precision` after F1), sorted by F1, worst first, ties in class order, a class without sample last with a dash. With `in_percent`, its `percent_columns` (all but class, samples and threshold) print as percentages and the target as `99 %`; the rows keep 0 to 1 so the sort is unchanged.
 - `build_recall_interval_table()` (`recall_intervals.py`): the `Per Class Recall` table, after the per-class table and before `Per Class Thresholds`. Class, samples, recall, `95 % Lower`, `95 % Upper` as percentages, from `class_metrics.csv`, worst recall first, with a legend naming the interval.
-- `build_class_metric_scalars()`: one TensorBoard scalar per class and metric, plus `ROC AUC/<class>` and `Average Precision/<class>` with `per_class_report`.
-The 9 classes of the Stage 3 run give 27 scalars (3 metrics); with the curves, the 9-class README run writes 45 (9 x 5), the 35-class README run 175.
+- `build_class_metric_scalars()`: one TensorBoard scalar per class and metric (`Precision/<class>`, `Recall/<class>`, `F1/<class>`), plus `Average Precision/<class>` with `per_class_report`; the ROC AUC of every class stays in the table, `class_metrics.csv` and the ROC curves image.
+The 9 classes of the Stage 3 run give 27 scalars (3 metrics); with the curves, the current code writes 36 for 9 classes (9 x 4) and 140 for 35. The 9-class README run wrote 45 (9 x 5) and the 35-class README run 175, with the `ROC AUC/<class>` scalars removed since.
 
 ### Step 4.18 — `report_evaluation()` → `report_evaluation_results()`
 The results go to four places.
-- `Tensorboard/Test`: global scalars, sample images, and with `per_class_report` the per-class scalars and images.
+- `Tensorboard/Test`: global scalars, sample images, and with `per_class_report` the per-class scalars and images, in sections starting with `Test` so that TensorBoard shows them after the training sections: a name without `/` as `Test/<name>` (`Test/Accuracy`) or `Test Images/<name>` (`Test Images/Confusion Matrix`), a name with `/` as `Test <name>` (`Test Precision/square`, `Test Samples/test_000010`).
 - `Results.txt` and the console: the report block (header, global metrics, notes, tables), percentages by `format_percentage()` of `report_formatting.py`, then in the console the file links. With `per_class_report: False` the block stops after the global metrics and notes.
 - MLflow (4.19). Then `update_evaluation_curves()` writes the iteration's row of `Evaluation/evaluation_summary.csv`, redraws `evaluation_curves.png` next to `Results.txt`, prints its link and sends both to MLflow ([training reference, Run Folder](../reference/training_reference.md#run-folder)).
 
-The block of iteration 2000 of the README run (2026-11-19, error images off, tables cut) is below; the same text, without the links, goes to `Results.txt`. The CPU run's blocks show `Top-2 Accuracy` and an `Error Images : 160 in 8 class pairs, at most 20 per pair` note.
+The block of iteration 2000 of the README run (2026-11-19, error images off, tables cut) is below; the same text, without the links, goes to `Results.txt`. The CPU run's blocks show `Top-2 Accuracy` and an `Error Images : 160 in 8 class pairs, at most 20 per pair` note. The current code no longer prints the `Macro ROC AUC` and `Macro Average Precision` line.
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1448,11 +1450,11 @@ Tensorboard/Test: 31 scalars (4 global + 27 per class), 9 images
     image  Samples/test_000010 ... Samples/test_000006    steps [6, 12]     (the 8 sample images)
     image  Confusion Matrix                               steps [6, 12]
 ```
-The 9-class README run holds 51 scalars (6 global + 45 per class) and 11 images (8 samples, `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`) at steps 500, 1000 and 1500. The current code also writes the `Precision Recall Thresholds` image, `Evaluation/evaluation_summary.csv` and `evaluation_curves.png`.
+The 9-class README run holds 51 scalars (6 global + 45 per class) and 11 images (8 samples, `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`) at steps 500, 1000 and 1500. The current code also writes the `Precision Recall Thresholds` image, `Evaluation/evaluation_summary.csv` and `evaluation_curves.png`. It names the curves `Test/Accuracy`, `Test Precision/<class>`, `Test Images/Confusion Matrix` and `Test Samples/<sample>`, and leaves out the top-k accuracy, the macro curve metrics and the per-class ROC AUC: 3 global + 36 per class for the 9-class README run.
 
 ### Step 4.19 — `track_evaluation()`
 With MLflow on, it sends at the checkpoint iteration:
-- global scalars as `test/<name>`; per-class scalars as `test_class/<name>` only with `per_class_report` (thousands for 1000 classes otherwise);
+- global scalars as `test/<name>` (the headline metrics without the top-k accuracy); per-class scalars as `test_class/<name>` only with `per_class_report` (thousands for 1000 classes otherwise);
 - the best headline value so far as `test/best_<metric>` with tag `best_iteration` (`test_ema/best_<metric>` and `best_iteration_test_ema` for averaged weights);
 - the small files (`TRACKED_EVALUATION_FILES` of `base_trainer.py`: `class_metrics.csv`, `class_thresholds.json`, and with `per_class_report` `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`, `precision_recall_thresholds.png`) under `evaluation/iteration_<n>/` (`ema/` below it for averaged weights).
 
@@ -1463,6 +1465,7 @@ step 6: {'test/Accuracy': 0.1096, 'test/Balanced Accuracy': 0.1111, 'test/Macro 
 test/best_Accuracy: step 6 -> 0.1096, step 12 -> 0.1096      tag best_iteration = '6' (iteration 12 is not better)
 artifacts: evaluation/iteration_6/class_metrics.csv, class_thresholds.json, confusion_matrix.png
 ```
+The current code no longer sends `test/Top-2 Accuracy`.
 
 ---
 
@@ -1546,7 +1549,7 @@ metrics:  test/Accuracy, test/Balanced Accuracy, test/Macro F1, test/Top-2 Accur
 artifacts: evaluation/iteration_12/, iteration_9/, iteration_6/, iteration_3/ (3 files each), evaluation_summary.csv,
            metric_names.json
 ```
-`test/best_Accuracy` is the best so far in evaluation order (0.1000 at step 12, then 0.1133). MLflow shows a metric's value at the highest step, so its runs table gives 0.1000 while `best_iteration` is 9.
+`test/best_Accuracy` is the best so far in evaluation order (0.1000 at step 12, then 0.1133). MLflow shows a metric's value at the highest step, so its runs table gives 0.1000 while `best_iteration` is 9. The current code no longer sends `test/Top-2 Accuracy`.
 
 ### Step 5.5 — `summarise_checkpoint_evaluations()`
 For each iteration, in order:
@@ -1570,6 +1573,7 @@ iteration,Accuracy,Balanced Accuracy,Macro F1,Top-2 Accuracy,Precision/square,Re
 9,0.11333333333333333,0.1111111111111111,0.02262142381902861,0.21333333333333335,0.0,0.0,0.0, ...
 12,0.1,0.1111111111111111,0.020202020202020204,0.21333333333333335,0.0,0.0,0.0, ...
 ```
+The current code writes no top-k accuracy column (31 columns here).
 
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
 The Stage 4 function, so the console and `Results.txt` block, `Tensorboard/Test`, sample images and `Iteration_N/` files are the same as in training, only in `<run>/Checkpoint_Evaluation/` and tracked in the evaluation MLflow run.

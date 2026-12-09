@@ -185,7 +185,7 @@ def check_sample_images(evaluation_folder: Path, results: Dict[str, Any], number
                         correct_predictions: Optional[Dict[str, bool]]) -> None:
     """
     Verifies the sample images of an evaluation, shared by the trainer smoke tests: one RGB image per fixed test sample
-    in the results under the TensorBoard tag 'Samples/<sample name>', each saved in BGR as '<sample name>.png' in the
+    in the results under the name 'Samples/<sample name>', each saved in BGR as '<sample name>.png' in the
     'Samples' folder of the checkpoint, with the number of images in the notes and the folder in the files, and, when
     the correctness of the samples is given, the caption of every image written in green when its prediction is right
     and in red when it is wrong.

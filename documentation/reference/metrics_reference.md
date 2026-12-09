@@ -122,19 +122,19 @@ The figure compares two classifiers on an imbalanced test split.
 
 ### Macro And Micro Averages
 A per-class metric is averaged in one of two ways.
-- **Macro**: the plain mean over the classes (`Macro F1`, `Macro ROC AUC`, `Macro Average Precision`).
+- **Macro**: the plain mean over the classes (`Macro F1`).
 - **Micro**: counts pooled first. With one class per sample it equals the accuracy, so only the multi-label report gives it (`Micro F1`).
 
 A low macro F1 next to a high accuracy points at a few weak classes, listed first in the per-class table.
 
 ### Top-k Accuracy
-Top-k accuracy tells whether the true class is among the first guesses: `Top-5 Accuracy`, `compute_top_k_accuracy`, k being `TOP_K_ACCURACY_CLASSES` = 5. A large gap with the accuracy means errors between close classes. With 5 classes or fewer it is always 100.00 %. The classes are ranked on the logits (`select_top_classes`): a `float32` softmax rounds every class more than about 103 below the top logit to exactly 0, and a ranking on those tied zeros would follow no logit order.
+Top-k accuracy tells whether the true class is among the first guesses: `Top-5 Accuracy`, `compute_top_k_accuracy`, k being `TOP_K_ACCURACY_CLASSES` = 5. A large gap with the accuracy means errors between close classes. With 5 classes or fewer it is always 100.00 %. The classes are ranked on the logits (`select_top_classes`): a `float32` softmax rounds every class more than about 103 below the top logit to exactly 0, and a ranking on those tied zeros would follow no logit order. It is written in `Results.txt` and the console report only, not in TensorBoard, MLflow or `evaluation_summary.csv`.
 
 ### ROC Curve And ROC AUC
-The ROC AUC tells how well the scores of one class separate its samples from all others, whatever the threshold. It appears in `roc_curves.png`, the `ROC AUC` column and `Macro ROC AUC` (`vision_training/evaluation/classification/score_curves.py`). 50 % is chance, 100 % a perfect ranking. It ignores how rare the class is; read the average precision for a rare class.
+The ROC AUC tells how well the scores of one class separate its samples from all others, whatever the threshold. It appears in `roc_curves.png` (legend or panel title of every class), the `ROC AUC` column and `class_metrics.csv` (`vision_training/evaluation/classification/score_curves.py`). The classification tasks write no ROC AUC scalar to TensorBoard or MLflow; the semantic segmentation writes `ROC AUC/<class>`. 50 % is chance, 100 % a perfect ranking. It ignores how rare the class is; read the average precision for a rare class.
 
 ### Average Precision Of A Class
-The average precision judges the scores of a class on its precision-recall curve, as scikit-learn's `average_precision_score`. It appears in `precision_recall_curves.png`, the `Average Precision` column and `Macro Average Precision`. Chance is the share of the class in the test split, not 50 %.
+The average precision judges the scores of a class on its precision-recall curve, as scikit-learn's `average_precision_score`. It appears in `precision_recall_curves.png`, the `Average Precision` column, `class_metrics.csv` and the `Average Precision/<class>` scalars. Chance is the share of the class in the test split, not 50 %.
 
 The animation sweeps the star threshold down the scored test images and builds both curves.
 
@@ -411,6 +411,8 @@ The table shows where each metric appears.
 | Boundary IoU and F1 | `Boundary IoU`, `Boundary F1` and their means | `boundary_iou`, `boundary_f1` | per class and mean |
 | Pixel precision and recall | `Precision`, `Recall`, `Per Class Recall` | `precision`, `recall`, `recall_lower`, `recall_upper` | `Precision/<class>`, `Recall/<class>` |
 
+TensorBoard writes these scalars in the `Test` sections (`Test/Mean IoU`, `Test IoU/<class>`), MLflow as `test/Mean IoU` and `test_class/IoU/<class>`.
+
 The pixel accuracy and mean IoU shown during training are batch averages, not the test number.
 
 ### Pixel Confusion Matrix And Unlabelled Pixels
@@ -543,7 +545,7 @@ The Hungarian decoding maximises the labelling probability, not the right picks,
 `<Decoding> Background Picks` and `<Decoding> Swapped Picks` split the wrong picks. With the selection accuracy they add up to 100 %. In the README run, most wrong picks took an unselected frame (3.50 % against 0.67 %).
 
 ### Top-k Selection Accuracy And Mean True Frame Rank
-These tell whether a wrong pick was a near miss, before decoding (`compute_ranking_metrics`). The rank is 1 plus the frames with a higher probability for the class; `k` (`evaluation.top_k`) is also the number of candidates the deployed decoder returns.
+These tell whether a wrong pick was a near miss, before decoding (`compute_ranking_metrics`). The rank is 1 plus the frames with a higher probability for the class; `k` (`evaluation.top_k`) is also the number of candidates the deployed decoder returns. The top-k selection accuracy is written in `Results.txt` and the console report only, not in TensorBoard, MLflow or `evaluation_summary.csv`.
 
 The figure orders the toy frames by class probability.
 

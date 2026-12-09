@@ -107,7 +107,7 @@ If you are looking for an output of a run, this table gives where it is written.
 | `Evaluation/Iteration_<n>/` | `class_metrics.csv` (`class_index,class,samples,precision,recall,recall_lower,recall_upper,f1`) and `Samples/<sample>.png` (Step 4.6); `EMA/` for the moving average. No confusion matrix, threshold, prediction file, curve or error image. |
 | `evaluation_curves.png`, `Evaluation/evaluation_summary.csv` | the curve of the headline metric and one row per evaluated iteration |
 | `Input_Samples/` | the two views of the first 10 training and validation images, the first 10 test images whole (Step 2.21) |
-| `Tensorboard/Train`, `Validation`, `Test` | the batch metrics of the method (Step 2.18), `Learning Rate`; in Test the 5 global metrics, the per-class k-NN scalars and the sample images |
+| `Tensorboard/Train`, `Validation`, `Test` | the batch metrics of the method (Step 2.18), the losses in the `Loss` section (`Loss/Total`, `Loss/InfoNCE` or `Loss/Barlow Twins`), `Learning Rate`; in Test the 5 global metrics as `Test/<name>` (`Test/k-NN Accuracy`), the per-class k-NN scalars as `Test k-NN <Metric>/<class>` and the sample images as `Test Samples/<sample>` |
 | `Weights/Iteration_<n>/model_<n>.pt` | the whole model, projection head included, to resume; only the backbone initialises other runs |
 | MLflow | `test/<metric>`, `test_class/k-NN <Metric>/<class>`, `test/best_k-NN Accuracy` with the tag `best_iteration`, and the files above |
 
@@ -500,6 +500,7 @@ The loop of every task (`classification_workflow.md`, Step 3.1). Each iteration 
 Tensorboard/Train/        Total Loss, InfoNCE Loss, Positive Pair Accuracy, Embedding Standard Deviation, Learning Rate   (iterations 1 to 12)
 Tensorboard/Validation/   Total Loss, InfoNCE Loss, Positive Pair Accuracy, Embedding Standard Deviation                  (iteration 10)
 ```
+The current code writes the losses as `Loss/Total` and `Loss/InfoNCE` (`Loss/Barlow Twins` for Barlow Twins).
 
 ### Step 3.3 — `initialize_training_loop_state()` + `MetricTracker.create_trackers()`
 
@@ -634,7 +635,7 @@ With a diagonal near 0, the invariance term alone is close to D = 128. This expl
 It returns the batch metrics given by the model with its loss, without extra computation.
 
 ### Step 3.18 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-Adds the batch metrics to the interval trackers and writes them to `Tensorboard/Train` at every iteration.
+Adds the batch metrics to the interval trackers and writes them to `Tensorboard/Train` at every iteration, the losses in the `Loss` section.
 
 ### Step 3.19 — `training_loss.backward()` + `step_optimizer()`
 As for every task (`classification_workflow.md`).
@@ -788,7 +789,7 @@ p_1 = 9.2822 / 9.3237 = 0.99555   entropy = 0.0448   effective rank = exp(0.0448
 ```
 
 ### Step 4.11 — the per-class table and scalars
-"Per Class k-NN Metrics" lists every class with its labelled test images, precision, recall and F1, worst F1 first. "Per Class k-NN Recall" (`build_recall_interval_table()`) gives the recall with `95 % Lower` and `95 % Upper`, worst recall first. Each class also gives the scalars `k-NN Precision/<class>`, `k-NN Recall/<class>` and `k-NN F1/<class>`. `class_metrics.csv` keeps the class order of the label dictionary.
+"Per Class k-NN Metrics" lists every class with its labelled test images, precision, recall and F1, worst F1 first. "Per Class k-NN Recall" (`build_recall_interval_table()`) gives the recall with `95 % Lower` and `95 % Upper`, worst recall first. Each class also gives the scalars `k-NN Precision/<class>`, `k-NN Recall/<class>` and `k-NN F1/<class>`, written to TensorBoard as `Test k-NN Precision/<class>` and so on. `class_metrics.csv` keeps the class order of the label dictionary.
 
 **Example: `Evaluation/Iteration_12/class_metrics.csv`** (captured before the recall bounds)
 ```text
@@ -829,7 +830,7 @@ Iteration 12 · 1000 Test Images · 2026-10-23 02:19 ═════════
 ```
 The current code writes the k-NN note of Step 2.1 instead, "by labelled training images" in place of "by the other ones" in the legend, adds the `Per Class k-NN Recall` table and prints `Evaluation Curves : evaluation_curves.png` after the links.
 
-After the two evaluations, `Tensorboard/Test` holds 32 scalars (5 global + 27 per class) at steps 6 and 12, and MLflow 44 metric keys. A run started after 2026-11-18 also sends `Input_Samples/`, `evaluation_curves.png` and `Evaluation/evaluation_summary.csv` to MLflow. With `Optimization.exponential_moving_average` on, the averaged weights are evaluated the same way, in `Evaluation/Iteration_<n>/EMA/` and `Tensorboard/Test_EMA`.
+After the two evaluations, `Tensorboard/Test` holds 32 scalars (5 global + 27 per class) at steps 6 and 12, and MLflow 44 metric keys. The current code names them `Test/k-NN Accuracy` and `Test k-NN Precision/<class>`, the samples `Test Samples/<sample>`. A run started after 2026-11-18 also sends `Input_Samples/`, `evaluation_curves.png` and `Evaluation/evaluation_summary.csv` to MLflow. With `Optimization.exponential_moving_average` on, the averaged weights are evaluated the same way, in `Evaluation/Iteration_<n>/EMA/` and `Tensorboard/Test_EMA`.
 
 ---
 

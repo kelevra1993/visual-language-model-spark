@@ -266,9 +266,11 @@ To follow a run live, open TensorBoard on its folders, listed below.
 
 | Folder | Written | Content |
 |---|---|---|
-| `Train`, `Validation` | every iteration | losses and metrics |
-| `Test` | every evaluation | test scalars and sample images `Samples/<sample>` |
+| `Train`, `Validation` | every iteration | losses in the `Loss` section (`Loss/Total`, `Loss/Classification`), other batch metrics under their names (`Accuracy`, `Learning Rate`) |
+| `Test` | every evaluation | test scalars as `Test/<name>` (`Test/Accuracy`) or `Test <name>` for a name with `/` (`Test Precision/<class>`, `Test mAP@0.5/area`), images as `Test Images/<name>` (`Test Images/Confusion Matrix`) and `Test Samples/<sample>` |
 | `Test_EMA` | every evaluation, moving average on | the `Test` tags of the averaged weights |
+
+TensorBoard sorts its sections alphabetically, so the training sections come first, every test section last, and a test curve never shares a chart with the training curve of the same name (`tensorboard_tags.py` of `vision_training/tracking/`). `Results.txt`, MLflow (`test/<name>`, `test_class/<name>`) and `evaluation_summary.csv` keep the plain names. `read_test_curves` (`evaluation_curves.py`, used by the scripts reading the test curves) and the control panel read these tags and those of older runs under the plain names; a run resumed across the renaming has its points merged.
 
 ## Moving Average Of The Weights
 Should you need a model smoothed over its last iterations, `Optimization.exponential_moving_average` keeps an average of the weights next to the trained ones (`ExponentialMovingAverage` of `vision_training/trainers/weight_averaging.py`).
@@ -371,7 +373,7 @@ The teacher must match the student:
 What the run shows:
 - The run name gets the `KD` section. The teacher, temperature, weight and unlabelled images give no token, so they can change between two resumptions.
 - The console names the teacher, its checkpoint, its input size, the loss weights and the unlabelled folder.
-- TensorBoard tracks `Distillation Loss`, and for CLS `Teacher Agreement`, the share of the images the teacher classified (the unlabelled ones of a training batch) whose most probable class is the one of the teacher.
+- TensorBoard tracks `Loss/Distillation`, and for CLS `Teacher Agreement`, the share of the images the teacher classified (the unlabelled ones of a training batch) whose most probable class is the one of the teacher.
 - MLflow tags the run with `distillation_teacher`.
 
 The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, DET batches of 4 with a teacher score of 0.7) are usual starting points, not values tuned on this repository.

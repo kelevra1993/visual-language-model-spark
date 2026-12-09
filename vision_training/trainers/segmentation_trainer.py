@@ -26,7 +26,6 @@ from vision_training.data.split_description import count_split_samples
 from vision_training.evaluation.classification.confusion_matrix import (save_confusion_matrix_image,
                                                                         save_confusion_matrix_table)
 from vision_training.evaluation.classification.score_curves import (compute_histogram_score_curves,
-                                                                     compute_macro_curve_metrics,
                                                                      save_score_curve_images)
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
 from vision_training.evaluation.recall_intervals import (build_recall_interval_table,
@@ -500,8 +499,8 @@ class SegmentationTrainer(BaseTrainer):
         whatever the per-class report; the confusion matrix image only with it, also logged to TensorBoard, with the
         shares of every true class in its cells, the pixel counts being too large to print. With the per-class report,
         the ROC and precision-recall curves of the pixels of every class, one against the rest, come from the
-        histograms of their probabilities, add the macro ROC AUC and average precision to the headline metrics and the
-        ROC AUC and average precision of every class to its metrics, and are saved and logged to TensorBoard. Every
+        histograms of their probabilities, add the ROC AUC and average precision of every class to its metrics, and
+        are saved and logged to TensorBoard. Every
         headline metric, every metric column of the tables and the rates of the images are written as percentages
         ("94.03 %"), the files and the scalars keeping them between 0 and 1.
 
@@ -525,11 +524,10 @@ class SegmentationTrainer(BaseTrainer):
                             "Frequency Weighted IoU": metrics["frequency_weighted_iou"]}
 
         # ROC and precision-recall curves of the pixels of every class with the per-class report, from the histograms
-        # of their probabilities, their macro means following the headline metrics
+        # of their probabilities
         class_curves = None
         if self.per_class_report:
             class_curves = compute_histogram_score_curves(score_histograms=accumulator["score_histograms"].cpu())
-            headline_metrics.update(compute_macro_curve_metrics(class_curves=class_curves))
 
         # Korn-Graubard interval of the recall of every class over the test images, the pixels of an image being
         # correlated, from the per-image counts, checked against the confusion matrix

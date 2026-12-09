@@ -3333,15 +3333,16 @@ class BaseTrainer(ABC):
         """
         Draws the fixed test samples of an evaluated test batch with the build_sample_image hook of the task, saves
         every image in the 'Samples' folder of the evaluated checkpoint, '<run>/Evaluation/Iteration_<n>/Samples/', and
-        keeps it in RGB under the TensorBoard tag 'Samples/<sample name>', so that the same samples can be followed over
-        the training in the Test TensorBoard writer.
+        keeps it in RGB under the name 'Samples/<sample name>' (TensorBoard tag 'Test Samples/<sample name>'), so that
+        the same samples can be followed over the training in the Test TensorBoard writer.
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
             predictions (Dict[str, Any]): The predictions of predict_batch.
             sample_indices (List[int]): The indices of the samples evaluated in this batch.
             samples_folder (Path): The 'Samples' folder of the evaluated checkpoint, created with its first image.
-            sample_images (Dict[str, np.ndarray]): The RGB sample images keyed by TensorBoard tag, extended in place.
+            sample_images (Dict[str, np.ndarray]): The RGB sample images keyed by name ('Samples/<sample name>'),
+                extended in place.
         """
         for sample_index in sample_indices:
             sample_identifier = int(batch[SAMPLE_IDENTIFIERS_KEY][sample_index])

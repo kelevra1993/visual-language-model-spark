@@ -4,7 +4,8 @@ precision, recall with the bounds of its confidence interval, F1, with the per-c
 precision, and the threshold reaching every target precision with the recall it keeps) as the rows of
 class_metrics.csv, as the per-class table of the report (with the table of the thresholds of every target precision
 when several are given, the recall intervals being shown in the recall table of recall_intervals.py) and as the
-per-class TensorBoard scalars. Used by the classification trainer, from which the sequence trainers inherit, and,
+per-class TensorBoard scalars (precision, recall, F1 and average precision, the ROC AUC staying in the report, the
+file and the ROC curves image). Used by the classification trainer, from which the sequence trainers inherit, and,
 without the curves and thresholds, by the k-nearest neighbour report of the self-supervised trainer.
 """
 
@@ -13,6 +14,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.core.contracts import EvaluationTable
 from vision_training.evaluation.classification.score_curves import CURVE_METRIC_NAMES, ScoreCurves
 from vision_training.evaluation.report_formatting import format_percentage_label
+
+# Curve metric of every class written to TensorBoard, keyed by its column in class_metrics.csv: the average precision,
+# the ROC AUC of every class staying in the per-class table, class_metrics.csv and the ROC curves image
+TENSORBOARD_CURVE_METRIC_NAMES = {"average_precision": CURVE_METRIC_NAMES["average_precision"]}
 
 # Name of the per-class table of the report and of its sort column, the worst classes being shown first, and name of
 # the table of the thresholds of every target precision
@@ -235,10 +240,10 @@ def build_class_thresholds_table(class_rows: List[Dict[str, Any]], target_precis
 def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any], tag_prefix: str = "",
                                class_curves: Optional[List[ScoreCurves]] = None) -> Dict[str, float]:
     """
-    Builds the per-class TensorBoard scalars of an evaluated checkpoint, written with the per-class report: the
-    precision, recall and F1 of every class, '<prefix>Precision/<class>', '<prefix>Recall/<class>' and
-    '<prefix>F1/<class>', and, when the curves are given, the 'ROC AUC/<class>' and 'Average Precision/<class>' of
-    every class defining them.
+    Builds the per-class TensorBoard scalars of an evaluated checkpoint, written with the per-class report in the
+    'Test' sections of TensorBoard: the precision, recall and F1 of every class, '<prefix>Precision/<class>',
+    '<prefix>Recall/<class>' and '<prefix>F1/<class>', and, when the curves are given, the 'Average Precision/<class>'
+    of every class defining it, its ROC AUC staying in the report and the ROC curves image.
 
     Args:
         class_names (List[str]): The name of every class, in class index order.
@@ -249,16 +254,17 @@ def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any], 
             them. Defaults to None.
 
     Returns:
-        Dict[str, float]: The per-class scalars, keyed by TensorBoard tag.
+        Dict[str, float]: The per-class scalars, keyed by scalar name ('Precision/<class>', written to TensorBoard as
+            'Test Precision/<class>').
     """
     class_scalars = {}
     for class_index, class_name in enumerate(class_names):
         for metric_name in ["precision", "recall", "f1"]:
             class_scalars[f"{tag_prefix}{metric_name.capitalize()}/{class_name}"] = metrics[metric_name][class_index]
 
-        # ROC AUC and average precision of the classes defining them, when the curves are given
+        # Average precision of the classes defining it, when the curves are given
         if class_curves is not None:
-            for metric_key, metric_name in CURVE_METRIC_NAMES.items():
+            for metric_key, metric_name in TENSORBOARD_CURVE_METRIC_NAMES.items():
                 if class_curves[class_index][metric_key] is not None:
                     class_scalars[f"{tag_prefix}{metric_name}/{class_name}"] = class_curves[class_index][metric_key]
     return class_scalars

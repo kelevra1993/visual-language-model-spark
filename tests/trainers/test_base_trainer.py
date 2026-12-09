@@ -483,7 +483,7 @@ def test_moving_average_is_saved_evaluated_and_resumed(tmp_path: Path, capsys: p
                                                                                    "Validation"]
     averaged_events = EventAccumulator(path=str(trainer.tensorboard_directory / "Test_EMA"))
     averaged_events.Reload()
-    assert [event.step for event in averaged_events.Scalars(tag="Accuracy")] == [4]
+    assert [event.step for event in averaged_events.Scalars(tag="Test/Accuracy")] == [4]
 
     # The final checkpoint holds the average of the 5 updates, different from the trained weights
     checkpoint = torch.load(f=trainer.weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",

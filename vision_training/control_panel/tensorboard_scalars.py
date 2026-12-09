@@ -1,10 +1,12 @@
 """
 Reading of the TensorBoard scalars of the runs for the control panel: the curves of the run pages and of the
 comparisons (Tensorboard/Train, Validation, Test, Test_EMA of a run folder) and the headline test metric of the runs
-list. One event accumulator is kept per folder and reloaded at every request, TensorBoard reading only the events
-written since the last load, so that a page following a running training gets its new points without reading its
-whole history again; the scalars of a long training are kept as a uniform sample of TRAINING_POINTS_PER_CURVE points,
-its last point included.
+list. The curves are named as the reports name them ('Total Loss', 'Accuracy', 'Precision/<class>'), the 'Loss' and
+'Test' sections of their tags left out (tensorboard_tags.py), so that the runs written before and after these sections
+show the same names. One event accumulator is kept per folder and reloaded at every request, TensorBoard reading only
+the events written since the last load, so that a page following a running training gets its new points without
+reading its whole history again; the scalars of a long training are kept as a uniform sample of
+TRAINING_POINTS_PER_CURVE points, its last point included.
 """
 
 import math
@@ -18,6 +20,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 from vision_training.evaluation.evaluation_curves import (EVALUATION_SUMMARY_FILE_NAME, ITERATION_COLUMN,
                                                           read_evaluation_summary)
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 
 # Points kept per curve by TensorBoard (uniform reservoir sample, the last point always kept), and the accumulators
 # kept in memory, the least recently read ones dropped first
@@ -27,8 +30,9 @@ MAXIMUM_ACCUMULATORS = 24
 # Size of the test events read for the runs list at most, a larger one read only on the page of its run
 MAXIMUM_LIST_EVENTS_BYTES = 8 * 1024 ** 2
 
-# Folders of the scalars of a run, in the order the pages show them
+# Folders of the scalars of a run, in the order the pages show them, and the folders of the test curves
 SCALAR_FOLDER_NAMES = ["Train", "Validation", "Test", "Test_EMA"]
+TEST_FOLDER_NAMES = ["Test", "Test_EMA"]
 
 # Headline test metric of every task, the first one found in the test curves of a run (the frame selection naming its
 # metric after its decoding, matched by its end)
@@ -74,9 +78,45 @@ def load_scalar_folder(scalar_folder: Path) -> Optional[EventAccumulator]:
     return accumulator
 
 
+def read_curve_name(folder_name: str, tag: str) -> str:
+    """
+    Names a TensorBoard curve of a run as the reports name it, the name under which the pages of the control panel
+    show and request it: the 'Loss' section left out of the training and validation tags ('Loss/Total' as
+    'Total Loss') and the 'Test' sections out of the test tags ('Test/Accuracy' as 'Accuracy'), the tags of the runs
+    written before these sections keeping their name.
+
+    Args:
+        folder_name (str): The scalar folder of the curve, one of SCALAR_FOLDER_NAMES.
+        tag (str): The TensorBoard tag of the curve.
+
+    Returns:
+        str: The name of the curve.
+    """
+    if folder_name in TEST_FOLDER_NAMES:
+        return read_test_scalar_name(tag=tag)
+    return read_training_name(tag=tag)
+
+
+def list_curve_names(folder_name: str, accumulator: EventAccumulator) -> List[str]:
+    """
+    Lists the names of the curves of a scalar folder (read_curve_name), in the order of their tags, once each: a run
+    resumed across the 'Loss' and 'Test' sections holds a curve under its two tags.
+
+    Args:
+        folder_name (str): The scalar folder, one of SCALAR_FOLDER_NAMES.
+        accumulator (EventAccumulator): The reloaded accumulator of the folder.
+
+    Returns:
+        List[str]: The names of the curves.
+    """
+    curve_names = [read_curve_name(folder_name=folder_name, tag=tag) for tag in accumulator.Tags()["scalars"]]
+    return list(dict.fromkeys(curve_names))
+
+
 def read_scalar_tags(run_folder: Path) -> Dict[str, List[str]]:
     """
-    Lists the scalar curves of every scalar folder of a run, so that the run page offers them grouped by folder.
+    Lists the scalar curves of every scalar folder of a run under their names (read_curve_name), so that the run page
+    offers them grouped by folder.
 
     Args:
         run_folder (Path): The run folder.
@@ -88,29 +128,35 @@ def read_scalar_tags(run_folder: Path) -> Dict[str, List[str]]:
     for folder_name in SCALAR_FOLDER_NAMES:
         accumulator = load_scalar_folder(scalar_folder=run_folder / "Tensorboard" / folder_name)
         if accumulator is not None:
-            tags[folder_name] = accumulator.Tags()["scalars"]
+            tags[folder_name] = list_curve_names(folder_name=folder_name, accumulator=accumulator)
     return tags
 
 
 def read_scalar_curve(run_folder: Path, folder_name: str, tag: str) -> Dict[str, List[float]]:
     """
-    Reads one curve of a run: its iterations, values and wall times (from which the page derives the speed), the
-    non-finite values left out since JSON cannot hold them.
+    Reads one curve of a run, requested under its name (read_curve_name): its iterations, values and wall times (from
+    which the page derives the speed), the non-finite values left out since JSON cannot hold them, the events of both
+    tags of a run resumed across the 'Loss' and 'Test' sections merged.
 
     Args:
         run_folder (Path): The run folder.
         folder_name (str): The scalar folder, one of SCALAR_FOLDER_NAMES.
-        tag (str): The curve name.
+        tag (str): The curve name, as read_scalar_tags lists it.
 
     Returns:
         Dict[str, List[float]]: 'steps', 'values' and 'wall_times', empty when the run has no such curve.
     """
     accumulator = load_scalar_folder(scalar_folder=run_folder / "Tensorboard" / folder_name)
-    if accumulator is None or tag not in accumulator.Tags()["scalars"]:
+    curve_tags = [] if accumulator is None else [
+        scalar_tag for scalar_tag in accumulator.Tags()["scalars"]
+        if read_curve_name(folder_name=folder_name, tag=scalar_tag) == tag]
+    if not curve_tags:
         return {"steps": [], "values": [], "wall_times": []}
 
     # A curve written again after a restart keeps its last value at every iteration
-    events_by_step = {event.step: event for event in accumulator.Scalars(tag=tag) if math.isfinite(event.value)}
+    curve_events = sorted([event for scalar_tag in curve_tags for event in accumulator.Scalars(tag=scalar_tag)],
+                          key=lambda event: event.wall_time)
+    events_by_step = {event.step: event for event in curve_events if math.isfinite(event.value)}
     steps = sorted(events_by_step)
     return {"steps": steps, "values": [events_by_step[step].value for step in steps],
             "wall_times": [events_by_step[step].wall_time for step in steps]}
@@ -177,7 +223,8 @@ def read_headline_summary(run_folder: Path, task: str) -> Dict[str, Any]:
         events_bytes = sum(path.stat().st_size for path in test_folder.glob("events.out.tfevents.*"))
         accumulator = load_scalar_folder(scalar_folder=test_folder) if events_bytes <= MAXIMUM_LIST_EVENTS_BYTES \
             else None
-        metric = find_headline_metric(task=task, tags=accumulator.Tags()["scalars"]) if accumulator else None
+        metric = (find_headline_metric(task=task, tags=list_curve_names(folder_name="Test", accumulator=accumulator))
+                  if accumulator else None)
         if metric is not None:
             curve = read_scalar_curve(run_folder=run_folder, folder_name="Test", tag=metric)
             steps, values = curve["steps"], curve["values"]

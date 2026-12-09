@@ -93,7 +93,7 @@ To find your way in a run folder, this table gives what the training and every e
 | `Results.txt` | one block per checkpoint: the selection metrics of each decoding, the ranking metrics, the frame metrics, and with `per_class_report` the `Per Class Selection` and `Per Class Recall` tables (Step 4.15) |
 | `Evaluation/Iteration_<n>/` | `class_thresholds.json`, `class_metrics.csv`, `confusion_matrix.csv` (and `.png`) of the decoded frames, `selections.csv` with `save_predictions` (Steps 4.13 and 4.14) |
 | `Samples/`, `Errors/<CLASS>/` | the selection image of a sequence (Step 4.6) |
-| TensorBoard | Train and Validation: `Total Loss`, `Classification Loss`, `Selection Loss`, `Accuracy`; Test: the 13 global metrics, the per-class scalars, the images |
+| TensorBoard | Train and Validation: `Loss/Total`, `Loss/Classification`, `Loss/Selection`, `Accuracy`; Test: 12 global metrics as `Test/<name>` (the 13 of the report but the Top-k Selection Accuracy), the per-class scalars as `Test <metric>/<class>`, the images as `Test Samples/<sequence>` and `Test Images/<name>` |
 | `evaluation_curves.png`, `Evaluation/evaluation_summary.csv` | the selection accuracy of `Selection.decoding` per iteration; both sent to MLflow |
 | `Input_Samples/`, `data.json` | the first 10 sequences of every split (Step 2.14); the frames of every class |
 
@@ -357,6 +357,7 @@ Tensorboard/Train/        Total Loss, Classification Loss, Selection Loss, Accur
 Tensorboard/Validation/   Total Loss, Classification Loss, Selection Loss, Accuracy                   (iteration 10)
 MLflow Run Created In The Experiment 'frame_selection' : 618a35766a1b4c60a9f2703b93255530 (Browse : mlflow ui --backend-store-uri sqlite:///.../runs/mlflow.db)
 ```
+The current code writes the losses as `Loss/Total`, `Loss/Classification` and `Loss/Selection` (also in Steps 3.12 and 3.13).
 
 ### Step 3.3 — `save_model()` → `save_checkpoint()`
 Saved right after the training step of iterations 3, 6, 9 and 12 (`classification_workflow.md`, Step 3.6), with the label dictionary. The checkpoint holds the `wanted_class_mask`, so the unselected class travels with the weights. Current checkpoints also hold `pretrained_backbone_blocks`.
@@ -530,7 +531,7 @@ The frame selection trainer replaces the whole computation. This table lists its
 | thresholds, intervals, per-class file, decoded confusion matrix (decoding of the run) | Step 4.13 |
 | the selections file | Step 4.14 |
 
-The headline metric is the selection accuracy of the decoding of the run. `percent_metrics` lists every headline metric but `Mean True Frame Rank`; `metrics` and the scalars keep 0 to 1.
+The headline metric is the selection accuracy of the decoding of the run. `percent_metrics` lists every headline metric but `Mean True Frame Rank`; `metrics` and the scalars keep 0 to 1. The scalars, the TensorBoard curves, are the headline metrics without the Top-k Selection Accuracy.
 
 **Example: the results of iteration 12** (shortened)
 ```text
@@ -596,7 +597,7 @@ fully right sequences = 0.0
 ```
 
 ### Step 4.11 — `compute_ranking_metrics()`
-The scores of the probabilities before decoding, from the ranks of the true frames (Step 4.8). **Top-k Selection Accuracy** is the share of true frames among the `top_k` frames most probable for their class. **Mean True Frame Rank** is the mean rank of the true frames. They tell how far a wrong selection was from the right frame.
+The scores of the probabilities before decoding, from the ranks of the true frames (Step 4.8). **Top-k Selection Accuracy** is the share of true frames among the `top_k` frames most probable for their class. **Mean True Frame Rank** is the mean rank of the true frames. They tell how far a wrong selection was from the right frame. The Top-k Selection Accuracy is written in `Results.txt` and the console report only: it is not a TensorBoard or MLflow scalar, nor a column of `evaluation_summary.csv`.
 
 **Example: iteration 12**
 ```text
@@ -680,7 +681,7 @@ Iteration 12 · 60 Test Sequences, 463 Frames · 2026-10-10 07:20 ────�
   Per Class Selection
   ...  (the columns of class_metrics.csv in Step 4.13, worst Hungarian accuracy first)
 ```
-After the two evaluations, `Tensorboard/Test` holds 22 scalars (13 global + 9 per class) and 9 images, and MLflow the `test/` metrics, `test/best_Hungarian Selection Accuracy`, 9 `test_class/` metrics and the files. A run started after 2026-11-18 also sends `Input_Samples/`, `evaluation_summary.csv` and `evaluation_curves.png`.
+After the two evaluations, `Tensorboard/Test` holds 22 scalars (13 global + 9 per class) and 9 images, and MLflow the `test/` metrics, `test/best_Hungarian Selection Accuracy`, 9 `test_class/` metrics and the files. The current code names them `Test/<name>`, `Test <metric>/<class>`, `Test Samples/<sequence>` and `Test Images/Confusion Matrix`, and sends the `Top-2 Selection Accuracy` neither to TensorBoard nor to MLflow. A run started after 2026-11-18 also sends `Input_Samples/`, `evaluation_summary.csv` and `evaluation_curves.png`.
 
 ---
 

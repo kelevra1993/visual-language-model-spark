@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple, TypedDict
 from vision_training.core.contracts import EvaluationResults
 from vision_training.evaluation.report_formatting import (format_percentage_label, format_percentage_tick,
                                                           format_report_value)
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name
 from vision_training.trainers.weight_averaging import compute_recent_updates_weight, compute_update_decay
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
@@ -236,7 +237,9 @@ def read_test_curves(test_folder: Path) -> Dict[str, Dict[int, float]]:
     scripts/evaluation/collect_experiment_results.py, between the best evaluations of several runs by
     compare_best_evaluations.py, drawn by draw_report_figures.py, and starting the evaluation summary of a run
     evaluated before the summary existed (seed_evaluation_summary). A run evaluated again at the same iteration after a
-    restart keeps its last evaluation.
+    restart keeps its last evaluation. Every curve is keyed by the name of its scalar in the evaluation results, the
+    'Test' sections of its tag left out ('Test/Accuracy' as 'Accuracy', 'Test Recall/<class>' as 'Recall/<class>'), so
+    that the runs written before and after the 'Test' sections read the same.
 
     Args:
         test_folder (Path): The Tensorboard/Test or Tensorboard/Test_EMA folder of the run folder.
@@ -251,9 +254,13 @@ def read_test_curves(test_folder: Path) -> Dict[str, Dict[int, float]]:
     events = EventAccumulator(path=str(test_folder), size_guidance={"scalars": 0})
     events.Reload()
 
-    # Later events of the same iteration overwrite the earlier ones
-    return {curve_name: {event.step: event.value for event in events.Scalars(tag=curve_name)}
-            for curve_name in events.Tags()["scalars"]}
+    # Every curve keyed by the name of its scalar, a run resumed across the renaming merging its tags of both names,
+    # and the later events of the same iteration overwriting the earlier ones
+    curve_events: Dict[str, List[Any]] = {}
+    for tag in events.Tags()["scalars"]:
+        curve_events.setdefault(read_test_scalar_name(tag=tag), []).extend(events.Scalars(tag=tag))
+    return {curve_name: {event.step: event.value for event in sorted(scalar_events, key=lambda event: event.wall_time)}
+            for curve_name, scalar_events in curve_events.items()}
 
 
 def seed_evaluation_summary(summary_path: Path, test_folders: Dict[str, Path], current_iteration: int) -> int:
