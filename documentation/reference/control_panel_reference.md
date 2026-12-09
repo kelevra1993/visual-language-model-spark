@@ -124,6 +124,8 @@ Suppose several learning rates or batch sizes must be compared. The **Sweeps** p
 - When two launches would train the same run folder (settings without run name token), every file gets `run_name_suffix: "<sweep name>-<number>"`.
 - **Queue them all** adds every valid launch to the training queue.
 
+Once the runs of a sweep are evaluated, open the sweep in **Sweeps written**. Its **Results** show the best test score of the run of every launch as bars, the best first, with its swept values, last score and progress. **Compare these runs** opens them in **Compare Runs**.
+
 ## Runs
 To find a run, open the **Runs** page. It lists the runs of every experiments folder, with their task, last activity, checkpoints and headline test metric. An experiments folder can be added from the page, kept in `<state folder>/experiments_roots.json`.
 

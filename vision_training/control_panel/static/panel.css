@@ -731,3 +731,12 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .file-entry:fo
                 text-overflow: ellipsis; }
 .undo-toast { align-items: center; }
 .undo-toast button { margin-left: auto; flex: none; }
+
+/* Results of a sweep: one bar per launch, the best first */
+.sweep-results { display: grid; gap: 4px; }
+.sweep-result { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(160px, 3fr) 80px 110px 120px 40px;
+                gap: 12px; align-items: center; padding: 5px 8px; border-radius: 6px; font-size: 12.5px; }
+.sweep-result.best { background: rgba(173, 219, 103, 0.08); outline: 1px solid rgba(173, 219, 103, 0.35); }
+.sweep-result-values { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.sweep-result-bar { height: 12px; background: var(--page); border-radius: 3px; overflow: hidden; display: flex; align-items: center; }
+.sweep-result-fill { display: block; height: 100%; background: linear-gradient(90deg, #82aaff, #addb67); border-radius: 3px; }

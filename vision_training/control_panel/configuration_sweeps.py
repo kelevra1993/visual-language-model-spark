@@ -2,9 +2,9 @@
 Hyperparameter sweeps of the control panel: from one launch file, one configuration per combination of the values given
 to some of its settings (every combination of a grid, or the values taken together, one per launch), written into a
 sweep folder with a 'sweep.json' record and checked as a training would load them, so that the sweep page lists the run
-of every file and queues them all (job_manager.py runs them a few at a time). Settings that give no run name token
-(the learning rate multipliers, the augmentation, the batch size) would send two launches to the same run folder: the
-sweep then gives every file its own 'run_name_suffix'.
+of every file, queues them all (job_manager.py runs them a few at a time) and shows the test score each run reached.
+Settings that give no run name token (the learning rate multipliers, the augmentation, the batch size) would send two
+launches to the same run folder: the sweep then gives every file its own 'run_name_suffix'.
 """
 
 import itertools
@@ -22,6 +22,7 @@ import yaml
 from vision_training.control_panel.configuration_files import (check_configuration_path, describe_launch,
                                                                replace_setting_values)
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
+from vision_training.control_panel.run_discovery import RUN_CONFIGURATION_FILE_NAME, summarize_run
 
 # Setting of the last run name section, given to every file when two combinations would train the same run folder
 RUN_NAME_SUFFIX_KEY = "ExperimentConfiguration.run_name_suffix"
@@ -217,6 +218,36 @@ def route_list_sweeps(request: PanelRequest) -> Dict[str, Any]:
     return {"sweeps": find_sweeps(context=request.context)}
 
 
+def route_sweep_results(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Answers the results of a sweep written from the panel: the run of every launch with its headline test score (best
+    and last), its progress and whether it trains, a launch whose run was never started left without summary.
+
+    Args:
+        request (PanelRequest): The request, with the sweep 'folder'.
+
+    Returns:
+        Dict[str, Any]: 'results', one per launch with its 'path', 'values', 'run_folder' and run 'summary' (None when
+            the run folder holds no saved configuration yet).
+
+    Raises:
+        PanelError: If the folder is not one of a sweep written from the panel (404).
+    """
+    folder = request.require_query(name="folder")
+    sweep = next((sweep for sweep in find_sweeps(context=request.context) if sweep["folder"] == folder), None)
+    if sweep is None:
+        raise PanelError(message=f"No sweep written from the panel in {folder}.", status=HTTPStatus.NOT_FOUND)
+    results = []
+    for launch in sweep["launches"]:
+        run_folder = Path(launch["run_folder"]) if launch.get("run_folder") else None
+        summary = summarize_run(run_folder=run_folder, experiments_root=run_folder.parent) \
+            if run_folder is not None and (run_folder / RUN_CONFIGURATION_FILE_NAME).is_file() else None
+        results.append({"path": launch["path"], "values": launch["values"], "run_folder": launch.get("run_folder"),
+                        "summary": summary})
+    return {"results": results}
+
+
 ROUTES = {("POST", "/api/sweeps/preview"): route_preview_sweep,
+          ("GET", "/api/sweeps/results"): route_sweep_results,
           ("POST", "/api/sweeps/create"): route_create_sweep,
           ("GET", "/api/sweeps/list"): route_list_sweeps}
