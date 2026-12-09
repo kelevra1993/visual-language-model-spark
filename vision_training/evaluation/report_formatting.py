@@ -74,6 +74,15 @@ TABLE_TITLE_STYLE = "bold"
 TABLE_HEADER_STYLE = "bold"
 LEGEND_STYLE = "dim"
 
+# Styles of a metrics grid holding graded metrics (the key rates of the classification): their names bold and their
+# values written as badges, bold black text on the colour of their rate (black reads on the red, amber and green alike),
+# the other metrics of the grid plain so that the graded ones stand out; every value of such a grid gets a space on
+# each side, so that the badges have a margin and the values stay aligned
+GRADED_METRIC_NAME_STYLE = "bold"
+GRADED_METRIC_BADGE_STYLE = "bold rgb(0,0,0) on"
+UNGRADED_METRIC_STYLE = ""
+BADGE_MARGIN = " "
+
 # Characters of the three rules opening a block of the report (BLOCK_RULE_COUNT, the header in the last one): double
 # lines for the trained weights of a new iteration, the strong break between two iterations, and dashed lines for the
 # averaged (EMA) weights of the same iteration; both blocks start after an empty line
@@ -305,29 +314,44 @@ def build_report_header(iteration: int, evaluated_samples: str, timestamp: str) 
     return HEADER_SEPARATOR.join([f"Iteration {iteration}", evaluated_samples, timestamp])
 
 
-def build_metrics_grid(metrics: Dict[str, float], percent_metrics: List[str], headline_metric: str) -> Table:
+def build_metrics_grid(metrics: Dict[str, float], percent_metrics: List[str], headline_metric: str,
+                       graded_metrics: Optional[List[str]] = None) -> Table:
     """
     Lays out the global metrics of an evaluated checkpoint as a grid of name and value pairs, two pairs per line, the
     rates listed by the task written as percentages ("94.03 %") and the other values with 4 decimals. The percent
     metrics may also name the headline metric when it is a scalar outside the grid (the OKS mAP@0.5/area of the
     keypoint detection), written as a percentage in the best checkpoint line of the evaluation of several checkpoints.
+    The graded metrics (the key rates of the classification) have bold names and their values written as badges, bold
+    black text on the red to green colour of their rate (grade_rate_style), so that they are found and judged at a
+    glance; the other metrics of their grid are plain, every value of the grid getting a space on each side so that
+    they stay aligned with the badges (also in Results.txt, without the colours). A grid without graded metrics keeps
+    every name bold and every value bold green.
 
     Args:
         metrics (Dict[str, float]): The global metrics, in display order.
         percent_metrics (List[str]): The names of the metrics written as percentages, e.g. ['Accuracy', 'Macro F1'].
         headline_metric (str): The name of the scalar comparing the checkpoints, e.g. 'OKS mAP@0.5/area'.
+        graded_metrics (Optional[List[str]]): The names of the rates written as badges coloured by their value, e.g.
+            ['Accuracy', 'Balanced Accuracy'], or None for none. Defaults to None.
 
     Returns:
         Table: The grid of the metrics.
 
     Raises:
-        ValueError: If a percent metric is neither one of the metrics nor the headline metric.
+        ValueError: If a percent metric is neither one of the metrics nor the headline metric, or a graded metric is
+            not one of the metrics written as percentages.
     """
     unknown_metrics = [metric_name for metric_name in percent_metrics
                        if metric_name not in metrics and metric_name != headline_metric]
     if unknown_metrics:
         raise ValueError(f"Expected the percent metrics to be among the metrics {list(metrics)} or the headline metric "
                          f"{headline_metric!r}, got {unknown_metrics}.")
+    graded_metrics = graded_metrics or []
+    ungraded_metrics = [metric_name for metric_name in graded_metrics
+                        if metric_name not in metrics or metric_name not in percent_metrics]
+    if ungraded_metrics:
+        raise ValueError(f"Expected the graded metrics to be rates among the metrics written as percentages "
+                         f"{[name for name in metrics if name in percent_metrics]}, got {ungraded_metrics}.")
     grid = Table.grid(padding=(0, 3))
     for _ in range(2 * METRICS_PER_ROW):
         grid.add_column()
@@ -338,7 +362,21 @@ def build_metrics_grid(metrics: Dict[str, float], percent_metrics: List[str], he
         cells = []
         for metric_name, metric_value in metric_items[first_index:first_index + METRICS_PER_ROW]:
             metric_text = format_report_value(value=metric_value, in_percent=metric_name in percent_metrics)
-            cells += [Text(text=metric_name, style=METRIC_NAME_STYLE), Text(text=metric_text, style=METRIC_VALUE_STYLE)]
+
+            # A graded rate written as a badge on the colour of its value (bold only for a missing value, which has no
+            # colour), the other metrics of its grid plain, every value of the grid given the margin of the badges
+            if metric_name in graded_metrics:
+                grade_colour = grade_rate_style(rate=metric_value)
+                name_style = GRADED_METRIC_NAME_STYLE
+                value_style = (f"{GRADED_METRIC_BADGE_STYLE} {grade_colour}" if grade_colour
+                               else GRADED_METRIC_NAME_STYLE)
+                metric_text = f"{BADGE_MARGIN}{metric_text}{BADGE_MARGIN}"
+            elif graded_metrics:
+                name_style, value_style = UNGRADED_METRIC_STYLE, UNGRADED_METRIC_STYLE
+                metric_text = f"{BADGE_MARGIN}{metric_text}{BADGE_MARGIN}"
+            else:
+                name_style, value_style = METRIC_NAME_STYLE, METRIC_VALUE_STYLE
+            cells += [Text(text=metric_name, style=name_style), Text(text=metric_text, style=value_style)]
         cells += [Text(text="")] * (2 * METRICS_PER_ROW - len(cells))
         grid.add_row(*cells)
     return grid
@@ -538,7 +576,9 @@ def build_report_renderables(results: EvaluationResults, iteration: int, timesta
     # Global metrics and notes, every note an empty line apart from the one before it
     if results["metrics"]:
         content.append(build_metrics_grid(metrics=results["metrics"], percent_metrics=results["percent_metrics"],
-                                          headline_metric=results["headline_metric"]))
+                                          headline_metric=results["headline_metric"],
+                                          graded_metrics=results["graded_metrics"] if "graded_metrics" in results
+                                          else None))
     for note_index, note in enumerate(results["notes"]):
         if note_index > 0:
             content.append(Text(text=" "))

@@ -4,18 +4,23 @@ percentages of the texts read by a person ("94.03 %", "99 %", "+0.52 points"), a
 plain text for Results.txt (header, metrics, notes, the per-class table worst first with its legend, width, class
 names kept as text, the rates listed by the task written as percentages and the other values with 4 decimals, the
 headline metric outside the grid allowed among the percent metrics), the rates of the graded columns coloured from
-red to green in the console only, the highlighted rows and the colour of the confusion matrix note, and the empty
-lines of the section breaks and the spaces of the column spacing.
+red to green in the console only, the graded metrics of the grid as badges on the colour of their rate, the
+highlighted rows and the colour of the confusion matrix note, and the empty lines of the section breaks and the spaces
+of the column spacing.
 """
 
 import math
 import pytest
 
+from rich.padding import Padding
+from rich.table import Table
 from typing import List
 
 from vision_training.core.contracts import EvaluationResults, EvaluationTable
-from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, HIGHLIGHTED_ROW_STYLE,
-                                                          NOTE_STYLE, NOTE_STYLES_BY_TITLE, REPORT_WIDTH,
+from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, GRADED_METRIC_BADGE_STYLE,
+                                                          HIGHLIGHTED_ROW_STYLE, METRIC_NAME_STYLE,
+                                                          METRIC_VALUE_STYLE, NOTE_STYLE, NOTE_STYLES_BY_TITLE,
+                                                          REPORT_WIDTH, build_metrics_grid,
                                                           build_note_renderable, build_report_renderables,
                                                           build_table_renderable, build_table_renderables,
                                                           format_file_value, format_percentage,
@@ -250,6 +255,52 @@ def test_graded_columns_colour_their_rates_from_red_to_green() -> None:
     # A graded column must be a percent column, whose cells hold rates
     with pytest.raises(ValueError, match="graded columns"):
         build_table_renderable(table={**table, "graded_columns": ["Count"]})
+
+
+def test_graded_metrics_are_badges_on_the_colour_of_their_rate() -> None:
+    """
+    Verifies that the graded metrics of the grid (the key rates of the classification) have bold names and their values
+    written as badges, bold black text on the colour of their rate with a space on each side, a missing value staying
+    bold without colour, that the other metrics of their grid are plain with the same spaces so that the values stay
+    aligned, that a grid without graded metrics keeps its bold names and bold green values without spaces, that the
+    graded metrics of the results reach the grid of the report while Results.txt carries no colour code, and that a
+    graded metric must be one of the metrics written as percentages.
+    """
+    metrics = {"Accuracy": 1.0, "Balanced Accuracy": 0.0, "Macro F1": float("nan"), "Effective Rank": 12.5}
+    grid = build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy", "Balanced Accuracy", "Macro F1"],
+                              headline_metric="Accuracy", graded_metrics=["Accuracy", "Balanced Accuracy", "Macro F1"])
+    names = [str(cell) for column_index in [0, 2] for cell in grid.columns[column_index].cells]
+    name_styles = [str(cell.style) for column_index in [0, 2] for cell in grid.columns[column_index].cells]
+    values = [str(cell) for column_index in [1, 3] for cell in grid.columns[column_index].cells]
+    value_styles = [str(cell.style) for column_index in [1, 3] for cell in grid.columns[column_index].cells]
+    assert names == ["Accuracy", "Macro F1", "Balanced Accuracy", "Effective Rank"]
+    assert name_styles == ["bold", "bold", "bold", ""]
+    assert values == [" 100.00 % ", " — ", " 0.00 % ", " 12.5000 "]
+    assert value_styles == [f"{GRADED_METRIC_BADGE_STYLE} rgb(45,160,70)", "bold",
+                            f"{GRADED_METRIC_BADGE_STYLE} rgb(215,58,50)", ""]
+
+    # Without graded metrics, every name bold and every value bold green, as for the tasks other than classification
+    plain_grid = build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy"], headline_metric="Accuracy")
+    assert {str(cell.style) for cell in plain_grid.columns[0].cells} == {METRIC_NAME_STYLE}
+    assert {str(cell.style) for cell in plain_grid.columns[1].cells} == {METRIC_VALUE_STYLE}
+    assert str(list(plain_grid.columns[1].cells)[0]) == "100.00 %"
+
+    # The graded metrics of the results reach the grid of the report, Results.txt keeping its plain text
+    results = {**build_results(tables=[], percent_metrics=["Accuracy", "Balanced Accuracy", "Macro F1"]),
+               "graded_metrics": ["Accuracy"]}
+    renderables = build_report_renderables(results=results, iteration=4, timestamp="2026-10-04 14:32",
+                                           per_class_report=True)
+    report_grid = next(part.renderable for part in renderables
+                       if isinstance(part, Padding) and isinstance(part.renderable, Table))
+    assert str(list(report_grid.columns[1].cells)[0].style).startswith(GRADED_METRIC_BADGE_STYLE)
+    lines = render_block(results=results)
+    assert " 83.33 % " in lines[4] and not any("\x1b" in line for line in lines)
+
+    # A graded metric must be a rate of the grid written as a percentage
+    for graded_metrics in [["Effective Rank"], ["Top-5 Accuracy"]]:
+        with pytest.raises(ValueError, match="graded metrics"):
+            build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy"], headline_metric="Accuracy",
+                               graded_metrics=graded_metrics)
 
 
 def test_highlighted_rows_and_confusion_matrix_note_stand_apart() -> None:

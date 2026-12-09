@@ -109,7 +109,7 @@ Training Batch Dropped : The image cannot be read : <file>
 - Dropped Batches Since The Last Summary : Training 2, Validation 1 (their loading failed, see the errors printed above)
 ```
 
-- **Every `weight_saving_iterations` iterations**: the evaluation report, appended to `Results.txt`, then the `EMA Weights` report.
+- **Every `weight_saving_iterations` iterations**: the evaluation report, appended to `Results.txt`, then the `EMA Weights` report. In the console, the classification report writes `Accuracy`, `Balanced Accuracy`, `Macro F1` and `Top-5 Accuracy` as badges: bold black text on a background going from red (0 %) to green (100 %). The rates of its per-class tables are written in the same colours. `Results.txt` stays plain text.
 
 The two figures show the launch information and an interval summary.
 

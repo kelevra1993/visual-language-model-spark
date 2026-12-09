@@ -1,7 +1,8 @@
 """
 Tests of vision_training/evaluation/classification/class_metrics_report.py: the per-class rows of class_metrics.csv in
 class index order, with the recall interval and the threshold reaching the target precision of every class, and the
-rates of the per-class tables of the classification report listed as percent columns.
+rates of the per-class tables of the classification report listed as percent columns, coloured in the console as graded
+columns.
 """
 
 import pytest
@@ -38,15 +39,16 @@ def test_class_metrics_rows() -> None:
 def test_classification_tables_list_their_rates_as_percent_columns() -> None:
     """
     Verifies the per-class tables of the classification report: every rate column (precision, recall, F1, recall at
-    the target precision, recall with its bounds) is a percent column and the thresholds are not, the target precisions
-    being written "99 %" in the headers and legends, while a table built without in_percent, which no trainer does any
-    more, keeps its columns between 0 and 1.
+    the target precision, recall with its bounds) is a percent column coloured from red to green in the console (a
+    graded column) and the thresholds are not, the target precisions being written "99 %" in the headers and legends,
+    while a table built without in_percent, which no trainer does any more, keeps its columns between 0 and 1.
     """
     class_rows = build_class_metrics_rows(class_names=CLASS_NAMES, metrics=METRICS,
                                           class_thresholds=CLASS_THRESHOLDS * 2, target_precisions=[0.99, 0.955])
     class_table = build_class_metrics_table(class_rows=class_rows, target_precision=0.99, support_column="Samples",
                                             in_percent=True)
     assert class_table["percent_columns"] == ["Precision", "Recall", "F1", "Recall\n@ P99 %"]
+    assert class_table["graded_columns"] == class_table["percent_columns"]
     assert "Threshold\n@ P99 %" in class_table["columns"] and "the precision 99 % is never" in class_table["legend"]
 
     # Thresholds of every target precision: the recalls in percent, the thresholds between 0 and 1
@@ -54,6 +56,7 @@ def test_classification_tables_list_their_rates_as_percent_columns() -> None:
     assert thresholds_table["columns"] == ["Class", "Threshold\n@ P99 %", "Recall\n@ P99 %", "Threshold\n@ P95.5 %",
                                            "Recall\n@ P95.5 %"]
     assert thresholds_table["percent_columns"] == ["Recall\n@ P99 %", "Recall\n@ P95.5 %"]
+    assert thresholds_table["graded_columns"] == thresholds_table["percent_columns"]
 
     # Recall with the bounds of its interval in percent, the confidence level written "95 %"
     recall_table = build_recall_interval_table(class_rows=class_rows, support_key="samples", support_column="Samples",
