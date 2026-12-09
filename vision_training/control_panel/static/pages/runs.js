@@ -1,7 +1,8 @@
 /*
 Runs page of the control panel: every run of the experiments folders with its task, headline test metric (best and
-last), checkpoints, progress and last activity, filtered by task, folder, activity and star, the runs picked for the
-comparison page, and the experiments folders searched (those found and those added here).
+last), checkpoints, progress and last activity, filtered by task, folder, activity and star, its columns chosen (and
+settings of the runs added as columns, the choice kept in the browser), the runs picked for the comparison page, and the
+experiments folders searched (those found and those added here).
 */
 "use strict";
 
@@ -11,6 +12,61 @@ Panel.readComparedRuns = function () {
 };
 Panel.writeComparedRuns = function (runs) {
   localStorage.setItem("comparedRuns", JSON.stringify([...new Set(runs)]));
+};
+
+// Columns of the runs table chosen on the runs page, kept in the browser: the built-in columns hidden and the settings
+// shown as columns (dotted keys of the saved configuration)
+Panel.readRunsColumns = function () {
+  try {
+    const choice = JSON.parse(localStorage.getItem("runsTableColumns") || "{}");
+    return {hidden: choice.hidden || [], settings: choice.settings || []};
+  } catch (error) { return {hidden: [], settings: []}; }
+};
+Panel.writeRunsColumns = function (choice) {
+  localStorage.setItem("runsTableColumns", JSON.stringify(choice));
+};
+
+// Value of a setting in a cell of the runs table: lists and sections as JSON, a setting the run lacks as a dash
+Panel.formatSetting = function (value) {
+  if (value === undefined) return Panel.element("span", {class: "muted", title: "Not in this configuration"}, ["–"]);
+  if (value === null) return Panel.element("span", {class: "muted"}, ["null"]);
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+};
+
+// Dialog choosing the columns of the runs table: the built-in columns (the run name always shown), then the settings,
+// those differing between runs first and filtered by a search; resolves when closed, the choice changed in place
+Panel.chooseRunsColumns = async function (builtInTitles, choice) {
+  const answer = await Panel.api("/api/runs/settings");
+  const builtIn = Panel.element("div", {class: "column-choices"}, builtInTitles.map((title) =>
+    Panel.element("label", {class: "checkbox-label"}, [Panel.element("input", {type: "checkbox",
+      checked: !choice.hidden.includes(title), disabled: title === "Run", onchange: (event) => {
+        choice.hidden = event.target.checked ? choice.hidden.filter((hidden) => hidden !== title)
+          : [...choice.hidden, title];
+      }}), ` ${title}`])));
+  const settingList = Panel.element("div", {class: "setting-choices"});
+  const search = Panel.element("input", {type: "search", placeholder: `Search ${Panel.format.integer(answer.keys.length)} ` +
+    "settings (learning_rate, image_settings.size…)", oninput: () => drawSettings()});
+  const drawSettings = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = answer.keys.filter((entry) => choice.settings.includes(entry.key) ||
+      words.every((word) => entry.key.toLowerCase().includes(word)));
+    const shown = [...matching.filter((entry) => choice.settings.includes(entry.key)),
+      ...matching.filter((entry) => !choice.settings.includes(entry.key))].slice(0, 150);
+    settingList.replaceChildren(...shown.map((entry) => Panel.element("label", {class: "checkbox-label",
+      title: `${entry.key}: in ${entry.runs} runs`}, [Panel.element("input", {type: "checkbox",
+      checked: choice.settings.includes(entry.key), onchange: (event) => {
+        choice.settings = event.target.checked ? [...choice.settings, entry.key]
+          : choice.settings.filter((key) => key !== entry.key);
+      }}), ` ${entry.key}`, entry.varying ? null : Panel.element("span", {class: "muted"}, [" · same in every run"])])),
+    matching.length > shown.length ? Panel.element("div", {class: "muted"}, [`${matching.length - shown.length} more: ` +
+      "narrow the search."]) : "");
+  };
+  drawSettings();
+  await Panel.modal({title: "Columns of the runs table", wide: true, buttons: [{label: "Done", value: true}],
+    content: Panel.element("div", {}, [Panel.element("h3", {}, ["Columns"]), builtIn,
+      Panel.element("h3", {}, ["Settings as columns"]), Panel.element("p", {class: "muted"}, ["Read in the " +
+        "training_configuration.yaml of every run; the settings that differ between runs come first."]),
+      search, settingList])});
 };
 
 // Headline metric of a run, in percent for the rates
@@ -35,7 +91,8 @@ Panel.runShortName = function (run) {
 };
 
 // Table of runs, shared with the dashboard; with 'selectable', a checkbox per run for the comparison
-Panel.runsTable = function (runs, {filter = true, selectable = false, notes = {}, onSelectionChange = null} = {}) {
+Panel.runsTable = function (runs, {filter = true, selectable = false, notes = {}, onSelectionChange = null,
+  hiddenColumns = [], settingColumns = [], settingValues = {}} = {}) {
   const compared = new Set(Panel.readComparedRuns());
   const columns = [];
   if (selectable) {
@@ -83,7 +140,15 @@ Panel.runsTable = function (runs, {filter = true, selectable = false, notes = {}
     {title: "Activity", value: (run) => run.last_activity, render: (run) => run.active ? Panel.statusBadge("active")
       : Panel.element("span", {class: "muted", style: {whiteSpace: "nowrap"}}, [Panel.format.ago(run.last_activity)])},
   );
-  return Panel.table({columns, rows: runs, filterPlaceholder: filter ? "Filter runs (name, task, folder, metric)" : null,
+  // Settings chosen as columns, after the headline columns, then the columns hidden by the chooser left out
+  const activityColumn = columns.pop();
+  settingColumns.forEach((key) => columns.push({title: key.split(".").slice(-2).join("."),
+    value: (run) => { const value = settingValues[run.run_folder]?.[key]; return typeof value === "object"
+      ? JSON.stringify(value) : value; },
+    render: (run) => Panel.formatSetting(settingValues[run.run_folder]?.[key]), class: "setting-cell"}));
+  columns.push(activityColumn);
+  return Panel.table({columns: columns.filter((column) => !hiddenColumns.includes(column.title)), rows: runs,
+    filterPlaceholder: filter ? "Filter runs (name, task, folder, metric)" : null,
     emptyText: "No run found in the experiments folders."});
 };
 
@@ -139,14 +204,31 @@ Panel.registerPage({
         (!filters.root || run.experiments_root === filters.root) && (!filters.activeOnly || run.active) &&
         (!filters.starredOnly || notes[run.run_folder]?.starred));
       tableHolder.replaceChildren(Panel.runsTable(shown, {selectable: true, notes,
-        onSelectionChange: updateCompareButton}));
+        onSelectionChange: updateCompareButton, hiddenColumns: columnChoice.hidden,
+        settingColumns: columnChoice.settings, settingValues}));
     };
+
+    // Columns chosen in the browser, the values of the chosen settings read from the run folders
+    const columnChoice = Panel.readRunsColumns();
+    let settingValues = {};
+    const loadSettingValues = async () => {
+      settingValues = columnChoice.settings.length ? (await Panel.api("/api/runs/settings",
+        {query: {keys: columnChoice.settings.join(",")}})).values : {};
+    };
+    const columnsButton = Panel.actionButton("Columns", async () => {
+      await Panel.chooseRunsColumns(["Task", "Run", "Best test", "Last test", "Metric", "Checkpoints", "Progress",
+        "Activity"], columnChoice);
+      Panel.writeRunsColumns(columnChoice);
+      await loadSettingValues();
+      draw();
+    }, {kind: "ghost", icon: "columns-3", title: "Choose the columns, and add settings of the runs as columns"});
     const load = async (refresh) => {
       const [answer, noteAnswer] = await Promise.all([Panel.api("/api/runs/list", {query: {refresh: refresh ? 1 : 0}}),
         Panel.api("/api/run/notes")]);
       if (!Panel.isCurrentRender(token)) return;
       runs = answer.runs;
       notes = noteAnswer.notes;
+      await loadSettingValues();
       const tasks = [...new Set(runs.map((run) => run.task))].sort();
       taskSelect.replaceChildren(Panel.element("option", {value: ""}, [`All tasks (${runs.length})`]),
         ...tasks.map((task) => Panel.element("option", {value: task, selected: task === filters.task},
@@ -164,7 +246,7 @@ Panel.registerPage({
       Panel.element("div", {class: "table-toolbar"}, [taskSelect, rootSelect, shownSelect,
         Panel.element("span", {class: "spacer"}),
         Panel.actionButton("Search again", () => load(true), {icon: "refresh-cw", kind: "ghost",
-          title: "Search the experiments folders again for new runs"}), clearButton, compareButton]),
+          title: "Search the experiments folders again for new runs"}), columnsButton, clearButton, compareButton]),
       tableHolder], [], {icon: "flask-conical"}),
     Panel.element("details", {class: "card"}, [Panel.element("summary", {class: "card-header"},
       [Panel.element("h2", {}, ["Experiments folders searched"])]), Panel.element("div", {class: "card-body"},

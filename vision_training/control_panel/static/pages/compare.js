@@ -2,10 +2,66 @@
 Comparison page of the control panel: the runs picked on the runs page side by side, their headline test metrics and
 progress with the change of each from the baseline run (the first one, any other made the baseline from its row), the
 settings that differ between their configurations (every run against the baseline), and any curve of
-their training, validation or test overlaid in one chart per curve, one colour per run; TensorBoard opens on all of
-them at once.
+their training, validation or test overlaid in one chart per curve, one colour per run, and the same evaluation sample
+of every run side by side; TensorBoard opens on all of them at once.
 */
 "use strict";
+
+// Same evaluation sample in every compared run, side by side: the sample image of the last or best evaluation of each
+// run, the sample chosen among those of the same name in several runs; a click opens the lightbox, whose arrows move
+// from one run to the next
+Panel.renderCompareSamples = async function (holder, runs, shortName, colourOf) {
+  const progressions = await Promise.all(runs.map((run) => Panel.api("/api/run/sample_progression",
+    {query: {run: run.run_folder}}).catch(() => null)));
+  const counts = new Map();
+  progressions.forEach((progression) => (progression?.sample_names || []).forEach((name) =>
+    counts.set(name, (counts.get(name) || 0) + 1)));
+  const shared = [...counts.keys()].filter((name) => counts.get(name) > 1)
+    .sort((first, second) => counts.get(second) - counts.get(first) || first.localeCompare(second, undefined,
+      {numeric: true}));
+  if (!shared.length) {
+    holder.replaceChildren(Panel.emptyState("image-off", "No shared evaluation sample", "The compared runs have no " +
+      "sample image of the same name in their Evaluation folders."));
+    return;
+  }
+  let sampleIndex = 0, moment = "last";
+  const sampleSelect = Panel.element("select", {onchange: (event) => { sampleIndex = Number(event.target.value);
+    draw(); }}, shared.map((name, index) => Panel.element("option", {value: index},
+    [`${name} (${counts.get(name)} runs)`])));
+  const momentChoice = Panel.segmented([{value: "last", label: "Last evaluation"}, {value: "best",
+    label: "Best evaluation", title: "The evaluation of the best test score of each run"}], moment, (value) => {
+    moment = value; draw(); });
+  const step = (change) => { sampleIndex = (sampleIndex + change + shared.length) % shared.length; draw(); };
+  const gallery = Panel.element("div", {class: "gallery compare-samples", style: {"--thumbnail-size": "240px"}});
+  const draw = () => {
+    sampleSelect.value = String(sampleIndex);
+    const sample = shared[sampleIndex];
+    // Image of the sample at the chosen evaluation of every run holding it
+    const shown = runs.map((run, index) => {
+      const images = progressions[index]?.images[sample];
+      if (!images) return null;
+      const iterations = Object.keys(images).map(Number).sort((first, second) => first - second);
+      const iteration = moment === "best" && images[run.headline.best_iteration] ? run.headline.best_iteration
+        : iterations[iterations.length - 1];
+      return {run, index, iteration, path: images[iteration]};
+    }).filter(Boolean);
+    const captions = shown.map((entry) => `${entry.index + 1} · ${shortName(entry.run)} · ${entry.run.run_name} · ` +
+      `iteration ${Panel.format.integer(entry.iteration)}`);
+    gallery.replaceChildren(...shown.map((entry, position) => Panel.element("figure", {class: "thumbnail",
+      title: entry.run.run_name, onclick: () => Panel.showImage(shown.map((item) => item.path), position, captions)}, [
+      Panel.element("img", {src: Panel.fileUrl(entry.path), loading: "lazy", alt: sample}),
+      Panel.element("figcaption", {}, [Panel.element("div", {style: {color: colourOf(entry.run)}},
+        [`${entry.index + 1} · ${shortName(entry.run)}`]), Panel.element("div", {class: "prediction-classes muted"},
+        [entry.run.run_name]), Panel.element("div", {class: "muted"},
+        [`iteration ${Panel.format.integer(entry.iteration)}`])])])));
+  };
+  holder.replaceChildren(Panel.element("div", {class: "table-toolbar"}, [
+    Panel.element("button", {class: "small", title: "Previous sample", onclick: () => step(-1)},
+      [Panel.icon("chevron-left")]), sampleSelect, Panel.element("button", {class: "small", title: "Next sample",
+      onclick: () => step(1)}, [Panel.icon("chevron-right")]), momentChoice, Panel.thumbnailSizeSlider(gallery)]),
+  gallery);
+  draw();
+};
 
 Panel.registerPage({
   id: "compare", section: "explore", title: "Compare Runs", order: 2, icon: "git-compare",
@@ -100,6 +156,11 @@ Panel.registerPage({
     const tagPicker = Panel.element("div", {class: "row"});
     container.append(Panel.card("Curves", [tagPicker, Panel.element("div", {style: {marginTop: "10px"}},
       [chartsHolder])], [], {icon: "chart-line"}));
+    const samplesHolder = Panel.element("div", {}, [Panel.loading("Reading the evaluation samples…")]);
+    container.append(Panel.card("Same evaluation sample", [samplesHolder], [], {icon: "images",
+      subtitle: "the sample images of the compared runs side by side"}));
+    Panel.renderCompareSamples(samplesHolder, runs, shortName, colourOf).catch((error) =>
+      samplesHolder.replaceChildren(Panel.errorBox(error)));
     const differences = {};
     for (const run of runs.slice(1)) {
       const answer = await Panel.api("/api/configurations/compare", {query: {

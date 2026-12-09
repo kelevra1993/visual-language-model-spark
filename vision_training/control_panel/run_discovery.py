@@ -17,10 +17,11 @@ import time
 from datetime import datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import yaml
 
+from vision_training.configuration_processing.configuration_changes import flatten_settings
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
 from vision_training.control_panel.tensorboard_scalars import read_headline_summary
 from vision_training.trainers.checkpointing import get_checkpoint_iterations
@@ -56,6 +57,10 @@ EXPERIMENT_FOLDER_PATTERN = re.compile(pattern=r"^\s+experiment_folder:\s*\"?([^
 RUNS_LOCK = threading.Lock()
 SUMMARY_CACHE: Dict[str, Dict[str, Any]] = {}
 RUNS_LIST_CACHE: Dict[str, Any] = {"time": 0.0, "runs": []}
+
+# Flattened settings of every run for the setting columns of the runs table, with the modification time of its
+# configuration
+SETTINGS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
 def find_default_experiments_roots(repository_root: Path) -> List[Path]:
@@ -323,6 +328,67 @@ def route_experiments_roots(request: PanelRequest) -> Dict[str, Any]:
             "extra_roots": [str(root) for root in extra_roots]}
 
 
+def read_run_settings(run_folder: Path) -> Dict[str, Any]:
+    """
+    Reads the settings of a run from its saved configuration as dotted keys ('Data.image_settings.size'), for the
+    setting columns of the runs table, kept while the file is unchanged.
+
+    Args:
+        run_folder (Path): The run folder.
+
+    Returns:
+        Dict[str, Any]: The value of every setting, empty when the configuration cannot be read.
+    """
+    configuration_path = run_folder / RUN_CONFIGURATION_FILE_NAME
+    modification_time = configuration_path.stat().st_mtime
+    cached_settings = SETTINGS_CACHE.get(str(run_folder))
+    if cached_settings is not None and cached_settings[0] == modification_time:
+        return cached_settings[1]
+    try:
+        configuration = yaml.safe_load(configuration_path.read_text()) or {}
+    except yaml.YAMLError:
+        configuration = {}
+    settings = flatten_settings(configuration=configuration) if isinstance(configuration, dict) else {}
+    SETTINGS_CACHE[str(run_folder)] = (modification_time, settings)
+    return settings
+
+
+def route_runs_settings(request: PanelRequest) -> Dict[str, Any]:
+    """
+    Answers the settings the runs table can show as columns: every setting key of the runs with the number of runs
+    holding it and whether its value differs between them, and the values of the chosen keys for every run.
+
+    Args:
+        request (PanelRequest): The request, with the chosen 'keys' separated by commas (none for the list alone).
+
+    Returns:
+        Dict[str, Any]: 'keys' (each with its 'key', 'runs' count and 'varying' flag, the varying ones first) and
+            'values' (run folder to the values of the chosen keys, a key the run lacks left out).
+    """
+    chosen_keys = [key for key in request.query.get("keys", "").split(",") if key]
+    settings_by_run = {}
+    for run in list_runs(context=request.context, refresh=False):
+        try:
+            settings_by_run[run["run_folder"]] = read_run_settings(run_folder=Path(run["run_folder"]))
+        except OSError as error:
+            print(f"The settings of the run {run['run_folder']} cannot be read: {error}", flush=True)
+
+    # Every key with its run count and whether its values differ, compared as JSON text (lists, None)
+    values_by_key: Dict[str, Set[str]] = {}
+    counts_by_key: Dict[str, int] = {}
+    for settings in settings_by_run.values():
+        for key, value in settings.items():
+            values_by_key.setdefault(key, set()).add(json.dumps(value, sort_keys=True, default=str))
+            counts_by_key[key] = counts_by_key.get(key, 0) + 1
+    keys = [{"key": key, "runs": counts_by_key[key], "varying": len(values_by_key[key]) > 1 or
+             counts_by_key[key] < len(settings_by_run)} for key in values_by_key]
+    keys.sort(key=lambda entry: (not entry["varying"], entry["key"]))
+    values = {run_folder: {key: settings[key] for key in chosen_keys if key in settings}
+              for run_folder, settings in settings_by_run.items()}
+    return {"keys": keys, "values": values}
+
+
 ROUTES = {("GET", "/api/runs/list"): route_list_runs,
+          ("GET", "/api/runs/settings"): route_runs_settings,
           ("GET", "/api/runs/roots"): route_experiments_roots,
           ("POST", "/api/runs/roots"): route_experiments_roots}

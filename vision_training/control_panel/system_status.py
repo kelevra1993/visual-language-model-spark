@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
 from vision_training.control_panel.panel_server import PanelContext, PanelRequest
+from vision_training.control_panel.run_details import attach_training_progress
 
 # Interval of the samples of the history, and the number kept (one hour)
 SAMPLING_INTERVAL_SECONDS = 5.0
@@ -324,18 +325,21 @@ def get_system_monitor(context: PanelContext) -> SystemMonitor:
 def route_system_status(request: PanelRequest) -> Dict[str, Any]:
     """
     Answers the state of the machine shown by the dashboard: memory, GPU, disks of the experiments folders and of the
-    home folder, load, and the trainings running.
+    home folder, load, and the trainings running with the time left of each.
 
     Args:
         request (PanelRequest): The request.
 
     Returns:
-        Dict[str, Any]: 'memory', 'gpus', 'disks', 'load', 'trainings' and the 'hostname'.
+        Dict[str, Any]: 'memory', 'gpus', 'disks', 'load', 'trainings' (with their run and progress,
+            run_details.attach_training_progress) and the 'hostname'.
     """
     get_system_monitor(context=request.context)
     folders = request.context.experiments_roots + [Path.home()]
+    trainings = find_training_processes()
+    attach_training_progress(trainings=trainings, context=request.context)
     return {"memory": read_memory_status(), "gpus": read_gpu_status(), "disks": read_disk_status(folders=folders),
-            "load": read_load_status(), "trainings": find_training_processes(), "hostname": os.uname().nodename}
+            "load": read_load_status(), "trainings": trainings, "hostname": os.uname().nodename}
 
 
 def route_system_history(request: PanelRequest) -> Dict[str, Any]:

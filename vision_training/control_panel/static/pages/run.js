@@ -293,7 +293,10 @@ Panel.renderRunEvaluations = async function (panel, overview) {
     detail.replaceChildren(Panel.loading());
     const content = await Panel.api("/api/run/evaluation_iteration", {query: {run, folder}});
     const relative = folder;
-    detail.replaceChildren(Panel.card(relative, [
+    const explorerHolder = Panel.element("div");
+    Panel.renderEvaluationExplorer(explorerHolder, run, folder).catch((error) =>
+      explorerHolder.replaceChildren(Panel.errorBox(error)));
+    detail.replaceChildren(explorerHolder, Panel.card(relative, [
       Panel.element("div", {class: "row"}, [
         ...content.texts.map((text) => Panel.element("button", {class: "small", onclick: () => Panel.showTextFile(text.path)},
           [text.name])),

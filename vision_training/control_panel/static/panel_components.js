@@ -17,6 +17,39 @@ Panel.toast = function (message, kind = "information") {
   setTimeout(() => { toast.classList.add("leaving"); setTimeout(() => toast.remove(), 300); }, 6000);
 };
 
+// Removals waiting for their undo delay, by key ('queue:<identifier>', 'job:<identifier>'), which the pages leave out of
+// their lists until the removal runs or is undone
+Panel.pendingUndoKeys = new Set();
+
+// Action run after a delay with a toast offering to undo it meanwhile, instead of a confirmation dialog (the removals of
+// the jobs page); the keys of the removed items pending until then. Resolves with true when the action ran, false
+// when undone or failed (its error shown), calling onSettled either way so that the page draws its list again
+Panel.undoableAction = function (message, action, {keys = [], seconds = 6, onSettled = null} = {}) {
+  keys.forEach((key) => Panel.pendingUndoKeys.add(key));
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = async (run) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      toast.classList.add("leaving");
+      setTimeout(() => toast.remove(), 300);
+      let ran = false;
+      if (run) {
+        try { await action(); ran = true; } catch (error) { Panel.toast(error.message, "error"); }
+      }
+      keys.forEach((key) => Panel.pendingUndoKeys.delete(key));
+      if (onSettled) onSettled(ran);
+      resolve(ran);
+    };
+    const toast = Panel.element("div", {class: "toast information undo-toast"}, [Panel.icon("info"),
+      Panel.element("div", {}, [message]), Panel.element("button", {class: "small", onclick: () => settle(false)},
+        [Panel.icon("undo-2"), "Undo"])]);
+    document.getElementById("toast-layer").append(toast);
+    const timer = setTimeout(() => settle(true), seconds * 1000);
+  });
+};
+
 // Name of a script or setting read as words: 'evaluate_checkpoint' gives 'Evaluate Checkpoint'
 Panel.humanizeName = function (name) {
   return name.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -113,6 +146,7 @@ Panel.segmented = function (options, value, onChange) {
     }}, [option.icon ? Panel.icon(option.icon) : null, option.label])));
   draw();
   control.getValue = () => value;
+  control.setValue = (newValue) => { value = newValue; draw(); };
   return control;
 };
 
@@ -273,7 +307,7 @@ Panel.smoothValues = function (values, factor) {
 Panel.chartCursor = new EventTarget();
 Panel.lineChart = function (options) {
   const {title, series, logarithmic = false, smoothing = 0, percent = false, height = 240, fullSeries = null,
-    ignoreOutliers = false, syncGroup = null, hiddenNames = new Set()} = options;
+    ignoreOutliers = false, syncGroup = null, hiddenNames = new Set(), markers = []} = options;
   const width = 560, margin = {left: 58, right: 12, top: 26, bottom: 30};
   const container = Panel.element("div", {class: "chart"});
   // Colours given before the series hidden from the legend are dropped, so that a series keeps its colour
@@ -311,6 +345,8 @@ Panel.lineChart = function (options) {
   const padding = (maximumValue - minimumValue) * 0.05;
   minimumValue = minimumValue >= 0 && !logarithmic ? Math.max(0, minimumValue - padding) : minimumValue - padding;
   maximumValue += padding;
+  // Rates never above 100 %: the padding stops at the top of the scale
+  if (percent && !logarithmic && Math.max(...allValues) <= 1) maximumValue = Math.min(maximumValue, 1);
   const plotWidth = width - margin.left - margin.right, plotHeight = height - margin.top - margin.bottom;
   const x = (step) => margin.left + (step - minimumStep) / (maximumStep - minimumStep) * plotWidth;
   const y = (value) => margin.top + (1 - (transform(value) - minimumValue) / (maximumValue - minimumValue)) * plotHeight;
@@ -356,6 +392,15 @@ Panel.lineChart = function (options) {
       Math.abs(stepAtTick) >= 1e4 ? `${(stepAtTick / 1000).toFixed(Math.abs(stepAtTick) >= 1e5 ? 0 : 1)}k`
         : shortRange ? stepAtTick.toFixed(1) : Math.round(stepAtTick));
   }
+
+  // Vertical markers at given steps (a chosen threshold), their label at the top of the plot
+  markers.filter((marker) => marker.step >= minimumStep && marker.step <= maximumStep).forEach((marker, index) => {
+    add("line", {x1: x(marker.step), x2: x(marker.step), y1: margin.top, y2: margin.top + plotHeight,
+      stroke: marker.colour, "stroke-width": 1.4, "stroke-dasharray": "4 3"});
+    add("text", {x: Math.min(Math.max(x(marker.step), margin.left + 30), width - margin.right - 30),
+      y: margin.top + 12 + index * 13, class: "chart-axis-label", "text-anchor": "middle", fill: marker.colour,
+      style: `fill: ${marker.colour}`}, marker.label);
+  });
 
   // One line per series, its points sampled down to the width of the chart and clipped to the plot
   Panel.chartCount = (Panel.chartCount || 0) + 1;
@@ -1160,16 +1205,21 @@ Panel.zoomableImage = function (image) {
   return {frame, controls, reset};
 };
 
-Panel.showImage = function (paths, startIndex) {
+Panel.showImage = function (paths, startIndex, captions = null, {overlay = null} = {}) {
   let index = startIndex;
   const image = Panel.element("img", {class: "lightbox-image", draggable: false});
-  const zoom = Panel.zoomableImage(image);
+  // An overlay over the image (the boxes of a detection), its holder zoomed and moved with the image
+  const overlayHolder = overlay ? Panel.element("div", {class: "image-overlay"}) : null;
+  const zoom = Panel.zoomableImage(overlay ? Panel.element("div", {class: "overlaid-image"}, [image, overlayHolder])
+    : image);
   const caption = Panel.element("div", {class: "muted lightbox-caption"});
   const draw = () => {
     zoom.reset();
     image.src = Panel.fileUrl(paths[index]);
-    caption.replaceChildren(`${index + 1} / ${paths.length} · `,
-      Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"}, [paths[index]]));
+    if (overlay) overlayHolder.replaceChildren(overlay(index));
+    caption.replaceChildren(captions ? Panel.element("div", {class: "lightbox-title"}, [captions[index]]) : "",
+      `${index + 1} / ${paths.length} · `, Panel.element("a", {href: Panel.fileUrl(paths[index]), target: "_blank"},
+        [paths[index]]));
   };
   const move = (step) => { index = (index + step + paths.length) % paths.length; draw(); };
   const onKey = (event) => {

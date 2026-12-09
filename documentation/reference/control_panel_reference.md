@@ -84,7 +84,10 @@ Each time the panel launches something (a training, a script, a viewer, an estim
 - **Stop (Ctrl+C)** sends an interrupt to the command. A training saves its checkpoint, then exits.
 - **Terminate** ends the command without saving.
 - **Remove** deletes the job folder of an ended job. The outputs of the job stay.
+- The removals of a job record, of the ended records and of a queued training run after six seconds. Until then, **Undo** in the toast keeps them.
 - **Run again with changes** opens the form of the script of the job, filled with the arguments of its command.
+
+To see when a training ends, the training cards of the **Dashboard** and the **Time left** column of the jobs show its iteration, its speed over its last points and its time left. A training process names no run, so the panel takes the active run whose saved `training_configuration.yaml` is the launch file of the process. When the launch file was edited since, it takes the active run whose configuration was saved within half an hour after the start of the process.
 
 The console of a job keeps the end of the log in view while lines arrive. Scrolling up pauses it and counts the new lines; **Following** goes back to the end. **Search the log** marks every match, `Enter` and `Shift Enter` move between them. The error lines (tracebacks, exceptions, CUDA errors, out of memory) are marked in red, and a failed job opens at the first one. **Download** saves the log as text.
 
@@ -121,6 +124,8 @@ Suppose several learning rates or batch sizes must be compared. The **Sweeps** p
 - When two launches would train the same run folder (settings without run name token), every file gets `run_name_suffix: "<sweep name>-<number>"`.
 - **Queue them all** adds every valid launch to the training queue.
 
+Once the runs of a sweep are evaluated, open the sweep in **Sweeps written**. Its **Results** show the best test score of the run of every launch as bars, the best first, with its swept values, last score and progress. **Compare these runs** opens them in **Compare Runs**.
+
 ## Runs
 To find a run, open the **Runs** page. It lists the runs of every experiments folder, with their task, last activity, checkpoints and headline test metric. An experiments folder can be added from the page, kept in `<state folder>/experiments_roots.json`.
 
@@ -130,14 +135,25 @@ The run page has six tabs:
 |---|---|
 | Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
 | Curves | every training, validation and test curve, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
-| Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights |
+| Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights, and the explorer of its predictions (below) |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
 | Configuration | the saved configuration, compared with a launch file |
 | Notes | a note on the run, kept in `<state folder>/run_notes.json` |
 
-Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve.
+Suppose a class is often mistaken for another. The opened iteration of a run shows **Explore the predictions**: the whole explorer for CLS, M2O, M2M and CMP, the confusion matrix and the detections for DET, the confusion matrix alone for SEL, INS and SEG.
+
+- **Confusion matrix** draws the matrix in counts, in shares of the true class (recall on the diagonal) or of the predicted class (precision on the diagonal). A click on a cell opens its images. Above 60 classes, the most frequent confusions are listed instead.
+- **Predictions** shows the images of the predictions, filtered by right or wrong, true class, predicted class and confidence, sorted by confidence or by the probability of the true class (likely label errors first). A bar of the confidence histogram keeps its tenth only.
+- **Class threshold** gives the precision, recall and F1 of one class at every threshold of its score, with the threshold saved by the evaluation and the best F1 marked. Its buttons open the false positives, the missed samples and the found ones at the chosen threshold.
+- **Detections** (DET) draws the true and detected boxes over every test image. An object is found by a detection of its class kept at the chosen score with an overlap of at least 0.5, as for the average precision at 0.5. Found objects are green, missed ones yellow, right detections blue and false ones red. The images are filtered by class and by their errors and sorted by them, and the boxes, their labels and their opacity are switched in place. A cell of the detection matrix opens the images missing its true class, or the false detections of the background row.
+
+The images and the threshold need the `predictions.csv` of the iteration, written with `evaluation.save_predictions: True` or `evaluate_checkpoint.py --save_predictions True`. Without it, the matrix shows its counts only. The detections need the `predictions.jsonl` the same setting writes for DET, and the `labels.json` of the evaluated split for the objects. INS writes no predictions file, so its masks are not drawn. The images are read in the `data` folder of the evaluated split.
+
+Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve. **Same evaluation sample** shows the sample image of the same name from every compared run side by side, at its last or best evaluation; the arrows of the enlarged image move from one run to the next.
 
 The filters of the runs page (task, folder, active or starred) are kept in the address.
+
+Say you compare runs that differ by one setting. **Columns** on the runs page hides columns and adds settings of the runs as columns, read in their `training_configuration.yaml`. The settings that differ between runs are listed first, and a search finds the others. The choice is kept in the browser.
 
 ## TensorBoard, MLflow And The Temperature Explorer
 If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers already listening on these ports are listed too.

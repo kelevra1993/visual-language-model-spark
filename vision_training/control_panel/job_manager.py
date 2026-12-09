@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 from vision_training.control_panel.job_runner import (CONSOLE_FILE_NAME, EXIT_FILE_NAME, JOB_FILE_NAME,
                                                       PROCESS_FILE_NAME, write_json_file)
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
+from vision_training.control_panel.run_details import attach_training_progress
 from vision_training.control_panel.system_status import find_training_processes, read_memory_status
 
 # Module of the runner of every job, and the files of the queue and of the settings in the state folder
@@ -473,7 +474,8 @@ def get_job_manager(context: PanelContext) -> JobManager:
 
 def route_list_jobs(request: PanelRequest) -> Dict[str, Any]:
     """
-    Answers the jobs of the panel, of the kind of the query or of every kind.
+    Answers the jobs of the panel, of the kind of the query or of every kind, a running training job with the
+    'training_progress' of its run (run_details.attach_training_progress) for the time left of the jobs table.
 
     Args:
         request (PanelRequest): The request, with an optional 'kind'.
@@ -481,7 +483,16 @@ def route_list_jobs(request: PanelRequest) -> Dict[str, Any]:
     Returns:
         Dict[str, Any]: 'jobs', the newest first.
     """
-    return {"jobs": get_job_manager(context=request.context).list_jobs(kind=request.query.get("kind") or None)}
+    jobs = get_job_manager(context=request.context).list_jobs(kind=request.query.get("kind") or None)
+    running_trainings = [job for job in jobs if job["kind"] == "training" and job["status"] == "running"]
+    if running_trainings:
+        trainings = find_training_processes()
+        attach_training_progress(trainings=trainings, context=request.context)
+        trainings_by_process = {training["process_identifier"]: training for training in trainings}
+        for job in running_trainings:
+            training = trainings_by_process.get(job["command_process_identifier"])
+            job["training_progress"] = training["progress"] if training is not None else None
+    return {"jobs": jobs}
 
 
 def route_job(request: PanelRequest) -> Dict[str, Any]:

@@ -372,7 +372,10 @@ Panel.start = async function () {
   document.getElementById("search-trigger").addEventListener("click", () => Panel.openPalette());
   window.addEventListener("hashchange", Panel.renderRoute);
   window.addEventListener("beforeunload", (event) => {
-    if (Panel.unsavedChangesCheck && Panel.unsavedChangesCheck()) { event.preventDefault(); event.returnValue = ""; }
+    if ((Panel.unsavedChangesCheck && Panel.unsavedChangesCheck()) || Panel.pendingUndoKeys.size) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
   });
   document.addEventListener("keydown", Panel.handleShortcut);
   Panel.startStatus();

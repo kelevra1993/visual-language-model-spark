@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
 from vision_training.control_panel.run_discovery import (RUN_CONFIGURATION_FILE_NAME, check_run_folder,
-                                                         get_experiments_roots, summarize_run)
+                                                         get_experiments_roots, list_runs, summarize_run)
 from vision_training.control_panel.tensorboard_scalars import (SCALAR_FOLDER_NAMES, read_scalar_curve,
                                                                read_scalar_tags)
 from vision_training.evaluation.evaluation_curves import EVALUATION_SUMMARY_FILE_NAME, read_evaluation_summary
@@ -36,6 +36,10 @@ DEFAULT_IMAGE_PAGE_SIZE = 60
 
 # Training loss curve whose wall times give the speed of a run, and the last points over which the speed is measured
 SPEED_CURVE = "Total Loss"
+
+# Seconds after the start of a training process within which the trainer saves the configuration of its run (the data
+# read first), for a launch file edited since the start
+TRAINING_RUN_START_SECONDS = 1800.0
 SPEED_POINTS = 50
 
 # Evaluation folders of a run (the training, evaluate_checkpoint.py and its variants on another split or NMS)
@@ -103,6 +107,67 @@ def measure_training_progress(run_folder: Path, number_iterations: Optional[floa
         if progress["iterations_per_second"]:
             progress["seconds_left"] = max(0.0, number_iterations - steps[-1]) / progress["iterations_per_second"]
     return progress
+
+
+def find_training_run(training: Dict[str, Any], active_runs: List[Dict[str, Any]],
+                      matched_folders: List[str]) -> Optional[Dict[str, Any]]:
+    """
+    Finds the run a training process writes, which the process does not name: the trainer copies the launch file into
+    the run folder at every start, so the run whose saved configuration holds the same text as the launch file of the
+    process, else (a launch file edited since) the active run whose configuration was saved closest after the start of
+    the process, within TRAINING_RUN_START_SECONDS.
+
+    Args:
+        training (Dict[str, Any]): A training process (system_status.find_training_processes), with its
+            'configuration_path' and 'started' time.
+        active_runs (List[Dict[str, Any]]): The summaries of the active runs (run_discovery.list_runs).
+        matched_folders (List[str]): The run folders already given to another training, left out.
+
+    Returns:
+        Optional[Dict[str, Any]]: The summary of the run, None when no run matches.
+    """
+    candidates = [run for run in active_runs if run["run_folder"] not in matched_folders]
+    launch_path = Path(training["configuration_path"]) if training["configuration_path"] else None
+    if launch_path is not None and launch_path.is_file():
+        launch_text = launch_path.read_bytes()
+        for run in candidates:
+            saved_path = Path(run["run_folder"]) / RUN_CONFIGURATION_FILE_NAME
+            if saved_path.is_file() and saved_path.read_bytes() == launch_text:
+                return run
+
+    # Configuration saved closest after the start of the process
+    if training["started"] is None:
+        return None
+    saved_after_start = []
+    for run in candidates:
+        saved_time = (Path(run["run_folder"]) / RUN_CONFIGURATION_FILE_NAME).stat().st_mtime
+        if -60 <= saved_time - training["started"] <= TRAINING_RUN_START_SECONDS:
+            saved_after_start.append((saved_time - training["started"], run))
+    return min(saved_after_start, key=lambda pair: abs(pair[0]))[1] if saved_after_start else None
+
+
+def attach_training_progress(trainings: List[Dict[str, Any]], context: PanelContext) -> None:
+    """
+    Adds to every training process its run and progress (find_training_run, measure_training_progress), for the time
+    left shown on the dashboard and the jobs page.
+
+    Args:
+        trainings (List[Dict[str, Any]]): The training processes, given a 'run_folder' and a 'progress' (None when no
+            run matches).
+        context (PanelContext): The context of the panel, whose experiments folders hold the runs.
+    """
+    if not trainings:
+        return
+    active_runs = [run for run in list_runs(context=context, refresh=False) if run["active"]]
+    matched_folders: List[str] = []
+    for training in trainings:
+        run = find_training_run(training=training, active_runs=active_runs, matched_folders=matched_folders)
+        training["run_folder"], training["progress"] = None, None
+        if run is not None:
+            matched_folders.append(run["run_folder"])
+            training["run_folder"] = run["run_folder"]
+            training["progress"] = measure_training_progress(run_folder=Path(run["run_folder"]),
+                                                             number_iterations=run["number_iterations"])
 
 
 def list_evaluation_folders(run_folder: Path) -> List[Dict[str, Any]]:
