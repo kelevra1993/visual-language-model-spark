@@ -108,7 +108,10 @@ class EvaluationResults(TypedDict):
     metrics are the global metrics that are rates written as percentages in the report and in the best checkpoint line
     ("94.03 %"), with the headline metric when it is a rate outside the global metrics (the mAP of the detection
     tasks, the OKS mAP of the keypoint detection), the metrics and scalars themselves staying between 0 and 1; the
-    other global metrics (ranks, effective rank, standard deviations, pixel errors) keep 4 decimals.
+    other global metrics (ranks, effective rank, standard deviations, pixel errors) keep 4 decimals. The graded
+    metrics, optional, are the key rates of the task (the accuracy, balanced accuracy, macro F1 and top-k accuracy of
+    the classification), written in the console as badges on the red to green colour of their rate, the other metrics
+    of the grid then left plain, so that they are found and judged at a glance.
     """
     evaluated_samples: str
     metrics: Dict[str, float]
@@ -121,6 +124,7 @@ class EvaluationResults(TypedDict):
     files: Dict[str, Path]
     headline_metric: str
     percent_metrics: List[str]
+    graded_metrics: NotRequired[List[str]]
 
 
 class ClassificationBatch(TypedDict):

@@ -132,7 +132,7 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
     in the table and is listed last, although a class predicted without samples counts with an F1 of 0 in the macro
     F1. The classification report and the k-nearest
     neighbour report of the self-supervised task write the rates as percentages ("94.03 %") and the target precision
-    as "99 %", the thresholds staying between 0 and 1.
+    as "99 %", the thresholds staying between 0 and 1, the rates coloured in the console from red to green.
 
     Args:
         class_rows (List[Dict[str, Any]]): The metrics of every class (build_class_metrics_rows), with or without the
@@ -181,8 +181,10 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
         columns += threshold_columns + [f"Recall\n@ P{written_precision}"]
         legend += f", or the precision {written_precision} is never reached"
     percent_columns = [column for column in columns[2:] if column not in threshold_columns] if in_percent else []
+    # The rates coloured in the console from red to green, so that the weak classes stand out
     return {"title": title, "columns": columns, "rows": rows, "sort_column": CLASS_TABLE_SORT_COLUMN,
-            "per_class": True, "legend": f"{legend}.", "percent_columns": percent_columns}
+            "per_class": True, "legend": f"{legend}.", "percent_columns": percent_columns,
+            "graded_columns": list(percent_columns)}
 
 
 def build_class_thresholds_table(class_rows: List[Dict[str, Any]], target_precisions: List[float],
@@ -194,7 +196,8 @@ def build_class_thresholds_table(class_rows: List[Dict[str, Any]], target_precis
     recall it keeps, in class index order, to choose a threshold from the report. With the curves, every threshold is
     written as on precision_recall_thresholds.png, with the fewest decimals selecting the same samples
     (format_threshold_label), otherwise with the 4 decimals of the report. The recalls are written as percentages
-    ("94.03 %") and the target precisions as "99 %", like in the per-class table of the classification report.
+    ("94.03 %"), coloured in the console from red to green, and the target precisions as "99 %", like in the per-class
+    table of the classification report.
 
     Args:
         class_rows (List[Dict[str, Any]]): The metrics of every class (build_class_metrics_rows), with the threshold
@@ -230,7 +233,8 @@ def build_class_thresholds_table(class_rows: List[Dict[str, Any]], target_precis
               f"threshold, in class order, exact in class_thresholds.json. — : the precision "
               f"{' or '.join(written_precisions)} is never reached.")
     return {"title": CLASS_THRESHOLDS_TABLE_TITLE, "columns": columns, "rows": rows, "sort_column": None,
-            "per_class": True, "legend": legend, "percent_columns": recall_columns}
+            "per_class": True, "legend": legend, "percent_columns": recall_columns,
+            "graded_columns": list(recall_columns)}
 
 
 def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any], tag_prefix: str = "",

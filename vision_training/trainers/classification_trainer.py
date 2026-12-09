@@ -826,6 +826,10 @@ class ClassificationTrainer(BaseTrainer):
             positive_masks = labels >= 0.5
             support_column = "Positives"
 
+        # Rates of the class decisions written in the console as badges coloured by their value, before the extra
+        # metrics of the task (e.g. the sequence exact match) are added to the headline metrics
+        graded_metrics = list(headline_metrics)
+
         # Threshold of every class reaching every target precision, saved for the deployment of the checkpoint: the
         # logit temperature of 1 of the probabilities they were found on (another temperature being saved from the
         # temperature explorer), the main target precision in 'target_precision' and 'classes', the others in
@@ -933,7 +937,7 @@ class ClassificationTrainer(BaseTrainer):
                 "images": images, "files": files,
                 "headline_metric": "Accuracy" if self.output_mode == "multi_class" else "Subset Accuracy",
                 # Every headline metric of the classification-like tasks is a rate, written as a percentage
-                "percent_metrics": list(headline_metrics)}
+                "percent_metrics": list(headline_metrics), "graded_metrics": graded_metrics}
 
     def get_label_caption(self, label: torch.Tensor) -> str:
         """
