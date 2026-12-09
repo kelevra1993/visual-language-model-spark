@@ -84,6 +84,7 @@ Each time the panel launches something (a training, a script, a viewer, an estim
 - **Stop (Ctrl+C)** sends an interrupt to the command. A training saves its checkpoint, then exits.
 - **Terminate** ends the command without saving.
 - **Remove** deletes the job folder of an ended job. The outputs of the job stay.
+- The removals of a job record, of the ended records and of a queued training run after six seconds. Until then, **Undo** in the toast keeps them.
 - **Run again with changes** opens the form of the script of the job, filled with the arguments of its command.
 
 To see when a training ends, the training cards of the **Dashboard** and the **Time left** column of the jobs show its iteration, its speed over its last points and its time left. A training process names no run, so the panel takes the active run whose saved `training_configuration.yaml` is the launch file of the process. When the launch file was edited since, it takes the active run whose configuration was saved within half an hour after the start of the process.

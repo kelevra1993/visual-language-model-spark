@@ -17,6 +17,39 @@ Panel.toast = function (message, kind = "information") {
   setTimeout(() => { toast.classList.add("leaving"); setTimeout(() => toast.remove(), 300); }, 6000);
 };
 
+// Removals waiting for their undo delay, by key ('queue:<identifier>', 'job:<identifier>'), which the pages leave out of
+// their lists until the removal runs or is undone
+Panel.pendingUndoKeys = new Set();
+
+// Action run after a delay with a toast offering to undo it meanwhile, instead of a confirmation dialog (the removals of
+// the jobs page); the keys of the removed items pending until then. Resolves with true when the action ran, false
+// when undone or failed (its error shown), calling onSettled either way so that the page draws its list again
+Panel.undoableAction = function (message, action, {keys = [], seconds = 6, onSettled = null} = {}) {
+  keys.forEach((key) => Panel.pendingUndoKeys.add(key));
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = async (run) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      toast.classList.add("leaving");
+      setTimeout(() => toast.remove(), 300);
+      let ran = false;
+      if (run) {
+        try { await action(); ran = true; } catch (error) { Panel.toast(error.message, "error"); }
+      }
+      keys.forEach((key) => Panel.pendingUndoKeys.delete(key));
+      if (onSettled) onSettled(ran);
+      resolve(ran);
+    };
+    const toast = Panel.element("div", {class: "toast information undo-toast"}, [Panel.icon("info"),
+      Panel.element("div", {}, [message]), Panel.element("button", {class: "small", onclick: () => settle(false)},
+        [Panel.icon("undo-2"), "Undo"])]);
+    document.getElementById("toast-layer").append(toast);
+    const timer = setTimeout(() => settle(true), seconds * 1000);
+  });
+};
+
 // Name of a script or setting read as words: 'evaluate_checkpoint' gives 'Evaluate Checkpoint'
 Panel.humanizeName = function (name) {
   return name.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());

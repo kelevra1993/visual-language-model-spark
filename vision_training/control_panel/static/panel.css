@@ -729,3 +729,5 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .file-entry:fo
 .setting-choices .checkbox-label { overflow-wrap: anywhere; }
 .setting-cell { font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 220px; overflow: hidden;
                 text-overflow: ellipsis; }
+.undo-toast { align-items: center; }
+.undo-toast button { margin-left: auto; flex: none; }
