@@ -105,6 +105,9 @@ Optimization:
   decay_iterations: 100000
   # Final cosine learning rate, as a fraction of the learning rate (cosine only).
   minimum_learning_rate_ratio: 0.01
+  # Starting weights of the layers trained from scratch: "pytorch" (PyTorch default) or "he" (He normal, for ReLU);
+  # the components loaded from another run and a resumed checkpoint replace them.
+  weight_initialization: "pytorch"
   # Exponential moving average of the weights, ema = decay x ema + (1 - decay) x weights per step (about 1 / (1 - decay)
   # iterations); scored at every test (Test_EMA), can change on resume; when on, 'pretrained' prefers the source EMA.
   exponential_moving_average:

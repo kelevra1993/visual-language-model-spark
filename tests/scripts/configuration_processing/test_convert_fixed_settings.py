@@ -34,6 +34,7 @@ from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BAC
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
                                                                       EVALUATION_SIZE_REPORT_LINES,
                                                                       NECK_PRETRAINED_LINES, NECK_SECTION_TEXT,
+                                                                      OPTIMIZATION_WEIGHT_INITIALIZATION_LINES,
                                                                       REGION_PROPOSAL_SHARED_LINES,
                                                                       add_required_sections, add_required_settings,
                                                                       check_conversion, convert_fixed_settings,
@@ -525,12 +526,13 @@ def test_conversion_removes_the_box_loss_of_the_region_proposal_section(tmp_path
 
 
 # Configuration of a task given by its placeholder, written before the removal of the gradient clipping, its turned
-# off norm and comment line between the cosine minimum and the moving average of the weights
+# off norm and comment line between the weight initialization and the moving average of the weights
 CLIPPING_CONFIGURATION_TEXT = """ExperimentConfiguration:
   task: {task}
 Optimization:
   # Final cosine learning rate, as a fraction of the learning rate (cosine only).
   minimum_learning_rate_ratio: 0.01
+  weight_initialization: "pytorch"
   # Maximum global gradient norm, clipped before every step, null to disable.
   gradient_clipping_norm: null
   # Exponential moving average of the weights.
@@ -539,12 +541,13 @@ Optimization:
     decay: 0.9998
 """
 
-# The same configuration once converted, the moving average directly after the cosine minimum
+# The same configuration once converted, the moving average directly after the weight initialization
 CONVERTED_CLIPPING_CONFIGURATION_TEXT = """ExperimentConfiguration:
   task: {task}
 Optimization:
   # Final cosine learning rate, as a fraction of the learning rate (cosine only).
   minimum_learning_rate_ratio: 0.01
+  weight_initialization: "pytorch"
   # Exponential moving average of the weights.
   exponential_moving_average:
     activated: False
@@ -1050,6 +1053,7 @@ DIAGNOSIS_MODES_TEXT = """ExperimentConfiguration:
 
 Optimization:
   optimizer: "adam"
+  weight_initialization: "pytorch"
 """
 BENCHMARK_SPEED_TEXT = (
     "      # Times the training step and the inference (PyTorch, TorchScript, ONNX Runtime, TensorRT) on one training"
@@ -1087,7 +1091,8 @@ def test_conversion_adds_the_speed_benchmark_to_the_diagnosis_modes(tmp_path: Pa
 
     # A partial draft without diagnosis modes is left as it is, and the check expects nothing to be added to it
     draft_text = add_distillation_section(
-        configuration_text='ExperimentConfiguration:\n  task: classification\nOptimization:\n  optimizer: "adam"\n',
+        configuration_text='ExperimentConfiguration:\n  task: classification\nOptimization:\n  optimizer: "adam"\n'
+                           '  weight_initialization: "pytorch"\n',
         task="classification")
     assert add_required_settings(configuration_text=draft_text, task="classification",
                                  configuration_path=configuration_path) == draft_text
@@ -1284,6 +1289,54 @@ def test_conversion_adds_the_unlabelled_images_only_setting_to_the_classificatio
                                                                  configuration_path=configuration_path)
 
 
+# Optimization section written before the weight initialization, the lines of the setting the conversion adds after
+# the cosine minimum, and the same section once converted
+WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT = """Optimization:
+  # Final cosine learning rate, as a fraction of the learning rate (cosine only).
+  minimum_learning_rate_ratio: 0.01
+  exponential_moving_average:
+    activated: False
+"""
+WEIGHT_INITIALIZATION_TEXT = "".join(f"  {line}\n" for line in OPTIMIZATION_WEIGHT_INITIALIZATION_LINES)
+CONVERTED_WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT = WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT.replace(
+    "  minimum_learning_rate_ratio: 0.01\n", "  minimum_learning_rate_ratio: 0.01\n" + WEIGHT_INITIALIZATION_TEXT)
+
+
+@pytest.mark.parametrize(argnames="task", argvalues=["classification", "object_detection", "keypoint_detection",
+                                                     "sequence_labelling", "self_supervised"])
+def test_conversion_adds_the_pytorch_weight_initialization_to_every_task(tmp_path: Path, task: str) -> None:
+    """
+    Verifies that the conversion writes 'weight_initialization: "pytorch"', with its comment lines, right after
+    'minimum_learning_rate_ratio' in the 'Optimization' section of the files of every task written before it, whose
+    runs started from the PyTorch default weights, and that the check refuses a converted file lacking the setting or
+    choosing the He initialisation, which would change its runs.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        task (str): The task of the converted file.
+    """
+    # A file of the task, the object detection holding its neck section
+    configuration_path = tmp_path / "configuration.yaml"
+    neck_text = NECK_SECTION_TEXT if task == "object_detection" else ""
+    original_text = add_distillation_section(configuration_text=f"ExperimentConfiguration:\n  task: {task}\n"
+                                                                f"{WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT}{neck_text}",
+                                             task=task)
+    expected_text = original_text.replace(WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT,
+                                          CONVERTED_WEIGHT_INITIALIZATION_OPTIMIZATION_TEXT)
+    converted_text = add_required_settings(configuration_text=original_text, task=task,
+                                           configuration_path=configuration_path)
+    assert converted_text == expected_text
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
+                            configuration_path=configuration_path) == []
+
+    # Conversions without the setting, or choosing the He initialisation, are refused
+    for wrong_text in [original_text, expected_text.replace('"pytorch"', '"he"')]:
+        with pytest.raises(expected_exception=ValueError,
+                           match=r"than the fixed ones: Optimization\.weight_initialization\.$"):
+            check_conversion(original_text=original_text, converted_text=wrong_text, task=task,
+                             configuration_path=configuration_path)
+
+
 # Transferable heads of the detection tasks and of the keypoint detection written before their class layer flag, with
 # the settings and the neck (with its transfer, last) added before it, the detection and keypoint heads trained from
 # random weights or transferred (placeholder), the mask heads transferred, then the texts of the flags the conversion
@@ -1459,8 +1512,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'Distillation' section of the classification and object detection
-    assert DEFAULT_BACKUP_SUFFIX == "_before_distillation"
+    # The default names the latest conversion, the 'Optimization.weight_initialization' of every task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_weight_initialization"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS

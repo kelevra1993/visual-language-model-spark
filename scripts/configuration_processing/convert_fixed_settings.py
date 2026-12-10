@@ -23,7 +23,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'save_predictions' setting of the 'evaluation' of the object detection, off; the 'size_report' setting of the
 'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only; the
 'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
-image), and
+image; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the PyTorch default
+starting weights), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -302,6 +303,10 @@ HEAD_CLASS_LAYERS_TASKS = {"Detector": ["object_detection", "instance_segmentati
 
 # Lines of the speed benchmark diagnosis mode added to the 'diagnosis_modes' of the runs of every task written before
 # it, off: the comment lines, then the setting
+OPTIMIZATION_WEIGHT_INITIALIZATION_LINES = [
+    '# Starting weights of the layers trained from scratch: "pytorch" (PyTorch default) or "he" (He normal, for ReLU);',
+    '# the components loaded from another run and a resumed checkpoint replace them.',
+    'weight_initialization: "pytorch"']
 DIAGNOSIS_BENCHMARK_SPEED_LINES = [
     '# Times the training step and the inference (PyTorch, TorchScript, ONNX Runtime, TensorRT) on one training batch,',
     '# at the configured and largest batch sizes that fit, then exits without training; no run folder is created.',
@@ -391,7 +396,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": EVALUATION_SIZE_REPORT_LINES},
                   "Distillation.unlabelled_images_only": {
                       "tasks": ["classification"], "after": "Distillation.unlabelled_batch_size",
-                      "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES}}
+                      "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES},
+                  "Optimization.weight_initialization": {
+                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Optimization.minimum_learning_rate_ratio",
+                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -429,8 +437,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'Detector.shared' of the detection tasks added on 2026-11-28, then '_before_save_predictions' for the
 # 'evaluation.save_predictions' of the object detection added on 2026-11-29, then '_before_size_report' for the
 # 'evaluation.size_report' of the detection tasks and of the keypoint detection, then '_before_distillation' for the
-# 'Distillation' section of the classification and the object detection added on 2026-12-05
-DEFAULT_BACKUP_SUFFIX = "_before_distillation"
+# 'Distillation' section of the classification and the object detection added on 2026-12-05, then
+# '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10
+DEFAULT_BACKUP_SUFFIX = "_before_weight_initialization"
 
 
 def get_indentation(line: str) -> int:

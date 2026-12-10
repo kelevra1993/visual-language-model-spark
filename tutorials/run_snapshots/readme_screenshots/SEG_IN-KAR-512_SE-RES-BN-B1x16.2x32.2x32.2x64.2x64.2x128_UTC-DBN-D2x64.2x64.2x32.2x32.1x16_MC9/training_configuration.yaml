@@ -36,6 +36,9 @@ Optimization:
   warmup_iterations: 0
   decay_iterations: 100000
   minimum_learning_rate_ratio: 0.01
+  # Starting weights of the layers trained from scratch: "pytorch" (PyTorch default) or "he" (He normal, for ReLU);
+  # the components loaded from another run and a resumed checkpoint replace them.
+  weight_initialization: "pytorch"
   exponential_moving_average:
     activated: false
     decay: 0.9998

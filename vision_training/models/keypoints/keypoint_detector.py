@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.data.keypoints.heatmap_targets import build_keypoint_targets
 from vision_training.losses.keypoint_losses import compute_heatmap_loss, compute_tag_losses
 from vision_training.models.backbones.backbone import build_backbone
+from vision_training.models.components.weight_initialization import keep_initialization
 from vision_training.models.keypoints.hrnet import (BRANCH_SCALE_FACTOR, HigherResolutionBranch, HighResolutionNetwork,
                                                     build_prediction_head)
 from vision_training.models.task_model import TaskModel
@@ -307,12 +308,14 @@ class KeypointDetector(TaskModel):
             prediction_heads.append(self.keypoint_head["higher_resolution_branch"].heatmap_head)
 
         # Last convolution of every head starting with the same predictions at every cell: the heatmaps at the prior
-        # probability and the tags at zero, the tags following the heatmaps in the quarter resolution head
+        # probability and the tags at zero, the tags following the heatmaps in the quarter resolution head, kept by
+        # the He initialisation of 'Optimization.weight_initialization'
         prior_logit = math.log(HEATMAP_PRIOR_PROBABILITY / (1.0 - HEATMAP_PRIOR_PROBABILITY))
         for prediction_head in prediction_heads:
             nn.init.normal_(tensor=prediction_head[-1].weight, mean=0.0, std=HEAD_INITIALISATION_STANDARD_DEVIATION)
             nn.init.zeros_(tensor=prediction_head[-1].bias)
             nn.init.constant_(tensor=prediction_head[-1].bias[:self.number_channels], val=prior_logit)
+            keep_initialization(layer=prediction_head[-1])
 
     def forward(self, input_tensor: torch.Tensor, ground_truth_keypoints: Optional[List[torch.Tensor]] = None,
                 ground_truth_labels: Optional[List[torch.Tensor]] = None,

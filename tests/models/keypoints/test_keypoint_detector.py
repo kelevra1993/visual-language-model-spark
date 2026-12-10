@@ -22,6 +22,7 @@ from typing import List, Tuple
 
 from vision_training.data.keypoints.heatmap_targets import build_keypoint_targets
 from vision_training.losses.keypoint_losses import compute_heatmap_loss, compute_tag_losses
+from vision_training.models.components.weight_initialization import initialize_weights
 from vision_training.models.keypoints.keypoint_detector import (HEATMAP_STRIDE, KeypointDetector,
                                                                 extract_keypoint_candidates)
 from tests.fixtures.configuration_fixtures import get_keypoint_model_configuration
@@ -162,23 +163,29 @@ def test_higher_resolution_heatmaps_are_averaged_at_half_the_resolution() -> Non
     assert torch.allclose(input=candidates["candidate_tags"], other=torch.tensor(data=0.3))
 
 
-@pytest.mark.parametrize(argnames="higher_resolution, hidden_width", argvalues=[(True, 16)])
-def test_detector_gives_candidates_without_ground_truth(higher_resolution: bool, hidden_width: int) -> None:
+@pytest.mark.parametrize(argnames="higher_resolution, hidden_width, weight_initialization",
+                         argvalues=[(True, 16, "pytorch"), (True, 16, "he")])
+def test_detector_gives_candidates_without_ground_truth(higher_resolution: bool, hidden_width: int,
+                                                        weight_initialization: str) -> None:
     """
     Verifies the inference outputs of the keypoint detector of the fixture (7 channels: the 3 of the triangle, then the
     4 of the rectangle): the heatmaps and tags at a quarter of the image, the higher resolution heatmaps at half of it
     with the branch, and the 5 candidates of every channel inside the image, without any loss. With a hidden width,
     every prediction head starts with a 3x3 convolution of that width before its 1x1 convolution. The first heatmaps
-    are the prior probability of 0.01 at every cell and the first tags near 0.
+    are the prior probability of 0.01 at every cell and the first tags near 0, the He initialisation of the trainer
+    keeping the last convolution of every prediction head.
 
     Args:
         higher_resolution (bool): Whether the detector has the higher resolution branch.
         hidden_width (int): The channels of the 3x3 convolution of the prediction heads, 0 for none.
+        weight_initialization (str): The 'Optimization.weight_initialization' applied after the model is built.
     """
     torch.manual_seed(seed=0)
     configuration, device, dtype = get_keypoint_model_configuration(higher_resolution=higher_resolution,
                                                                     hidden_width=hidden_width)
-    model = KeypointDetector(configuration=configuration, device=device, dtype=dtype).eval()
+    model = KeypointDetector(configuration=configuration, device=device, dtype=dtype)
+    initialize_weights(model=model, weight_initialization=weight_initialization)
+    model.eval()
     assert model.channel_table.tolist() == [[-1, -1, -1, -1], [0, 1, 2, -1], [3, 4, 5, 6]]
 
     # Every prediction head ends with a 1x1 convolution, after a 3x3 convolution of the hidden width if any

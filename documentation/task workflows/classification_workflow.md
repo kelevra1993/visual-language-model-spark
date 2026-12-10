@@ -198,6 +198,7 @@ main()                                         entry point of every task: --conf
 │       │   │   ├── build_global_pooling()     average, max or flatten
 │       │   │   └── ClassificationHead.__init__() -> build_fully_connected_block()
 │       │   └── compute_class_weights() -> compute_balanced_class_weights()   N / (K x N_k)
+│       ├── initialize_weights()               Optimization.weight_initialization: PyTorch default or He
 │       ├── load_teacher_model() -> load_distillation_teacher()   with a teacher only: frozen, eval mode
 │       ├── initialise_pretrained_components() loads and freezes transferred components
 │       ├── build_optimizer()                  Adam, AdamW or SGD; moving average of the weights
@@ -584,7 +585,7 @@ sample_image_identifiers  -> [1, 51, 101, 151, 201, 251, 301, 351, 401, 451, 501
 ```
 
 ### Step 2.12 — `build_model()`
-This hook creates an `ImageClassifier` through `TASK_MODEL_CLASSES["classification"]` (Step 2.13). With `class_weighting: "balanced"` it stores balanced weights in the model (Step 2.18). `BaseTrainer.__init__()` moves it to the device and `dtype`. Weights are random; Steps 2.19 and 2.28 may replace them.
+This hook creates an `ImageClassifier` through `TASK_MODEL_CLASSES["classification"]` (Step 2.13). With `class_weighting: "balanced"` it stores balanced weights in the model (Step 2.18). `BaseTrainer.__init__()` then draws its starting weights with `Optimization.weight_initialization` (`initialize_weights()`: `"pytorch"` keeps the default ones, `"he"` draws every convolution and linear layer from the He normal law with biases at 0) and moves it to the device and `dtype`. Weights are random; Steps 2.19 and 2.28 may replace them.
 
 Suppose `Distillation.teacher_experiment_folder` is set: `load_teacher_model()` then loads the teacher run right after the student (`load_distillation_teacher()` of `vision_training/models/model_loading.py`).
 - It rebuilds the teacher from its `training_configuration.yaml` and the checkpoint of `teacher_iteration` (null: the last, `get_checkpoint_path()`), its averaged weights with `teacher_averaged_weights`. The teacher is in `eval()` mode, frozen (`requires_grad_(False)`), on the device of the student.

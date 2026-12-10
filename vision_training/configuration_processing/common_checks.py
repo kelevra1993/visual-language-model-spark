@@ -23,6 +23,7 @@ from vision_training.data.loaders import NUMBER_LOADER_WORKERS, PREFETCH_BATCHES
 from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
 from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
+from vision_training.models.components.weight_initialization import WEIGHT_INITIALIZATIONS
 
 
 # Label mapping modes handled by the configuration loader
@@ -635,6 +636,13 @@ def check_optimization_configuration(model_configuration: Dict[str, Any]) -> Lis
         value=get_configuration_value(configuration=model_configuration,
                                       key_path="Optimization.minimum_learning_rate_ratio"),
         key_path="Optimization.minimum_learning_rate_ratio")
+
+    # Starting weights of the layers trained from scratch
+    weight_initialization = get_configuration_value(configuration=model_configuration,
+                                                    key_path="Optimization.weight_initialization")
+    if weight_initialization not in WEIGHT_INITIALIZATIONS:
+        errors.append(f"'Optimization.weight_initialization' must be one of {WEIGHT_INITIALIZATIONS}, "
+                      f"got {weight_initialization!r}.")
 
     # Moving average of the weights, its decay giving the fraction of the average kept at every step
     errors += check_boolean_flags(configuration=model_configuration,

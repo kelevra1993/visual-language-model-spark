@@ -262,6 +262,26 @@ def remove_benchmark_speed(configuration: Dict[str, Any]) -> None:
     del configuration["ExperimentConfiguration"]["diagnosis_modes"]["benchmark_speed"]
 
 
+def set_unknown_weight_initialization(configuration: Dict[str, Any]) -> None:
+    """
+    Asks for a weight initialisation the trainer does not know, the Xavier initialisation.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Optimization"]["weight_initialization"] = "xavier"
+
+
+def remove_weight_initialization(configuration: Dict[str, Any]) -> None:
+    """
+    Removes the weight initialisation, as in a configuration written before it.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    del configuration["Optimization"]["weight_initialization"]
+
+
 def set_invalid_view_training_targets(configuration: Dict[str, Any]) -> None:
     """
     Writes the switch of the training target viewer of the detection tasks as text instead of a boolean.
@@ -470,6 +490,9 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
     (set_invalid_benchmark_speed, ["'ExperimentConfiguration.diagnosis_modes.benchmark_speed' must be True or False, "
                                    "got 'yes'."]),
     (remove_benchmark_speed, ["Missing configuration key 'ExperimentConfiguration.diagnosis_modes.benchmark_speed'."]),
+    (set_unknown_weight_initialization, ["'Optimization.weight_initialization' must be one of ['pytorch', 'he'], got "
+                                         "'xavier'."]),
+    (remove_weight_initialization, ["Missing configuration key 'Optimization.weight_initialization'."]),
     (set_invalid_view_training_targets, ["'ExperimentConfiguration.diagnosis_modes.view_training_targets' must be True "
                                          "or False, got 'False'."]),
     (remove_view_training_targets, ["Missing configuration key "

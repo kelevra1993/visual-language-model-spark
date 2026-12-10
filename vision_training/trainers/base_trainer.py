@@ -57,6 +57,7 @@ from vision_training.evaluation.evaluation_curves import (AVERAGED_WEIGHTS_COLUM
 from vision_training.evaluation.evaluation_report import report_evaluation_results
 from vision_training.evaluation.report_formatting import HEADER_SEPARATOR, NOTE_STYLE
 from vision_training.evaluation.sample_selection import choose_sample_identifiers
+from vision_training.models.components.weight_initialization import initialize_weights
 from vision_training.models.model_loading import load_distillation_teacher
 from vision_training.models.model_registry import MODEL_DTYPE
 from vision_training.models.model_transfer import (LOADED_BACKBONE_BLOCKS_METADATA_KEY, TRANSFERABLE_COMPONENTS,
@@ -406,13 +407,17 @@ class BaseTrainer(ABC):
                                           if section_name in self.model_configuration}
         self.optimization_configuration = self.model_configuration["Optimization"]
         self.model = self.build_model()
+
+        # Starting weights of the whole model, which the transferred components and a resumed checkpoint replace below
+        initialize_weights(model=self.model,
+                           weight_initialization=self.optimization_configuration["weight_initialization"])
         self.model.to(device=self.device, dtype=self.dtype)
 
         # Teacher run of the distillation, frozen in evaluation mode on the device of the model
         if self.distills:
             self.load_teacher_model()
 
-        # Components transferred from other runs, replacing the PyTorch initialisation of their layers; the blocks of a
+        # Components transferred from other runs, replacing the starting weights of their layers; the blocks of a
         # backbone deeper than its source backbone loaded from it are counted there (None for a whole backbone)
         self.loaded_backbone_blocks = None
         self.pretrained_checkpoint_paths = self.initialise_pretrained_components()

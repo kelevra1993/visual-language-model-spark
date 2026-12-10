@@ -1,0 +1,68 @@
+"""
+Starting weights of the convolution and linear layers of a model trained from scratch, chosen once for the whole model
+by 'Optimization.weight_initialization': "pytorch" keeps the default initialisation every layer drew when it was built,
+"he" draws them again with the He initialisation (He et al., 2015), suited to ReLU activations. The base trainer
+applies it right after building the model, before the components transferred from other runs replace their weights
+and before a resumed run loads its checkpoint, so that only the parts trained from scratch keep it.
+"""
+
+import torch
+
+from torch import nn
+
+# Starting weights a run can choose for its convolution and linear layers
+WEIGHT_INITIALIZATIONS = ["pytorch", "he"]
+
+# Attribute of a layer whose model sets its own starting weights (the last convolution of the keypoint heads, started
+# at the prior probability), which the He initialisation leaves as they are
+KEPT_INITIALIZATION_ATTRIBUTE = "keeps_its_initialization"
+
+# Layers whose weights the He initialisation draws again
+HE_INITIALIZED_LAYER_TYPES = (nn.Conv1d, nn.Conv2d, nn.ConvTranspose2d, nn.Linear)
+
+
+def keep_initialization(layer: nn.Module) -> None:
+    """
+    Marks a layer whose starting weights its model sets on purpose, so that initialize_weights leaves them as they
+    are, such as the last convolution of the keypoint heads, started at the prior probability of a keypoint.
+
+    Args:
+        layer (nn.Module): The layer keeping the starting weights its model gave it.
+    """
+    setattr(layer, KEPT_INITIALIZATION_ATTRIBUTE, True)
+
+
+def initialize_weights(model: nn.Module, weight_initialization: str) -> None:
+    """
+    Draws the starting weights of a newly built model with the initialisation of 'Optimization.weight_initialization',
+    called once by the base trainer right after build_model, whatever the task. "pytorch" keeps the weights drawn when
+    the layers were built. "he" draws the weights of every convolution and linear layer from a normal law of variance
+    2 / (number of inputs of an output), the He initialisation for ReLU activations, and sets their biases to 0. The
+    layers marked by keep_initialization and the projections of the attention layers, which set their own starting
+    weights, keep them, and the normalization layers keep their scale of 1 and shift of 0.
+
+    Args:
+        model (nn.Module): The model just built, before any transferred component or checkpoint is loaded.
+        weight_initialization (str): The initialisation, one of WEIGHT_INITIALIZATIONS.
+    """
+    if weight_initialization not in WEIGHT_INITIALIZATIONS:
+        raise ValueError(f"The weight initialization must be one of {WEIGHT_INITIALIZATIONS}, got "
+                         f"{weight_initialization!r}.")
+    if weight_initialization == "pytorch":
+        return
+
+    # Layers keeping their own starting weights: the marked layers and every layer of an attention module
+    kept_layers = set()
+    for module in model.modules():
+        if getattr(module, KEPT_INITIALIZATION_ATTRIBUTE, False):
+            kept_layers.add(module)
+        if isinstance(module, nn.MultiheadAttention):
+            kept_layers.update(module.modules())
+
+    # Draw the weights of every other convolution and linear layer from the He normal law, with biases at 0
+    with torch.no_grad():
+        for module in model.modules():
+            if isinstance(module, HE_INITIALIZED_LAYER_TYPES) and module not in kept_layers:
+                nn.init.kaiming_normal_(tensor=module.weight, mode="fan_in", nonlinearity="relu")
+                if module.bias is not None:
+                    nn.init.zeros_(tensor=module.bias)

@@ -186,7 +186,7 @@ def build_dummy_trainer(temporary_directory: Path, number_iterations: int, view_
                         allow_data_change_on_resume: bool = False, run_name: Optional[str] = None,
                         label_dictionary: Optional[Dict[Any, int]] = None, training_dataset: Optional[Dataset] = None,
                         evaluated_run_folder: Optional[Path] = None,
-                        validation_iteration_ratio: int = 2) -> DummyTrainer:
+                        validation_iteration_ratio: int = 2, weight_initialization: str = "pytorch") -> DummyTrainer:
     """
     Builds the trainer of the dummy task in a temporary directory. Its test split has 6 samples but only 4 distinct
     ones, its last batch repeating the first two samples, which must be evaluated only once.
@@ -212,6 +212,7 @@ def build_dummy_trainer(temporary_directory: Path, number_iterations: int, view_
             (point_to_checkpoint_evaluation), None for a training. Defaults to None.
         validation_iteration_ratio (int): The number of training iterations per validation batch, 0 for a training
             without validation, whose validation loader is not built. Defaults to 2.
+        weight_initialization (str): The 'Optimization.weight_initialization' of the run. Defaults to "pytorch".
 
     Returns:
         DummyTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
@@ -233,6 +234,7 @@ def build_dummy_trainer(temporary_directory: Path, number_iterations: int, view_
         model_configuration["Data"]["label_dictionary"] = label_dictionary
     model_configuration["Optimization"]["exponential_moving_average"] = {"activated": moving_average_activated,
                                                                          "decay": 0.5}
+    model_configuration["Optimization"]["weight_initialization"] = weight_initialization
 
     # The three splits, the test split repeating its first two samples in its last batch
     if training_dataset is None:
@@ -312,6 +314,38 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
     assert "The Run Is Already Complete: Its Last Checkpoint Is At Iteration 7" in console_output
 
 
+def test_he_initialization_starts_a_new_run_and_a_resumed_run_keeps_its_checkpoint(tmp_path: Path) -> None:
+    """
+    Verifies that 'Optimization.weight_initialization: "he"' gives the model of a new run its He starting weights
+    (standard deviation sqrt(2 / fan_in), biases at 0, where the PyTorch default draws non-zero biases), and that a
+    resumed run trains on from the weights of its checkpoint, the initialisation coming before the checkpoint is
+    loaded.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    # PyTorch default biases, then the He weights of a new run
+    (tmp_path / "default").mkdir()
+    default_trainer = build_dummy_trainer(temporary_directory=tmp_path / "default", number_iterations=4,
+                                          view_input_images=False, number_sample_images=0)
+    assert torch.count_nonzero(input=default_trainer.model.linear.bias).item() > 0
+    trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=4, view_input_images=False,
+                                  number_sample_images=0, weight_initialization="he")
+    linear_layer = trainer.model.linear
+    assert torch.count_nonzero(input=linear_layer.bias).item() == 0
+    assert linear_layer.weight.std().item() == pytest.approx(expected=math.sqrt(2.0 / linear_layer.in_features),
+                                                             rel=0.15)
+
+    # The resumed run holds the trained weights of its last checkpoint, not new He weights
+    trainer.run_training_loop()
+    trained_state = {name: value.clone() for name, value in trainer.model.state_dict().items()}
+    resumed_trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=6, view_input_images=False,
+                                          number_sample_images=0, weight_initialization="he")
+    assert resumed_trainer.start_iteration == 5
+    for name, value in resumed_trainer.model.state_dict().items():
+        assert torch.equal(value, trained_state[name]), name
+
+
 def test_resumed_interval_averages_the_iterations_it_ran(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """
     Verifies that a run resumed between two summaries (saved at iteration 3, a summary every 2 iterations) averages
@@ -327,7 +361,7 @@ def test_resumed_interval_averages_the_iterations_it_ran(tmp_path: Path, capsys:
                         number_sample_images=0).run_training_loop()
     resumed_trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=6, view_input_images=False,
                                           number_sample_images=0)
-    assert resumed_trainer.start_iteration == 4
+    assert resumed_trainer.start_iteration == 5
     capsys.readouterr()
 
     # Record the metrics of every batch written to TensorBoard and the interval averages sent to MLflow

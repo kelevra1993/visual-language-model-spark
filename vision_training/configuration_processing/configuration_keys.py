@@ -73,7 +73,8 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     # Optimizer, schedule, moving average of the weights, and the loss weights of the detectors
     **{f"Optimization.{key_name}": ALL_TASKS for key_name in [
         "optimizer", "weight_decay", "learning_rate_schedule", "warmup_iterations", "decay_iterations",
-        "minimum_learning_rate_ratio", "exponential_moving_average.activated", "exponential_moving_average.decay"]},
+        "minimum_learning_rate_ratio", "weight_initialization", "exponential_moving_average.activated",
+        "exponential_moving_average.decay"]},
     "Optimization.loss_weights": DETECTION_TASKS,
 
     # Images, labels and augmentations of every task, every augmentation type with its switch and probability
