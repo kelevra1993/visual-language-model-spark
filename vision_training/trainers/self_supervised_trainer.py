@@ -346,7 +346,7 @@ class SelfSupervisedTrainer(BaseTrainer):
                 'view_reports', the augmentation report of every image for each view.
         """
         first_views, second_views, first_reports, second_reports = self.data_augmenter.create_views(
-            images=batch["images"])
+            images=batch["images"], image_windows=batch["image_windows"])
         return {**batch, "views": [first_views, second_views], "view_reports": [first_reports, second_reports]}
 
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
@@ -361,7 +361,8 @@ class SelfSupervisedTrainer(BaseTrainer):
         Returns:
             Dict[str, Any]: The model outputs, with the loss and the batch metrics of the method.
         """
-        first_views, second_views, _, _ = self.data_augmenter.create_views(images=batch["images"])
+        first_views, second_views, _, _ = self.data_augmenter.create_views(images=batch["images"],
+                                                                          image_windows=batch["image_windows"])
         return self.model(input_tensor=first_views, second_view_tensor=second_views)
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
@@ -579,7 +580,8 @@ class SelfSupervisedTrainer(BaseTrainer):
         with fork_random_state(device=self.device):
             torch.manual_seed(seed=views_seed)
             random.seed(views_seed)
-            first_view, second_view, _, _ = self.data_augmenter.create_views(images=image)
+            first_view, second_view, _, _ = self.data_augmenter.create_views(
+                images=image, image_windows=batch["image_windows"][sample_index:sample_index + 1])
 
         # Similarity of the representations of both views, the model being in evaluation mode
         view_representations = self.model(input_tensor=torch.cat(tensors=[first_view, second_view],

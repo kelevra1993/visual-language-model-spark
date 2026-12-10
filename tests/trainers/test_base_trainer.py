@@ -19,6 +19,7 @@ import math
 import pytest
 import torch
 
+from functools import partial
 from pathlib import Path
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 from torch.utils.data import DataLoader, Dataset
@@ -30,6 +31,7 @@ from scripts.evaluation.evaluate_checkpoint import point_to_checkpoint_evaluatio
 from tests.fixtures.evaluation_checks import read_results_blocks
 from vision_training.core.contracts import EvaluationResults
 from vision_training.data.label_mapping import RUN_LABEL_DICTIONARY_FILE_NAME
+from vision_training.trainers.base_trainer import BaseTrainer, NonFiniteLossError
 from vision_training.trainers.checkpointing import CHECKPOINT_FORMAT_VERSION, EXPONENTIAL_MOVING_AVERAGE_STATE_KEY
 from vision_training.trainers.input_samples import NUMBER_INPUT_SAMPLES
 from vision_training.trainers.metric_tracking import INTERVAL_BATCHES_KEY
@@ -376,7 +378,7 @@ def test_resumed_interval_averages_the_iterations_it_ran(tmp_path: Path, capsys:
     for tensorboard_call in tensorboard_mock.call_args_list:
         is_training_batch = tensorboard_call.kwargs["writer"] is resumed_trainer.training_writer
         batch_losses["training" if is_training_batch else "validation"][tensorboard_call.kwargs["iteration"]] = \
-            tensorboard_call.kwargs["metric_dictionary"]["total_loss"].item()
+            tensorboard_call.kwargs["metric_values"]["total_loss"]
     assert sorted(batch_losses["training"]) == [4, 5, 6] and sorted(batch_losses["validation"]) == [4, 6]
 
     # Summaries at iterations 4 (iteration 4 alone) and 6 (iterations 5 and 6), one validation batch each
@@ -690,8 +692,8 @@ def test_failed_save_stops_the_training(tmp_path: Path, capsys: pytest.CaptureFi
 
 def test_non_finite_loss_skips_its_step(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies that a NaN loss at the third training step is printed in red and skipped without backward pass nor
-    optimizer step, the training going on: every checkpoint keeps finite weights, the last one 5 steps of the 6
+    Verifies that a NaN loss at the third training step is printed in red and skipped without optimizer step, the
+    training going on: every checkpoint keeps finite weights, the last one 5 steps of the 6
     iterations, and the interval of the summary of iteration 4 averages its other batch only.
 
     Args:
@@ -896,3 +898,81 @@ def test_launch_gives_back_the_freed_heap_memory_once_it_ends(tmp_path: Path) ->
                                       number_sample_images=0)
 
     assert launch_steps == ["checkpoint restored", "heap released"] and trainer.start_iteration == 1
+
+
+def record_gradients_at_tracking(trainer: DummyTrainer, tracked_gradients: List[bool],
+                                 metric_dictionary: Dict[str, torch.Tensor], writer: Any, iteration: int,
+                                 tracker_dictionary: Optional[Dict[str, Any]]) -> None:
+    """
+    Stand-in for track_iteration_metrics in the test of the training step, noting whether the backward pass of the
+    step already gave the model its gradients when the metrics are read, then tracking them as the trainer does.
+
+    Args:
+        trainer (DummyTrainer): The trainer whose tracking runs.
+        tracked_gradients (List[bool]): The notes of the test, one per tracked batch, appended in place.
+        metric_dictionary (Dict[str, torch.Tensor]): The scalar metrics of the batch.
+        writer (Any): The TensorBoard writer of the split.
+        iteration (int): The training iteration.
+        tracker_dictionary (Optional[Dict[str, Any]]): The trackers of the interval.
+    """
+    tracked_gradients.append(any(parameter.grad is not None for parameter in trainer.model.parameters()))
+    BaseTrainer.track_iteration_metrics(self=trainer, metric_dictionary=metric_dictionary, writer=writer,
+                                        iteration=iteration, tracker_dictionary=tracker_dictionary)
+
+
+def test_training_step_reads_its_metrics_once_after_queuing_its_backward_pass(tmp_path: Path) -> None:
+    """
+    Verifies that a training step reads its metrics from the device only after its backward pass is queued, so that
+    the device computes the backward pass while the host waits, and in a single transfer: no '.item()' is called
+    before the optimizer step (left out, its CPU Adam reading its step counts with '.item()'), while the metrics
+    still reach the trackers of the interval.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=2, view_input_images=False,
+                                  number_sample_images=0)
+    tracked_gradients = []
+    trackers = trainer.metric_tracker.create_trackers()
+    batch = next(iter(trainer.train_dataloader))
+
+    # One step up to its optimizer step with every '.item()' refused, the gradients checked when the metrics are read
+    with patch.object(target=trainer, attribute="track_iteration_metrics", side_effect=partial(
+            record_gradients_at_tracking, trainer=trainer, tracked_gradients=tracked_gradients)), \
+            patch.object(target=trainer, attribute="step_optimizer") as step_mock, \
+            patch.object(target=torch.Tensor, attribute="item", side_effect=AssertionError("'.item()' called")):
+        trainer.run_training_step(batch=batch, iteration=1, tracker_dictionary=trackers)
+    assert tracked_gradients == [True] and step_mock.call_count == 1
+    assert trackers[INTERVAL_BATCHES_KEY] == 1 and math.isfinite(trackers["total_loss"])
+
+
+@pytest.mark.skipif(condition=not torch.cuda.is_available(), reason="The metrics on the device need a GPU.")
+def test_iteration_metrics_mix_device_and_host_values(tmp_path: Path) -> None:
+    """
+    Verifies that the tracking reads in one transfer the metrics on the device together with those a task computes on
+    the host (the pixel accuracy of the segmentation), in the order of the batch metrics, and that a NaN total loss
+    raises with the value of every loss before anything is tracked.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=2, view_input_images=False,
+                                  number_sample_images=0)
+    trackers = trainer.metric_tracker.create_trackers()
+    device = torch.device("cuda")
+    metric_dictionary = {"total_loss": torch.tensor(data=1.5, device=device),
+                         "first_loss": torch.tensor(data=[0.5], device=device, dtype=torch.bfloat16),
+                         "second_loss": torch.tensor(data=1.0)}
+    with patch.object(target=trainer.metric_tracker, attribute="accumulate",
+                      wraps=trainer.metric_tracker.accumulate) as accumulate_mock:
+        trainer.track_iteration_metrics(metric_dictionary=metric_dictionary, writer=None, iteration=1,
+                                        tracker_dictionary=trackers)
+    assert accumulate_mock.call_args.kwargs["metric_values"] == {"total_loss": 1.5, "first_loss": 0.5,
+                                                                 "second_loss": 1.0}
+
+    # A NaN total loss stops the batch before it is tracked
+    metric_dictionary["total_loss"] = torch.tensor(data=float("nan"), device=device)
+    with pytest.raises(expected_exception=NonFiniteLossError, match="total_loss nan, first_loss 0.5, second_loss 1"):
+        trainer.track_iteration_metrics(metric_dictionary=metric_dictionary, writer=None, iteration=2,
+                                        tracker_dictionary=trackers)
+    assert trackers[INTERVAL_BATCHES_KEY] == 1

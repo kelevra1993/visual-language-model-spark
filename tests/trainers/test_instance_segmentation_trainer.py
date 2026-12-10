@@ -291,12 +291,9 @@ def test_loss_weights_weight_the_total_loss(tmp_path: Path) -> None:
     trainer = build_trainer(configuration_path=configuration_path)
     assert trainer.loss_weights == loss_weights
 
-    # One training batch, its metrics captured where they are written to TensorBoard
+    # One training batch, with the metrics it hands to the tracking and TensorBoard
     batch = next(iter(trainer.train_dataloader))
-    with patch.object(target=trainer.metric_tracker, attribute="log_to_tensorboard") as tensorboard_mock:
-        total_loss, model_outputs = trainer.run_model_iteration(batch=batch, writer=None, iteration=1,
-                                                                tracker_dictionary=None, apply_augmentation=False)
-    logged_metrics = tensorboard_mock.call_args.kwargs["metric_dictionary"]
+    total_loss, model_outputs, logged_metrics = trainer.run_model_iteration(batch=batch, apply_augmentation=False)
 
     expected_total_loss = sum(weight * model_outputs[loss_name] for loss_name, weight in loss_weights.items())
     assert sorted(loss_name for loss_name in model_outputs if loss_name.endswith("_loss")) == sorted(loss_weights)

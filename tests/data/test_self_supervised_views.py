@@ -18,6 +18,7 @@ import yaml
 from pathlib import Path
 from typing import List, Optional
 
+from vision_training.data.preprocessing import compute_letterbox_region
 from vision_training.data.augmentations import (AUGMENTATION_TYPES, SECOND_VIEW_ONLY_TYPES,
                                                  SELF_SUPERVISED_AUGMENTATION_STRENGTHS,
                                                  SUPERVISED_AUGMENTATION_STRENGTHS, DataAugmenter)
@@ -45,6 +46,19 @@ def create_test_images(number_images: int, image_size: int = IMAGE_SIZE) -> torc
     generator = torch.Generator().manual_seed(0)
     return torch.randint(low=0, high=256, size=(number_images, 3, image_size, image_size),
                          generator=generator).to(dtype=torch.float32)
+
+
+def create_whole_windows(images: torch.Tensor) -> torch.Tensor:
+    """
+    Gives the windows of images filling the whole input, without letterbox bars, on the CPU as the loaders give them.
+
+    Args:
+        images (torch.Tensor): The [N, 3, H, W] images.
+
+    Returns:
+        torch.Tensor: The [N, 4] float32 windows [0, 0, W, H].
+    """
+    return torch.tensor(data=[[0.0, 0.0, images.shape[-1], images.shape[-2]]] * images.shape[0], dtype=torch.float32)
 
 
 def build_views_augmenter(turned_off_types: Optional[List[str]] = None,
@@ -95,7 +109,8 @@ def test_views_keep_the_images_format_and_differ() -> None:
     images = create_test_images(number_images=4)
     random.seed(0)
     torch.manual_seed(seed=0)
-    first_views, second_views, first_reports, second_reports = build_views_augmenter().create_views(images=images)
+    first_views, second_views, first_reports, second_reports = build_views_augmenter().create_views(
+        images=images, image_windows=create_whole_windows(images=images))
     for views, reports in [(first_views, first_reports), (second_views, second_reports)]:
         assert views.shape == images.shape and views.dtype == torch.float32
         assert float(views.min()) >= 0.0 and float(views.max()) <= 255.0 and not bool(torch.isnan(input=views).any())
@@ -113,7 +128,8 @@ def test_views_ignore_the_global_probability() -> None:
     images = create_test_images(number_images=3)
     configuration = build_configuration(enabled_types=["gray_scale_augment"], probability=0.0)
     first_views, second_views, _, _ = DataAugmenter(augmentation_configuration=configuration,
-                                                    self_supervised=True).create_views(images=images)
+                                                    self_supervised=True).create_views(
+        images=images, image_windows=create_whole_windows(images=images))
     for views in [first_views, second_views]:
         assert torch.allclose(input=views, other=views[:, :1].expand_as(other=views))
         assert not torch.allclose(input=views, other=images)
@@ -139,7 +155,8 @@ def test_second_view_only_types_never_reach_the_first_view() -> None:
     # The first views untouched, the second views solarized with black cells
     random.seed(0)
     first_views, second_views, first_reports, second_reports = DataAugmenter(
-        augmentation_configuration=configuration, self_supervised=True).create_views(images=images)
+        augmentation_configuration=configuration, self_supervised=True).create_views(
+            images=images, image_windows=create_whole_windows(images=images))
     assert torch.equal(input=first_views, other=images)
     assert list_drawn_types(reports=first_reports) == [[]] * 4
     assert list_drawn_types(reports=second_reports) == [SECOND_VIEW_ONLY_TYPES] * 4
@@ -166,7 +183,7 @@ def test_views_follow_the_seeds() -> None:
     for _ in range(2):
         random.seed(7)
         torch.manual_seed(seed=7)
-        drawn_views.append(augmenter.create_views(images=images))
+        drawn_views.append(augmenter.create_views(images=images, image_windows=create_whole_windows(images=images)))
     assert torch.equal(input=drawn_views[0][0], other=drawn_views[1][0])
     assert torch.equal(input=drawn_views[0][1], other=drawn_views[1][1])
     assert drawn_views[0][2] == drawn_views[1][2] and drawn_views[0][3] == drawn_views[1][3]
@@ -180,7 +197,8 @@ def test_views_stay_in_float32_under_mixed_precision() -> None:
     images = create_test_images(number_images=2).to(dtype=torch.bfloat16)
     augmenter = build_views_augmenter()
     with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
-        first_views, second_views, _, _ = augmenter.create_views(images=images)
+        first_views, second_views, _, _ = augmenter.create_views(images=images,
+                                                                 image_windows=create_whole_windows(images=images))
     assert first_views.dtype == torch.float32 and second_views.dtype == torch.float32
     assert first_views.shape == images.shape and second_views.shape == images.shape
 
@@ -197,7 +215,8 @@ def test_crop_of_the_views_draws_an_area_and_an_aspect_ratio_within_their_ranges
     configuration = build_configuration(enabled_types=["random_crop"])
     random.seed(0)
     first_views, second_views, first_reports, second_reports = DataAugmenter(
-        augmentation_configuration=configuration, self_supervised=True).create_views(images=images)
+        augmentation_configuration=configuration, self_supervised=True).create_views(
+            images=images, image_windows=create_whole_windows(images=images))
     assert first_views.shape == images.shape and second_views.shape == images.shape
 
     # The area and the aspect ratio of every crop, read from the reports
@@ -232,14 +251,16 @@ def test_views_on_the_gpu_never_make_the_host_wait() -> None:
     """
     augmenter = build_views_augmenter(every_type_drawn=True)
     device_images = create_test_images(number_images=8).to(device="cuda")
-    augmenter.create_views(images=device_images)
+    augmenter.create_views(
+        images=device_images, image_windows=create_whole_windows(images=device_images))
     torch.cuda.synchronize()
 
     # Both views of the batch with every synchronization of the host turned into an error
     random.seed(0)
     torch.cuda.set_sync_debug_mode(debug_mode="error")
     try:
-        first_views, second_views, first_reports, second_reports = augmenter.create_views(images=device_images)
+        first_views, second_views, first_reports, second_reports = augmenter.create_views(
+            images=device_images, image_windows=create_whole_windows(images=device_images))
     finally:
         torch.cuda.set_sync_debug_mode(debug_mode="default")
     assert first_views.device.type == "cuda" and second_views.device.type == "cuda"
@@ -247,3 +268,50 @@ def test_views_on_the_gpu_never_make_the_host_wait() -> None:
                    for name in view_types}
     assert drawn_types == set(AUGMENTATION_TYPES)
     assert first_views.shape == device_images.shape and second_views.shape == device_images.shape
+
+
+@pytest.mark.parametrize(argnames=("ratio_width", "ratio_height"), argvalues=[(16, 9), (3, 1), (1, 2)])
+def test_crop_of_the_views_stays_inside_the_window_of_letterboxed_images(ratio_width: int, ratio_height: int) -> None:
+    """
+    Verifies that the random resized crop of the views of a letterboxed image ('keep_ratio') is drawn inside the window
+    of the image, never over its black bars: with content levels of 1 to 255 and bars at 0, no pixel of any view is
+    black, while the same crop drawn over the whole input reaches the bars. The crop keeps its area within
+    crop_area_range of the window area, and a wrong number of windows is refused.
+
+    Args:
+        ratio_width (int): The width of the aspect ratio of the original image.
+        ratio_height (int): The height of the aspect ratio of the original image.
+    """
+    image_size = 64
+    start_y, start_x, resized_height, resized_width = compute_letterbox_region(
+        image_height=ratio_height * 100, image_width=ratio_width * 100, image_size=image_size)
+    generator = torch.Generator().manual_seed(0)
+    images = torch.zeros(size=(16, 3, image_size, image_size))
+    images[:, :, start_y:start_y + resized_height, start_x:start_x + resized_width] = torch.randint(
+        low=1, high=256, size=(16, 3, resized_height, resized_width), generator=generator).to(dtype=torch.float32)
+    image_windows = torch.tensor(data=[[start_x, start_y, start_x + resized_width, start_y + resized_height]] * 16,
+                                 dtype=torch.float32)
+    augmenter = DataAugmenter(augmentation_configuration=build_configuration(enabled_types=["random_crop"]),
+                              self_supervised=True)
+
+    # Views inside the windows hold no black pixel, their crops covering a share of the window area
+    random.seed(0)
+    first_views, second_views, first_reports, second_reports = augmenter.create_views(images=images,
+                                                                                       image_windows=image_windows)
+    assert bool((torch.cat(tensors=[first_views, second_views]).amax(dim=1) > 0).all())
+    minimum_area, maximum_area = SELF_SUPERVISED_AUGMENTATION_STRENGTHS["crop_area_range"]
+    for report in first_reports + second_reports:
+        width, height = (int(side) for side in re.fullmatch(
+            pattern=r"(\d+)x(\d+) pixels \(\d+ % of the area\), at top \d+ and left \d+ pixels",
+            string=dict(report["geometric_augmentations"])["random_crop"]).groups())
+        assert width * height / (resized_width * resized_height) <= maximum_area + 0.05
+
+    # The same crops drawn over the whole input reach the bars
+    random.seed(0)
+    whole_first_views, whole_second_views, _, _ = augmenter.create_views(
+        images=images, image_windows=create_whole_windows(images=images))
+    assert bool((torch.cat(tensors=[whole_first_views, whole_second_views]).amax(dim=1) == 0).any())
+
+    # One window per image
+    with pytest.raises(expected_exception=ValueError, match="one \\[left, top, right, bottom\\] window per image"):
+        augmenter.create_views(images=images, image_windows=image_windows[:3])

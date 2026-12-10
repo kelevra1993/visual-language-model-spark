@@ -232,9 +232,9 @@ main()                                         entry point of every task: --conf
         │   │   │   ├── convert_logits_to_probabilities()   softmax, or sigmoids for multi_label
         │   │   │   ├── compute_classification_loss()       (binary) cross entropy, labelled images only
         │   │   │   └── select_distilled_images(), teacher on resize_teacher_images() + compute_distillation_loss()   with a teacher only
-        │   │   ├── compute_batch_metrics()    accuracy from the logits, teacher agreement on the images the teacher classified
-        │   │   └── MetricTracker.accumulate() + log_to_tensorboard()
+        │   │   └── compute_batch_metrics()    accuracy from the logits, teacher agreement on the images the teacher classified
         │   ├── training_loss.backward()
+        │   ├── track_iteration_metrics()  metrics read once, NaN loss check -> MetricTracker.accumulate() + log_to_tensorboard()
         │   ├── step_optimizer() -> compute_learning_rate_factor()
         │   ├── save_model() -> save_checkpoint()          multiples of the saving frequencies
         │   ├── validation pass: run_model_iteration() without augmentation
@@ -1054,7 +1054,7 @@ accuracy    = 0 / 8 = 0.0
 ```
 
 ### Step 3.20 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-`accumulate()` adds every tracked metric to the interval sums and counts the batch; untracked outputs are ignored. `log_to_tensorboard()` writes the batch metrics at every iteration to the split's writer: the losses in the `Loss` section (`Total Loss` as `Loss/Total`), the other metrics under their display names (`Accuracy`).
+`track_iteration_metrics()` reads the batch metrics from the GPU in one transfer, after the backward pass is queued, and stops a batch with a NaN or infinite loss before its optimizer step. `accumulate()` adds every tracked metric to the interval sums and counts the batch; untracked outputs are ignored. `log_to_tensorboard()` writes the batch metrics at every iteration to the split's writer: the losses in the `Loss` section (`Total Loss` as `Loss/Total`), the other metrics under their display names (`Accuracy`).
 
 The console value is the mean of the TensorBoard points of the interval.
 ```text

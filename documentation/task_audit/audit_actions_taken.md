@@ -31,10 +31,18 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | L1 | Implemented | With a weight decay above 0, biases, normalization layers and positional embeddings are not decayed; no shipped configuration uses one. |
 | L2 | Not implemented | The biases before BatchNorm stay: they change no output, and removing them would break the loading of every checkpoint and pretrained model. |
 | L3 | Implemented | Backbone.modules.residual_projections (RESP, off by default, ResNet v1 only) adds 1×1 projection shortcuts to the backbone blocks changing their channel count. |
+| L4, crop over the letterbox bars | Implemented | The self-supervised random resized crop is drawn inside the image window given by the dataset (`image_windows`): 0 % black pixels in the views at 16:9 to 3:1, from 26 % to 53 %. |
 | L7, InceptionConvolution | Implemented | BN-Inception: the reductions and the first of two 3×3 (replacing the 5×5) normalized like the block, a 1×1 pooling projection. |
+| L4, crop after the CPU downsampling and stacked resamplings | Not implemented | Cropping before the resize and one resampling for the geometric types would rewrite the data pipeline, with no measured gain. |
+| M1 | Not implemented | The test loaders keep their shuffling. |
+| M2 | Not implemented | The Korn-Graubard interval keeps its fallback to the sample count when the groups share one recall. |
+| M3, iterations per epoch and MLflow sample count | Not implemented | Both keep counting the unfiltered manifests. |
+| M3, class names split source | Not implemented | The detection tasks keep reading their class names from the test split. |
+| M3, EMA metrics and lagged BatchNorm statistics | Not implemented | Pointer to L6 removed; L6 itself is decided on its own. |
 | L5 | Not implemented | Images stay shrunk with bilinear interpolation; area interpolation, alone or mixed in as an augmentation, was dropped (one-seed gain, needs a token and a matching serving resize). |
 | L7, PyTorch default initialization | Implemented | Optimization.weight_initialization: "pytorch" (default) or "he" (He normal on every convolution and linear layer trained from scratch). |
 | P2 | Not implemented | The augmentations and the self-supervised views keep their loop over the images of a batch. |
+| P1 | Implemented | The training step queues its backward pass before reading its metrics, read in one transfer (track_iteration_metrics), the NaN loss check before the optimizer step; one TensorBoard point per step kept. |
 
 ## Classification
 

@@ -288,7 +288,9 @@ def draw_sample_views(augmenter: DataAugmenter, image: torch.Tensor, sample_iden
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(seed=views_seed)
             random.seed(views_seed)
-            first_view, second_view, first_reports, second_reports = augmenter.create_views(images=image)
+            first_view, second_view, first_reports, second_reports = augmenter.create_views(
+                images=image, image_windows=torch.tensor(data=[[0.0, 0.0, image.shape[-1], image.shape[-2]]] *
+                                                         image.shape[0], dtype=torch.float32))
     finally:
         random.setstate(caller_random_state)
     return first_view, second_view, first_reports[0], second_reports[0]

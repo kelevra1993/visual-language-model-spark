@@ -6,7 +6,6 @@ If you want to understand issues that affect every task built on the repository'
 - [Task Audit Files](#task-audit-files)
 - [Priority Overview](#priority-overview)
 - [Learning Hindrances](#learning-hindrances)
-- [Metric And Evaluation Hindrances](#metric-and-evaluation-hindrances)
 - [Performance, Throughput, And Memory Optimizations](#performance-throughput-and-memory-optimizations)
 - [Verified Non-Issues](#verified-non-issues)
 
@@ -34,15 +33,11 @@ To inspect findings specific to one vision task rather than shared infrastructur
 
 ## Priority Overview
 
-Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across learning hindrances, metric distortions, and speed or memory optimizations.
+Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across learning hindrances and speed or memory optimizations.
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
-| M1 | Metric / Eval | High | Confirmed | `loaders.py:51,157,359,423,508`, datasets | Test DataLoaders default to `shuffle=True`, causing non-deterministic `Errors/` dumps, permuted `predictions.csv`, and sequence padding blow-up |
-| M2 | Metric / Eval | Medium-High | Confirmed | `recall_intervals.py:203-227` | Korn-Graubard bootstrap CI degenerates to pixel-level effective sample size when a few groups share identical recall in `(0, 1)`; `np.nanvar` uses `ddof=0` |
 | L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
 | P4 | Performance | High | Confirmed (GB10) | `main.py`, `base_trainer.py:365-395,836-843` | `torch.compile(default)` on NCHW cuts step time `-16.7 %` and peak VRAM `-24.9 %` on GB10; eager `channels_last` cuts `-12.0 %`; TF32+benchmark cuts FP32 `-12.7 %` |
 | P5 | Performance / Memory | High | Confirmed | `main.py:60-68`, `manifest_cache.py:54-70`, `base_trainer.py:408-444` | `read_manifests_once()` holds 11–15 GiB of parsed manifests through model init and inside `benchmark_speed()` / `view_input_images()` |
@@ -57,13 +52,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
 
-### L4. `random_crop` crops blindly across `keep_ratio` black letterbox bars and runs after CPU downsampling
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`25.82 %` / `32.19 %` / `52.66 %` mean black pixels in SSL views at `16:9` / `2:1` / `3:1`; `61.91 %` of `3:1` views `>50 %` black)
-- **Location:** `vision_training/data/augmentations.py:52-54,1196-1248,1308-1379`; `vision_training/data/classification/classification_dataset.py:149`
-- **Mechanism:**
-  1. On a letterboxed non-square image (`keep_ratio: True`), `draw_area_crop` (`crop_area_range=(0.2, 1.0)`) samples crops over the entire padded square without knowing `image_window`. Measured on GB10 (`DataAugmenter.create_views` with `random_crop` alone, `512` views per ratio): views contain **`25.82 %`** (`16:9`), **`32.19 %`** (`2:1`), and **`52.66 %`** (`3:1`) black-bar pixels on average, with **`61.91 %`** of `3:1` views `>50 %` black (`0.20 %` `>95 %` black; `16:9`/`2:1` do not reach `100 %` black because SSL crop side `>= 0.45 * S` exceeds one bar), leaking aspect ratio across both positive SSL views.
-  2. Images are downsampled on CPU to `image_size` before GPU cropping zooms back in, discarding high-frequency detail from the source file and stacking up to 4–6 sequential bilinear resamplings when multiple geometric augmentations fire together.
-- **Fix:** Constrain `draw_area_crop` to the active `image_window` (or crop before resizing when `keep_ratio` is enabled), and compose affine geometric transforms (`rotation`, `translation`, `scale`, `perspective`) into a single `grid_sample` resampling pass.
 
 ### L6. EMA double-smooths BatchNorm running statistics with a 5 000-step lag
 - **Severity:** Medium (calibrated from Medium-High) · **Status:** Lag confirmed on GB10; **copying live BN refuted (`-11.06` pts)**, `update_bn` confirmed (`+2.28` pts while moving)
@@ -85,40 +73,10 @@ Whenever convergence is slower than expected or validation metrics plateau early
 
 ---
 
-## Metric And Evaluation Hindrances
-
-If evaluation reports vary between runs or confidence intervals look suspiciously narrow, check these shared evaluation mechanisms.
-
-### M1. Test DataLoaders default to `shuffle=True` and all datasets pre-shuffle in `__init__`
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/data/loaders.py:51,157,359-360,423,508-509`; `coco_dataset.py:262-263`, `classification_dataset.py:113-114`, `segmentation_dataset.py:117-118`, `sequence_dataset.py:342-343`, `sequence_pair_dataset.py:116-117`
-- **Mechanism:** None of the task loader builders pass `shuffle=False` for the test split.
-  1. `Errors/` dumps (`maximum_per_class_pair: 20`) capture a different random subset at every checkpoint, and `predictions.csv` rows are randomly permuted across runs.
-  2. Shuffling variable-length test sequences mixes 5-frame and 50-frame sequences in the same batch, multiplying padding compute and memory fragmentation during test evaluation.
-- **Fix:** Pass `shuffle=False` to every test dataset and test DataLoader (and optionally sort test sequences by length for minimal padding). Keep `shuffle=True` for validation, which scores a single batch per validation step.
-
-### M2. Korn-Graubard bootstrap recall interval degenerates to pixel-level effective sample size on identical groups
-- **Severity:** Medium-High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/evaluation/recall_intervals.py:203-227`
-- **Mechanism:** When $G > 1$ groups (for example 2 segmentation images with 10 000 pixels each) share identical recall in `(0, 1)`, `has_variance` is `False`, setting `independent_sizes = present_samples` (`20 000` pixels instead of `2` images) and yielding an effective sample size of ~`476` — a falsely tight ±4.50 percentage-point interval from only 2 images. Additionally, `np.nanvar` uses `ddof=0` instead of `ddof=1`.
-- **Fix:** Fall back to `present_groups` (clusters) rather than `present_samples` when variance is zero, add a cluster-level floor for small $G$, and use `ddof=1` when at least 2 valid resamples exist.
-
-### M3. Minor shared reporting inconsistencies
-- **`iterations_per_epoch` and MLflow `number_training_samples` count unfiltered manifests (`split_description.py:31-88`, `base_trainer.py:1332-1348,2752-2755`, Medium, Confirmed):** When `label_mapping.json` filters out unmapped categories, epoch length is over-reported even though `len(self.train_dataloader)` is already known.
-- **Inconsistent `class_names` split source (`coco_split_trainer.py:30-32` vs other trainers, Medium, Confirmed):** Detection, instance segmentation, and keypoints read `class_names` only from `test/labels.json`, whereas classification, segmentation, and sequence trainers read from `train/labels.json`. A category missing from `test/labels.json` degrades `class_names` to raw integer strings and breaks name-based class-layer transfer.
-- **EMA evaluation metrics depressed by lagged BN stats (Medium-High):** See [L6](#l6-ema-double-smooths-batchnorm-running-statistics-with-a-5-000-step-lag).
-
----
-
 ## Performance, Throughput, And Memory Optimizations
 
 Should you need faster step times, shorter evaluations, or more headroom inside the Spark's 121 GiB unified memory, prioritize these shared pipeline and training-loop optimizations.
 
-### P1. Per-iteration GPU-to-CPU sync stalls (`.item()`) and per-step TensorBoard writes
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`+8.55 ms/step` at `B=32`, `+10.11 ms/step` at `B=128`)
-- **Location:** `vision_training/trainers/base_trainer.py:968,2986,2998-2999`; `vision_training/trainers/metric_tracking.py:159,191`
-- **Mechanism:** `torch.isfinite(total_loss).item()` (`base_trainer.py:2986`) drains the CUDA stream between forward and backward on every step. Immediately after, `metric_tracker.accumulate` and `metric_tracker.log_to_tensorboard` call `.item()` twice on every tracked scalar and serialize TensorBoard protobufs to disk on every single iteration. On GB10 (`ImageClassifier`, `256×256` BF16), adding just two `.item()` syncs per step stalled training by **`+8.55 ms/step` (`+7.67 %`, `111.50 -> 120.05 ms`)** at `B=32` and **`+10.11 ms/step` (`+2.32 %`, `434.96 -> 445.07 ms`)** at `B=128` before TensorBoard write overhead.
-- **Fix:** Accumulate scalar metrics on GPU and transfer/log to TensorBoard every $K$ iterations (for example every `information_dump` or every 20–50 steps); at minimum, read each `.item()` once and throttle TensorBoard writes.
 
 ### P3. Blocking GPU-to-CPU syncs and per-image H2D copies inside hot augmentation loops
 - **Severity:** High (calibrated from Critical for image-only tasks; High for box/sequence tasks) · **Status:** Confirmed on GB10 under `torch.cuda.set_sync_debug_mode("warn")` (`shuffle_frames`, box transforms/cleaning); **image-only `equalize` / `random_hue` sync hypothesis refuted (`0 / 28` ops sync)**
