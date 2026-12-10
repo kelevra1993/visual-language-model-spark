@@ -128,7 +128,7 @@ If one wishes to predict the class of an image, use `ClassificationHead.output_m
 **Evaluation**
 - Accuracy, balanced accuracy, macro F1 and top-5 accuracy (multi-label: subset accuracy, micro and macro F1), and per-class precision, recall (with Clopper-Pearson 95 % interval) and F1. The top-5 accuracy is in the report only, not a TensorBoard or MLflow scalar.
 - `class_thresholds.json`: the threshold of every class reaching `target_precision`, with its recall. With a list such as `[0.99, 0.95, 0.90]`, the first is the main target read by the deployment, the others in `additional_targets`.
-- With `per_class_report`: per-class ROC AUC and average precision, `roc_curves.png`, `precision_recall_curves.png`, and `precision_recall_thresholds.png`, which writes every threshold so it can be read from the image.
+- With `per_class_report`: per-class ROC AUC, `roc_curves.png`, `precision_recall_curves.png`, and `precision_recall_thresholds.png`, which writes every threshold so it can be read from the image. The three images stay in the evaluation folder; TensorBoard does not show them.
 - `predictions.csv` (`save_predictions`) gives probabilities with 9 significant digits.
 - Probabilities are the softmax of the logits at temperature 1. The temperature explorer and its export are in the [tools reference](tools_reference.md#logit-temperature).
 - Confusion matrix (`confusion_cells.csv` above 1,000 classes), and misclassified images in `Errors/<TRUE>-TO-<PREDICTED>/` (`error_dumps`).

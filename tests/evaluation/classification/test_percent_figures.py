@@ -48,7 +48,7 @@ def record_figure_texts(in_percent: bool) -> Dict[str, List[str]]:
     colour_bar_labels = [colour_bar_axis.get_major_formatter()(value, index)
                          for index, value in enumerate([0.0, 0.2, 1.0])]
 
-    # Precision-recall thresholds image of random scores, two classes on a single plot
+    # Precision-recall thresholds and ROC images of random scores, two classes on a single plot
     generator = torch.Generator().manual_seed(1)
     labels = torch.randint(low=0, high=2, size=(200,), generator=generator)
     logits = torch.randn(size=(200, 2), generator=generator)
@@ -63,41 +63,48 @@ def record_figure_texts(in_percent: bool) -> Dict[str, List[str]]:
         draw_score_curves(class_curves=class_curves, class_names=["cat", "dog"],
                           image_name="Precision Recall Thresholds", title="Precision-Recall Thresholds",
                           target_precisions=[0.99, 0.9], in_percent=in_percent)
-
-    # Legend entries and tick labels of the precision axis of the single plot
     legend_axes = legend_mock.call_args.args[0]
+    with patch.object(target=Axes, attribute="legend", autospec=True, side_effect=Axes.legend) as legend_mock:
+        draw_score_curves(class_curves=class_curves, class_names=["cat", "dog"], image_name="ROC Curves",
+                          title="ROC Curves", in_percent=in_percent)
+    roc_legend_axes = legend_mock.call_args.args[0]
+
+    # Legend entries and tick labels of the precision axis of the thresholds plot, and legend entries of the ROC plot
     precision_axis = legend_axes.yaxis
     return {"matrix": matrix_texts, "colour_bar": colour_bar_labels,
             "labels": legend_axes.get_legend_handles_labels()[1],
+            "roc_labels": roc_legend_axes.get_legend_handles_labels()[1],
             "curve_ticks": [precision_axis.get_major_formatter()(value, 0) for value in [0.9, 0.95]],
-            "curve_metrics": [f"{100.0 * curves['average_precision']:.2f} %" for curves in class_curves]}
+            "curve_metrics": [f"{100.0 * curves['roc_auc']:.2f} %" for curves in class_curves]}
 
 
 def test_classification_figures_write_the_percentages_of_the_reports() -> None:
     """
     Verifies the classification figures: every share of the confusion matrix "87.50 %", its colour bar "20 %", the
-    legend of the curves "cat · 97.12 %" with the target precisions "99 % · 90 %", and the precision axis "95 %".
+    legend of the precision-recall curves naming the classes without average precision with the target precisions
+    "99 % · 90 %", the legend of the ROC curves "cat · 97.12 %", and the precision axis "95 %".
     """
     texts = record_figure_texts(in_percent=True)
     assert texts["matrix"] == ["7\n87.50 %", "1\n12.50 %", "2\n66.67 %", "1\n33.33 %", "0", "87.50 %", "33.33 %",
                                "77.78 %", "50.00 %", "72.73 %"]
     assert texts["colour_bar"] == ["0 %", "20 %", "100 %"]
     assert texts["labels"][:2] == ["Target Precision 99 % · 90 %", "Threshold Reaching 99 % · 90 %"]
-    assert texts["labels"][2:] == [f"cat · {texts['curve_metrics'][0]}", f"dog · {texts['curve_metrics'][1]}"]
+    assert texts["labels"][2:] == ["cat", "dog"]
+    assert texts["roc_labels"] == ["Chance", f"cat · {texts['curve_metrics'][0]}", f"dog · {texts['curve_metrics'][1]}"]
     assert texts["curve_ticks"] == ["90 %", "95 %"]
 
 
 def test_figures_drawn_without_percentages_keep_their_earlier_style() -> None:
     """
     Verifies that the figures drawn without in_percent, which no trainer asks for any more, keep their earlier style:
-    "87.5%", the colour bar "20%", the average precisions with 4 decimals and the target precisions "0.99 · 0.9".
+    "87.5%", the colour bar "20%", the ROC AUC with 4 decimals and the target precisions "0.99 · 0.9".
     """
     texts = record_figure_texts(in_percent=False)
     assert texts["matrix"] == ["7\n87.5%", "1\n12.5%", "2\n66.7%", "1\n33.3%", "0", "87.5%", "33.3%", "77.8%", "50.0%",
                                "72.7%"]
     assert texts["colour_bar"] == ["0%", "20%", "100%"]
     assert texts["labels"][:2] == ["Target Precision 0.99 · 0.9", "Threshold Reaching 0.99 · 0.9"]
-    assert all("%" not in label for label in texts["labels"])
+    assert all("%" not in label for label in texts["labels"] + texts["roc_labels"])
 
 
 @pytest.mark.parametrize(argnames="share, in_percent, expected_text",

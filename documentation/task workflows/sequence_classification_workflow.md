@@ -36,7 +36,7 @@ SequenceClassifier.forward(input_tensor, sequence_mask, labels)
    ClassificationHead: Dropout, Linear 64, ReLU, Dropout, Linear 4 ─► class_logits [16, 4] ─► softmax
 loss: classification_loss = cross entropy (no class weights, no label smoothing) = total_loss; batch accuracy
 every weight_saving_iterations (1000): the whole test split ─► accuracy, balanced accuracy, macro F1, top-5,
-   per-class metrics (recall with its 95 % interval, ROC AUC, average precision) and thresholds at
+   per-class metrics (recall with its 95 % interval, ROC AUC) and thresholds at
    precision 0.99
    ─► Results.txt, Tensorboard/Test, Evaluation/Iteration_<n>/ (confusion matrix, class_metrics.csv, curves,
       class_thresholds.json, predictions.csv, Samples/ as grids of the real frames, 4 columns; Errors/ off here)
@@ -99,7 +99,7 @@ Each time a run is launched, saved or evaluated, it writes the files of this tab
 
 | Output | Contents |
 |---|---|
-| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Sequences · <date>`, as CLS: `Accuracy` (headline), `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`, with `per_class_report` the per-class table (with the ROC AUC and average precision of every class) and `Per Class Recall` (Step 4.13) |
+| `Results.txt` | one block per checkpoint, `Iteration <n> · <N> Test Sequences · <date>`, as CLS: `Accuracy` (headline), `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy`, with `per_class_report` the per-class table (with the ROC AUC of every class) and `Per Class Recall` (Step 4.13) |
 | `Evaluation/Iteration_<n>/` | the files of CLS without `temperature_explorer.html` nor `class_logits.npz`; `predictions.csv` with `sequence`, `first_frame` and `last_frame` columns; `Samples/` and `Errors/<TRUE>-TO-<PREDICTED>/` as frame grids of 4 columns (Step 4.5) |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, the accuracy curve (Step 4.13) |
 | `Input_Samples/` | the first 10 sequences of every split as frame grids, with `samples.json` (Step 3.1) |
@@ -675,7 +675,7 @@ sizes: 96 x 276 (4 frames or less), 164 x 276, 232 x 276 (9 to 12 frames)
 ```
 
 ### Step 4.7 — `compute_evaluation_results()`
-The results of the classification (`classification_workflow.md`, Step 4.8). The headline metric, used by Stage 5 and MLflow to choose the best checkpoint, is the accuracy. The current results also hold the three curve images and 16 class scalars (`Average Precision/<class>` added); their TensorBoard `scalars` leave out the top-k accuracy.
+The results of the classification (`classification_workflow.md`, Step 4.8). The headline metric, used by Stage 5 and MLflow to choose the best checkpoint, is the accuracy. The current results also hold the three curve images in `files` (not in `images`, so not in TensorBoard), and still 12 class scalars; their TensorBoard `scalars` leave out the top-k accuracy.
 
 **Example: the results of iteration 6**
 ```text
@@ -737,15 +737,16 @@ At iteration 12 only `moving_left` reaches the precision: threshold 0.2224914431
 In the 128 pixel README run, the current file starts with `"logit_temperature": 1.0` and gives `moving_left` the threshold 0.21318694949150085 at recall 1.0.
 
 ### Step 4.11 — `build_class_metrics_rows()` + `write_class_metrics_file()` + `save_confusion_matrix_image()` + `save_score_curve_images()`
-`class_metrics.csv` is written at every evaluation. With `per_class_report`, the evaluation also writes `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png` and `precision_recall_thresholds.png`, and adds the `roc_auc` and `average_precision` columns (`classification_workflow.md`, Steps 4.14 and 4.15). `recall_lower` and `recall_upper` hold the exact 95 % interval of every recall. The images write percentages; the CSV keeps 0 to 1.
+`class_metrics.csv` is written at every evaluation. With `per_class_report`, the evaluation also writes `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png` and `precision_recall_thresholds.png`, and adds the `roc_auc` column (`classification_workflow.md`, Steps 4.14 and 4.15). `recall_lower` and `recall_upper` hold the exact 95 % interval of every recall. The images write percentages; the CSV keeps 0 to 1.
 
-**Example: the current layout, `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the 128 pixel README run** (on CPU, thresholds within 0.0002 of its GPU evaluation)
+**Example: `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the 128 pixel README run** (on CPU, thresholds within 0.0002 of its GPU evaluation)
 ```text
 class_index,class,samples,precision,recall,recall_lower,recall_upper,f1,roc_auc,average_precision,threshold_at_target_precision,recall_at_target_precision
 0,moving_left,49,1.000000,0.979592,0.891458,0.999483,0.989691,1.000000,1.000000,0.213187,1.000000
 1,moving_right,52,1.000000,1.000000,0.931518,1.000000,1.000000,1.000000,1.000000,0.520205,1.000000
 ...
 ```
+The current code writes the same columns without `average_precision`.
 
 ### Step 4.12 — `write_predictions_file()`   (only with `save_predictions`)
 One row per test sequence, in test loader order. `describe_sample()` names a sequence by its name and its first and last frames. Probabilities have nine significant digits, so thresholds found again from the file match `class_thresholds.json`.
@@ -759,7 +760,7 @@ test_000077,test_000077/000000.png,test_000077/000001.png,moving_down,moving_dow
 
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the 128 pixel README run evaluated again with main fa41856, in the current layout; the current code no longer prints its `Macro ROC AUC` and `Macro Average Precision` line.
+The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the 128 pixel README run evaluated again with main fa41856, in the current layout; the current code no longer prints its `Macro ROC AUC` and `Macro Average Precision` line, nor the `Average Precision` column of the per-class table.
 
 **Example output: the block of iteration 500** (shortened)
 ```text
@@ -784,7 +785,7 @@ Iteration 500 · 200 Test Sequences · 2026-11-12 20:53 ────────
   ...
   - Sample Images : file:///.../Checkpoint_Evaluation/Iteration_500/Samples
 ```
-The short run of Stage 3 gives at iteration 12 `Accuracy 23.50 %`, `Top-2 Accuracy 46.00 %` and only `moving_down` with a non-zero F1 (38.06 %). The current evaluation writes 19 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 16 per class as `Test <metric>/<class>`) and 12 images (8 samples as `Test Samples/<sample>`, then `Confusion Matrix`, `ROC Curves`, `Precision Recall Curves`, `Precision Recall Thresholds` as `Test Images/<name>`), and sends the matching `test/` and `test_class/` metrics and figures to MLflow.
+The short run of Stage 3 gives at iteration 12 `Accuracy 23.50 %`, `Top-2 Accuracy 46.00 %` and only `moving_down` with a non-zero F1 (38.06 %). The current evaluation writes 15 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 12 per class as `Test <metric>/<class>`) and 9 images (8 samples as `Test Samples/<sample>`, then `Test Images/Confusion Matrix`), the three curve images staying in the evaluation folder, and sends the matching `test/` and `test_class/` metrics and figures to MLflow.
 
 ---
 
@@ -816,7 +817,7 @@ MLflow Run Created In The Experiment 'sequence_classification' : 4338612f50f144f
 ```
 
 ### Step 5.5 — `summarise_checkpoint_evaluations()`
-So that the checkpoint to keep can be chosen, every evaluation adds its row to `Checkpoint_Evaluation/evaluation_summary.csv` (increasing iteration order) and draws `evaluation_curves.png` (Step 4.13). The summary gives their links, then the best checkpoint by headline metric; on a tie every tied iteration is listed. The columns are the scalars of every evaluation (`build_summary_columns()`), the per-class ones only with `per_class_report`; the current code adds the per-class `Average Precision` and writes no top-k accuracy column (`Top-2 Accuracy` below).
+So that the checkpoint to keep can be chosen, every evaluation adds its row to `Checkpoint_Evaluation/evaluation_summary.csv` (increasing iteration order) and draws `evaluation_curves.png` (Step 4.13). The summary gives their links, then the best checkpoint by headline metric; on a tie every tied iteration is listed. The columns are the scalars of every evaluation (`build_summary_columns()`), the per-class ones only with `per_class_report`; the current code writes no top-k accuracy column (`Top-2 Accuracy` below).
 
 **Example output** (every checkpoint predicts `moving_down` for the 40 sequences)
 ```text

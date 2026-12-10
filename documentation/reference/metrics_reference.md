@@ -12,7 +12,6 @@ To find your way in this reference, the sections are:
   - [Macro And Micro Averages](#macro-and-micro-averages)
   - [Top-k Accuracy](#top-k-accuracy)
   - [ROC Curve And ROC AUC](#roc-curve-and-roc-auc)
-  - [Average Precision Of A Class](#average-precision-of-a-class)
   - [Threshold And Recall At A Target Precision](#threshold-and-recall-at-a-target-precision)
   - [Multi-Label Metrics](#multi-label-metrics)
   - [Logit Temperature](#logit-temperature)
@@ -78,7 +77,7 @@ To find your way in this reference, the sections are:
 ## Classification (CLS, M2O, CMP)
 Before reading a classification report, know that CLS reports on images, M2O on sequences, CMP on pairs and M2M on labelled frames ([Sequences, Pairs And Frames](#sequences-pairs-and-frames)).
 
-Every metric is computed once per checkpoint over the whole test split, by `compute_evaluation_results` of `vision_training/trainers/classification_trainer.py`. Probabilities are the softmax of the logits (`multi_class`) or one sigmoid per class (`multi_label`), at temperature 1. The headline metric, `Accuracy` (`Subset Accuracy` in multi-label mode), picks the best checkpoint. Per-class tables, ROC AUC, average precision and images need `evaluation.per_class_report: True`.
+Every metric is computed once per checkpoint over the whole test split, by `compute_evaluation_results` of `vision_training/trainers/classification_trainer.py`. Probabilities are the softmax of the logits (`multi_class`) or one sigmoid per class (`multi_label`), at temperature 1. The headline metric, `Accuracy` (`Subset Accuracy` in multi-label mode), picks the best checkpoint. Per-class tables, ROC AUC and images need `evaluation.per_class_report: True`.
 
 ### Confusion Matrix
 Every multi-class rate below is a ratio of the cells of this matrix.
@@ -131,17 +130,14 @@ A low macro F1 next to a high accuracy points at a few weak classes, listed firs
 Top-k accuracy tells whether the true class is among the first guesses: `Top-5 Accuracy`, `compute_top_k_accuracy`, k being `TOP_K_ACCURACY_CLASSES` = 5. A large gap with the accuracy means errors between close classes. With 5 classes or fewer it is always 100.00 %. The classes are ranked on the logits (`select_top_classes`): a `float32` softmax rounds every class more than about 103 below the top logit to exactly 0, and a ranking on those tied zeros would follow no logit order. It is written in `Results.txt` and the console report only, not in TensorBoard, MLflow or `evaluation_summary.csv`.
 
 ### ROC Curve And ROC AUC
-The ROC AUC tells how well the scores of one class separate its samples from all others, whatever the threshold. It appears in `roc_curves.png` (legend or panel title of every class), the `ROC AUC` column and `class_metrics.csv` (`vision_training/evaluation/classification/score_curves.py`). The classification tasks write no ROC AUC scalar to TensorBoard or MLflow; the semantic segmentation writes `ROC AUC/<class>`. 50 % is chance, 100 % a perfect ranking. It ignores how rare the class is; read the average precision for a rare class.
-
-### Average Precision Of A Class
-The average precision judges the scores of a class on its precision-recall curve, as scikit-learn's `average_precision_score`. It appears in `precision_recall_curves.png`, the `Average Precision` column, `class_metrics.csv` and the `Average Precision/<class>` scalars. Chance is the share of the class in the test split, not 50 %.
+The ROC AUC tells how well the scores of one class separate its samples from all others, whatever the threshold. It appears in `roc_curves.png` (legend or panel title of every class), the `ROC AUC` column and `class_metrics.csv` (`vision_training/evaluation/classification/score_curves.py`). The classification tasks write no ROC AUC scalar to TensorBoard or MLflow; the semantic segmentation writes `ROC AUC/<class>`. 50 % is chance, 100 % a perfect ranking. It ignores how rare the class is; for a rare class, read its precision-recall curve in `precision_recall_curves.png`.
 
 The animation sweeps the star threshold down the scored test images and builds both curves.
 
 <p align="center">
   <img src="../../README/metrics_classification_threshold_sweep.gif" width="90%" />
 </p>
-<p align="center"><em>32 toy images, 8 stars. The last frame stops at the 99 % precision threshold, 0.4414, keeping 6 of 8 stars; average precision 93.81 %, ROC AUC 97.40 %.</em></p>
+<p align="center"><em>32 toy images, 8 stars. The last frame stops at the 99 % precision threshold, 0.4414, keeping 6 of 8 stars; ROC AUC 97.40 %.</em></p>
 
 ### Threshold And Recall At A Target Precision
 For every class, the evaluation finds the score threshold that keeps the precision at a target, and the recall left at it.
@@ -163,7 +159,7 @@ The table shows four toy images decided at 0.5.
 Subset accuracy 50.00 %, micro F1 76.92 %, macro F1 62.50 %.
 
 ### Logit Temperature
-Should the scores be too squeezed, the probabilities become `softmax(logits / T)` (`compute_temperature_probabilities` of `vision_training/evaluation/classification/temperature_explorer.py`). Evaluations use T = 1; the explorer saves the thresholds of a chosen T ([Export](../../README.md#export)). T keeps the most probable class, so accuracy, confusion matrix, F1 and top-k never change. Thresholds move, and above two classes ROC AUC, average precision and `Recall @ P99 %` can change too. The server must divide by the same T.
+Should the scores be too squeezed, the probabilities become `softmax(logits / T)` (`compute_temperature_probabilities` of `vision_training/evaluation/classification/temperature_explorer.py`). Evaluations use T = 1; the explorer saves the thresholds of a chosen T ([Export](../../README.md#export)). T keeps the most probable class, so accuracy, confusion matrix, F1 and top-k never change. Thresholds move, and above two classes ROC AUC and `Recall @ P99 %` can change too. The server must divide by the same T.
 
 The figure shows one image and the star scores at three temperatures.
 

@@ -1,15 +1,17 @@
 """
 ROC and precision-recall curves of an evaluated checkpoint, every class being treated one against the rest: the curves
-of every class, its area under the ROC curve (ROC AUC) and its average precision (the area under its step-wise
-precision-recall curve, as scikit-learn computes it), and the roc_curves.png and precision_recall_curves.png images,
-also logged to TensorBoard. Computed only with the per-class report, by the classification trainer (and the sequence
-trainers inheriting its evaluation) from the class probabilities of the test samples, exactly, and by the segmentation
-trainer from the histograms of the probabilities of the labelled test pixels (segmentation_metrics.py), exactly at the
-edges of their bins. With the thresholds of the classifiers at their target precisions, every threshold is marked on
-the precision-recall curves, and precision_recall_thresholds.png zooms on them with every threshold written in the
-colour of its curve, so that a threshold can be chosen from the image. The classification and segmentation images write their rates as the
-percentages of the reports (axes "20 %", ROC AUC and average precision "98.58 %", target precisions "99 %"), the
-thresholds staying between 0 and 1; without in_percent the images keep the earlier 4 decimals and axes from 0 to 1.
+of every class, its area under the ROC curve (ROC AUC), and the roc_curves.png and precision_recall_curves.png images.
+Computed only with the per-class report, by the classification trainer (and the sequence trainers inheriting its
+evaluation) from the class probabilities of the test samples, exactly, its images saved in the evaluation folder but
+left out of TensorBoard, and by the segmentation trainer from the histograms of the probabilities of the labelled test
+pixels (segmentation_metrics.py), exactly at the edges of their bins, its images also logged to TensorBoard. The
+segmentation alone adds the average precision of every class (the area under its step-wise precision-recall curve, as
+scikit-learn computes it), which the classifiers leave out. With the thresholds of the classifiers at their target
+precisions, every threshold is marked on the precision-recall curves, and precision_recall_thresholds.png zooms on them
+with every threshold written in the colour of its curve, so that a threshold can be chosen from the image. The
+classification and segmentation images write their rates as the percentages of the reports (axes "20 %", ROC AUC and
+average precision "98.58 %", target precisions "99 %"), the thresholds staying between 0 and 1; without in_percent the
+images keep the earlier 4 decimals and axes from 0 to 1.
 """
 
 import cv2
@@ -23,18 +25,19 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, NotRequired, Optional, Tuple, TypedDict
 
 from vision_training.evaluation.classification.confusion_matrix import IMAGE_DOTS_PER_INCH, MAXIMUM_NAME_LENGTH
 from vision_training.evaluation.report_formatting import (format_percentage_label, format_percentage_tick,
                                                           format_report_value)
 
 # Names of the curve metrics of every class in the per-class tables and TensorBoard scalars, keyed by their column in
-# class_metrics.csv
+# class_metrics.csv, the average precision being computed for the segmentation only
 CURVE_METRIC_NAMES = {"roc_auc": "ROC AUC", "average_precision": "Average Precision"}
 
 # Images of the curves: their name in TensorBoard (the files of the report adding ' Image'), file, title, axes, the
-# curve arrays they draw and the metric given with every class
+# curve arrays they draw and the metric given with every class when the curves hold it (no average precision for the
+# classifiers)
 CURVE_IMAGES = {
     "ROC Curves": {"file_name": "roc_curves.png", "title": "ROC Curves", "x_label": "False Positive Rate",
                    "y_label": "True Positive Rate", "x_key": "false_positive_rates", "y_key": "true_positive_rates",
@@ -96,16 +99,17 @@ THRESHOLD_TEXT_RIGHT_EDGE = 0.85
 class ScoreCurves(TypedDict):
     """
     Curves of one class of an evaluated checkpoint, the class treated one against the rest: its numbers of positive
-    and negative samples (or pixels), its ROC AUC (None without positive or negative) and average precision (None
-    without positive), the points of its ROC curve (from (0, 0)) and of its step-wise precision-recall curve (from
-    recall 0, empty arrays when the curve is undefined), reduced to MAXIMUM_CURVE_POINTS for the drawing, and the
-    recall, precision and written value of its threshold reaching every target precision, marked on its
-    precision-recall curve (None for a target precision the class never reaches, an empty list without thresholds).
+    and negative samples (or pixels), its ROC AUC (None without positive or negative), its average precision for the
+    segmentation only (None without positive, left out of the curves of the classifiers), the points of its ROC curve
+    (from (0, 0)) and of its step-wise precision-recall curve (from recall 0, empty arrays when the curve is
+    undefined), reduced to MAXIMUM_CURVE_POINTS for the drawing, and the recall, precision and written value of its
+    threshold reaching every target precision, marked on its precision-recall curve (None for a target precision the
+    class never reaches, an empty list without thresholds).
     """
     number_positives: int
     number_negatives: int
     roc_auc: Optional[float]
-    average_precision: Optional[float]
+    average_precision: NotRequired[Optional[float]]
     false_positive_rates: np.ndarray
     true_positive_rates: np.ndarray
     recalls: np.ndarray
@@ -158,21 +162,23 @@ def format_threshold_label(threshold: float, next_lower_score: Optional[float]) 
 
 
 def compute_curves_from_score_counts(thresholds: torch.Tensor, positive_counts: torch.Tensor,
-                                     negative_counts: torch.Tensor,
+                                     negative_counts: torch.Tensor, with_average_precision: bool,
                                      marked_thresholds: Optional[List[Optional[float]]] = None) -> ScoreCurves:
     """
     Computes the ROC and precision-recall curves of one class from its positive and negative samples counted at every
     threshold, the samples whose score reaches a threshold being predicted as the class: every threshold cuts the
     curves once, so that tied scores move the curves together. The ROC AUC is the trapezoidal area under the ROC curve
-    and the average precision the sum of the precision of every cut weighted by the recall it adds, both as
-    scikit-learn computes them. Shared by the exact curves of the classifiers (every distinct score a threshold) and
-    the curves of the pixels of the segmentation (every bin of probabilities a threshold).
+    and the average precision, asked by the segmentation only, the sum of the precision of every cut weighted by the
+    recall it adds, both as scikit-learn computes them. Shared by the exact curves of the classifiers (every distinct
+    score a threshold) and the curves of the pixels of the segmentation (every bin of probabilities a threshold).
 
     Args:
         thresholds (torch.Tensor): The [D] thresholds, in decreasing order.
         positive_counts (torch.Tensor): The [D] numbers of positives whose score falls at every threshold (from it to
             the next higher threshold).
         negative_counts (torch.Tensor): The [D] numbers of negatives whose score falls at every threshold.
+        with_average_precision (bool): Whether the average precision of the class is computed, True for the
+            segmentation, False for the classifiers, whose curves then have no 'average_precision'.
         marked_thresholds (Optional[List[Optional[float]]]): The threshold reaching every target precision, one of
             the thresholds or None for a target never reached, whose recall and precision are marked on the
             precision-recall curve, or None to mark none. Defaults to None.
@@ -188,9 +194,10 @@ def compute_curves_from_score_counts(thresholds: torch.Tensor, positive_counts: 
     number_positives = int(true_positives[-1]) if len(thresholds) > 0 else 0
     number_negatives = int(false_positives[-1]) if len(thresholds) > 0 else 0
     curves = {"number_positives": number_positives, "number_negatives": number_negatives, "roc_auc": None,
-              "average_precision": None, "false_positive_rates": np.empty(shape=0),
-              "true_positive_rates": np.empty(shape=0), "recalls": np.empty(shape=0), "precisions": np.empty(shape=0),
-              "threshold_points": []}
+              "false_positive_rates": np.empty(shape=0), "true_positive_rates": np.empty(shape=0),
+              "recalls": np.empty(shape=0), "precisions": np.empty(shape=0), "threshold_points": []}
+    if with_average_precision:
+        curves["average_precision"] = None
 
     # Starting zero of the curves, on the device of the counts, the curves being read on the CPU
     origin = torch.zeros(size=(1,), dtype=torch.float64, device=true_positives.device)
@@ -206,11 +213,13 @@ def compute_curves_from_score_counts(thresholds: torch.Tensor, positive_counts: 
     if number_positives == 0:
         return curves
 
-    # Precision-recall curve, defined with positives: the precision of every cut over the recall it adds
+    # Precision-recall curve, defined with positives, and the precision of every cut over the recall it adds for the
+    # average precision of the segmentation
     recalls = true_positives / number_positives
     precisions = true_positives / (true_positives + false_positives)
-    added_recalls = recalls - torch.cat(tensors=[origin, recalls[:-1]])
-    curves["average_precision"] = float((added_recalls * precisions).sum())
+    if with_average_precision:
+        added_recalls = recalls - torch.cat(tensors=[origin, recalls[:-1]])
+        curves["average_precision"] = float((added_recalls * precisions).sum())
 
     # Points of the step-wise curve from recall 0, every step taking the precision of the cut ending it
     step_recalls = torch.cat(tensors=[origin, recalls])
@@ -241,7 +250,8 @@ def compute_class_score_curves(probabilities: torch.Tensor, positive_masks: torc
     """
     Computes the exact ROC and precision-recall curves of every class of a classifier from the class probabilities of
     the test samples, every class treated one against the rest like its thresholds at the target precisions
-    (find_class_thresholds), whose recall and precision are marked on its precision-recall curve.
+    (find_class_thresholds), whose recall and precision are marked on its precision-recall curve. The classifiers
+    have no average precision, their curves giving the ROC AUC only.
 
     Args:
         probabilities (torch.Tensor): The [N, K] class probabilities of the test samples (or labelled frames).
@@ -269,7 +279,8 @@ def compute_class_score_curves(probabilities: torch.Tensor, positive_masks: torc
             for target_thresholds in class_thresholds]
         class_curves.append(compute_curves_from_score_counts(
             thresholds=distinct_scores.flip(dims=[0]), positive_counts=positive_counts.flip(dims=[0]),
-            negative_counts=negative_counts.flip(dims=[0]), marked_thresholds=marked_thresholds))
+            negative_counts=negative_counts.flip(dims=[0]), with_average_precision=False,
+            marked_thresholds=marked_thresholds))
     return class_curves
 
 
@@ -278,7 +289,8 @@ def compute_histogram_score_curves(score_histograms: torch.Tensor) -> List[Score
     Computes the ROC and precision-recall curves of every class of the segmentation from the histograms of the
     probabilities of the labelled test pixels (compute_pixel_score_histograms), every class treated one against the
     rest: the lower edge of every bin holding pixels is a threshold, so that the curves are exact at the edges of the
-    bins, the pixels of a bin moving the curves together like tied scores.
+    bins, the pixels of a bin moving the curves together like tied scores. The segmentation keeps the average
+    precision of every class next to its ROC AUC.
 
     Args:
         score_histograms (torch.Tensor): The [K, 2, B] numbers of pixels of every class whose probability of the
@@ -295,7 +307,8 @@ def compute_histogram_score_curves(score_histograms: torch.Tensor) -> List[Score
         filled_bins = torch.nonzero(input=class_histograms.sum(dim=0) > 0).flatten().flip(dims=[0])
         class_curves.append(compute_curves_from_score_counts(
             thresholds=filled_bins.to(dtype=torch.float64) / number_bins,
-            positive_counts=class_histograms[1, filled_bins], negative_counts=class_histograms[0, filled_bins]))
+            positive_counts=class_histograms[1, filled_bins], negative_counts=class_histograms[0, filled_bins],
+            with_average_precision=True))
     return class_curves
 
 
@@ -384,7 +397,7 @@ def draw_reference_lines(axes: Axes, image_name: str, target_precisions: Optiona
 def draw_class_curve(axes: Axes, curves: ScoreCurves, image_name: str, colour: Any, label: Optional[str],
                      threshold_text_offset: Optional[Tuple[int, int]] = None) -> None:
     """
-    Draws the curve of one class on a plot, the precision-recall curve as steps like its average precision, with the
+    Draws the curve of one class on a plot, the precision-recall curve as steps like the average precision, with the
     point of its threshold at every target precision on the precision-recall curves and, on the thresholds image, the
     value of every threshold written next to its point in the colour of the curve.
 
@@ -458,9 +471,11 @@ def draw_score_curves(class_curves: List[ScoreCurves], class_names: List[str], i
                       target_precisions: Optional[List[float]] = None, in_percent: bool = False) -> np.ndarray:
     """
     Draws the ROC or precision-recall curves of every class of an evaluated checkpoint as an image, saved in its
-    evaluation folder and logged to TensorBoard by the per-class report: up to MAXIMUM_OVERLAID_CLASSES classes on a
-    single plot, each in its colour with its metric in the legend, otherwise one panel per class titled with its
-    metric (the MAXIMUM_GRID_PANELS classes with the lowest metric above that number). The ROC curves come with the
+    evaluation folder by the per-class report (and logged to TensorBoard by the segmentation only): up to
+    MAXIMUM_OVERLAID_CLASSES classes on a single plot, each in its colour with its metric in the legend, otherwise one
+    panel per class titled with its metric (the MAXIMUM_GRID_PANELS classes with the lowest metric above that number).
+    The precision-recall images of the classifiers, whose curves have no average precision, name the classes without
+    metric and choose the classes of a grid by their ROC AUC, as the ROC image does. The ROC curves come with the
     chance diagonal, the precision-recall curves with the target precisions and the point of the threshold reaching
     each on every class, and the thresholds image zooms on these points with every threshold written in the colour of
     its curve. It is drawn on a matplotlib figure of its own, without pyplot.
@@ -482,7 +497,12 @@ def draw_score_curves(class_curves: List[ScoreCurves], class_names: List[str], i
         ValueError: If the thresholds image is asked without target precisions.
     """
     image_settings = CURVE_IMAGES[image_name]
-    metric_key, metric_name = image_settings["metric_key"], CURVE_METRIC_NAMES[image_settings["metric_key"]]
+
+    # Metric written with every class when the curves hold it, None for the precision-recall images of the classifiers,
+    # whose grid classes are chosen by the ROC AUC
+    metric_key = image_settings["metric_key"] if all(image_settings["metric_key"] in curves
+                                                     for curves in class_curves) else None
+    selection_key = metric_key if metric_key is not None else CURVE_IMAGES["ROC Curves"]["metric_key"]
 
     # The thresholds image zooms on the marked thresholds and writes them, the other images show the whole square
     view_limits = None
@@ -501,22 +521,24 @@ def draw_score_curves(class_curves: List[ScoreCurves], class_names: List[str], i
         draw_reference_lines(axes=axes, image_name=image_name, target_precisions=target_precisions, add_labels=True,
                              in_percent=in_percent)
         for class_index, (curves, class_name) in enumerate(zip(class_curves, class_names)):
-            # Thresholds written above right of the points of every other class and below left of the others
-            metric_text = format_report_value(value=curves[metric_key], in_percent=in_percent)
-            class_label = f"{class_name[:MAXIMUM_NAME_LENGTH]} · {metric_text}"
+            # Class named with its metric when the curves hold it, the thresholds written above right of the points
+            # of every other class and below left of the others
+            class_label = class_name[:MAXIMUM_NAME_LENGTH]
+            if metric_key is not None:
+                class_label += f" · {format_report_value(value=curves[metric_key], in_percent=in_percent)}"
             draw_class_curve(axes=axes, curves=curves, image_name=image_name, colour=class_colour_map(class_index),
                              label=class_label, threshold_text_offset=None if view_limits is None else
                              THRESHOLD_TEXT_OFFSETS[class_index % len(THRESHOLD_TEXT_OFFSETS)])
         axes.set_xlabel(xlabel=image_settings["x_label"], fontsize=10, fontweight="bold")
         axes.set_ylabel(ylabel=image_settings["y_label"], fontsize=10, fontweight="bold")
-        axes.legend(title=f"Class · {metric_name}", fontsize=8, title_fontsize=8,
-                    loc="lower right" if image_name == "ROC Curves" else "lower left")
+        axes.legend(title="Class" if metric_key is None else f"Class · {CURVE_METRIC_NAMES[metric_key]}", fontsize=8,
+                    title_fontsize=8, loc="lower right" if image_name == "ROC Curves" else "lower left")
         figure.suptitle(t=title, fontsize=12, fontweight="bold")
         canvas.draw()
         return np.asarray(canvas.buffer_rgba())[..., :3].copy()
 
     # Many classes: one panel per drawn class, in rows of at most MAXIMUM_GRID_COLUMNS panels
-    drawn_classes = select_drawn_classes(class_curves=class_curves, metric_key=metric_key)
+    drawn_classes = select_drawn_classes(class_curves=class_curves, metric_key=selection_key)
     number_columns = min(MAXIMUM_GRID_COLUMNS, max(1, math.ceil(math.sqrt(len(drawn_classes)))))
     number_rows = max(1, math.ceil(len(drawn_classes) / number_columns))
     figure = Figure(figsize=(number_columns * PANEL_SIDE, number_rows * PANEL_SIDE + GRID_TITLE_HEIGHT),
@@ -542,9 +564,12 @@ def draw_score_curves(class_curves: List[ScoreCurves], class_names: List[str], i
         draw_class_curve(axes=axes, curves=class_curves[class_index], image_name=image_name,
                          colour=PANEL_CURVE_COLOUR, label=None,
                          threshold_text_offset=None if view_limits is None else THRESHOLD_TEXT_OFFSETS[-1])
-        metric_text = format_report_value(value=class_curves[class_index][metric_key], in_percent=in_percent)
-        axes.set_title(label=f"{class_names[class_index][:MAXIMUM_NAME_LENGTH]}\n{metric_name} {metric_text}",
-                       fontsize=7)
+        # Panel titled with the class and, when the curves hold it, its metric
+        panel_title = class_names[class_index][:MAXIMUM_NAME_LENGTH]
+        if metric_key is not None:
+            metric_text = format_report_value(value=class_curves[class_index][metric_key], in_percent=in_percent)
+            panel_title += f"\n{CURVE_METRIC_NAMES[metric_key]} {metric_text}"
+        axes.set_title(label=panel_title, fontsize=7)
 
         # Axis names and tick values on the lowest panel of every column and on the first column only
         is_lowest_panel = panel_index + number_columns >= len(drawn_classes)
@@ -559,7 +584,8 @@ def draw_score_curves(class_curves: List[ScoreCurves], class_names: List[str], i
     if panel_axes[0, 0].get_legend_handles_labels()[0]:
         figure.legend(loc="outside lower center", ncols=2, fontsize=8)
     if len(drawn_classes) < len(class_curves):
-        title += f" · The {len(drawn_classes)} Lowest {metric_name} Of {len(class_curves)} Classes"
+        title += (f" · The {len(drawn_classes)} Lowest {CURVE_METRIC_NAMES[selection_key]} Of {len(class_curves)} "
+                  f"Classes")
     figure.suptitle(t=title, fontsize=12, fontweight="bold")
     canvas.draw()
     return np.asarray(canvas.buffer_rgba())[..., :3].copy()
@@ -571,9 +597,9 @@ def save_score_curve_images(class_curves: List[ScoreCurves], class_names: List[s
     """
     Draws the ROC and precision-recall curves of an evaluated checkpoint (draw_score_curves) and saves them as
     'roc_curves.png', 'precision_recall_curves.png' and, for the evaluations giving thresholds, the zoom on the
-    thresholds 'precision_recall_thresholds.png' in its evaluation folder, for the per-class report, which also logs
-    the returned images to TensorBoard: both come from the same arrays, so the saved images and the logged ones are
-    identical.
+    thresholds 'precision_recall_thresholds.png' in its evaluation folder, for the per-class report. The segmentation
+    also logs the returned images to TensorBoard, both coming from the same arrays so that the saved images and the
+    logged ones are identical, while the classification leaves them out of TensorBoard.
 
     Args:
         class_curves (List[ScoreCurves]): The curves and metrics of every class.
@@ -588,7 +614,7 @@ def save_score_curve_images(class_curves: List[ScoreCurves], class_names: List[s
     Returns:
         Tuple[Dict[str, Path], Dict[str, np.ndarray]]: The paths of the images keyed by '<name> Image', for the files
             of the report, and the [H, W, 3] uint8 RGB images keyed by name ('ROC Curves', 'Precision Recall Curves'
-            and, with thresholds, 'Precision Recall Thresholds').
+            and, with thresholds, 'Precision Recall Thresholds'), for TensorBoard.
     """
     output_folder.mkdir(parents=True, exist_ok=True)
     image_paths, images = {}, {}
@@ -597,7 +623,7 @@ def save_score_curve_images(class_curves: List[ScoreCurves], class_names: List[s
         if image_name == THRESHOLDS_IMAGE_NAME and not target_precisions:
             continue
 
-        # Draw the curves, then save them as the TensorBoard image
+        # Draw the curves, then save the image returned for TensorBoard
         images[image_name] = draw_score_curves(
             class_curves=class_curves, class_names=class_names, image_name=image_name,
             title=f"{image_settings['title']}{title_suffix}", target_precisions=target_precisions,
