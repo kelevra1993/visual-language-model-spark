@@ -216,6 +216,7 @@ class ConvolutionBlock(nn.Module):
             if inception:
                 layers.append(InceptionConvolution(input_channels=current_input_channels,
                                                    output_channels=output_channels, bias=bias,
+                                                   build_normalization_layer=self.build_normalization_layer,
                                                    device=device, dtype=dtype))
             else:
                 layers.append(nn.Conv2d(in_channels=current_input_channels, out_channels=output_channels,
@@ -310,8 +311,8 @@ class ConvolutionBlock(nn.Module):
     def apply_layer_module(module: nn.Module, input_tensor: torch.Tensor,
                            sequence_grouping: Optional[SequenceGrouping]) -> torch.Tensor:
         """
-        Applies one module of the layers of the block, the sequence normalization layers receiving the sequence of
-        every frame of the batch.
+        Applies one module of the layers of the block, the sequence normalization layers and the Inception modules,
+        whose inner convolutions are normalized like the block, receiving the sequence of every frame of the batch.
 
         Args:
             module (nn.Module): The convolution, normalization or activation module.
@@ -321,7 +322,7 @@ class ConvolutionBlock(nn.Module):
         Returns:
             torch.Tensor: The output of the module.
         """
-        if isinstance(module, SequenceBatchNormalization):
+        if isinstance(module, (SequenceBatchNormalization, InceptionConvolution)):
             return module(input_tensor=input_tensor, sequence_grouping=sequence_grouping)
         return module(input_tensor)
 
@@ -478,7 +479,8 @@ class ConvolutionBlock(nn.Module):
         """
         Lists the spatial operations of the block used by the Backbone to compute its receptive field.
 
-        Inception layers are described by their largest spatial path (1x1 then 5x5, equivalent to a 5x5 kernel).
+        Inception layers are described by their largest spatial path (1x1 then two 3x3, equivalent to a 5x5
+        kernel).
         Squeeze-and-Excitation and residual shortcuts do not change the convolutional receptive field.
 
         Returns:
