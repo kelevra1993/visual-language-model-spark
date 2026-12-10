@@ -13,7 +13,7 @@ The examples come from three sources, listed in this table.
 
 The CPU runs used the PyTorch loader; the DALI loader of that time has since been removed (`19b89a0`), every split being read by `CocoDetectionDataset` on the CPU loader workers.
 
-This table lists what changed since the examples were recorded. The 5000-iteration run shows the first four changes; its configuration keeps the old values of the DIoU-NMS, proposal selection and learning rate rows, and its reports use the COCO sizes of the last row.
+This table lists what changed since the examples were recorded. The 5000-iteration run shows the first four changes; its configuration keeps the old values of the DIoU-NMS, proposal selection and learning rate rows, and its reports use the COCO sizes of the object size row.
 
 | Change | What the CPU runs show |
 |---|---|
@@ -30,6 +30,9 @@ This table lists what changed since the examples were recorded. The 5000-iterati
 | One average precision method, the area under the interpolated curve (`/area` scalars), and one `Mean Average Precision` table for all the objects and the five sizes (Steps 4.10, 4.13) | three methods, so three times as many mAP scalars (Steps 4.7, 4.13) |
 | Five object sizes relative to the image side (Step 4.14) instead of the COCO small, medium and large: `Extra Small` to `Extra Large` rows with `Objects`, `Pixels` and `Share Of Side` columns, `By Size/under_1_16` scalars, `average_precision_50_under_1_16` columns. Anchor recall of the training and test splits at the first launch only, in `anchor_recall.csv` and `anchor_recall.png` (Step 2.21) | `Small (< 32²)`, `Medium (32² to 96²)`, `Large (>= 96²)`, also in the 5000-iteration run (Steps 4.7, 4.11, 4.13 to 4.15) |
 | Required `Distillation` section (knowledge distillation from a teacher run, `94a84f3e`), with `teacher_experiment_folder: null` in the shipped files | no section, no teacher: outputs unchanged |
+| Training and validation passes compute the losses only: no decoded boxes in training, no regrouping by image, no final detections (`53a2562a`) | Step 3.9 returns the per-proposal outputs of that time, Step 3.16 their regrouping |
+| Final detections leave out the boxes clipped by the image window to no width or height (`a7cff459`) | Steps 4.3 and 4.4 recorded before it |
+| `Optimization.weight_initialization` (`"pytorch"` in the shipped files, or `"he"`), applied right after `build_model()` | the PyTorch default: outputs unchanged |
 
 The current synthetic configuration trains at 512 pixels on the instance segmentation dataset (blocks of 16 and 32 filters, two anchor scales per level, batch size 64, 2000 iterations, augmentation probabilities 0.25, 0.5 for flips). `Read This First` describes it. The configuration of Stages 1 and 2 matches `vision_training/configurations/object_detection/configuration_example.yaml` (same backbone, levels and heads, at 1024 pixels).
 
@@ -57,9 +60,9 @@ objectness [64, 2304] · offsets [64, 2304, 4] ─► RPN losses: BCE + smooth L
    ▼ RegionProposalFilter, per level: top 1000, NMS 0.7, then the best 500 per image (evaluation: 500 per level, 250)
    ▼ training: + ground truth boxes, 128 proposals per image sampled, at most 64 positive (IoU >= 0.5)
 DetectionHead of the level of every proposal: RoIAlign 7x7 ─► 2 conv x 32 ─► FC 1568 > 64 > 32 ─► class + box layers
-logits [64, 128, 36] · offsets [64, 128, 36, 4] ─► detection losses: cross entropy + smooth L1 of the true class
-   ▼ evaluation: postprocess_detections: softmax, boxes clipped to the image window, score >= 0.05 (class thresholds
-     or 0.5 deployed), DIoU-NMS 0.5 per class, top 100
+logits [64 x 128, 36] · offsets [64 x 128, 36, 4] ─► detection losses: cross entropy + smooth L1 of the true class
+   ▼ evaluation: postprocess_detections: softmax, boxes clipped to the image window (empty ones dropped), score >= 0.05
+     (class thresholds or 0.5 deployed), DIoU-NMS 0.5 per class, top 100
 final_detection_boxes [B, 100, 4], _scores [B, 100], _labels [B, 100] · number_detections [B]
    ▼
 evaluate_detections ─► mAP@0.5 / 0.75 / 0.95 / [0.5:0.95] (area) · by size · mAR · AP per class
@@ -118,7 +121,7 @@ If one wishes to change what the detector learns or how it filters its outputs, 
 | `Detector.foreground_iou_threshold`, `number_training_positives`, `total_training_samples` | 0.5, 64, 128 | proposals sampled per image for the detection losses, ground truth boxes included |
 | `Detector.inference.score_threshold`, `maximum_detections`, `Detector.nms_iou_threshold` | 0.5, 100, 0.5 | post-processing of the deployed detector, the score threshold kept by the classes without a threshold in `class_thresholds.json`; the sample images and the error images use it for every class |
 | `Detector.nms_criterion`, `nms_distance_exponent` | `distance_iou`, 0.6 | final NMS: plain IoU (`iou`), or the IoU minus the normalized centre distance to the power of the exponent (DIoU-NMS); the run of Stages 3 to 5 ran `iou` |
-| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.99 | detections kept for the mAP (refused above `Detector.inference.score_threshold`); precision of the class thresholds of `class_thresholds.json`, those of the confusion matrix and of the export |
+| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.9 | detections kept for the mAP (refused above `Detector.inference.score_threshold`); precision of the class thresholds of `class_thresholds.json`, those of the confusion matrix and of the export |
 | `ExperimentConfiguration.evaluation.size_report` | `False` | `True` adds the object size rows to the mAP, mAR and proposal recall tables, and the block rows to the proposal recall; the CSV files and scalars keep them either way |
 | `ExperimentConfiguration.evaluation.save_predictions` | `False` | `True` writes `predictions.jsonl` at every evaluation: every detection of every test image from `score_threshold`, restored to the original image (Step 4.7) |
 | `Optimization.loss_weights` | 1.0 for each of the four losses | weights in the total loss, the losses being tracked unweighted |
@@ -137,7 +140,7 @@ So that a run folder can be read without opening the code, this table lists the 
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | after every evaluation | one row per checkpoint (averaged weights in `ema_` columns), and its curves |
 | `Evaluation/Iteration_<n>/` | every `weight_saving_iterations` checkpoint | `class_metrics.csv` (Step 4.11), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (Step 4.12), `proposal_recall.csv` (Step 4.15), `Samples/<image>.png` (Step 4.6), `Errors/` with `error_dumps`, `predictions.jsonl` with `save_predictions` (Step 4.7), the same files in `EMA/` |
 | `Results.txt` | every evaluation | one block per evaluation, two with the moving average (Step 4.13) |
-| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss and the four losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, `Loss/RPN Regression`, `Loss/Detection Classification`, `Loss/Detection Regression`) and the learning rate, with a teacher also `Loss/Distillation`; the evaluation scalars as `Test <name>` (`Test mAP@0.5/area`, `Test AP@0.5/<class>`; 72 for 20 classes and three levels, 90 for 35 classes and four levels), 8 samples as `Test Samples/<image>` and the confusion matrix as `Test Images/Confusion Matrix` |
+| `Tensorboard/Train`, `Test`, `Test_EMA` | during the run | the total loss and the four losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, `Loss/RPN Regression`, `Loss/Detection Classification`, `Loss/Detection Regression`) and the learning rate, with a teacher also `Loss/Distillation`; the evaluation scalars as `Test <name>` (`Test mAP@0.5/area`, `Test AP@0.5/<class>`; their number grows with the classes, the levels and the sizes holding objects), 8 samples as `Test Samples/<image>` and the confusion matrix as `Test Images/Confusion Matrix` |
 
 This table gives the iteration 5000 results of the two runs this document quotes. Both were evaluated before the confusion matrix took the class thresholds, so the counts are at 0.5 for every class.
 
@@ -151,9 +154,9 @@ Suppose a detection run behaves unexpectedly: these behaviours are the first to 
 
 - The synthetic configuration stops at 2000 iterations, where few detections reach 0.5. In the DET tutorials run, `mAP@0.5/area` is 12.47 % at iteration 1000 (no detection reaching 0.5) and 37.81 % at 2000.
 - Small objects get few anchors: the finest level has a stride of 32 and anchors of 32 and 64 pixels. Block 5 gives a foreground anchor to 8.11 % of the 150,120 training objects under 1/16 of the side (under 32 pixels at 512) of the current dataset. The tutorials run adds block 4 (stride 16, anchors of 16 and 32 pixels): 43.99 %, and its 5,778 test objects under 32 pixels reach `mAP@0.5` 71.25 % at iteration 5000 (80.09 % from 32 to 96 pixels, 73.17 % above, the COCO sizes of that evaluation).
-- With `"joint"` (the run of Stages 3 to 5, audit M3), 166.9 of the 250 proposals per image come from block 5 (Step 4.15). `"per_level"` still ranks all levels together in its last top-k, so it reserves no slots: in the tutorials run, 238.7 of 250 come from block 4, its finest level.
-- The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` is not that of pycocotools (`match_detections_to_ground_truth()`, audit L6).
-- A head or block whose first convolution changes the channel count adds no residual shortcut with 2 layers (`ConvolutionBlock.count_residual_additions()`): the heads of blocks 6 and 7 of Stage 1 (128 to 64 channels, no neck). The feature pyramid of `configuration_example.yaml` gives them 64 channels, so they add it.
+- With `"joint"` (the run of Stages 3 to 5), one top-k ranks the anchors of every level together, and block 5 holds two thirds of them (1536 of 2304): 166.9 of the 250 proposals per image come from block 5 (Step 4.15). `"per_level"` still ranks all levels together in its last top-k, so it reserves no slots: in the tutorials run, 238.7 of 250 come from block 4, its finest level.
+- The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` is not that of pycocotools (`match_detections_to_ground_truth()`): a detection whose best ground truth box is already taken is a false positive, where pycocotools gives it the best free box still reaching the threshold.
+- A head or block whose first convolution changes the channel count adds no residual shortcut with 2 layers (`ConvolutionBlock.count_residual_additions()`): the heads of blocks 6 and 7 of Stage 1 (128 to 64 channels, no neck). The feature pyramid of `configuration_example.yaml` gives them 64 channels, so they add it. Only a backbone block can get a projection shortcut instead (`Backbone.modules.residual_projections`, off in the shipped files).
 - Every DET file must hold the `Distillation` section. A file or run folder written before it is refused until `scripts/configuration_processing/convert_fixed_settings.py` adds it without teacher, a teacher run included.
 - The teacher is loaded at every training launch, a resumed run included, so its run folder must stay. It must have the same task, the same class names in the same order and the same `Data.image_settings.keep_ratio` (`load_distillation_teacher()`). Instance segmentation has no `Distillation` section.
 - Only the class probabilities are distilled. The box losses are unchanged, and the teacher boxes reach the student only through the unlabelled images. With `weight: 1.0`, the detection classification loss weighs 0, the unlabelled images included.
@@ -192,9 +195,10 @@ main()                                    entry point of every task, --configura
 │       ├── build_model() -> TwoStageDetector.__init__()
 │       │       build_backbone(), FeatureNeck(), Anchors + RegionProposal() + DetectionHead() per level (or one shared head),
 │       │       _aggregate_all_anchors(), RegionProposalFilter()
+│       ├── initialize_weights()   Optimization.weight_initialization: PyTorch default or He
 │       ├── load_teacher_model() -> load_distillation_teacher()   with a teacher, frozen in evaluation mode
 │       ├── initialise_pretrained_components() / build_optimizer() / ExponentialMovingAverage() / MetricTracker()
-│       ├── print_experiment_information() / print_summary() / export sizes
+│       ├── print_experiment_information() / release_shared_manifests() / print_summary() / export sizes
 │       ├── diagnose_data_splits() / view_input_batches() / view_training_targets() / benchmark_speed()
 │       │       diagnosis modes, then exit
 │       ├── analyse_training_data() -> measure_anchor_recall()   anchor_recall.csv and .png, first launch
@@ -414,7 +418,7 @@ sample_image_identifiers  -> [1, 4, 6, 9, 12, 15, 17, 20]
 ```
 
 ### Step 2.12 — `build_model()` → `TwoStageDetector.__init__()`
-The detector holds the backbone (Step 2.13), the neck (`FeatureNeck`, no layer for `none`), a region proposal head per level (Step 2.14), the proposal filter (Step 2.16) and a detection head per level (Step 2.15). With `RegionProposal.shared` or `Detector.shared`, the dictionary holds one head under the key `shared`, used by every level. It reads the inference settings: `Detector.inference.score_threshold`, `maximum_detections`, `Detector.nms_iou_threshold`, `nms_criterion` and `nms_distance_exponent`.
+The detector holds the backbone (Step 2.13), the neck (`FeatureNeck`, no layer for `none`), a region proposal head per level (Step 2.14), the proposal filter (Step 2.16) and a detection head per level (Step 2.15). With `RegionProposal.shared` or `Detector.shared`, the dictionary holds one head under the key `shared`, used by every level. It reads the inference settings: `Detector.inference.score_threshold`, `maximum_detections`, `Detector.nms_iou_threshold`, `nms_criterion` and `nms_distance_exponent`. `BaseTrainer.__init__()` then draws the starting weights with `Optimization.weight_initialization` (`initialize_weights()`: `"pytorch"` keeps those of every layer, `"he"` draws every convolution and linear layer from the He normal law, biases at 0), before the transferred components (Step 2.17) and a resumed checkpoint replace them.
 
 **Example: the components of the model**
 ```text
@@ -491,7 +495,7 @@ Adam, 1 parameter group, base_learning_rates [0.0002], weight decay 0.0
 ```
 
 ### Step 2.18 — `print_experiment_information()` (→ `describe_split()` → `count_split_images_and_annotations()`)
-Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`. With a teacher, `print_distillation_settings()` adds the `Distillation Teacher` line, its checkpoint, input size, temperature and loss weights, then the `Unlabelled Data Folder` line with its image count and images per training batch.
+Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`. With a teacher, `print_distillation_settings()` adds the `Distillation Teacher` line, its checkpoint, input size, temperature and loss weights, then the `Unlabelled Data Folder` line with its image count and images per training batch. The split lines are the last reader of the parsed `labels.json` files: right after the panel, `release_shared_manifests()` frees them and gives their heap memory back (`classification_workflow.md`, Step 1.1), the datasets keeping their packed records (Step 2.9).
 
 ### Step 2.19 — `print_summary()` / `print_receptive_field_summary()`
 The detector adds a neck panel, a region proposal panel (anchors per level) and a detection panel (heads per level). The receptive field panel marks the anchor scales of every detection block. The Export Sizes panel follows.
@@ -612,7 +616,7 @@ Geometric augmentations move the boxes with the image. `clean_bounding_boxes()` 
 ### Step 3.9 — `forward_pass()` → `TwoStageDetector.forward(ground_truth_bounding_boxes=..., ground_truth_labels=...)`
 With the ground truth, the detector samples its training targets and returns its four losses (Steps 3.10 to 3.18). The total loss is their sum weighted by `Optimization.loss_weights` (`get_loss_weights()`, 1 in the shipped configurations).
 
-**Example: the dictionary returned at iteration 1 of the CPU run**
+**Example: the dictionary returned at iteration 1 of the CPU run** (recorded when the training pass still grouped the head outputs by image; the current one returns the four losses only)
 ```text
 classification_scores                 [2, 128, 10] torch.float32       <- the 128 proposals sampled for every image
 box_regressions                       [2, 128, 10, 4] torch.float32
@@ -709,7 +713,7 @@ by image:   classification_scores (2, 128, 10)   box_regressions (2, 128, 10, 4)
 | otherwise (0.3 to 0.5, and below 0.1) | ignored |
 | the best anchor of a ground truth box (IoU above 0) | foreground, whatever its IoU |
 
-The object detection configurations keep the minimum of 0.1; the instance segmentation ones set 0.0 (audit H1). A small box sharing its best anchor with a larger one gets none. `sample_positive_and_negative_training_targets()` keeps per image at most `number_training_positives` (128) foreground anchors, filled to `total_training_samples` (256) with background ones: every anchor draws a random key, and `torch.topk` finds the smallest keys of each kind without sorting all the anchors. `compute_region_proposal_losses()` then computes both losses. The classification loss is the binary cross entropy of the sampled objectness. The regression loss is the smooth L1 (beta 1/9, `LOCALISATION_LOSS_BETA`) on the offsets of the sampled foreground anchors, summed and divided by their number (`REGION_PROPOSAL_BOX_LOSS`).
+The object detection configurations keep the minimum of 0.1, chosen by the detection benchmark: the anchors overlapping no object are ignored and only hard negatives touching an object are sampled. The instance segmentation ones set 0.0, so any anchor overlapping no object can be a negative. A small box sharing its best anchor with a larger one gets none. `sample_positive_and_negative_training_targets()` keeps per image at most `number_training_positives` (128) foreground anchors, filled to `total_training_samples` (256) with background ones: every anchor draws a random key, and `torch.topk` finds the smallest keys of each kind without sorting all the anchors. `compute_region_proposal_losses()` then computes both losses. The classification loss is the binary cross entropy of the sampled objectness. The regression loss is the smooth L1 (beta 1/9, `LOCALISATION_LOSS_BETA`) on the offsets of the sampled foreground anchors, summed and divided by their number (`REGION_PROPOSAL_BOX_LOSS`).
 
 **Example: the anchors of the first batch**
 ```text
@@ -722,7 +726,7 @@ losses: classification 0.6702   regression 0.4774
 ```
 
 ### Step 3.18 — `compute_detection_losses()`
-The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. With `"l1"` it is the plain L1 (smooth L1 of beta 0), whose gradient does not fade near the target; the audit paired it with a `detection_regression_loss` weight of 0.25. In the example: classification 1.0863, regression 1.4856.
+The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. With `"l1"` it is the plain L1 (smooth L1 of beta 0), whose gradient does not fade near the target. The loss is divided by the foreground proposals (at most 64 of the 128 sampled), not by all the sampled ones, so the plain L1 can outweigh the classification loss: paired with a `detection_regression_loss` weight of 0.25, one 2000-step seed gained 3.57 points of `mAP@[0.5:0.95]`, and lost 6.36 points at the weight 1.0. In the example: classification 1.0863, regression 1.4856.
 
 With a teacher, `compute_distillation_loss(output_mode="multi_class")` adds the `distillation_loss`: T² · KL(softmax(teacher / T) ‖ softmax(student / T)) with T the `temperature`, summed over the classes, averaged over the sampled proposals, in float32. The T² keeps its gradients at the scale of the ground truth loss. It weighs `weight` in the total loss and the detection classification loss 1 − `weight` (Step 2.17). The box regression is not distilled.
 
