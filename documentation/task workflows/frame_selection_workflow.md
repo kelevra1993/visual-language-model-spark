@@ -103,7 +103,7 @@ To find your way in a run folder, this table gives what the training and every e
 In case the chosen frames or the scores look wrong, these behaviours of the task are the first to check.
 
 - **Every sequence must hold exactly `frames_per_class` frames of every wanted class**, or the training stops (Step 2.8). A wanted class left out of the label mapping turns its frames into unselected ones.
-- **The Hungarian decoding maximises the probability of the whole labelling, not the number of right frames.** On the 20 sequences of Stage 5, the checkpoint of iteration 3 gets 3 true triangle frames with the greedy decoding and 1 with the Hungarian one (Step 5.6). The best checkpoint, thresholds and deployment follow `Selection.decoding` only.
+- **The Hungarian decoding maximises the probability of the whole labelling, not the number of right frames.** On the 20 sequences of Stage 5, the checkpoint of iteration 3 got 3 true triangle frames with the greedy decoding and 1 with the Hungarian one (Step 5.6, recorded with the greedy completion in class order and the selection loss on the raw logits). The best checkpoint, thresholds and deployment follow `Selection.decoding` only.
 - **Tied probabilities give every tied frame the best rank**: equal probabilities everywhere score a Top-k Selection Accuracy of 100 % and a Mean True Frame Rank of 1.0 (`compute_frame_ranks()`).
 - **The export needs the thresholds of an evaluation.** It reads `class_thresholds.json` of the exported iteration (`find_evaluation_file()`) before writing any file, the one of `Checkpoint_Evaluation/` when `Evaluation/` holds one too (a yellow line names both). The decoder and the ensembles are installed with the networks, or not at all. A checkpoint never evaluated gets thresholds of 0: run `evaluate_checkpoint.py` first. Averaged weights use the thresholds of their own evaluation (`EMA/` of the iteration folder).
 - **A threshold flags the choices below it, right or wrong, and lets confident wrong choices through.** In the run of the frame selection tutorials (`~/Data/tutorial_runs`, 200 test sequences), at iteration 1000 (95.83 % Hungarian selection accuracy) the thresholds flag 21 of the 25 wrong choices and 148 of the 575 right ones.
@@ -208,10 +208,10 @@ get_trainer_class(task="frame_selection") -> <class 'vision_training.trainers.fr
 
 ## Stage 2 — Trainer Initialization
 
-> The examples below are real outputs of building the trainer on the redirected `configuration_synthetic_sequences.yaml` (256 pixel frames, maximum sequence length 50, batch size 16), run folder in a temporary folder. The construction took 0.3 s on CPU.
+> The examples below are real outputs of building the trainer on the redirected `configuration_synthetic_sequences.yaml` (256 pixel frames, maximum sequence length 50, batch size 16), run folder in a temporary folder. The construction took 2.0 s on CPU when built again on 2026-12-10, 1.8 s of them for the Export Sizes panel (Step 2.14).
 
 ### Step 2.1 — `FrameSelectionTrainer.__init__()`
-It reads `Selection.decoding` and `Selection.frames_per_class`, then runs the sequence labelling constructor. `LABEL_TYPE = "selection"` makes the loaders read whole sequences with one class per frame. `CLASS_SUPPORT_COLUMN = "True Frames"` names the column counting the true frames of every wanted class. The trainer overrides the loaders (to find the unselected class), the model (to mark it), the tracked metrics, the evaluation accumulator, the error and sample images and the whole evaluation results.
+It reads `Selection.decoding` and `Selection.frames_per_class`, then runs the sequence labelling constructor. `LABEL_TYPE = "selection"` makes the loaders read whole sequences with one class per frame. `CLASS_SUPPORT_COLUMN = "True Frames"` names the column counting the true frames of every wanted class. The trainer overrides the loaders (to find the unselected class), the model (to mark it), the checkpoint loading (to check it, Step 2.14), the top-k (`evaluation.top_k` instead of the fixed 5 of the other classification-like tasks), the tracked metrics, the evaluation accumulator, the error and sample images and the whole evaluation results.
 
 **Example: the attributes after the construction**
 ```text
@@ -247,13 +247,13 @@ The augmenter of the sequence tasks. The configuration activates 6 of the 28 typ
 ### Step 2.6 — `setup_training_paths()`
 As for every task (`classification_workflow.md`, Step 2.6): a resumed run keeps the classes of its `label_dictionary.json`, then the run folder gets the configuration copy and `label_dictionary.json`. `data.json` follows the loaders (Step 2.7).
 
-**Example: the run folder after this step** (the configuration file held 19,732 bytes on 2026-11-20)
+**Example: the run folder after this step** (the copy keeps every byte of the launched file: 20,766 bytes for the shipped configuration of 2026-12-10, 19,287 for the older version of this record)
 ```text
 SEL_IN-KAR-256_..._MC4_FPC1-SLW1/
 ├── Tensorboard/
 ├── Weights/
 ├── label_dictionary.json          50 bytes
-└── training_configuration.yaml    19,287 bytes
+└── training_configuration.yaml    the launched file as it is
 ```
 
 ### Step 2.7 — `build_dataloaders()` → `get_sequence_dataloaders(label_type="selection")` + `save_data_record()`
@@ -296,7 +296,7 @@ The PyTorch `DataLoader` of the classification, with `collate_padded_sequences`:
 `get_sample_class_indices()` lists the wanted classes of the frames of every test sequence. Every sequence counts for its most frequent class, the lowest index on a tie. Here every sequence holds each wanted class once, so all fall under `circle`, and the 8 samples are spread evenly: identifiers 0, 8, 17, 25, 34, 42, 51 and 59.
 
 ### Step 2.11 — `build_model()` → `FrameSelector.__init__()`
-The frame selector is the sequence labeller (`sequence_labelling_workflow.md`, Step 2.11). It adds `selection_loss_weight` and the `wanted_class_mask` buffer; the trainer sets 0 on the unselected class. The mask limits the selection loss to the wanted classes and gives it the unselected logit of every frame. Saved with the weights, it tells exported models which class is unselected (`get_unselected_class_index()`). `Selection.unselected_category` gives no run name token, so `FrameSelectionTrainer.load_model()` checks the mask of every loaded checkpoint (Step 2.14).
+The frame selector is the sequence labeller (`sequence_labelling_workflow.md`, Step 2.11). It adds `selection_loss_weight` and the `wanted_class_mask` buffer; the trainer sets 0 on the unselected class. The mask limits the selection loss to the wanted classes and gives it the unselected logit of every frame. Saved with the weights, it tells exported models which class is unselected (`get_unselected_class_index()`). `Selection.unselected_category` gives no run name token, so `FrameSelectionTrainer.load_model()` checks the mask of every loaded checkpoint (Step 2.14). `BaseTrainer` then draws the starting weights with `initialize_weights()` (`Optimization.weight_initialization`: `"pytorch"` here keeps the weights each layer drew when built, `"he"` redraws every convolution and linear layer from the He normal law), before any transferred component or checkpoint replaces them.
 
 **Example: the components of the model**
 ```text
@@ -318,6 +318,8 @@ Adam, 1 parameter group, base_learning_rates [0.001], weight decay 0.0
 ```
 
 ### Step 2.13 — `print_experiment_information()` (→ `describe_split()` → `count_split_sequences()`)
+The split lines are the last readers of the manifests read once by `main()`, so `release_shared_manifests()` frees them right after.
+
 **Example output** (shortened)
 ```text
 - Train Data Folder       : train (500 sequences, 3950 frames, 500 sequences of at most 50 frames)
@@ -340,7 +342,7 @@ A new run prints `We Generate A New Model That Will Be Trained From Scratch.` an
 
 ## Stage 3 — Training Loop
 
-> The examples below are real outputs of the shortened CPU run (64 pixel frames, batch size 4, 12 iterations; an epoch is 125 iterations). Its run name is `SEL_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1`. It predates the input samples (2026-11-18, `classification_workflow.md`, Step 3.1) and the selection loss on the log-odds (2026-12-10, Step 3.10): its selection losses are those of the raw logits.
+> The examples below are real outputs of the shortened CPU run (64 pixel frames, batch size 4, 12 iterations; an epoch is 125 iterations). Its run name is `SEL_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1`. It predates the input samples (2026-11-18, `classification_workflow.md`, Step 3.1) and the selection loss on the log-odds (2026-12-10, Step 3.10): its selection losses are those of the raw logits, and every value after the first step comes from weights trained with them. A run with the current code is still to record.
 
 ### Step 3.1 — `trainer.run_training_loop()` → `run_training_iterations()`
 The loop of every task (`classification_workflow.md`, Step 3.1). This table shows what happens at each iteration of the run.
@@ -426,8 +428,8 @@ The share of real frames whose most probable class is their class, unselected fr
 accuracy = 0.6364          (21 of the 33 real frames: the share of the unselected frames, 3 frames per sequence being selected)
 ```
 
-### Step 3.12 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-Over the 12 iterations the classification loss goes down from 1.3489 to 0.9288, while the selection loss stays between 1.8282 and 2.2086. The total loss of iteration 1 is 1.3489 + 2.0299 = 3.3788.
+### Step 3.12 — `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+It runs once `training_loss.backward()` is queued (Step 3.13) and reads the metrics of the batch from the device in one transfer; a NaN or infinite total loss stops the step there, before the optimizer step. Over the 12 iterations the classification loss goes down from 1.3489 to 0.9288, while the selection loss stays between 1.8282 and 2.2086. The total loss of iteration 1 is 1.3489 + 2.0299 = 3.3788.
 
 **Example: the Train curves** (shortened)
 ```text
@@ -437,6 +439,8 @@ Accuracy             1: 0.6364, 2: 0.6364, 3: 0.6250, 4: 0.6250, ..., 10: 0.5714
 ```
 
 ### Step 3.13 — `training_loss.backward()` + `step_optimizer()` + validation pass
+The backward pass is queued right after the forward pass, before the metrics of Step 3.12 are read; the optimizer then steps.
+
 **Example: the validation batch**
 ```text
 Tensorboard/Validation at iteration 10: Total Loss 3.3946, Classification Loss 1.2079, Selection Loss 2.1867, Accuracy 0.6667
@@ -472,7 +476,7 @@ Last Checkpoint Saved At Iteration 12. Exiting Training.
 
 ## Stage 4 — Test Evaluation of a Checkpoint
 
-> The examples below are real outputs of the evaluation of iterations 6 and 12 of the Stage 3 run on its 60 test sequences (463 frames), with `per_class_report: True`, `top_k: 2`, `save_predictions: True` and error images on. Both checkpoints give `unselected` as the most probable class of every frame. The outputs predate the recall intervals and the evaluation curves; the background and swapped picks are counted from the captured confusion matrix. They also predate the greedy completion by decreasing probability (2026-12-10, Step 4.9): the greedy choices are those of the completion in class order.
+> The examples below are real outputs of the evaluation of iterations 6 and 12 of the Stage 3 run on its 60 test sequences (463 frames), with `per_class_report: True`, `top_k: 2`, `save_predictions: True` and error images on. Both checkpoints give `unselected` as the most probable class of every frame. The outputs predate the recall intervals and the evaluation curves; the background and swapped picks are counted from the captured confusion matrix. They also predate the greedy completion by decreasing probability (2026-12-10, Step 4.9): the greedy choices are those of the completion in class order. Their checkpoints were trained with the selection loss on the raw logits (Stage 3), so every value is still to record again with the current code.
 
 ### Step 4.1 — `run_test_evaluation()`
 The evaluation loop of every task (`classification_workflow.md`, Step 4.1).
@@ -567,7 +571,7 @@ A decoding turns the `[T, K]` probabilities into the `[W, N]` frames chosen for 
 hungarian: selected [W, N] [[9], [8], [0]]   decoded frame classes [3, 0, 0, 0, 0, 0, 0, 0, 2, 1]
 greedy:    selected [W, N] [[9], [8], [0]]   decoded frame classes [3, 0, 0, 0, 0, 0, 0, 0, 2, 1]
 ```
-Every frame prefers `unselected`, so the greedy decoding completes the three classes. This run predates the completion by probability: in class order, circle took frame 9 (0.1917), triangle frame 8 (0.2006, frame 9 being taken), star frame 0 (0.2256). None is a true frame. The two decodings never differ on this test split; on the reduced split of Stage 5 they differ at iteration 3.
+Every frame prefers `unselected`, so the greedy decoding completes the three classes. This run predates the completion by probability: in class order, circle took frame 9 (0.1917), triangle frame 8 (0.2006, frame 9 being taken), star frame 0 (0.2256). The current completion takes the pairs by decreasing probability on the same probabilities: star frame 0 (0.2256), triangle frame 9 (0.2078), then circle frame 8 (0.1793, its best free frame), so the greedy decoding now gives `[[8], [9], [0]]` and differs from the Hungarian one here. None is a true frame either way. With the completion in class order, the two decodings never differed on this test split; on the reduced split of Stage 5 they differed at iteration 3.
 
 ### Step 4.10 — `compute_selection_metrics()`
 The scores of one decoding over all test sequences. This table defines them.
@@ -689,7 +693,7 @@ After the two evaluations, `Tensorboard/Test` holds 22 scalars (13 global + 9 pe
 
 ## Stage 5 — Standalone Checkpoint Evaluation (Optional)
 
-> The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the Stage 3 run (checkpoints 3, 6, 9 and 12), with `--iteration all`, `--batch_size 16` and the first 20 test sequences (`labels.json` reduced, `data/` linked). Like Stage 4, they predate the recall intervals, the background and swapped picks, whose values are counted from the captured choices, and the greedy completion by decreasing probability. They also predate the folder per split (2026-11-20): given as `--test_data_folder`, this reduced split now goes to `Checkpoint_Evaluation_split_<parent folder>_test_reduced/`, not `Checkpoint_Evaluation/`. Each of the 20 sequences holds 3 true frames, 60 of their 155 frames, so each decoding makes 60 picks and leaves 95 frames truly unselected.
+> The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the Stage 3 run (checkpoints 3, 6, 9 and 12), with `--iteration all`, `--batch_size 16` and the first 20 test sequences (`labels.json` reduced, `data/` linked). Like Stage 4, they predate the recall intervals, the background and swapped picks, whose values are counted from the captured choices, the greedy completion by decreasing probability and the selection loss on the log-odds. They also predate the folder per split (2026-11-20): given as `--test_data_folder`, this reduced split now goes to `Checkpoint_Evaluation_split_<parent folder>_test_reduced/`, not `Checkpoint_Evaluation/`. Each of the 20 sequences holds 3 true frames, 60 of their 155 frames, so each decoding makes 60 picks and leaves 95 frames truly unselected.
 
 ### Step 5.1 — `scripts/evaluation/evaluate_checkpoint.py`
 The script of every task (`classification_workflow.md`, Stage 5). The test sequences are checked with the `Selection` section of the run, and both decodings are scored on every checkpoint.
