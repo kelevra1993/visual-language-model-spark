@@ -4,7 +4,8 @@ loader batch, search of the largest batch size, out of memory errors, memory cap
 vision_training/trainers/base_trainer.py, run on the dummy task (training step and test evaluation only, the task
 having no export) and on the synthetic classification task (TorchScript and ONNX Runtime formats too), checking that
 the benchmark exits without training nor run folder and prints its numbered progress lines and its report, plus the
-tables and notes of the report and the capture of the native error output of the probes.
+tables and notes of the report, the capture of the native error output of the probes, and the message
+ending the training measurements on a NaN loss.
 """
 
 import os
@@ -292,6 +293,24 @@ def test_memory_cap_stops_allocations_beyond_the_budget(monkeypatch: pytest.Monk
     speed_benchmark.release_cached_memory()
 
 
+def raise_non_finite_loss(self: DummyTrainer, batch: Dict[str, Any], iteration: int,
+                           tracker_dictionary: Optional[Dict[str, Any]]) -> torch.Tensor:
+    """
+    Stand-in for run_training_step in the test of a diverging benchmark, raising the error of a NaN loss as a training
+    step on a diverging batch does.
+
+    Args:
+        self (DummyTrainer): The trainer, ignored.
+        batch (Dict[str, Any]): The batch, ignored.
+        iteration (int): The iteration, ignored.
+        tracker_dictionary (Optional[Dict[str, Any]]): The trackers, ignored.
+
+    Returns:
+        torch.Tensor: Never returns.
+    """
+    raise base_trainer.NonFiniteLossError("The loss of the batch of iteration 1 is not finite (total_loss nan).")
+
+
 @requires_cuda
 def test_dummy_benchmark_exits_without_run_folder(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
@@ -335,6 +354,33 @@ def test_dummy_benchmark_exits_without_run_folder(tmp_path: Path, capsys: pytest
     assert "2 steps (number_iterations) at batch 2: at least" in printed_output
     assert "initial weights, no checkpoint in the run folder" in printed_output
     assert printed_output.count("Test evaluation (predict_batch)") == 2
+
+
+@requires_cuda
+def test_dummy_benchmark_reports_a_nan_loss_with_a_clear_message(tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that a training step of the speed benchmark whose loss turns NaN stops the training measurements with the
+    clear message of NON_FINITE_BENCHMARK_LOSS_MESSAGE instead of a traceback, the report still being printed with the
+    inference results and the message below the empty training table.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture shortening the benchmark and making its training diverge.
+    """
+    shorten_benchmark(monkeypatch=monkeypatch)
+    monkeypatch.setattr(DummyTrainer, "run_training_step", raise_non_finite_loss)
+    with pytest.raises(expected_exception=SystemExit):
+        build_benchmarking_dummy_trainer(temporary_directory=tmp_path, benchmark_speed=True)
+    printed_output = " ".join(INVISIBLE_SEQUENCE_PATTERN.sub(repl="", string=capsys.readouterr().out).split())
+
+    # The message in red and in the training panel, the inference measured and reported
+    assert printed_output.count("Training measurements stopped: the loss became NaN or infinite.") == 2
+    assert "1 · Training: how long will the training take?" in printed_output
+    assert "2 · Inference: how fast does the model answer?" in printed_output
+    assert "Test evaluation (predict_batch)" in printed_output
+    assert "Traceback" not in printed_output
 
 
 @requires_cuda
