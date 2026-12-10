@@ -43,6 +43,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | L7, PyTorch default initialization | Implemented | Optimization.weight_initialization: "pytorch" (default) or "he" (He normal on every convolution and linear layer trained from scratch). |
 | P2 | Not implemented | The augmentations and the self-supervised views keep their loop over the images of a batch. |
 | P1 | Implemented | The training step queues its backward pass before reading its metrics, read in one transfer (track_iteration_metrics), the NaN loss check before the optimizer step; one TensorBoard point per step kept. |
+| P5 | Implemented | The manifests shared by read_manifests_once are freed with their heap memory right after the launch summary, their last reader, before the checkpoint and the diagnosis modes. |
 
 ## Classification
 

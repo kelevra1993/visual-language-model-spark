@@ -40,7 +40,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
 | L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
 | P4 | Performance | High | Confirmed (GB10) | `main.py`, `base_trainer.py:365-395,836-843` | `torch.compile(default)` on NCHW cuts step time `-16.7 %` and peak VRAM `-24.9 %` on GB10; eager `channels_last` cuts `-12.0 %`; TF32+benchmark cuts FP32 `-12.7 %` |
-| P5 | Performance / Memory | High | Confirmed | `main.py:60-68`, `manifest_cache.py:54-70`, `base_trainer.py:408-444` | `read_manifests_once()` holds 11–15 GiB of parsed manifests through model init and inside `benchmark_speed()` / `view_input_images()` |
 | P6 | Performance | High | Confirmed | `grouped_batch_sampler.py:170-198`, `serialized_records.py:70,120` | `build_grouped_batch_sampler` scans and unpickles `SerializedRecords` up to 6 times; `SerializedRecords` copies 2× RAM on init and per fetch |
 | P7 | Performance | High | Confirmed | `augmentations.py:764-795`, `sequence_dataset.py:56-65,128-142` | GPU augmentation runs on discarded sequence padding frames; `collate_padded_sequences` performs 3–4 full-batch CPU copies |
 | P8 | Performance | High | Confirmed | `coco_dataset.py:394-405,608-611`, `preprocessing.py:195-196` | Single CPU loader worker pays redundant `np.array` copy, CPU HWC-to-CHW transpose, Python-loop box transforms, and double RLE decode |
@@ -96,12 +95,6 @@ Should you need faster step times, shorter evaluations, or more headroom inside 
   3. `torch.channels_last` (eager BF16) cut step time to **`193.30 ms` (`-12.0 %`, `1.14×` faster)** at identical `3.628 GiB` VRAM.
   4. **`torch.compile(mode="default")` on NCHW (BF16)** delivered the best result: **`182.91 ms` (`-16.7 %`, `1.20×` faster)** AND cut peak VRAM to **`2.725 GiB` (`-24.9 %` VRAM)**. Notably, `torch.compile` on NCHW (`182.91 ms`) outperformed `torch.compile` on `channels_last` (`189.91 ms`) on GB10.
 - **Fix:** Enable `fused=True` on CUDA optimizers, enable `cudnn.benchmark = True` + TF32 on fixed-shape tasks, use `torch.compile(mode="default")` on NCHW for fixed-shape models/backbones, and use `channels_last` for uncompiled eager modules.
-
-### P5. `read_manifests_once()` retains 11–15 GiB of parsed JSON through model init and exiting diagnosis modes
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/main.py:60-68`; `vision_training/data/manifest_cache.py:54-70`; `vision_training/trainers/base_trainer.py:343-444,1707,1716`
-- **Mechanism:** `with read_manifests_once():` wraps the entire `trainer_class(...)` constructor. After `print_experiment_information()` (`line 408`), nothing reads manifests again, yet `shared_manifests` blocks `CocoDetectionDataset`'s heap release during model/checkpoint init and stays resident when `benchmark_speed()` forks workers and measures free unified memory via `limit_process_memory()` (underestimating maximum batch size by 11–15 GiB).
-- **Fix:** Clear `shared_manifests` and call `release_freed_heap_memory()` immediately after `print_experiment_information()`.
 
 ### P6. `build_grouped_batch_sampler` scans `SerializedRecords` up to 6 times, plus 2× RAM and per-fetch `.tobytes()` copies
 - **Severity:** High · **Status:** Confirmed by static code proof

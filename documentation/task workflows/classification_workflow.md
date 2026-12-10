@@ -204,6 +204,7 @@ main()                                         entry point of every task: --conf
 │       ├── build_optimizer()                  Adam, AdamW or SGD; moving average of the weights
 │       ├── get_tracked_metrics() + MetricTracker.__init__()
 │       ├── print_experiment_information() -> describe_split() -> count_split_samples(), print_distillation_settings()
+│       ├── release_shared_manifests()         the shared manifests freed, their heap memory given back
 │       ├── print_summary() / print_receptive_field_summary()
 │       ├── estimate_export_sizes() + print_export_size_summary()
 │       ├── view_input_batches()               only with view_input_images, then exits
@@ -291,14 +292,14 @@ scripts/evaluation/score_image_split.py  [STEP 5.8]     scores a large split wit
 Every task starts here.
 - `enable_expandable_cuda_segments()` (`os_utilities.py`) adds `expandable_segments:True` to `PYTORCH_CUDA_ALLOC_CONF` before any GPU use.
 - `parse_configuration_path()` reads `--configuration_path`; `parser.error()` stops with "No configuration file at ..." for a missing file.
-- Loading and trainer construction run inside `read_manifests_once()` (`vision_training/data/manifest_cache.py`): every `labels.json` is parsed once by `read_manifest()`, shared, and freed before the workers fork. `evaluate_checkpoint.py` builds its trainer the same way.
+- Loading and trainer construction run inside `read_manifests_once()` (`vision_training/data/manifest_cache.py`): every `labels.json` is parsed once by `read_manifest()` and shared. The trainer frees them with their heap memory right after its launch summary, their last reader (Step 2.22); the block frees them at the latest when it ends. `evaluate_checkpoint.py` builds its trainer the same way.
 
 The block below shows the body of `main()`.
 
 ```python
 enable_expandable_cuda_segments()                           # before the first CUDA call
 experiment_configuration_path = parse_configuration_path()  # absolute path of --configuration_path
-with read_manifests_once():                                 # every labels.json parsed once, freed at the end
+with read_manifests_once():                                 # every labels.json parsed once, freed after the summary
     experiment_configuration, model_configuration = load_experiment_configuration(configuration_path=...)
     trainer_class = get_trainer_class(task=experiment_configuration["task"])  # -> ClassificationTrainer
     trainer = trainer_class(experiment_configuration=..., model_configuration=..., configuration_path=...)
@@ -701,6 +702,7 @@ It creates `Optimization.optimizer` (`adam`, `adamw`, or `sgd` with Nesterov mom
 It prints the launch panel so the settings can be checked before anything long starts.
 - Run name and clickable folders (with a diagnosis mode, `- Run Folder Not Created  : The Diagnosis Mode Exits Without Training` in yellow); for a resume, the changed settings and data.
 - One block per transferred component (`print_pretrained_components()`), one line per split (Step 2.23), iterations per epoch (`ceil`, or `floor` when the last batch is dropped), checkpoint frequencies, optimization settings, MLflow backend. Split sizes and iterations per epoch are kept for MLflow.
+- The split lines are the last reader of the manifests. Right after the panel, `release_shared_manifests()` (`manifest_cache.py`) frees those shared by `read_manifests_once()` and gives their heap memory back (`release_freed_heap_memory()`), before the checkpoint is loaded and the diagnosis modes measure the free memory: 2.6 GB for the 1.76 GB manifest of the COCO 2017 training split.
 - With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`ClassificationTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
 
 ```text

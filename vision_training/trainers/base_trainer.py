@@ -46,6 +46,7 @@ from vision_training.data.data_record import (CLASSES_RECORD_KEY, COMPARED_SPLIT
 from vision_training.data.label_mapping import (RUN_LABEL_DICTIONARY_FILE_NAME, read_run_label_dictionary,
                                                 write_run_label_dictionary)
 from vision_training.data.loaders import get_unlabelled_dataloader, uses_pinned_memory
+from vision_training.data.manifest_cache import release_shared_manifests
 from vision_training.deployment.export_size_estimates import estimate_export_sizes, print_export_size_summary
 from vision_training.deployment.export_specifications import (INFERENCE_MODEL_CLASSES, build_inference_model,
                                                               get_export_specification)
@@ -493,6 +494,11 @@ class BaseTrainer(ABC):
         # Print experiment information to user so that they can know everything about the experiment
         # as well as input and output shapes of the model.
         self.print_experiment_information()
+
+        # The manifests shared by read_manifests_once (main.py and the evaluation scripts) freed with their heap memory
+        # once their last reader, the split lines of the launch summary, has run, before the checkpoint is loaded and
+        # the diagnosis modes measure the free memory (the speed benchmark)
+        release_shared_manifests()
         self.model.print_summary()
 
         # Architecture diagnostics printed before training continues: the optional receptive field, then the
@@ -525,8 +531,8 @@ class BaseTrainer(ABC):
         # iteration for a new run
         self.start_iteration = self.restore_last_model()
 
-        # Heap memory freed during the launch given back before the loader workers are forked, the manifests shared
-        # by read_manifests_once (main.py) being given back when it ends, right after this construction
+        # Heap memory freed since the manifests were released (export size estimates, checkpoint loading) given back
+        # before the loader workers are forked
         release_freed_heap_memory()
 
     # ------------------------------------------------------------------------------------------------------------------
