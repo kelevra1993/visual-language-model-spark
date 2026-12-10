@@ -37,7 +37,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
 | L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
@@ -78,12 +77,6 @@ Whenever convergence is slower than expected or validation metrics plateau early
 ## Performance, Throughput, And Memory Optimizations
 
 Should you need faster step times, shorter evaluations, or more headroom inside the Spark's 121 GiB unified memory, prioritize these shared pipeline and training-loop optimizations.
-
-### P1. Per-iteration GPU-to-CPU sync stalls (`.item()`) and per-step TensorBoard writes
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`+8.55 ms/step` at `B=32`, `+10.11 ms/step` at `B=128`)
-- **Location:** `vision_training/trainers/base_trainer.py:968,2986,2998-2999`; `vision_training/trainers/metric_tracking.py:159,191`
-- **Mechanism:** `torch.isfinite(total_loss).item()` (`base_trainer.py:2986`) drains the CUDA stream between forward and backward on every step. Immediately after, `metric_tracker.accumulate` and `metric_tracker.log_to_tensorboard` call `.item()` twice on every tracked scalar and serialize TensorBoard protobufs to disk on every single iteration. On GB10 (`ImageClassifier`, `256×256` BF16), adding just two `.item()` syncs per step stalled training by **`+8.55 ms/step` (`+7.67 %`, `111.50 -> 120.05 ms`)** at `B=32` and **`+10.11 ms/step` (`+2.32 %`, `434.96 -> 445.07 ms`)** at `B=128` before TensorBoard write overhead.
-- **Fix:** Accumulate scalar metrics on GPU and transfer/log to TensorBoard every $K$ iterations (for example every `information_dump` or every 20–50 steps); at minimum, read each `.item()` once and throttle TensorBoard writes.
 
 ### P2. Per-sample Python loop in `DataAugmenter.augment_batch` and `create_views`
 - **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`3.1×` slower for `augment_batch`; `7.1–8.1×` slower / `388.03 ms` for `create_views` at `B=256`)

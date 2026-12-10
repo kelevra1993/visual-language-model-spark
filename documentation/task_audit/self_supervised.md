@@ -177,7 +177,6 @@ Vectorizing view generation and skipping the unused projection head at eval time
   2. `build_grouped_batch_sampler` unpickles `SerializedRecords` up to 6 times ([general.md P6](general.md#p6-build_grouped_batch_sampler-scans-serializedrecords-up-to-6-times-plus-2-ram-and-per-fetch-tobytes-copies)).
   3. EMA test evaluation decodes ~237k reference + test JPEGs twice on 1 worker ([general.md P9](general.md#p9-dual-pass-ema-test-evaluation-and-torchno_grad-overhead)), and `test_dataloader` shuffles unnecessarily.
   4. `compute_barlow_twins_loss` (`Low`) allocates `torch.diag_embed` + `off_diagonal` `[D, D]` intermediates instead of `cross_correlation.pow(2).sum() - diagonal.pow(2).sum()`.
-  5. Per-step `.item()` stalls before `backward()` ([general.md P1](general.md#p1-per-iteration-gpu-to-cpu-sync-stalls-item-and-per-step-tensorboard-writes)).
 
 ---
 

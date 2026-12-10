@@ -43,11 +43,9 @@ def test_interval_average_over_the_accumulated_batches() -> None:
     trackers = tracker.create_trackers()
 
     for loss_value, accuracy_value in [(1.0, 0.5), (2.0, 0.25), (6.0, 0.75)]:
-        MetricTracker.accumulate(tracker_dictionary=trackers,
-                                 metric_dictionary={"total_loss": torch.tensor(data=loss_value),
-                                                    "accuracy": torch.tensor(data=accuracy_value),
-                                                    "untracked_loss": torch.tensor(data=5.0)})
-    MetricTracker.accumulate(tracker_dictionary=None, metric_dictionary={"total_loss": torch.tensor(data=9.0)})
+        MetricTracker.accumulate(tracker_dictionary=trackers, metric_values={
+            "total_loss": loss_value, "accuracy": accuracy_value, "untracked_loss": 5.0})
+    MetricTracker.accumulate(tracker_dictionary=None, metric_values={"total_loss": 9.0})
     assert trackers[INTERVAL_BATCHES_KEY] == 3 and trackers["total_loss"] == pytest.approx(expected=9.0)
     assert "untracked_loss" not in trackers
 
