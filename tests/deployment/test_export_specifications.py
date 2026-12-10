@@ -22,7 +22,7 @@ import torch
 
 from pathlib import Path
 from torch import nn
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from tests import testing_utilities
 from vision_training.deployment.export_formats import (HALF_PRECISION_MODULE_TYPES, RECURRENT_MODULE_TYPES,
@@ -35,7 +35,7 @@ from vision_training.deployment.export_specifications import (FRAME_OUTPUT_TASKS
                                                               build_inference_model, compare_keypoints,
                                                               compare_segmentations,
                                                               convert_outputs_to_numpy, create_random_inputs,
-                                                              get_export_specification)
+                                                              get_export_specification, match_detections)
 from vision_training.deployment.input_contract import write_onnx_input_contract
 from vision_training.models.model_registry import TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
@@ -63,6 +63,9 @@ HALF_PRECISION_CASES = [("classification", None, None, "flatten"), ("semantic_se
                         ("object_detection", None, None, None), ("instance_segmentation", None, None, None)]
 # Tasks whose FP16 export moves a few candidates of the test model against FP32, below the share of the check
 HALF_PRECISION_TIED_CANDIDATE_TASKS = ["keypoint_detection"]
+# Detection tasks whose untrained test detectors fill their last detection slots with boxes of tied scores, which
+# the FP16 roundings choose among (compare_detections_above_tied_cut)
+HALF_PRECISION_TIED_CUT_TASKS = ["object_detection", "instance_segmentation"]
 
 
 def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optional[str], global_pooling: str,
@@ -967,6 +970,62 @@ def test_sequence_normalization_exports_match_the_eager_model(tmp_path: Path, ta
                                             **specification["comparison_tolerances"]) == []
 
 
+def compare_detections_above_tied_cut(reference: Sequence[np.ndarray], candidate: Sequence[np.ndarray],
+                                      tied_score_band: float, box_tolerance: float, score_tolerance: float,
+                                      mask_tolerance: Optional[float] = None) -> List[str]:
+    """
+    Compares the detections of the FP32 eager detector with those of its FP16 export in the FP16 TorchScript export
+    test, leaving out the detections tied with the last kept one. The untrained test detectors give nearly uniform
+    scores, so that once every one of their maximum_detections slots is filled, the boxes whose scores lie within
+    'tied_score_band' of the last kept score are many and the FP16 roundings choose which of them fill the last slots.
+    Every other detection of either model must have a detection of the same label, a score within the tolerance, and a
+    box (and mask) within the tolerances in the other model, paired by match_detections as in the check of the export.
+
+    Args:
+        reference (Sequence[np.ndarray]): The FP32 eager boxes, scores, labels, numbers of detections (and masks).
+        candidate (Sequence[np.ndarray]): The FP16 export outputs, in the same order.
+        tied_score_band (float): The largest score difference with the last kept detection of a tied detection.
+        box_tolerance (float): The largest accepted box coordinate difference in pixels.
+        score_tolerance (float): The largest score difference of two paired detections.
+        mask_tolerance (Optional[float]): The largest accepted mask probability difference, None for the detector.
+
+    Returns:
+        List[str]: A description of every mismatch, empty when the outputs agree.
+    """
+    mismatches = []
+    if not np.array_equal(reference[3].reshape(-1), candidate[3].reshape(-1)):
+        mismatches.append(f"numbers of detections differ: {reference[3].tolist()} vs {candidate[3].tolist()}")
+
+    # Detections of every image of each model above its tie band paired with any detection of the other model
+    for image_index in range(reference[0].shape[0]):
+        for model_name, first, second in [("FP32", reference, candidate), ("FP16", candidate, reference)]:
+            scores, number_detections = first[1][image_index], int(first[3].reshape(-1)[image_index])
+            compared = np.arange(scores.shape[0]) < number_detections
+            if number_detections == scores.shape[0]:
+                compared &= scores > scores[number_detections - 1] + tied_score_band
+            paired_indices = match_detections(
+                reference_detections=[first[0][image_index][compared], scores[compared],
+                                      first[2][image_index][compared]],
+                candidate_detections=[second[0][image_index], second[1][image_index], second[2][image_index]],
+                score_tolerance=score_tolerance)
+            if (paired_indices < 0).any():
+                mismatches.append(f"image {image_index}: {int((paired_indices < 0).sum())} {model_name} detections "
+                                  f"without a detection of the same label and score")
+                continue
+
+            # Boxes, and masks of the instance segmenter, of the paired detections
+            box_difference = np.abs(first[0][image_index][compared] - second[0][image_index][paired_indices]).max(
+                initial=0.0)
+            if box_difference > box_tolerance:
+                mismatches.append(f"image {image_index}: {model_name} box difference {box_difference:.2e} pixels")
+            if mask_tolerance is not None:
+                mask_difference = np.abs(first[4][image_index][compared] - second[4][image_index][paired_indices]).max(
+                    initial=0.0)
+                if mask_difference > mask_tolerance:
+                    mismatches.append(f"image {image_index}: {model_name} mask difference {mask_difference:.2e}")
+    return mismatches
+
+
 def get_detection_model_configuration_on_gpu(**keyword_arguments: Any) -> Tuple[Dict[str, Any], torch.device,
                                                                                 torch.dtype]:
     """
@@ -995,7 +1054,8 @@ def test_half_precision_torchscript_exports_keep_float32_inputs_and_outputs(
     FP32 behind FullPrecisionRecurrentLayer, the eager model staying FP32; the traced file keeps the input names, takes
     the FP32 inputs and returns outputs of the types of the eager model, matching the eager FP16 copy and the FP32
     eager model within the tolerances of the FP16 random batch check of the export (but a few tied candidates of the
-    untrained keypoint detector against FP32).
+    untrained keypoint detector, and the detections tied with the last kept one of the untrained detectors, against
+    FP32).
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -1062,8 +1122,15 @@ def test_half_precision_torchscript_exports_keep_float32_inputs_and_outputs(
         comparison_tolerances=specification["comparison_tolerances"])
     assert specification["compare_outputs"](reference=half_precision_outputs, candidate=traced_outputs,
                                             **half_precision_tolerances) == []
-    float32_mismatches = specification["compare_outputs"](reference=reference_outputs, candidate=traced_outputs,
-                                                          **half_precision_tolerances)
+    # The detections tied with the last kept one of the untrained detectors left out, within the score tolerance of the
+    # FP32 check: the FP16 one, 100 times wider, exceeds the spread of all their scores
+    if task in HALF_PRECISION_TIED_CUT_TASKS:
+        float32_mismatches = compare_detections_above_tied_cut(
+            reference=reference_outputs, candidate=traced_outputs,
+            tied_score_band=specification["comparison_tolerances"]["score_tolerance"], **half_precision_tolerances)
+    else:
+        float32_mismatches = specification["compare_outputs"](reference=reference_outputs, candidate=traced_outputs,
+                                                              **half_precision_tolerances)
     # The FP16 roundings tie neighbouring cells of the flat heatmaps of the untrained keypoint detector, moving a few
     # candidates (about 6 % of them against FP32), the scores of the candidates found at the same position agreeing
     if task in HALF_PRECISION_TIED_CANDIDATE_TASKS:
