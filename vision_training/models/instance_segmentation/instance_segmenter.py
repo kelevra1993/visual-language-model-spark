@@ -12,7 +12,6 @@ its stages with the mask targets are read by the training target viewer ('view_t
 import torch
 
 from torch import nn
-from rich.console import Console
 from rich.panel import Panel
 from typing import Any, Dict, List, Optional
 
@@ -22,6 +21,7 @@ from vision_training.models.components.convolution_block import BATCH_NORMALIZAT
 from vision_training.models.detection.two_stage_detector import SHARED_HEAD_KEY, TwoStageDetector
 from vision_training.models.instance_segmentation.mask_head import MaskFineInputs, MaskHead
 from vision_training.models.instance_segmentation.mask_operations import build_mask_targets
+from vision_training.utilities.os_utilities import create_terminal_console
 
 
 class InstanceSegmenter(TwoStageDetector):
@@ -416,7 +416,7 @@ class InstanceSegmenter(TwoStageDetector):
         size and spatial scale (those of every level for the shared head), under the normalization and the upsampling
         of the mask heads and the fine inputs they share (image branch, backbone skips at the mask resolution).
         """
-        console = Console(width=80)
+        console = create_terminal_console(width=80)
         normalization = str(self.mask_head_configuration["normalization"]["feature_map_normalization"]).capitalize()
         summary_text = (f"[bold]Normalization Strategy:[/bold] {normalization}\n"
                         f"[bold]Upsampling:[/bold] {self.mask_head_configuration['upsampling'].capitalize()}\n")

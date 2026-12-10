@@ -29,7 +29,7 @@ import numpy as np
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
-from rich.console import Console, Group
+from rich.console import Group
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
@@ -40,7 +40,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from vision_training.data.detection.coco_masks import encode_run_length_encoding
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS
 from vision_training.trainers.metric_tracking import MetricTracker
-from vision_training.utilities.os_utilities import format_path_link, print_color
+from vision_training.utilities.os_utilities import create_terminal_console, format_path_link, print_color
 
 # Filled shapes that have a hollow class of their own, the same outline with a hole of the same outline cut out of it
 # (the annulus being the hollow circle). The plus sign, the star and the L-shape have arms too thin for a hole
@@ -3534,7 +3534,7 @@ def print_split_summary(split_name: str, split_folder: str, number_samples: int,
                           pad=(0, 0, 0, SUMMARY_TABLE_INDENT))
     panel = Panel(renderable=Group(build_summary_lines(entries=entries), Text(), class_table),
                   title=f"[bold]{split_name.title()} Split[/bold]", border_style="cyan")
-    Console(width=SUMMARY_PANEL_WIDTH).print(panel)
+    create_terminal_console(width=SUMMARY_PANEL_WIDTH).print(panel)
 
 
 def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str, image_size: int,
@@ -3585,7 +3585,7 @@ def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str
                   title="[bold]Synthetic Dataset[/bold]",
                   subtitle=f"Generated in {format_generation_time(duration_seconds=total_summary['duration_seconds'])}",
                   border_style="green")
-    Console(width=SUMMARY_PANEL_WIDTH).print(panel)
+    create_terminal_console(width=SUMMARY_PANEL_WIDTH).print(panel)
 
 
 def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: Dict[str, int], maximum_objects: int,

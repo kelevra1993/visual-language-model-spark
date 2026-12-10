@@ -6,13 +6,13 @@ self-supervised training: the backbone, not the head, initialises the other task
 
 import torch
 
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, List
 
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
+from vision_training.utilities.os_utilities import create_terminal_console
 
 
 def print_projection_head_summary(head_configuration: Dict[str, Any], input_features: int) -> None:
@@ -42,8 +42,8 @@ def print_projection_head_summary(head_configuration: Dict[str, Any], input_feat
                     f"[bold]Normalization[/bold]        : {normalization_text}\n"
                     f"[bold]Embedding Size[/bold]       : {head_configuration['fully_connected'][-1]}\n"
                     f"[bold]Method[/bold]               : {method_text}")
-    Console(width=80).print(Panel(renderable=summary_text, title="[bold]Projection Head[/bold]",
-                                  border_style="green"))
+    create_terminal_console(width=80).print(Panel(renderable=summary_text, title="[bold]Projection Head[/bold]",
+                                                  border_style="green"))
 
 
 class ProjectionHead(nn.Module):

@@ -27,6 +27,7 @@ from rich.text import Text
 from typing import Any, Dict, List, Optional
 
 from vision_training.core.contracts import EvaluationResults, EvaluationTable
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Width of the report in characters, the same in the console and in Results.txt so that both layouts match, and the
 # indentation of the content below the header
@@ -623,6 +624,6 @@ def print_report(renderables: List[RenderableType]) -> None:
     Args:
         renderables (List[RenderableType]): The parts of the block (build_report_renderables).
     """
-    console = Console(width=REPORT_WIDTH, highlight=False, emoji=False)
+    console = create_terminal_console(width=REPORT_WIDTH, highlight=False, emoji=False)
     for renderable in renderables:
         console.print(renderable)

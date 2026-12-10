@@ -41,6 +41,7 @@ from vision_training.evaluation.report_formatting import (HEADER_SEPARATOR, HEAD
                                                           TABLE_HEADER_STYLE, format_percentage,
                                                           format_percentage_label, print_report)
 from vision_training.trainers.metric_tracking import MetricTracker
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Untimed run before every measurement, of at least this time and this number of iterations, so that the allocator,
 # the choice of the cuDNN algorithms and the TensorRT engine builds are done before the timed iterations
@@ -764,7 +765,7 @@ def create_progress_console() -> Console:
     Returns:
         Console: The console.
     """
-    return Console(highlight=False, emoji=False, soft_wrap=True)
+    return create_terminal_console(highlight=False, emoji=False, soft_wrap=True)
 
 
 def print_benchmark_plan(introduction_lines: List[str], step_titles: List[str], warning_lines: List[str]) -> None:
@@ -783,7 +784,7 @@ def print_benchmark_plan(introduction_lines: List[str], step_titles: List[str], 
                 for step_number, step_title in enumerate(step_titles, start=1)]
     content += [Text(text=f"Every timing: {describe_timing()}.", style=LEGEND_STYLE)]
     content += [Text(text=line, style=NOTE_STYLE) for line in warning_lines]
-    console = Console(width=REPORT_WIDTH, highlight=False, emoji=False)
+    console = create_terminal_console(width=REPORT_WIDTH, highlight=False, emoji=False)
     console.print(Panel(renderable=Group(*content), title=Text(text="Speed Benchmark", style="bold"),
                         title_align="left", border_style=PROGRESS_PANEL_BORDER_STYLE))
 

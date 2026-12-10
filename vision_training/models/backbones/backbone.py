@@ -9,13 +9,12 @@ another one, and split_skip_outputs, which separates the skip outputs from the d
 import torch
 from torch import nn
 from typing import Dict, Any, List, Optional, Tuple
-from rich.console import Console
 from rich.panel import Panel
 
 from vision_training.core.contracts import SequenceGrouping
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM, ConvolutionBlock
 from vision_training.models.components.input_normalization import InputNormalizer
-from vision_training.utilities.os_utilities import print_color
+from vision_training.utilities.os_utilities import create_terminal_console, print_color
 
 # Convolution block (1-indexed) from which inception modules replace the plain convolutions of a backbone using them
 INCEPTION_STARTING_BLOCK = 3
@@ -198,7 +197,7 @@ class Backbone(nn.Module):
         and channel depths accurately align with the required downstream region proposal and detection modules.
         """
         # Initialize the rich console for formatted output, specifying a wide width to comfortably accommodate the panel
-        console = Console(width=80)
+        console = create_terminal_console(width=80)
 
         # Create a dummy tensor on the appropriate device and in the precision of the weights (float32 or float64) to
         # mathematically trace the dimension transformations
