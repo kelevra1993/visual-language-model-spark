@@ -22,13 +22,11 @@ wheels/
 !implementation_comparison.md
 # Keep the plan of the evaluation outputs, sequence augmentations and sequence normalization under version control
 !implementation_evaluation_and_sequences.md
-# Keep the notes of the documentation folder (architecture benchmarking, suggestions and audit, task workflows) under
-# version control
+# Keep the notes of the documentation folder (architecture benchmarking, suggestions, task workflows) under version
+# control
 !documentation/**/*.md
 # Keep the guide of the tutorial build under version control
 !tutorials/README.md
-# Keep the guide of the audit tutorial build under version control
-!audit_tutorials/README.md
 
 # Model data
 experiments_folder/
