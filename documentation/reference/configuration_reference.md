@@ -177,13 +177,13 @@ The table lists every output, the tasks writing it and when.
 | `Predicted_Masks/<image>.png` | SEG | `save_predicted_masks` |
 | `evaluation_summary.csv` (one row per iteration, `ema_` columns) and `evaluation_curves.png` ([Run Folder](training_reference.md#run-folder)) | all | always |
 
-The Test scalars and images go to `Tensorboard/Test` (`Test_EMA` for the moving average) in the sections starting with `Test` ([TensorBoard Monitoring](training_reference.md#tensorboard-monitoring)). The top-k accuracy of CLS, M2O, M2M and CMP and the top-k selection accuracy of SEL stay in the report: they are not Test scalars.
+The Test scalars and images go to `Tensorboard/Test` (`Test_EMA` for the moving average) in the sections starting with `Test` ([TensorBoard Monitoring](training_reference.md#tensorboard-monitoring)). The top-k accuracy of CLS, M2O, M2M and CMP and the top-k selection accuracy of SEL stay in the report: they are not Test scalars. The curve images of CLS, M2O, M2M and CMP stay in the evaluation folder: they are not Test images.
 
 The table shows the columns of `class_metrics.csv` per task.
 
 | Tasks | Columns |
 |---|---|
-| CLS, M2O, M2M, CMP | samples, precision, recall with 95 % interval (`recall_lower`, `recall_upper`), F1, ROC AUC, average precision, threshold and recall at every target precision |
+| CLS, M2O, M2M, CMP | samples, precision, recall with 95 % interval (`recall_lower`, `recall_upper`), F1, ROC AUC, threshold and recall at every target precision |
 | SEL | true frames, accuracy of both decodings with interval, top-k accuracy, mean rank, threshold and recall at the target precision |
 | DET, INS | ground truths, average precisions by size, recall at 0.5 and 0.75 with interval (`recall_50`, `recall_75`, …), `mask_` columns for INS, threshold and recall at the target precision |
 | SEG | pixels, IoU, Dice, boundary IoU, boundary F1, precision, recall with interval, ROC AUC, average precision |

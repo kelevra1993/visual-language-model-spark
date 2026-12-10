@@ -111,7 +111,7 @@ Whenever a checkpoint of the labeller is evaluated, the run folder, TensorBoard 
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, increasing, every scalar; the curves of `Accuracy`, redrawn after each evaluation (Step 4.13) |
 | `Samples/<sequence>.png` | frame grid of 8 fixed test sequences, 4 frames per row, every frame captioned `true/predicted`, `X` on the wrong ones |
 | `Errors/<TRUE>-TO-<PREDICTED>/<sequence>_frame<index>_<score>.png` | one image per wrong frame, with `error_dumps.activated` |
-| TensorBoard | `Train/` and `Validation/` `Loss/Total`, `Loss/Classification` and `Accuracy` (labelled frames); `Test/` the global metrics as `Test/<name>` (not `Top-5 Accuracy`), the per-class metrics as `Test <metric>/<class>`, the samples as `Test Samples/<sequence>` and the per-class report images as `Test Images/<name>` |
+| TensorBoard | `Train/` and `Validation/` `Loss/Total`, `Loss/Classification` and `Accuracy` (labelled frames); `Test/` the global metrics as `Test/<name>` (not `Top-5 Accuracy`), the per-class metrics as `Test <metric>/<class>`, the samples as `Test Samples/<sequence>` and the confusion matrix image as `Test Images/Confusion Matrix` (the curve images stay in the evaluation folder) |
 | `data.json` | the `frames` of every class in every split |
 
 ### Pitfalls
@@ -443,7 +443,7 @@ The evaluation files sent to MLflow are listed in `TRACKED_EVALUATION_FILES` of 
 
 > Real outputs of the evaluation of iterations 6 and 12 of the Stage 3 run on its test split (60 sequences, 427 labelled frames), with `error_dumps` on and `maximum_per_class_pair: 2`. Iteration 6 gives `disappearing_hollow_ellipse` to every frame; iteration 12 gives `no_change` to 307 frames and `disappearing_hollow_ellipse` to 120.
 >
-> They predate the ROC and precision-recall curves (2026-10-20) and the recall intervals (2026-11-01). With `per_class_report`, the current code adds per class the curves (`compute_class_score_curves()`, `classification_workflow.md`, Steps 4.14 and 4.15), the `ROC AUC` and `Average Precision` columns, the `Average Precision` scalars, and a `Per Class Recall` table; `recall_lower` and `recall_upper` are written whatever the setting.
+> They predate the ROC and precision-recall curves (2026-10-20) and the recall intervals (2026-11-01). With `per_class_report`, the current code adds per class the curves (`compute_class_score_curves()`, `classification_workflow.md`, Steps 4.14 and 4.15), the `ROC AUC` column and a `Per Class Recall` table; `recall_lower` and `recall_upper` are written whatever the setting.
 
 ### Step 4.1 — `run_test_evaluation()`
 The evaluation loop of every task (`classification_workflow.md`, Step 4.1).
@@ -495,7 +495,7 @@ metrics           = {'Accuracy': 0.2787, 'Balanced Accuracy': 0.0084, 'Macro F1'
                      'Segment F1@50': 0.0384}
 class_scalars     = 213 (71 classes x 3): Precision/no_change, Recall/no_change, F1/no_change, ...
 ```
-With the curves, a class needs test frames for its `ROC AUC` and `Average Precision`, and frames of other classes for the ROC AUC. The deleted README run gave `'Macro ROC AUC': 0.5826, 'Macro Average Precision': 0.0194` and 366 Test scalars (11 global, 5 for each of the 71 classes). The current code writes neither macro value, nor the top-k accuracy and the per-class ROC AUC as scalars: 8 global and 4 per class, 292 for 71 classes.
+With the curves, a class needs test frames and frames of other classes for its `ROC AUC`. The deleted README run gave `'Macro ROC AUC': 0.5826, 'Macro Average Precision': 0.0194` and 366 Test scalars (11 global, 5 for each of the 71 classes). The current code writes neither macro value, nor the top-k accuracy, the per-class ROC AUC and the per-class average precision as scalars: 8 global and 3 per class, 221 for 71 classes.
 
 ### Step 4.8 — the frame metrics: `compute_confusion_matrix()` + `compute_metrics_from_confusion_matrix()` + `compute_top_k_accuracy()`
 The metrics of the classification (`classification_workflow.md`, Steps 4.9 to 4.11), every labelled frame being one sample. Above 1,000 classes (`MAXIMUM_DENSE_CONFUSION_CLASSES`), only the non-zero cells are kept, as `confusion_cells.csv`.
@@ -619,7 +619,7 @@ iteration,Accuracy,Balanced Accuracy,Macro F1,Top-2 Accuracy,Sequence Exact Matc
 3,0.0,0.0,0.0,0.012422360248447204,0.0,0.0,0.0,0.0,0.0, ...
 12,0.2981366459627329,0.01309328968903437,0.010264086389393778,0.36024844720496896,0.0,0.12883116883116885, ...
 ```
-The file has 223 columns: the iteration, 9 global metrics, then precision, recall and F1 of the 71 classes (the current code drops the top-k accuracy column and adds the `Average Precision` columns, `build_summary_columns()`). It is written in `<run name>/Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split, such as this one), rows in increasing iteration order (`classification_workflow.md` Step 5.5).
+The file has 223 columns: the iteration, 9 global metrics, then precision, recall and F1 of the 71 classes (the current code drops the top-k accuracy column, `build_summary_columns()`). It is written in `<run name>/Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split, such as this one), rows in increasing iteration order (`classification_workflow.md` Step 5.5).
 
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
 The block has the layout of Step 4.13. On the 20 sequences, iteration 12 reads Accuracy 29.81 %, Edit Score 12.88 % and `Segments : 128 true and 38 predicted in 20 test sequences`; header and segment note count the same 20 sequences.

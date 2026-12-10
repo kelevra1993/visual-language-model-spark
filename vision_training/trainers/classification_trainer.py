@@ -790,9 +790,9 @@ class ClassificationTrainer(BaseTrainer):
         the target precision, the metrics of every class, the confusion matrix table (multi-class mode) and, when
         asked, the predictions of every sample are saved in the evaluation folder of the checkpoint,
         '<run>/[Checkpoint_]Evaluation/Iteration_<n>/', whatever the per-class report. Only with it, the confusion
-        matrix image (multi-class mode) and the ROC and precision-recall curves of every class, one against the rest,
-        are saved and logged to TensorBoard, the curves adding the ROC AUC and average precision of every class to its
-        metrics. Above
+        matrix image (multi-class mode) is saved and logged to TensorBoard, and the ROC and precision-recall curve
+        images of every class, one against the rest, are saved without being logged to TensorBoard, the curves adding
+        the ROC AUC of every class to its metrics (no average precision for the classification). Above
         MAXIMUM_DENSE_CONFUSION_CLASSES classes, the confusion matrix is sparse: the same metrics from its non-zero
         cells, saved as 'confusion_cells.csv', without the image.
 
@@ -889,13 +889,13 @@ class ClassificationTrainer(BaseTrainer):
                 confusion_matrix=confusion_matrix, class_names=self.class_names, output_folder=evaluation_folder,
                 title=matrix_title, in_percent=True)
 
-        # ROC and precision-recall curve images of the per-class report, saved and logged to TensorBoard
+        # ROC and precision-recall curve images of the per-class report, saved in the evaluation folder and left out
+        # of TensorBoard, whose sections they would crowd
         if class_curves is not None:
-            curve_files, curve_images = save_score_curve_images(
+            curve_files, _ = save_score_curve_images(
                 class_curves=class_curves, class_names=self.class_names, output_folder=evaluation_folder,
                 title_suffix=f" · Iteration {iteration}", target_precisions=self.target_precisions, in_percent=True)
             files.update(curve_files)
-            images.update(curve_images)
 
         # Probabilities of the logits divided by every temperature of a grid, to choose the temperature of the export
         # from the score distribution of every class and its thresholds, with the per-class report of the classification
@@ -946,8 +946,7 @@ class ClassificationTrainer(BaseTrainer):
                 # Curves of the headline metrics in TensorBoard, without the top-k accuracy of the report
                 "scalars": {metric_name: value for metric_name, value in headline_metrics.items()
                             if metric_name != top_k_name},
-                "class_scalars": build_class_metric_scalars(class_names=self.class_names, metrics=metrics,
-                                                            class_curves=class_curves),
+                "class_scalars": build_class_metric_scalars(class_names=self.class_names, metrics=metrics),
                 "images": images, "files": files,
                 "headline_metric": "Accuracy" if self.output_mode == "multi_class" else "Subset Accuracy",
                 # Every headline metric of the classification-like tasks is a rate, written as a percentage

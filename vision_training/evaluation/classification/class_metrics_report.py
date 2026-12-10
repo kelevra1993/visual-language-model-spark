@@ -1,23 +1,20 @@
 """
 Per-class part of the evaluation reports of the classification-like tasks: the metrics of every class (support,
-precision, recall with the bounds of its confidence interval, F1, with the per-class report its ROC AUC and average
-precision, and the threshold reaching every target precision with the recall it keeps) as the rows of
-class_metrics.csv, as the per-class table of the report (with the table of the thresholds of every target precision
-when several are given, the recall intervals being shown in the recall table of recall_intervals.py) and as the
-per-class TensorBoard scalars (precision, recall, F1 and average precision, the ROC AUC staying in the report, the
-file and the ROC curves image). Used by the classification trainer, from which the sequence trainers inherit, and,
-without the curves and thresholds, by the k-nearest neighbour report of the self-supervised trainer.
+precision, recall with the bounds of its confidence interval, F1, with the per-class report its ROC AUC, and the
+threshold reaching every target precision with the recall it keeps) as the rows of class_metrics.csv, as the
+per-class table of the report (with the table of the thresholds of every target precision when several are given, the
+recall intervals being shown in the recall table of recall_intervals.py) and as the per-class TensorBoard scalars
+(precision, recall and F1, the ROC AUC staying in the report, the file and the ROC curves image). The classification
+has no average precision, kept for the detection and the segmentation. Used by the classification trainer, from which
+the sequence trainers inherit, and, without the curves and thresholds, by the k-nearest neighbour report of the
+self-supervised trainer.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import EvaluationTable
-from vision_training.evaluation.classification.score_curves import CURVE_METRIC_NAMES, ScoreCurves
+from vision_training.evaluation.classification.score_curves import ScoreCurves
 from vision_training.evaluation.report_formatting import format_percentage_label
-
-# Curve metric of every class written to TensorBoard, keyed by its column in class_metrics.csv: the average precision,
-# the ROC AUC of every class staying in the per-class table, class_metrics.csv and the ROC curves image
-TENSORBOARD_CURVE_METRIC_NAMES = {"average_precision": CURVE_METRIC_NAMES["average_precision"]}
 
 # Name of the per-class table of the report and of its sort column, the worst classes being shown first, and name of
 # the table of the thresholds of every target precision
@@ -68,8 +65,8 @@ def build_class_metrics_rows(class_names: List[str], metrics: Dict[str, Any],
     """
     Gathers the metrics of every class of an evaluated checkpoint, in class index order, for the per-class metrics
     file and the per-class tables: its number of evaluated samples (support), its precision, its recall with the
-    bounds of its confidence interval (recall_intervals.py) and its F1, with the per-class report its ROC AUC and
-    average precision (None without positive, or negative for the ROC AUC), and, for the evaluations giving
+    bounds of its confidence interval (recall_intervals.py) and its F1, with the per-class report its ROC AUC (None
+    without positive or negative), and, for the evaluations giving
     thresholds, the threshold reaching every target precision with the recall it keeps (None when no threshold
     reaches it).
 
@@ -87,9 +84,8 @@ def build_class_metrics_rows(class_names: List[str], metrics: Dict[str, Any],
 
     Returns:
         List[Dict[str, Any]]: One row per class, keyed by the columns of class_metrics.csv: 'class_index', 'class',
-            'samples', 'precision', 'recall', 'recall_lower', 'recall_upper', 'f1', then 'roc_auc' and
-            'average_precision' when the curves are given,
-            then the threshold and recall columns of every target precision when the thresholds are given
+            'samples', 'precision', 'recall', 'recall_lower', 'recall_upper', 'f1', then 'roc_auc' when the curves are
+            given, then the threshold and recall columns of every target precision when the thresholds are given
             (get_threshold_column_names).
 
     Raises:
@@ -105,9 +101,9 @@ def build_class_metrics_rows(class_names: List[str], metrics: Dict[str, Any],
                      "recall_lower": metrics["recall_lower"][class_index],
                      "recall_upper": metrics["recall_upper"][class_index], "f1": metrics["f1"][class_index]}
 
-        # ROC AUC and average precision of the class, with the per-class report
+        # ROC AUC of the class, with the per-class report
         if class_curves is not None:
-            class_row.update({metric_key: class_curves[class_index][metric_key] for metric_key in CURVE_METRIC_NAMES})
+            class_row["roc_auc"] = class_curves[class_index]["roc_auc"]
 
         # Threshold reaching every target precision and the recall it keeps, for the evaluations giving thresholds
         for target_index, target_thresholds in enumerate(class_thresholds or []):
@@ -127,7 +123,7 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
     Builds the per-class table of the report of an evaluated checkpoint, shown with the per-class report and sorted by
     ascending F1 so that the worst classes come first: the evaluated samples of every class (named by the task, e.g.
     'Samples', 'Positives' in multi-label mode, 'Frames' for sequence labelling), its precision, recall and F1, its ROC
-    AUC and average precision when the rows hold them (with the per-class report), and, with a target precision, the
+    AUC when the rows hold it (with the per-class report), and, with a target precision, the
     threshold reaching it with the recall it keeps. A class without evaluated samples has no precision, recall nor F1
     in the table and is listed last, although a class predicted without samples counts with an F1 of 0 in the macro
     F1. The classification report and the k-nearest
@@ -136,7 +132,7 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
 
     Args:
         class_rows (List[Dict[str, Any]]): The metrics of every class (build_class_metrics_rows), with or without the
-            'roc_auc' and 'average_precision' of the curves.
+            'roc_auc' of the curves.
         target_precision (Optional[float]): The precision targeted by the thresholds, e.g. 0.99, or None for rows
             without thresholds (the k-nearest neighbour classification of the self-supervised task).
         support_column (str): The name of the column of the evaluated samples of every class.
@@ -150,16 +146,16 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
     Returns:
         EvaluationTable: The per-class table.
     """
-    has_curve_metrics = bool(class_rows) and all(metric_key in class_rows[0] for metric_key in CURVE_METRIC_NAMES)
+    has_roc_auc = bool(class_rows) and "roc_auc" in class_rows[0]
     rows = []
     for class_row in class_rows:
         has_samples = class_row["samples"] > 0
         row = [class_row["class"], class_row["samples"], class_row["precision"] if has_samples else None,
                class_row["recall"] if has_samples else None, class_row["f1"] if has_samples else None]
 
-        # ROC AUC and average precision, when the rows hold the curve metrics
-        if has_curve_metrics:
-            row += [class_row[metric_key] for metric_key in CURVE_METRIC_NAMES]
+        # ROC AUC, when the rows hold the curve metric
+        if has_roc_auc:
+            row.append(class_row["roc_auc"])
 
         # Threshold and recall at the target precision, when the evaluation gives thresholds
         if target_precision is not None:
@@ -171,8 +167,8 @@ def build_class_metrics_table(class_rows: List[Dict[str, Any]], target_precision
     columns = ["Class", support_column, "Precision", "Recall", CLASS_TABLE_SORT_COLUMN]
     legend = (f"{legend_introduction}Worst F1 first, ties in class order. — : no "
               f"{support_column.lower() if support_description is None else support_description} of the class")
-    if has_curve_metrics:
-        columns += ["ROC AUC", "Average\nPrecision"]
+    if has_roc_auc:
+        columns.append("ROC AUC")
         legend += ", no negative for the ROC AUC"
     threshold_columns = []
     if target_precision is not None:
@@ -237,21 +233,19 @@ def build_class_thresholds_table(class_rows: List[Dict[str, Any]], target_precis
             "graded_columns": list(recall_columns)}
 
 
-def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any], tag_prefix: str = "",
-                               class_curves: Optional[List[ScoreCurves]] = None) -> Dict[str, float]:
+def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any],
+                               tag_prefix: str = "") -> Dict[str, float]:
     """
     Builds the per-class TensorBoard scalars of an evaluated checkpoint, written with the per-class report in the
     'Test' sections of TensorBoard: the precision, recall and F1 of every class, '<prefix>Precision/<class>',
-    '<prefix>Recall/<class>' and '<prefix>F1/<class>', and, when the curves are given, the 'Average Precision/<class>'
-    of every class defining it, its ROC AUC staying in the report and the ROC curves image.
+    '<prefix>Recall/<class>' and '<prefix>F1/<class>', the ROC AUC of every class staying in the report and the
+    ROC curves image.
 
     Args:
         class_names (List[str]): The name of every class, in class index order.
         metrics (Dict[str, Any]): The per-class 'precision', 'recall' and 'f1' lists of the evaluation.
         tag_prefix (str): The text put before every tag, e.g. "k-NN " for the k-nearest neighbour classification of
             the self-supervised task. Defaults to "".
-        class_curves (Optional[List[ScoreCurves]]): The ROC and precision-recall curves of every class, or None without
-            them. Defaults to None.
 
     Returns:
         Dict[str, float]: The per-class scalars, keyed by scalar name ('Precision/<class>', written to TensorBoard as
@@ -261,10 +255,4 @@ def build_class_metric_scalars(class_names: List[str], metrics: Dict[str, Any], 
     for class_index, class_name in enumerate(class_names):
         for metric_name in ["precision", "recall", "f1"]:
             class_scalars[f"{tag_prefix}{metric_name.capitalize()}/{class_name}"] = metrics[metric_name][class_index]
-
-        # Average precision of the classes defining it, when the curves are given
-        if class_curves is not None:
-            for metric_key, metric_name in TENSORBOARD_CURVE_METRIC_NAMES.items():
-                if class_curves[class_index][metric_key] is not None:
-                    class_scalars[f"{tag_prefix}{metric_name}/{class_name}"] = class_curves[class_index][metric_key]
     return class_scalars

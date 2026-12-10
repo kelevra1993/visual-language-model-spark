@@ -1,9 +1,9 @@
 """
-Tests of vision_training/evaluation/classification/score_curves.py: the ROC AUC and average precision of every class
-match scikit-learn on scores with ties, the threshold reaching every target precision is marked at its recall and
-precision with a written value selecting the same samples, and the curves of the pixel histograms of
-segmentation_metrics.py equal the exact curves of the same pixels; scores on the GPU give the thresholds and curves of
-the CPU.
+Tests of vision_training/evaluation/classification/score_curves.py: the ROC AUC of every class of a classifier matches
+scikit-learn on scores with ties, without average precision, the threshold reaching every target precision is marked
+at its recall and precision with a written value selecting the same samples, and the curves of the pixel histograms of
+segmentation_metrics.py equal the exact curves of the same pixels, their average precision matching scikit-learn;
+scores on the GPU give the thresholds and curves of the CPU.
 """
 
 import pytest
@@ -46,10 +46,10 @@ def build_random_scores(number_samples: int, number_classes: int, number_levels:
 
 def test_curve_metrics_match_scikit_learn_with_ties() -> None:
     """
-    Verifies on 500 samples of 4 classes with tied scores that the ROC AUC and average precision of every class equal
-    those of scikit-learn, and that the point marked on the precision-recall curve for every target precision has the
-    recall of the threshold reaching it and the precision of the samples whose score reaches the threshold, its written
-    value selecting the same samples as the exact threshold.
+    Verifies on 500 samples of 4 classes with tied scores that the ROC AUC of every class equals that of scikit-learn,
+    the curves of the classifier holding no average precision, and that the point marked on the precision-recall
+    curve for every target precision has the recall of the threshold reaching it and the precision of the samples
+    whose score reaches the threshold, its written value selecting the same samples as the exact threshold.
     """
     probabilities, positive_masks = build_random_scores(number_samples=500, number_classes=4, number_levels=50, seed=0)
     target_precisions = [0.7, 0.6]
@@ -64,8 +64,7 @@ def test_curve_metrics_match_scikit_learn_with_ties() -> None:
         assert curves["number_positives"] == int(labels.sum())
         assert curves["roc_auc"] == pytest.approx(expected=roc_auc_score(y_true=labels.numpy(), y_score=scores.numpy()),
                                                   abs=1e-12)
-        assert curves["average_precision"] == pytest.approx(
-            expected=average_precision_score(y_true=labels.numpy(), y_score=scores.numpy()), abs=1e-12)
+        assert "average_precision" not in curves
 
         # Point of the threshold of every target precision: its recall, the precision of the samples accepted by it,
         # and its written value accepting the same samples
@@ -83,8 +82,8 @@ def test_curve_metrics_match_scikit_learn_with_ties() -> None:
 def test_histogram_curves_equal_the_exact_curves_of_the_same_pixels() -> None:
     """
     Verifies that the curves of the segmentation, from the histograms of the probabilities of the labelled pixels,
-    equal the exact curves of the same pixels when every probability lies inside its own bin: same ROC AUC, average
-    precision and curve points, the ignored pixels being left out.
+    equal the exact curves of the same pixels when every probability lies inside its own bin: same ROC AUC and curve
+    points, the ignored pixels being left out, and an average precision equal to that of scikit-learn on these pixels.
     """
     number_bins = 50
     generator = torch.Generator().manual_seed(1)
@@ -98,14 +97,16 @@ def test_histogram_curves_equal_the_exact_curves_of_the_same_pixels() -> None:
                                                       number_bins=number_bins)
     labelled_pixels = masks != IGNORED_LABEL_INDEX
     assert int(score_histograms.sum()) == 3 * int(labelled_pixels.sum())
-    exact_curves = compute_class_score_curves(
-        probabilities=class_probabilities.permute(0, 2, 3, 1)[labelled_pixels].to(dtype=torch.float64),
-        positive_masks=torch.nn.functional.one_hot(masks[labelled_pixels], num_classes=3).to(dtype=torch.bool))
+    pixel_probabilities = class_probabilities.permute(0, 2, 3, 1)[labelled_pixels].to(dtype=torch.float64)
+    pixel_positives = torch.nn.functional.one_hot(masks[labelled_pixels], num_classes=3).to(dtype=torch.bool)
+    exact_curves = compute_class_score_curves(probabilities=pixel_probabilities, positive_masks=pixel_positives)
     histogram_curves = compute_histogram_score_curves(score_histograms=score_histograms)
 
-    for exact, binned in zip(exact_curves, histogram_curves):
+    for class_index, (exact, binned) in enumerate(zip(exact_curves, histogram_curves)):
         assert binned["roc_auc"] == pytest.approx(expected=exact["roc_auc"], abs=1e-12)
-        assert binned["average_precision"] == pytest.approx(expected=exact["average_precision"], abs=1e-12)
+        assert binned["average_precision"] == pytest.approx(
+            expected=average_precision_score(y_true=pixel_positives[:, class_index].numpy(),
+                                             y_score=pixel_probabilities[:, class_index].numpy()), abs=1e-12)
         for curve_key in ["false_positive_rates", "true_positive_rates", "recalls", "precisions"]:
             assert binned[curve_key] == pytest.approx(expected=exact[curve_key], abs=1e-12)
 
@@ -143,8 +144,6 @@ def test_thresholds_and_curves_of_gpu_scores_equal_those_of_cpu_scores() -> None
                                             class_thresholds=[gpu_thresholds])
     for cpu_class_curves, gpu_class_curves in zip(cpu_curves, gpu_curves):
         assert gpu_class_curves["roc_auc"] == pytest.approx(expected=cpu_class_curves["roc_auc"], abs=1e-12)
-        assert gpu_class_curves["average_precision"] == pytest.approx(expected=cpu_class_curves["average_precision"],
-                                                                      abs=1e-12)
         assert gpu_class_curves["recalls"] == pytest.approx(expected=cpu_class_curves["recalls"], abs=1e-12)
         for gpu_point, cpu_point in zip(gpu_class_curves["threshold_points"], cpu_class_curves["threshold_points"]):
             assert gpu_point[:2] == pytest.approx(expected=cpu_point[:2], abs=1e-12) and gpu_point[2] == cpu_point[2]

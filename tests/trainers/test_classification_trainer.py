@@ -100,10 +100,11 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     Verifies the classification training pipeline on a generated synthetic dataset: the balanced class weights of the
     training split are set in the model, 5 iterations save the intermediate, evaluated and final checkpoints, the
     evaluation of the test split is reported (Results.txt block with its per-class table, per-class scalars and
-    confusion matrix image) with its per-class metrics, confusion matrix and class thresholds files (the thresholds of
-    two target precisions, found again from the probabilities of the predictions file, and the image of their
-    thresholds), the record of the data lists the images of every split, and a second run with the same settings
-    resumes from the last checkpoint with exactly its weights. No training step may fail silently.
+    confusion matrix image, the only image of TensorBoard) with its per-class metrics, confusion matrix and class
+    thresholds files (the thresholds of two target precisions, found again from the probabilities of the predictions
+    file, and the image of their thresholds, saved with the curve images but left out of TensorBoard), the record of
+    the data lists the images of every split, and a second run with the same settings resumes from the last checkpoint
+    with exactly its weights. No training step may fail silently.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -163,11 +164,12 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     assert f"{100.0 * results['metrics']['Accuracy']:.2f} %" in results_blocks[0]["text"].splitlines()[0]
     assert all(set(table["percent_columns"]) <= set(table["columns"][2:]) and table["percent_columns"]
                for table in results["tables"])
-    assert list(results["images"]) == ["Confusion Matrix", "ROC Curves", "Precision Recall Curves",
-                                       "Precision Recall Thresholds"]
+    # The confusion matrix as the only image of TensorBoard, the curve images being saved in the evaluation folder
+    assert list(results["images"]) == ["Confusion Matrix"]
     assert all(image.ndim == 3 for image in results["images"].values())
 
-    # Files of the evaluated checkpoint, the per-class scalars of the curves following the defined metrics of the file
+    # Files of the evaluated checkpoint with the curve images, and the precision, recall and F1 of every class as its
+    # only per-class scalars, the file holding its ROC AUC without average precision
     evaluation_folder = trainer.experiment_folder / "Evaluation" / "Iteration_4"
     assert sorted(path.name for path in evaluation_folder.iterdir() if path.name != "Errors") == [
         "Samples", "class_logits.npz", "class_metrics.csv", "class_thresholds.json", "confusion_matrix.csv",
@@ -181,8 +183,8 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
         explorer_path=evaluation_folder / "temperature_explorer.html")
     class_rows = check_class_metrics_file(evaluation_folder=evaluation_folder, class_names=trainer.class_names,
                                           number_samples=6, per_class_report=True, additional_target_precisions=[0.1])
-    assert len(results["class_scalars"]) == 3 * len(trainer.class_names) + sum(
-        row["average_precision"] != "" for row in class_rows)
+    assert len(results["class_scalars"]) == 3 * len(trainer.class_names)
+    assert all("roc_auc" in row and "average_precision" not in row for row in class_rows)
     rows = check_predictions_file(evaluation_folder=evaluation_folder, reported_accuracy=results["metrics"]["Accuracy"],
                                   expected_rows=6, class_names=trainer.class_names, identification_columns=["sample"])
     assert all(row["sample"].endswith(".png") for row in rows)
@@ -215,7 +217,7 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     assert sorted(path.name for path in trainer.tensorboard_directory.iterdir()) == ["Test", "Train", "Validation"]
 
     # TensorBoard sections: the losses in 'Loss', every test curve and image in a section starting with 'Test', without
-    # the top-k accuracy and the ROC AUC of every class
+    # the top-k accuracy, the ROC AUC and average precision of every class and the curve images
     training_events = EventAccumulator(path=str(trainer.tensorboard_directory / "Train"))
     training_events.Reload()
     assert {"Loss/Total", "Loss/Classification", "Accuracy", "Learning Rate"} <= set(training_events.Tags()["scalars"])
@@ -226,9 +228,10 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     assert {tag for tag in test_tags if tag.startswith("Test/")} == {"Test/Accuracy", "Test/Balanced Accuracy",
                                                                      "Test/Macro F1"}
     assert {tag.split("/")[0] for tag in test_tags if not tag.startswith("Test/")} == {
-        "Test Precision", "Test Recall", "Test F1", "Test Average Precision"}
+        "Test Precision", "Test Recall", "Test F1"}
     assert {tag.split("/")[0] for tag in test_events.Tags()["images"]} == {"Test Images", "Test Samples"}
-    assert "Test Images/Confusion Matrix" in test_events.Tags()["images"]
+    assert {tag for tag in test_events.Tags()["images"] if tag.startswith("Test Images/")} == {
+        "Test Images/Confusion Matrix"}
 
     # Second run with the same settings and a total of 7 iterations: same run folder, resumed from iteration 5 with
     # exactly its weights
