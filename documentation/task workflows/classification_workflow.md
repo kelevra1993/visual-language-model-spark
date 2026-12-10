@@ -687,6 +687,7 @@ Classification Head Initialised From The Averaged Weights Of : model_002000.pt
 
 ### Step 2.20 — `build_optimizer()`
 It creates `Optimization.optimizer` (`adam`, `adamw`, or `sgd` with Nesterov momentum 0.9) with the run learning rate and `Optimization.weight_decay`.
+- With a weight decay above 0, every group is split in two (`split_weight_decay_groups()`): its weights are decayed, its biases, normalization layers and positional embeddings are not (weight decay 0).
 - Every transferred, unfrozen component gets its own parameter group at learning rate × `learning_rate_multiplier`: only the loaded blocks of a deeper backbone, only the hidden layers of a head loaded without its class layer. The group exists even at multiplier 1, so the multiplier can change on resume.
 - `base_learning_rates` keeps each group's rate for the schedule (Step 3.22).
 - With `Optimization.exponential_moving_average.activated`, an `ExponentialMovingAverage` (`vision_training/trainers/weight_averaging.py`) is created after the transfer: a copy of the model in `eval()` without gradients, updated after every step with `ema_weights = decay × ema_weights + (1 − decay) × current_weights`, evaluated next to the trained weights (Step 4.1).

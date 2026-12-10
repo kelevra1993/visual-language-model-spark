@@ -83,7 +83,8 @@ Optimization:
   # Optimizer: "adam", "adamw" (decoupled weight decay) or "sgd" (Nesterov momentum 0.9), at
   # ExperimentConfiguration.learning_rate.
   optimizer: "adam"
-  # Optimizer weight decay, 0 to disable.
+  # Optimizer weight decay of the weights (biases, normalization layers and positional embeddings never
+  # decayed), 0 to disable.
   weight_decay: 0.0
   # After the warm-up: "constant", or "cosine" (to minimum_learning_rate_ratio x learning rate over decay_iterations,
   # then constant).

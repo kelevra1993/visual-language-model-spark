@@ -41,7 +41,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
 | L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
 | L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
 | L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
@@ -61,15 +60,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Learning Hindrances
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
-
-### L1. Global `weight_decay` is applied to normalization layers, biases, and embeddings
-- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`384×384`, regime-dependent on cumulative `sum(lr) * wd`)
-- **Location:** `vision_training/trainers/base_trainer.py:785-844`
-- **Mechanism:** `build_optimizer` groups parameters only by pretrained LR multiplier and applies one `weight_decay` to every parameter in the group. Under `AdamW` or `SGD` with `weight_decay > 0`, BatchNorm/LayerNorm $\gamma$ and $\beta$, all convolution/linear biases, and embeddings decay toward zero, destabilizing feature scale and prior calibration.
-- **GB10 High-Resolution Ablations (`384×384` real 35-class `synthetic_shapes`, 3 000 steps, `B=64`):**
-  - **High cumulative decay (`const LR = 1e-3, wd = 0.1`, `sum(lr) * wd = 0.29`):** global WD shrank `mean|bn_gamma|` by **`-24.7 %`** (`0.7749` vs `1.0292`), and excluding norm/bias won at **every** checkpoint: step 500 **`21.23 %` vs `10.69 %` (`+10.54` points)**, step 1000 **`53.77 %` vs `46.46 %` (`+7.31` points)**, step 3000 **`82.23 %` (`val_ce 0.5012`) vs `81.57 %` (`val_ce 0.5218`, `+0.66` points)**.
-  - **Moderate cumulative decay (`cosine 1e-3 -> 1e-5, wd = 0.01`, `sum(lr) * wd = 0.015`, 2 seeds):** negligible BN shrinkage (`1.010` vs `1.024`); seed 42 `85.54 %` vs `87.23 %` (`-1.69` points, single-seed variance) and seed 101 **`84.00 %` vs `77.80 %` (`+6.20` points, `val_ce 0.5097` vs `0.6749`)** — 2-seed mean **`84.77 %` vs `82.52 %` (`+2.25` points, mean `val_ce 0.4745` vs `0.5348`)**. At `wd = 0.05` cosine (seed 42): `mean|bn_gamma|` shrank to `0.9518` vs `1.0262`, with better `val_ce` (`0.4194` vs `0.4355`, Top-1 `85.94 %` vs `86.20 %`).
-- **Fix:** Split each LR group into decayed (`parameter.ndim >= 2` and not norm/embedding) and non-decayed (`weight_decay=0.0`) sub-groups — low-risk standard practice that prevents severe BN shrinkage on long or high-WD runs.
 
 ### L2. Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads
 - **Severity:** High · **Status:** Confirmed by static code proof

@@ -83,7 +83,7 @@ Whenever a comparison model misses small object changes, overfits lighting shift
 
 ### L3. Medium-severity CMP learning hindrances
 - **`MemberFusion("cross_attention")` residual addition can dilute differences (`member_fusion.py:60-85,110-137`, Medium, Confirmed / Hypothesis):** Computes `LayerNorm(x + CrossAttn(x, y))` with no positional encoding and no FFN, pulling similar `before`/`after` features closer before subtracting `after_vectors - before_vectors` (and receives unnormalized post-ReLU inputs). Testing explicit cross-difference `[x, x - CrossAttn(x, y)]` or pre-norm + FFN is warranted.
-- **Shared sequence optimization hindrances (`configuration_example.yaml:78-100,310-312`, `base_trainer.py:823-843`, `temporal_modules.py:362-400`, Medium, Confirmed):** Unclipped BPTT in 2-layer BiGRU/LSTM, constant Adam with zero warmup/WD and EMA off, `dropout_rate: 0.5` applied independently across `[before, after, after - before]` with `fully_connected_normalization: "none"`, uniform weight decay on norms/biases/embeddings, and unnormalized non-residual TCN (see [sequence_classification.md L3–L4](sequence_classification.md#l3-no-gradient-clipping-for-bptt-and-default-lstm-forget-gate-bias-00)).
+- **Shared sequence optimization hindrances (`configuration_example.yaml:78-100,310-312`, `base_trainer.py:823-843`, `temporal_modules.py:362-400`, Medium, Confirmed):** Unclipped BPTT in 2-layer BiGRU/LSTM, constant Adam with zero warmup/WD and EMA off, `dropout_rate: 0.5` applied independently across `[before, after, after - before]` with `fully_connected_normalization: "none"`, and unnormalized non-residual TCN (see [sequence_classification.md L3–L4](sequence_classification.md#l3-no-gradient-clipping-for-bptt-and-default-lstm-forget-gate-bias-00)).
 
 ---
 
