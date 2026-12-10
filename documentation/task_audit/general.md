@@ -41,7 +41,7 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
+| L4 | Learning | High | Confirmed | `augmentations.py:1308-1379`, `classification_dataset.py:149` | `random_crop` zooms into the image after its CPU downsampling, and the geometric types resample it one after the other |
 | L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
 | M1 | Metric / Eval | High | Confirmed | `loaders.py:51,157,359,423,508`, datasets | Test DataLoaders default to `shuffle=True`, causing non-deterministic `Errors/` dumps, permuted `predictions.csv`, and sequence padding blow-up |
 | M2 | Metric / Eval | Medium-High | Confirmed | `recall_intervals.py:203-227` | Korn-Graubard bootstrap CI degenerates to pixel-level effective sample size when a few groups share identical recall in `(0, 1)`; `np.nanvar` uses `ddof=0` |
@@ -59,13 +59,11 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
 
-### L4. `random_crop` crops blindly across `keep_ratio` black letterbox bars and runs after CPU downsampling
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`25.82 %` / `32.19 %` / `52.66 %` mean black pixels in SSL views at `16:9` / `2:1` / `3:1`; `61.91 %` of `3:1` views `>50 %` black)
-- **Location:** `vision_training/data/augmentations.py:52-54,1196-1248,1308-1379`; `vision_training/data/classification/classification_dataset.py:149`
-- **Mechanism:**
-  1. On a letterboxed non-square image (`keep_ratio: True`), `draw_area_crop` (`crop_area_range=(0.2, 1.0)`) samples crops over the entire padded square without knowing `image_window`. Measured on GB10 (`DataAugmenter.create_views` with `random_crop` alone, `512` views per ratio): views contain **`25.82 %`** (`16:9`), **`32.19 %`** (`2:1`), and **`52.66 %`** (`3:1`) black-bar pixels on average, with **`61.91 %`** of `3:1` views `>50 %` black (`0.20 %` `>95 %` black; `16:9`/`2:1` do not reach `100 %` black because SSL crop side `>= 0.45 * S` exceeds one bar), leaking aspect ratio across both positive SSL views.
-  2. Images are downsampled on CPU to `image_size` before GPU cropping zooms back in, discarding high-frequency detail from the source file and stacking up to 4–6 sequential bilinear resamplings when multiple geometric augmentations fire together.
-- **Fix:** Constrain `draw_area_crop` to the active `image_window` (or crop before resizing when `keep_ratio` is enabled), and compose affine geometric transforms (`rotation`, `translation`, `scale`, `perspective`) into a single `grid_sample` resampling pass.
+### L4. `random_crop` runs after CPU downsampling, and the geometric augmentations resample one after the other
+- **Severity:** High · **Status:** Confirmed statically
+- **Location:** `vision_training/data/augmentations.py:1308-1379`; `vision_training/data/classification/classification_dataset.py:149`
+- **Mechanism:** Images are downsampled on CPU to `image_size` before GPU cropping zooms back in, discarding high-frequency detail from the source file and stacking up to 4–6 sequential bilinear resamplings when multiple geometric augmentations fire together.
+- **Fix:** Crop before resizing, and compose affine geometric transforms (`rotation`, `translation`, `scale`, `perspective`) into a single `grid_sample` resampling pass.
 
 ### L5. `preprocess_image` downsamples with `cv2.INTER_LINEAR` (no antialiasing) across all non-tiled tasks
 - **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+0.83` points Top-1 at `512 -> 384 px`)

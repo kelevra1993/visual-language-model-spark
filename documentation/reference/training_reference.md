@@ -159,7 +159,7 @@ The table gives the types whose strength differs between the supervised and self
 
 | Type | Supervised tasks | Self-supervised task |
 |---|---|---|
-| `random_crop` | 75 % to 100 % of each side, same aspect ratio | 20 % to 100 % of the area, aspect ratio x1/2 to x2 |
+| `random_crop` | 75 % to 100 % of each side, same aspect ratio | 20 % to 100 % of the image area, aspect ratio x1/2 to x2, inside the image window (no letterbox bars) |
 | `random_rotation` | -5 to 5 degrees | -10 to 10 degrees |
 | `brightness_contrast_saturation` | brightness +-40 levels, contrast and saturation x0.7 to x1.0 | all three x0.6 to x1.2 |
 | `random_hue` | up to 18 degrees | up to 36 degrees |

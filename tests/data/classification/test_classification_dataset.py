@@ -19,6 +19,7 @@ from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.data.classification.classification_dataset import ClassificationDataset
 from vision_training.data.label_mapping import build_label_dictionary
 from vision_training.data.loaders import get_classification_dataloaders
+from vision_training.data.preprocessing import compute_image_window
 from vision_training.utilities.os_utilities import INVISIBLE_SEQUENCE_PATTERN
 
 
@@ -41,10 +42,11 @@ def write_split(split_folder: Path, categories: List[Dict[str, Any]], samples: L
 
 def test_multi_class_manifest_loading(tmp_path: Path) -> None:
     """
-    Verifies that the dataset reads a multi-class manifest: the images are resized to the network input, the raw
-    categories become class indices, the samples of unmapped categories are left out and counted for the report of the
-    loaders, the class names come from the categories (joined when the label dictionary merges two categories), the
-    class counts and the class of every sample match, and a sample is named by its file name from its identifier.
+    Verifies that the dataset reads a multi-class manifest: the images are resized to the network input with their
+    window in it, the raw categories become class indices, the samples of unmapped categories are left out and counted
+    for the report of the loaders, the class names come from the categories (joined when the label dictionary merges
+    two categories), the class counts and the class of every sample match, and a sample is named by its file name
+    from its identifier.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -69,6 +71,12 @@ def test_multi_class_manifest_loading(tmp_path: Path) -> None:
     assert sample["labels"].dtype == torch.int64 and int(sample["labels"]) == 1
     assert sample["sample_identifiers"] == 2
     assert dataset.describe_sample(sample_identifier=sample["sample_identifiers"]) == {"sample": "b.png"}
+
+    # The window of the 48 x 32 image in the letterboxed input, inside which the self-supervised views crop
+    assert sample["image_windows"].dtype == torch.float32
+    assert sample["image_windows"].tolist() == compute_image_window(image_height=32, image_width=48, image_size=64,
+                                                                    keep_ratio=True).tolist()
+    assert sample["image_windows"].tolist()[1] > 0
 
 
 def test_multi_label_manifest_loading(tmp_path: Path) -> None:
