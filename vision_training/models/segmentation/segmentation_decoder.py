@@ -102,7 +102,7 @@ class SegmentationDecoder(nn.Module):
                 add_pooling=False, device=device, dtype=dtype,
                 squeeze_and_excite=bool(decoder_configuration["modules"]["squeeze_and_excite"]),
                 residual=bool(decoder_configuration["modules"]["residual_nets"]), pre_activation=False,
-                inception=False)
+                projection_shortcut=False, inception=False)
             current_channels = level_channels
 
         # Channels of the decoded feature map, at the input resolution

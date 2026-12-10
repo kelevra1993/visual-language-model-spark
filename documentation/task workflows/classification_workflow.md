@@ -136,7 +136,7 @@ Files, TensorBoard and MLflow keep every rate between 0 and 1.
 
 Should a result of the task look wrong, check these behaviours first.
 
-- Blocks 2, 4 and 6 of the synthetic configuration change the channel count (16 to 32, 32 to 64, 64 to 128, 2 layers each), so they add no residual shortcut. Only blocks 3 and 5 list `Residual Shortcuts` (`ConvolutionBlock.residual_parity`, `count_residual_additions()` of `convolution_block.py`).
+- Blocks 2, 4 and 6 of the synthetic configuration change the channel count (16 to 32, 32 to 64, 64 to 128, 2 layers each), so they add no residual shortcut. Only blocks 3 and 5 list `Residual Shortcuts` (`ConvolutionBlock.residual_parity`, `count_residual_additions()` of `convolution_block.py`). `Backbone.modules.residual_projections: True` gives these blocks a shortcut too.
 - The `flatten` pooling ties the head to `Data.image_settings.size` and `Backbone.last_max_pooling`. Another image size changes the first hidden layer input and the run name; a head transfers only to a run of the same image size (`compute_pooled_features()`; [training reference, Transfer Between Runs](../reference/training_reference.md#transfer-between-runs)).
 - The synthetic dataset holds the 35 classes of `SHAPE_CATEGORIES` (run ends with `MC35`) and is drawn without a seed, so a regenerated dataset holds other images. The CPU run and the 9-class README run used the older 9-class dataset ([tasks reference, Synthetic Datasets](../reference/tasks_reference.md#synthetic-datasets)).
 - `Iterations Per Epoch` and the sample counts sent to MLflow count the manifest samples before the label mapping, so they are too high when the mapping leaves categories out (`count_split_samples()` of `split_description.py`).
@@ -611,6 +611,7 @@ It builds the feature extractor shared by all tasks from the `Backbone` section.
 - Residual shortcuts start at block 2, one every pair of layers, added before the ReLU closing the pair; a block changing the channel count starts its pairs at its second layer (`residual_parity` 1, see Pitfalls). Squeeze-and-excitation follows every convolution; inception modules are also available.
 - `configuration_example.yaml` keeps 64 channels from block 2: one shortcut in blocks 2 and 3, two in blocks 4 to 6.
 - `Backbone.modules.residual_nets_v2: True` (`RES2`) uses pre-activation ("Identity Mappings in Deep Residual Networks") in blocks with shortcuts: normalization, ReLU, then convolution, one normalization and ReLU at the end of the block. The summary says `Pre-Activation Residual Shortcuts`.
+- `Backbone.modules.residual_projections: True` (`RESP`) adds a 1×1 convolution and a normalization on the shortcut of a block changing its channel count. Its first pair then starts from the block input, so every layer is in a pair. Original placement only: the check refuses it without `residual_nets` or with `residual_nets_v2`. The summary says `Residual Shortcuts With Projection`.
 
 The backbone panel of `print_summary()` (Step 2.24) for a 256×256 image is below, shortened.
 ```text

@@ -221,7 +221,7 @@ The table lists every token, the setting it comes from and its tasks.
 |---|---|---|---|
 | Task | `DET`, `INS`, `CLS`, `M2O`, `M2M`, `CMP`, `SEG`, `SEL`, `SSL`, `KPT` | `ExperimentConfiguration.task` | all |
 | Input | `IN`, `PSN`, `KAR`, `<size>` | `input_normalization`, `per_sample_normalization`, `keep_ratio`, `Data.image_settings.size` | all |
-| Backbone | `SE`, `RES`, `RES2` (pre-activation), `INC3` | `Backbone.modules` | all |
+| Backbone | `SE`, `RES`, `RES2` (pre-activation), `RESP` (projection shortcuts), `INC3` | `Backbone.modules` | all |
 | Backbone | `BN`, `LN`, `NN`, `SN` | `feature_map_normalization`: batch, layer, none, sequence | all (`SN`: M2O, M2M, CMP, SEL) |
 | Backbone | `B<layers>x<filters>.…`, `LMP` | `Backbone.convolutions`, `last_max_pooling` | all |
 | Backbone | `PT`, `FRZ`, `FBN` | `Backbone.pretrained`, `freeze`, `freeze_normalization_parameters` | all |

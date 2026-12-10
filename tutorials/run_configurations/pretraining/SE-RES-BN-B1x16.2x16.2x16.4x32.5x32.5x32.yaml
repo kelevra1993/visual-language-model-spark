@@ -257,6 +257,10 @@ Backbone:
     # Requires residual_nets; RES2 token instead of RES.
     residual_nets_v2: False
 
+    # 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every
+    # layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.
+    residual_projections: False
+
     # Inception Modules : Paper "Going Deeper with Convolutions" https://arxiv.org/abs/1409.4842
     # Output channels of every block using inception must be multiples of 8
     inception: False

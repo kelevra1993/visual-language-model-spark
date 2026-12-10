@@ -46,8 +46,9 @@ class Backbone(nn.Module):
             input_channels (int): The number of initial input channels for the images.
             convolutions (Dict[str, List[int]]): Dictionary mapping block indices to [number_layers, output_channels].
             modules (Dict[str, Any]): Dictionary specifying which advanced modules to use ('squeeze_and_excite',
-                'residual_nets', 'residual_nets_v2' for the pre-activation placement of the shortcuts, 'inception'
-                from block INCEPTION_STARTING_BLOCK).
+                'residual_nets', 'residual_nets_v2' for the pre-activation placement of the shortcuts,
+                'residual_projections' for the 1x1 projection shortcuts of the blocks changing their channel count,
+                'inception' from block INCEPTION_STARTING_BLOCK).
             last_max_pooling (bool): Whether to apply max pooling at the very end of the last convolution block.
             normalization (Dict[str, Any]): Dictionary containing the 'feature_map_normalization' strategy, whose
                 batch statistics follow BATCH_NORMALIZATION_MOMENTUM, and the 'input_normalization' /
@@ -100,6 +101,7 @@ class Backbone(nn.Module):
         self.squeeze_and_excite = bool(modules["squeeze_and_excite"])
         self.residual_nets = bool(modules["residual_nets"])
         self.residual_nets_v2 = bool(modules["residual_nets_v2"])
+        self.residual_projections = bool(modules["residual_projections"])
         self.inception = bool(modules["inception"])
 
         # Count total blocks to identify the last block during iteration
@@ -120,6 +122,7 @@ class Backbone(nn.Module):
             block_number = index + 1
             use_residual = self.residual_nets and block_number > 1
             use_pre_activation = use_residual and self.residual_nets_v2
+            use_projection_shortcut = use_residual and self.residual_projections
             use_inception = self.inception and block_number >= INCEPTION_STARTING_BLOCK
 
             # Instantiate the convolution block with the explicitly provided parameters
@@ -131,7 +134,8 @@ class Backbone(nn.Module):
                                                  activation=True, dropout_rate=0.0,
                                                  add_pooling=add_pooling, device=device, dtype=dtype,
                                                  squeeze_and_excite=self.squeeze_and_excite, residual=use_residual,
-                                                 pre_activation=use_pre_activation, inception=use_inception)
+                                                 pre_activation=use_pre_activation,
+                                                 projection_shortcut=use_projection_shortcut, inception=use_inception)
 
             # Append the constructed convolution block to the sequential module list
             self.convolution_blocks.append(convolution_block)

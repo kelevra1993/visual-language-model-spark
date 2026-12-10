@@ -23,7 +23,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'save_predictions' setting of the 'evaluation' of the object detection, off; the 'size_report' setting of the
 'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only; the
 'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
-image), and
+image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
+without projection), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -166,6 +167,13 @@ DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES = [
     '# Teacher on the images without labels only (needs unlabelled_data_folder, KD-U run name section), False on',
     '# every image of the training batch.',
     'unlabelled_images_only: False']
+
+# Lines of the projection shortcuts added to the backbone modules of the runs of every task written before them, off:
+# the comment lines, then the setting
+BACKBONE_RESIDUAL_PROJECTIONS_LINES = [
+    '# 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every',
+    '# layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.',
+    'residual_projections: False']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -391,7 +399,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": EVALUATION_SIZE_REPORT_LINES},
                   "Distillation.unlabelled_images_only": {
                       "tasks": ["classification"], "after": "Distillation.unlabelled_batch_size",
-                      "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES}}
+                      "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES},
+                  "Backbone.modules.residual_projections": {
+                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.residual_nets_v2",
+                      "lines": BACKBONE_RESIDUAL_PROJECTIONS_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its

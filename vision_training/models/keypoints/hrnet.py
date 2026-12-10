@@ -68,7 +68,8 @@ def build_exchange_convolution(input_channels: int, output_channels: int, kernel
                             feature_map_normalization=normalization["feature_map_normalization"],
                             batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM,
                             activation=activation, dropout_rate=0.0, add_pooling=False, device=device, dtype=dtype,
-                            squeeze_and_excite=False, residual=False, pre_activation=False, inception=False)
+                            squeeze_and_excite=False, residual=False, pre_activation=False, projection_shortcut=False,
+                            inception=False)
 
 
 def build_feature_normalization(channels: int, normalization: Dict[str, Any], device: torch.device,
@@ -245,7 +246,7 @@ class ExchangeModule(nn.Module):
                 batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM, activation=True,
                 dropout_rate=0.0, add_pooling=False, device=device, dtype=dtype,
                 squeeze_and_excite=bool(modules["squeeze_and_excite"]), residual=bool(modules["residual_nets"]),
-                pre_activation=False, inception=False))
+                pre_activation=False, projection_shortcut=False, inception=False))
 
         # Exchange layers from every input branch to every output branch, the identity for the branch itself
         self.exchange_layers = nn.ModuleList()
@@ -443,7 +444,7 @@ class HigherResolutionBranch(nn.Module):
             batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM, activation=True,
             dropout_rate=0.0, add_pooling=False, device=device, dtype=dtype,
             squeeze_and_excite=bool(modules["squeeze_and_excite"]), residual=bool(modules["residual_nets"]),
-            pre_activation=False, inception=False)
+            pre_activation=False, projection_shortcut=False, inception=False)
 
         # One heatmap per channel, the last convolution initialised by the keypoint detector like its quarter
         # resolution head

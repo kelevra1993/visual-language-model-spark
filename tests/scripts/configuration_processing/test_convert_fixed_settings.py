@@ -28,7 +28,7 @@ from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
-    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
+    BACKBONE_RESIDUAL_PROJECTIONS_LINES, DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -68,6 +68,7 @@ Data:
       probability: 0.0
 Backbone:
   modules:
+    residual_projections: False
     inception: False
 
     # Block from which inception modules replace the plain convolutions
@@ -92,6 +93,7 @@ CONVERTED_CLASSIFICATION_TEXT = """ExperimentConfiguration:
     activated: True
 Backbone:
   modules:
+    residual_projections: False
     inception: False
 
     squeeze_and_excite: True
@@ -1705,5 +1707,33 @@ def test_conversion_adds_the_size_report_setting(tmp_path: Path, task: str) -> N
     assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
                             configuration_path=configuration_path) == []
     with pytest.raises(expected_exception=ValueError, match=r"ExperimentConfiguration\.evaluation\.size_report\.$"):
+        check_conversion(original_text=original_text, converted_text=original_text, task=task,
+                         configuration_path=configuration_path)
+
+
+@pytest.mark.parametrize(argnames="task", argvalues=["classification", "object_detection"])
+def test_conversion_adds_the_residual_projections_to_the_backbone_modules(tmp_path: Path, task: str) -> None:
+    """
+    Verifies that the conversion writes 'residual_projections: False', with its comment lines, right after
+    'residual_nets_v2' in the backbone modules of a file of any task written before it, its runs having no projection
+    shortcuts, and that the check refuses a converted file lacking the setting.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        task (str): The task of the converted file.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    original_text = add_distillation_section(configuration_text=(
+        f"ExperimentConfiguration:\n  task: {task}\nBackbone:\n  modules:\n    residual_nets: True\n"
+        f"    residual_nets_v2: False\n\n    inception: False\n") + NECK_SECTION_TEXT * (task == "object_detection"),
+        task=task)
+    converted_text = add_required_settings(configuration_text=original_text, task=task,
+                                           configuration_path=configuration_path)
+    added_text = "".join(f"    {line}\n" for line in BACKBONE_RESIDUAL_PROJECTIONS_LINES)
+    assert converted_text == original_text.replace("residual_nets_v2: False\n",
+                                                   "residual_nets_v2: False\n" + added_text)
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
+                            configuration_path=configuration_path) == []
+    with pytest.raises(expected_exception=ValueError, match=r"Backbone\.modules\.residual_projections\.$"):
         check_conversion(original_text=original_text, converted_text=original_text, task=task,
                          configuration_path=configuration_path)
