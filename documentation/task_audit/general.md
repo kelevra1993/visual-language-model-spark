@@ -5,7 +5,6 @@ If you want to understand issues that affect every task built on the repository'
 ## Table Of Content
 - [Task Audit Files](#task-audit-files)
 - [Priority Overview](#priority-overview)
-- [Bugs](#bugs)
 - [Learning Hindrances](#learning-hindrances)
 - [Metric And Evaluation Hindrances](#metric-and-evaluation-hindrances)
 - [Performance, Throughput, And Memory Optimizations](#performance-throughput-and-memory-optimizations)
@@ -35,7 +34,7 @@ To inspect findings specific to one vision task rather than shared infrastructur
 
 ## Priority Overview
 
-Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across bugs, learning hindrances, metric distortions, and speed or memory optimizations.
+Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across learning hindrances, metric distortions, and speed or memory optimizations.
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
@@ -56,16 +55,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P7 | Performance | High | Confirmed | `augmentations.py:764-795`, `sequence_dataset.py:56-65,128-142` | GPU augmentation runs on discarded sequence padding frames; `collate_padded_sequences` performs 3–4 full-batch CPU copies |
 | P8 | Performance | High | Confirmed | `coco_dataset.py:394-405,608-611`, `preprocessing.py:195-196` | Single CPU loader worker pays redundant `np.array` copy, CPU HWC-to-CHW transpose, Python-loop box transforms, and double RLE decode |
 | P9 | Performance | Medium-High | Confirmed | `base_trainer.py:3016-3024,3118-3142` | EMA test evaluation decodes and iterates `test_dataloader` twice instead of single-pass dual inference; uses `torch.no_grad()` instead of `torch.inference_mode()` |
-
----
-
-## Bugs
-
-In order to prevent silent numerical corruption, dropped samples, or broken exports across all tasks, fix these verified bugs first.
-
-### B10. Medium and low-severity shared bugs
-- **Location & Details:**
-  1. **`speed_benchmark.py` uncaught `NonFiniteLossError` (`base_trainer.py:1879-1910,1980-2007`, Medium, Confirmed):** Training probes mutate live weights on one repeated batch without catching `NonFiniteLossError`.
 
 ---
 

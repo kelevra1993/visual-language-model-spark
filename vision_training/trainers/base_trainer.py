@@ -135,6 +135,14 @@ MAXIMUM_EMPTY_PASSES = 2
 DROPPED_BATCH_WINDOW = 200
 MAXIMUM_DROPPED_BATCHES_IN_WINDOW = 20
 
+# Message of the speed benchmark when a timed or probed training step gets a NaN or infinite loss, printed in red and
+# written below the empty training table, the inference results staying in the report
+NON_FINITE_BENCHMARK_LOSS_MESSAGE = ("Training measurements stopped: the loss became NaN or infinite. The speed "
+                                     "benchmark trains the same batch again and again, and these steps diverged. "
+                                     "The training table is left empty; the inference results are kept. Check the "
+                                     "learning rate and the losses of the configuration, then run the benchmark "
+                                     "again.")
+
 
 class NonFiniteLossError(RuntimeError):
     """
@@ -1761,7 +1769,9 @@ class BaseTrainer(ABC):
         one (read only: the post-processing of the detection tasks depends on the detections of the weights), the
         training steps then changing the weights in memory only. Nothing is written to the run folder. The console
         shows a panel announcing the numbered steps, a progress line per step (the batch sizes tried, the formats
-        timed), then the report: an overview panel, a training panel and an inference panel.
+        timed), then the report: an overview panel, a training panel and an inference panel. A training step whose loss
+        turns NaN or infinite stops the training measurements with NON_FINITE_BENCHMARK_LOSS_MESSAGE, in red and below
+        the empty training table, instead of a traceback.
 
         Raises:
             RuntimeError: If the trainer does not run on a CUDA GPU, or if less memory than the margin is free.
@@ -1803,8 +1813,17 @@ class BaseTrainer(ABC):
             checkpoint_iteration = self.load_last_checkpoint_weights()
             inference_rows, inference_notes, inference_warning_notes = self.benchmark_inference(
                 stored_batch=stored_batch, memory_budget=memory_budget, number_steps=len(step_titles))
-            training_rows, training_notes = self.benchmark_training(stored_batch=stored_batch,
-                                                                    number_steps=len(step_titles))
+            try:
+                training_rows, training_notes = self.benchmark_training(stored_batch=stored_batch,
+                                                                        number_steps=len(step_titles))
+            except NonFiniteLossError:
+                # A loss turning NaN or infinite on the batch trained again and again stops the training measurements
+                # with a clear message, the inference measurements being reported
+                end_progress_line()
+                self.zero_gradients()
+                release_cached_memory()
+                training_rows, training_notes = [], [NON_FINITE_BENCHMARK_LOSS_MESSAGE]
+                print_color(color="red", output=NON_FINITE_BENCHMARK_LOSS_MESSAGE, add_separators=True)
 
         self.print_speed_benchmark(memory_budget=memory_budget, source_batch_size=source_batch_size,
                                    checkpoint_iteration=checkpoint_iteration, inference_rows=inference_rows,
