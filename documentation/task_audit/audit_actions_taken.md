@@ -43,6 +43,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | L7, PyTorch default initialization | Implemented | Optimization.weight_initialization: "pytorch" (default) or "he" (He normal on every convolution and linear layer trained from scratch). |
 | P2 | Not implemented | The augmentations and the self-supervised views keep their loop over the images of a batch. |
 | P1 | Implemented | The training step queues its backward pass before reading its metrics, read in one transfer (track_iteration_metrics), the NaN loss check before the optimizer step; one TensorBoard point per step kept. |
+| P5 | Implemented | The manifests shared by read_manifests_once are freed with their heap memory right after the launch summary, their last reader, before the checkpoint and the diagnosis modes. |
 
 ## Classification
 
@@ -63,3 +64,29 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
 | B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |
 | L3 | Not implemented | Squeeze and excitation stays on; it is turned off per training run when wanted. |
+
+## Semantic Segmentation
+
+If you are looking for a finding that left [semantic_segmentation.md](semantic_segmentation.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1 | Implemented | The class weight multiplies the whole smoothed loss of a pixel, normalised by the true class weights; the focal factor of every class multiplies its own term. |
+
+## Sequence Labelling
+
+If you are looking for a finding that left [sequence_labelling.md](sequence_labelling.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1, label smoothing with class weights | Implemented | The class weight multiplies the whole smoothed loss of a frame, so smoothing no longer pulls towards heavily weighted classes. |
+
+## Frame Selection
+
+If you are looking for a finding that left [frame_selection.md](frame_selection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| L1, selection loss on raw logits | Implemented | The selection loss takes the log-odds against the unselected class, the gain of the Hungarian decoding, unchanged by a per-frame offset. |
+| B2 | Implemented | Loading a checkpoint whose unselected class differs from 'Selection.unselected_category' stops with both classes named; no run name token. |
+| B4 | Implemented | The greedy decoding completes the short classes by decreasing probability over every free frame and short class, whatever the class order. |

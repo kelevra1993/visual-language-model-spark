@@ -9,6 +9,7 @@ heads.
 import torch
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
+from vision_training.losses.classification_losses import compute_weighted_cross_entropy
 
 
 def compute_segmentation_cross_entropy(class_logits: torch.Tensor, masks: torch.Tensor, label_smoothing: float,
@@ -17,9 +18,13 @@ def compute_segmentation_cross_entropy(class_logits: torch.Tensor, masks: torch.
     Computes the pixel cross entropy of the segmentation logits, the main loss of the semantic segmenter: the pixels
     at IGNORED_LABEL_INDEX (padding, unlabelled pixels) give no loss, the classes are weighted by 'class_weights'
     (e.g. the balanced weights of rare classes), and the focal factor (1 - p_t) ** focal_gamma lowers the loss of the
-    pixels already well classified, so that the hard pixels (boundaries, small objects) weigh more. The loss is
-    normalised by the weights of the labelled pixels, so that a focal gamma of 0 gives exactly the weighted cross
-    entropy. It is computed in float32, stable under mixed precision.
+    pixels already well classified, so that the hard pixels (boundaries, small objects) weigh more. The loss of every
+    pixel is the one of the multi-class classification (compute_weighted_cross_entropy): its whole smoothed loss takes
+    the weight of its true class, so that the smoothed target stays its optimum whatever the class weights, and with
+    label smoothing the focal factor of every class multiplies its own term, the smoothing terms of the unlikely
+    classes keeping about their full weight. The loss is normalised by the weights of the labelled pixels, so that
+    without label smoothing and focal factor it is exactly the weighted mean cross entropy. It is computed in float32,
+    stable under mixed precision.
 
     Args:
         class_logits (torch.Tensor): The [B, K, H, W] class logits.
@@ -31,26 +36,12 @@ def compute_segmentation_cross_entropy(class_logits: torch.Tensor, masks: torch.
     Returns:
         torch.Tensor: The scalar loss, 0 for a batch without labelled pixel.
     """
-    class_logits = class_logits.float()
-    class_weights = class_weights.float()
-
-    # Weighted and smoothed cross entropy of every pixel, 0 on the ignored pixels
-    pixel_losses = torch.nn.functional.cross_entropy(input=class_logits, target=masks, weight=class_weights,
-                                                     ignore_index=IGNORED_LABEL_INDEX,
-                                                     label_smoothing=label_smoothing, reduction="none")
-
-    # Weight of every labelled pixel, the class weight of its class, normalising the loss like the weighted mean
-    labelled_pixels = masks != IGNORED_LABEL_INDEX
-    target_classes = masks.clamp(min=0)
-    pixel_weights = class_weights[target_classes] * labelled_pixels
-
-    # Lower the loss of the well classified pixels, from the probability of their true class
-    if focal_gamma > 0:
-        target_probabilities = torch.softmax(input=class_logits, dim=1).gather(
-            dim=1, index=target_classes.unsqueeze(dim=1)).squeeze(dim=1)
-        pixel_losses = pixel_losses * (1.0 - target_probabilities) ** focal_gamma
-
-    return pixel_losses.sum() / pixel_weights.sum().clamp(min=torch.finfo(torch.float32).tiny)
+    # Weighted, smoothed and focal cross entropy of every pixel and the weight of its true class, 0 on the ignored
+    # pixels, normalised by the weights of the labelled pixels like the weighted mean
+    weighted_pixel_losses, pixel_weights = compute_weighted_cross_entropy(
+        class_logits=class_logits.float(), labels=masks, label_smoothing=label_smoothing,
+        class_weights=class_weights.float(), focal_gamma=focal_gamma)
+    return weighted_pixel_losses.sum() / pixel_weights.sum().clamp(min=torch.finfo(torch.float32).tiny)
 
 
 def compute_dice_loss(class_logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:

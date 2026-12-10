@@ -342,6 +342,6 @@ Selection:
   decoding: "hungarian"
   # Frames chosen per wanted class and sequence.
   frames_per_class: 1
-  # Weight of the selection loss added to the per-frame loss: per wanted class, the softmax of its logit over the frames
-  # is trained towards its true frames; 0 trains with the per-frame loss alone.
+  # Weight of the selection loss added to the per-frame loss: per wanted class, the softmax of its log-odds against
+  # unselected over the frames is trained towards its true frames; 0 trains with the per-frame loss alone.
   selection_loss_weight: 1.0

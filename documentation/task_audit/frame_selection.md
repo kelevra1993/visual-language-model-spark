@@ -17,28 +17,20 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| L1 | Learning / Math | Critical | Confirmed (GB10) | `losses/sequence_losses.py:46-82`, `frame_selector.py:88-91` | Real `FrameSelector` (`256 px`, 1 200 steps): Hungarian log-odds `z_c - z_u` + balanced CE jumped **`93.33 % -> 96.83 %` H_acc (`+3.50` pts)** and **`84.50 % -> 92.50 %` exact seq (`+8.00` pts, error halved!)**; `log_softmax` refuted (`84.00 %` exact) |
 | M1 | Metric / Eval | Critical | Confirmed | `frame_selection_trainer.py:505-518,541-566`, `frame_selection_metrics.py:141-183` | Deployment confidence thresholds are fit on the test split, scored on the same test split, and exported directly to Triton (selection bias) |
-| B2 | Bug | High | Confirmed | `run_name.py:541-559`, `frame_selection_trainer.py:145-147`, `base_trainer.py:3348` | `unselected_category` is omitted from the run name, so resuming with a changed `unselected_category` silently overwrites `model.wanted_class_mask` with the old checkpoint's buffer |
 | B3 | Bug | High | Confirmed | `models/sequence/frame_selection_decoding.py:23,88-90` | `decode_hungarian_selection` clips probabilities at `1e-12` before `log`, creating gain saturation ties on confident frames and rank collapse (swapped picks) on low-probability frames |
-| B4 | Bug | High | Confirmed | `models/sequence/frame_selection_decoding.py:131-140` | `decode_greedy_selection` fills under-selected classes in fixed ascending class-index order rather than global probability order |
 | L2 | Learning | High | Confirmed (GB10) | `configurations/frame_selection/configuration_example.yaml:115,312`, `frame_selection_trainer.py:157-158` | Real `FrameSelector`: adding balanced CE to Hungarian log-odds (`F3`) jumped step-400 H_acc **`+13.34` pts** (`87.67 %` vs `74.33 %`) and step-1200 exact seq **`+8.00` pts** (`92.50 %` vs `84.50 %`); batch `Accuracy` masks collapse |
 | L3 | Learning | High | Confirmed | `configurations/frame_selection/configuration_example.yaml:135-146` | Default `random_left_right_flip: True` (`p = 0.5`) and `random_crop: True` (`p = 0.25`) risk corrupting orientation-dependent and framing-quality labels |
 | M2 | Metric / Eval | High | Confirmed | `sequence_dataset.py:175-193,315-338`, `frame_selection_metrics.py:148,165-177` | Dataset loader rejects any sequence missing a wanted class, so `low_confidence` thresholds are never calibrated against absent-class sequences |
 | P1 | Performance | High | Confirmed (GB10) | `frame_encoder.py:54-60`, `temporal_modules.py:225`, `classification_head.py:200-202` | Up to 6 mid-forward GPU-to-CPU sync stalls/step (`RecurrentTemporalModule` `.cpu()` sync `+27.7–37.3 %`, `encode_frames` `+1.04 ms` on GB10) |
 | P2 | Performance / Memory | High | Confirmed / Hypothesis | `frame_selection_trainer.py:175-178,248-277,470-498`, `frame_selection_decoding.py:230-231` | Eval loop runs per-sequence GPU syncs, decodes twice when `error_dumps` is on, accumulates `float64` probabilities, and computes $O(T^2 W)$ ranks |
+| L1 | Learning | Medium | Confirmed | `losses/sequence_losses.py:80-87` | With `frames_per_class = N > 1`, the target `1 / N` on each true frame gives the selection loss a `log N` floor and penalizes uneven scores among the true frames |
 
 ---
 
 ## Bugs
 
-In order to prevent silent EMA threshold mismatches, resume buffer corruption, and Hungarian/Greedy decoding defects, fix these verified bugs first.
-
-### B2. `Selection.unselected_category` is absent from the run name, silently corrupting `wanted_class_mask` on resume
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `configuration_processing/run_name.py:541-559`; `trainers/frame_selection_trainer.py:145-147`; `trainers/base_trainer.py:3348`
-- **Mechanism:** `build_frame_selection_sections` encodes only `FPC` and `SLW`. If `unselected_category` changes on resume, `load_state_dict` overwrites `model.wanted_class_mask` with the old checkpoint's buffer, causing `FrameSelector`'s selection loss and exported `model.get_unselected_class_index()` to disagree with `FrameSelectionTrainer.unselected_class_index`.
-- **Fix:** Encode `unselected_category` in the run name (or assert `model.get_unselected_class_index() == self.unselected_class_index` immediately after `load_state_dict`).
+In order to keep the Hungarian decoding exact and the deployed decoder checked, fix these verified bugs first.
 
 ### B3. `decode_hungarian_selection` clips probabilities at `1e-12` before `log`, creating gain saturation ties and low-probability swapped picks
 - **Severity:** High (regime-dependent; triggers when `|Δz| > 27.6` in FP32, `> 11–16` in FP16, or on very hard low-prob classes) · **Status:** Confirmed statically (on converged `Iteration_2000` synthetic shapes, `max|logit| = 19.12 < 27.6`, so all Hungarian variants tied at `98.17 %` / `95.50 %` exact)
@@ -47,12 +39,6 @@ In order to prevent silent EMA threshold mismatches, resume buffer corruption, a
   1. **Confident-frame saturation:** Whenever `p(f, u) < 1e-12` ($z_{f,c} - z_{f,u} \gtrsim 27.6$ in FP32, or as low as `11–16` in FP16 where `p(f, u)` underflows to `0.0`), gains saturate identically to `+27.631` and `linear_sum_assignment` breaks ties by arbitrary frame index instead of logit margin.
   2. **Low-probability rank collapse:** When all frames have `p(f, c) < 1e-12` for a hard class, `log(clip(p, 1e-12))` is constant `-27.631`, so `gains[f, c] = -27.631 - log(p(f, u))` ranks frames solely by **lowest unselected probability** — actively steering the Hungarian solver onto frames belonging to *other* wanted classes (swapped picks!).
 - **Fix:** Pass FP32 `class_logits` (or `log_softmax`) into the decoder so gains are exact `logits[:, wanted] - logits[:, [unselected]]` with zero underflow; if restricted to probabilities, lower `MINIMUM_PROBABILITY` to `np.finfo(np.float32).tiny` as an interim mitigation.
-
-### B4. `decode_greedy_selection` completes under-selected classes in fixed ascending class-index order
-- **Severity:** High · **Status:** Confirmed by static code proof (tied at `98.33 %` / `95.50 %` exact on converged `Iteration_2000` synthetic shapes where under-selection rarely triggered)
-- **Location:** `vision_training/models/sequence/frame_selection_decoding.py:131-140`
-- **Mechanism:** After trimming over-predicted classes, line 132 loops `for wanted_index, class_index in enumerate(wanted_class_indices):`. Class `0` can therefore steal a free frame with `p(f, c0) = 0.03` that class `1` strongly preferred at `p(f, c1) = 0.48` (merely because `p(f, u) = 0.49`), making Greedy Selection Accuracy depend on class order in `label_mapping.json`.
-- **Fix:** Sort all `(frame, deficient_class)` pairs by descending probability (or descending $p(f, c) / p(f, u)$) and assign globally.
 
 ### B5. Medium-severity SEL bugs
 - **Unvalidated `class_thresholds.json` class count & silent `[0.0] * W` fallback (`frame_selection_deployment.py:81-98,118-123`, Medium, Confirmed):** `build_decoding_settings` does not verify `len(class_thresholds) == len(wanted_class_indices)` or `unselected_class`; when a checkpoint is unevaluated, it sets `[0.0] * W`, marking every production pick high-confidence instead of `[None] * W` (fail-safe low-confidence) or refusing export.
@@ -63,29 +49,19 @@ In order to prevent silent EMA threshold mismatches, resume buffer corruption, a
 
 ## Learning Hindrances
 
-Whenever a frame selector reaches low `selection_loss` while still picking the wrong frames, or collapses into predicting `unselected` everywhere, inspect these causes.
+Whenever a frame selector collapses into predicting `unselected` everywhere, or keeps a selection loss floor with several frames per class, inspect these causes.
 
-### L1. Gauge-invariance mismatch in `compute_frame_selection_loss` decouples selection loss from per-frame CE and Hungarian decoding
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (Hungarian log-odds `61.72 %` vs repo `CE + raw logits` `46.88 %`; **`F.log_softmax` refuted** at `38.80 %`)
-- **Location:** `vision_training/losses/sequence_losses.py:46-82`; `vision_training/models/sequence/frame_selector.py:88-91`
-- **Mechanism:**
-  1. Per-frame softmax $p(t, c)$, per-frame CE, top-$k$ ranking, greedy decoding, and Hungarian gain $\log p(t, c) - \log p(t, u) = z_{t, c} - z_{t, u}$ are all strictly invariant to adding any per-frame scalar offset $\delta_t$ to all $K$ logits of frame $t$.
-  2. `compute_frame_selection_loss` (`lines 68-79`) applies `log_softmax(..., dim=1)` directly to **raw logits** $z_{t, c}$, which is **not** invariant to $\delta_t$. The network can minimize `selection_loss -> 0` merely by shifting a shared frame-level offset $\delta_t$ upward on wanted frames (raising `unselected` together with wanted classes) without improving $p(t, c)$ or Hungarian gain.
-  3. **Concrete proof:** For `z = [[[10, 12, 0], [2, 0, -5]]]` (class 1 = unselected, class 0 = wanted, true frame = 0), frame 0 has $p(0, A) = 0.119$ and Hungarian gain `-2.0` while frame 1 has $p(1, A) = 0.881$ and gain `+2.0`. Yet `compute_frame_selection_loss` evaluates to **`0.000335`** (almost zero gradient!) while **every decoder picks the wrong frame** (`0.00 %` accuracy).
-  4. **GB10 Real `FrameSelector` Ablation (CNN + BiGRU, `256×256` real `synthetic_selected_shapes`, 2 000 train / 200 test sequences, 1 200 cosine steps, `B=12`, seed 42; consistent with earlier synthetic 300-step probe `+14.84` pts):**
-     - `F1` repo (`CE + raw logits`): step 400 `74.33 %` (`52.00 %` exact), step 1200 **`93.33 %` H_acc (`84.50 %` exact seq, `93.33 %` G_acc)**.
-     - `F4` (`CE + F.log_softmax(logits, dim=-1)` — **REFUTED**): step 400 `68.17 %` (`44.50 %` exact), step 1200 **`93.50 %` H_acc (`84.00 %` exact — worse than repo!)** — **do NOT use `log_softmax`**, because its hard `0.0` upper ceiling saturates high-probability frames!
-     - `F2` (`L1: CE + Hungarian log-odds z_c - z_u`): step 800 `92.00 %` (`81.50 %` exact), step 1200 **`94.33 %` H_acc (`+1.00` point; `86.00 %` exact `+1.50` points)**.
-     - `F5` (`L1: Hungarian log-odds only`): step 400 `84.33 %` (`+10.00` points), step 1200 **`96.83 %` H_acc (`+3.50` points; `90.50 %` exact `+6.00` points; `96.67 %` G_acc)**.
-     - **`F3` (`L1 + L2: balanced CE + Hungarian log-odds`):** step 400 **`87.67 %` (`+13.34` points; `71.50 %` exact `+19.50` points!)**, step 1200 **`96.83 %` H_acc (`+3.50` points; `92.50 %` exact seq `+8.00` points — cutting exact sequence errors in half from `15.50 %` to `7.50 %`!)**.
-  5. When `frames_per_class = N > 1`, `target_distributions = true_frames / N` (`line 76`) also imposes a $\log N$ loss floor and penalizes uneven scores among valid true frames instead of simply ranking all $N$ true frames above non-true frames.
-- **Fix:** Replace raw `logits` at `sequence_losses.py:65` strictly with the exact unbounded Hungarian log-odds `logits - logits[..., unselected_class_index : unselected_class_index + 1]` (never `log_softmax`), restoring exact gauge invariance and 1-to-1 alignment with Hungarian decoding.
+### L1. Selection loss target `1 / N` on each of `N > 1` true frames
+- **Severity:** Medium · **Status:** Confirmed by static code proof (the selection loss on the log-odds against the unselected class, the rest of this finding, is implemented, see [audit_actions_taken.md](audit_actions_taken.md))
+- **Location:** `vision_training/losses/sequence_losses.py:80-87`
+- **Mechanism:** When `frames_per_class = N > 1`, `target_distributions = true_frames / N` imposes a $\log N$ loss floor and penalizes uneven scores among valid true frames instead of simply ranking all $N$ true frames above non-true frames.
+- **Fix:** Train the true frames to rank above the others without fixing their shares, e.g. with `-log` of the softmax mass of the true frames over the frames of the sequence, which has no floor.
 
 ### L2. Extreme `94.00 %` background imbalance with `class_weighting: "none"` and uninformative batch `Accuracy`
 - **Severity:** High · **Status:** Confirmed empirically on GB10 (real `FrameSelector`: balanced CE + log-odds `F3` gained **`+13.34` pts** at step 400 and **`+8.00` pts exact seq** at step 1200 over repo `F1`, and `+2.00` pts exact seq over log-odds-only `F5`)
 - **Location:** `configurations/frame_selection/configuration_example.yaml:115,312,336`; `frame_selection_trainer.py:157-158`; `sequence_labelling_trainer.py:48-62`
 - **Mechanism:** In a 50-frame sequence with 3 wanted classes and `frames_per_class = 1`, `94.00 %` of frames are `unselected`, so unweighted `classification_loss` suppresses wanted-frame probabilities (fighting `selection_loss` and compressing thresholds). Meanwhile, `compute_batch_metrics` inherits raw per-frame `Accuracy`, which reports `~94.00 %` even for a collapsed all-`unselected` model between `weight_saving_iterations` (every 10 000 steps).
-- **Fix:** Track batch `Selection Accuracy` (or wanted-class recall / `Mean True Frame Rank`) during training, and benchmark balanced or inverse-square-root class weighting alongside gauge-invariant `selection_loss`.
+- **Fix:** Track batch `Selection Accuracy` (or wanted-class recall / `Mean True Frame Rank`) during training, and benchmark balanced or inverse-square-root class weighting alongside the log-odds `selection_loss` of the repository.
 
 ### L3. Default `random_left_right_flip: True` and `random_crop: True` risk corrupting view-angle and framing labels
 - **Severity:** High · **Status:** Confirmed by static code proof

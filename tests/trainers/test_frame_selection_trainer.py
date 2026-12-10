@@ -91,7 +91,8 @@ def test_frame_selection_training_saves_evaluates_and_resumes(tmp_path: Path, ca
     test sequences reports both decodings, the ranks and the per-frame metrics in Results.txt, saves the thresholds of
     the wanted classes, their metrics, the decoded confusion matrix, the selections of every sequence and wanted
     class, the error images per class and the sample images, and a second run with the same settings resumes from the
-    last checkpoint with exactly its weights. No training step may fail silently.
+    last checkpoint with exactly its weights, a checkpoint whose unselected class is not the one of the configuration
+    being refused when it is loaded. No training step may fail silently.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -206,3 +207,11 @@ def test_frame_selection_training_saves_evaluates_and_resumes(tmp_path: Path, ca
     assert re.search(pattern=r"Moving Average of Train Accuracy +: +\d+\.\d\d %", string=console_output)
     assert "Error encountered during iteration" not in console_output
     assert "Critical Error" not in console_output
+
+    # A checkpoint whose saved unselected class is not the one of the configuration (an unselected category changed
+    # between two launches of the run) is refused when it is loaded, instead of silently replacing it
+    resumed_trainer.unselected_class_index = 1
+    with pytest.raises(expected_exception=ValueError,
+                       match=re.escape("marks the class 'unselected' (0) as unselected, but "
+                                       "'Selection.unselected_category' ('unselected') gives the class 'circle' (1)")):
+        resumed_trainer.load_model(iteration=5)

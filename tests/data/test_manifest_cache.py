@@ -1,8 +1,9 @@
 """
 Tests of the manifests parsed once per launch (vision_training/data/manifest_cache.py): within read_manifests_once a
 'labels.json' is parsed once and shared by its readers, parsed again once rewritten, every read parsing its file
-outside it; the shared manifests are freed and their heap memory given back when the launch ends, normally or by an
-error; and the COCO dataset shuffles its images without modifying the shared manifest.
+outside it; the shared manifests are freed and their heap memory given back by release_shared_manifests within the
+launch or when the launch ends, normally or by an error; and the COCO dataset shuffles its images without modifying the
+shared manifest.
 """
 
 import json
@@ -13,7 +14,7 @@ from typing import List
 
 from vision_training.data import manifest_cache
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
-from vision_training.data.manifest_cache import read_manifest, read_manifests_once
+from vision_training.data.manifest_cache import read_manifest, read_manifests_once, release_shared_manifests
 
 
 def write_manifest(labels_path: Path, number_images: int) -> None:
@@ -111,6 +112,38 @@ def test_shared_manifests_are_freed_when_the_launch_ends(tmp_path: Path, monkeyp
             read_manifest(labels_path=labels_path)
             raise RuntimeError("launch failed")
     assert manifest_cache.shared_manifests is None and releases == [True, True]
+
+
+def test_shared_manifests_are_freed_within_the_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that release_shared_manifests, called by the trainer once its launch summary has read the manifests for
+    the last time, frees them and gives the heap memory back once within the launch: a later read of the launch parses
+    its file without sharing it, and neither a second release nor the end of the launch gives the memory back again.
+    Outside a launch nothing is shared, so nothing is given back.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture counting the parses and the releases of the heap memory.
+    """
+    labels_path = tmp_path / "labels.json"
+    write_manifest(labels_path=labels_path, number_images=2)
+    parsed_files = count_parses(monkeypatch=monkeypatch)
+    releases = []
+    monkeypatch.setattr(target=manifest_cache, name="release_freed_heap_memory", value=lambda: releases.append(True))
+
+    # Nothing to free outside a launch
+    release_shared_manifests()
+    assert releases == []
+
+    # Freed within the launch once, the later reads parsing their file
+    with read_manifests_once():
+        read_manifest(labels_path=labels_path)
+        release_shared_manifests()
+        assert manifest_cache.shared_manifests is None and releases == [True]
+        release_shared_manifests()
+        assert read_manifest(labels_path=labels_path) is not read_manifest(labels_path=labels_path)
+    assert manifest_cache.shared_manifests is None and releases == [True]
+    assert parsed_files == ["labels.json"] * 3
 
 
 def test_coco_dataset_leaves_the_shared_manifest_unchanged(tmp_path: Path) -> None:

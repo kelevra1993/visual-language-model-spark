@@ -43,7 +43,6 @@ To prioritize fixes quickly, this table lists the highest-impact semantic segmen
 | L2 | Learning | Critical | Confirmed (GB10) | `configuration_synthetic_shapes.yaml:263`, `configuration_example.yaml:263`, `semantic_segmenter.py:73-76` | Final decoder level outputs only `16` (or `32`) channels into a 36-class 1×1 classifier after a single 3×3 conv |
 | P1 | Performance / Memory | Critical | Confirmed (GB10) | `losses/segmentation_losses.py:76-88` | `compute_dice_loss` takes `92.66 ms / 1.846 GiB` (`B=8, K=36, 512 px`) vs `39.61 ms / 1.281 GiB` gather/scatter Dice (**`2.34×` faster**, `-30.6 %` VRAM, zero syncs) |
 | P2 | Performance | Critical | Confirmed | `segmentation_trainer.py:342-348`, `segmentation_metrics.py:38-40,129-149` | Per-step `compute_batch_metrics` runs boolean-mask syncs and 5 `.tolist()` syncs while discarding per-class lists |
-| B1 | Bug | High | Confirmed | `losses/segmentation_losses.py:38-53` | `compute_segmentation_cross_entropy` denominator ignores `label_smoothing` weight shift (11.4× background distortion under balanced weights) |
 | B2 | Bug | High | Confirmed | `models/segmentation/sliding_window.py:28-31` | `compute_tile_starts` emits 1-pixel-shifted duplicate tiles (e.g. `[0, 384, 385]`), wasting up to 2.25× compute and doubling right/bottom overlap weight |
 | L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:163-165`, `segmentation_decoder.py:97-105` | Zero residual shortcuts in 2-layer decoder levels and 4/6 backbone blocks; adding 1×1 projection shortcuts + upsample BN (`B3`) added **`+2.90` points fg mIoU** (`26.84 % -> 29.74 %` @ `384 px`) |
 | L4 | Learning | High | Confirmed (GB10) | `configuration_{example,synthetic_shapes}.yaml:60,77-96,249,278` | Deep supervision off, zero warmup, constant Adam, EMA off, and pretrained `backbone_lr_mult: 1.0` |
@@ -57,12 +56,6 @@ To prioritize fixes quickly, this table lists the highest-impact semantic segmen
 ## Bugs
 
 In order to keep training losses, tiled inference, evaluation samples, and exports mathematically consistent, fix these verified bugs first.
-
-### B1. Broken normalization in `compute_segmentation_cross_entropy` when `label_smoothing > 0` and `class_weights` are non-uniform
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/losses/segmentation_losses.py:38-53`
-- **Mechanism:** `F.cross_entropy(..., weight=class_weights, label_smoothing=ε, reduction="none")` assigns pixel $i$ effective weight $(1 - \varepsilon) w_{y_i} + (\varepsilon / K) \sum_c w_c$. Line 45 instead computes `pixel_weights = class_weights[target_classes] * labelled_pixels` and line 53 divides by `pixel_weights.sum()`. Under `balanced` weights on `75.00 %` background (`w[0] ≈ 0.037`, `mean(w) ≈ 3.9`), `label_smoothing = 0.1` inflates every background pixel's effective weight by **11.4×**, shifting loss mass back onto background and mismatching `F.cross_entropy(..., reduction="mean")`. When `focal_gamma > 0` as well, line 51 also scales off-class smoothing terms by $(1 - p_{y_i})^\gamma$.
-- **Fix:** Normalize by `((1 - label_smoothing) * class_weights[target_classes] + label_smoothing * class_weights.mean()) * labelled_pixels` (or match PyTorch's exact weighted smoothing denominator).
 
 ### B2. `compute_tile_starts` emits 1-pixel-shifted duplicate tiles and asymmetric overlap weights
 - **Severity:** Medium-High · **Status:** Confirmed by static code proof

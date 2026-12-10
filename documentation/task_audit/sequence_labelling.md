@@ -20,7 +20,7 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 |---|---|---|---|---|---|
 | P1 | Performance | Critical | Confirmed | `sequence_labelling_trainer.py:231-258`, `sequence_dataset.py:397,437`, `configuration_example.yaml:46` | `build_prediction_rows` (`save_predictions: True` by default) unpickles every sequence `2 × T` times (700 000 unpickles on 50k × 7 frames) and runs ~25M scalar reads |
 | P2 | Performance / Memory | Critical | Confirmed (GB10) | `frame_encoder.py:51-60`, `temporal_modules.py:225`, `classification_head.py:200-202`, `sequence_dataset.py:110-142` | Mid-forward CUDA syncs (`RecurrentTemporalModule` `+27.7–37.3 %`, `encode_frames` `+1.04 ms`), `SequenceBatchNormalization` (`11.44×` slower in BF16), padding waste, and triple collate copy |
-| B1 | Bug / Learning | High | Confirmed | `losses/sequence_losses.py:13-44` | `compute_sequence_labelling_loss` denominator ignores `label_smoothing` weight shift (~330× smoothing amplification on majority frames under balanced weights) and jitters on small batches |
+| B1 | Bug / Learning | High | Confirmed | `losses/sequence_losses.py:14-40` | `compute_sequence_labelling_loss` normalises by the batch-local sum of true-class weights (jitter on small batches), clamps that sum at `float32` tiny, and weighs long sequences more |
 | B2 | Bug | High | Confirmed | `sequence_dataset.py:292-294,312-323`, `sequence_metrics.py:23-25`, `sequence_labelling_trainer.py:214-229` | All-unlabelled M2M sequences (`all(-100)`) are never filtered: they pollute BN stats, emit zero loss/accuracy, and render `"0/0 labelled frames right"` in green |
 | B3 | Bug / Numerical | High | Confirmed (revised on GB10) | `sequence_model.py:106`, `classification_losses.py:92`, `temporal_modules.py:200-203,289-293`, `sequence_normalization.py:63-84` | Structural FP16 sensitivity: flattened 2 304+ LSTM dot-products, FP16 `softmax`, unnormalized Pre-LN Transformer/TCN, and TensorRT FP16 cast-stripping on `centred_input.square()` (PyTorch eager upcasts to FP32) |
 | B4 | Bug | High | Confirmed | `temporal_modules.py:326-327` + shared sequence core (`sequence_classification.md` B1–B3) | `TransformerTemporalModule` leaves non-zero values in padded slots when `keep_time_axis=True`; inherits `benchmark_speed` padding mismatch, dropped long test sequences, and `max_len == 1` ONNX crash |
@@ -34,15 +34,14 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 
 In order to keep M2M losses, dataset filtering, and FP16 exports mathematically sound, fix these verified bugs first.
 
-### B1. `compute_sequence_labelling_loss` distorts `label_smoothing > 0` with `balanced` weights and jitters on small batches
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/losses/sequence_losses.py:13-44`; `losses/classification_losses.py:96-109`
+### B1. `compute_sequence_labelling_loss` jitters on small batches and weighs long sequences more
+- **Severity:** High · **Status:** Confirmed by static code proof (its label smoothing part is implemented, see [audit_actions_taken.md](audit_actions_taken.md))
+- **Location:** `vision_training/losses/sequence_losses.py:14-40`; `losses/classification_losses.py` (`compute_balanced_class_weights`)
 - **Mechanism:**
-  1. When `label_smoothing = ε > 0` and `class_weighting: "balanced"`, `F.cross_entropy(..., reduction="none")` puts `(1 - ε) * w[y_i] * (-log p[y_i]) + (ε / K) * Σ_c w[c] * (-log p[c])` on frame $i$, yet line 42–43 divides by `Σ_i w[y_i]`. When majority class `no_change` has `w[0] = 0.03` and 70 event classes have `w[c] = 10.0` (`mean(w) ≈ 9.86`), majority-frame batches amplify the smoothing term by **`~330×`** relative to minority-frame batches and break parity with `F.cross_entropy(..., reduction="mean")`.
-  2. Even with `label_smoothing == 0`, normalizing by batch-local `frame_weights.sum()` at default `batch_size: 8` cancels `w[0]` completely on any pure-majority batch, giving majority frames up to 35× higher gradient weight than intended.
-  3. Clamping the denominator to `torch.finfo(torch.float32).tiny` (`1.175e-38`) creates an `8.5e37` backward multiplier on all-ignored batches (FP16 hazard).
-  4. Pooling all frames flat gives a 50-frame sequence 25× more gradient than a 2-frame sequence.
-- **Fix:** Match PyTorch's exact weighted smoothing denominator `((1 - ε) * w[y_i] + ε * w.mean()) * labelled_frames` (or divide by `labelled_frames.sum()` since `E[w_y] == 1`), and guard zero-labelled batches with `torch.where(denom > 0, num / denom.clamp(min=1e-12), num * 0.0)`.
+  1. Normalizing by the batch-local sum of the true-class weights of the labelled frames at default `batch_size: 8` cancels `w[0]` completely on any pure-majority batch, giving majority frames up to 35× higher gradient weight than intended, with or without label smoothing.
+  2. Clamping the denominator to `torch.finfo(torch.float32).tiny` (`1.175e-38`) creates an `8.5e37` backward multiplier on all-ignored batches (FP16 hazard).
+  3. Pooling all frames flat gives a 50-frame sequence 25× more gradient than a 2-frame sequence.
+- **Fix:** Divide by `labelled_frames.sum()` (since `E[w_y] == 1` under balanced weights) instead of the batch-local weight sum, and guard zero-labelled batches with `torch.where(denom > 0, num / denom.clamp(min=1e-12), num * 0.0)`.
 
 ### B2. All-unlabelled M2M sequences (`all(label == -100)`) are never filtered out
 - **Severity:** High · **Status:** Confirmed by static code proof

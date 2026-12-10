@@ -1,17 +1,78 @@
 """
 Classification losses shared by the classification-like tasks: the multi-class or multi-label loss of the logits,
-the conversion of the logits to probabilities and the balanced class weights (of the classes with one class per
-sample, of the positive targets of every class with several), and the decorrelation loss of the hidden features of the
-image classifier ('ClassificationHead.decorrelation'). Used by the image classifier, the sequence models and the
+the weighted, smoothed (and optionally focal) cross entropy of every sample that the multi-class loss, the pixel loss of
+the semantic segmentation and the frame loss of the sequence labelling share, the conversion of the logits to
+probabilities and the balanced class weights (of the classes with one class per sample, of the positive targets of
+every class with several), and the decorrelation loss of the hidden features of the image classifier
+('ClassificationHead.decorrelation'). Used by the image classifier, the sequence models, the segmentation losses and the
 classification trainer.
 """
 
 import torch
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.losses.self_supervised_losses import compute_feature_cross_correlation
+
+
+def compute_weighted_cross_entropy(class_logits: torch.Tensor, labels: torch.Tensor, label_smoothing: float,
+                                   class_weights: torch.Tensor,
+                                   focal_gamma: float) -> Tuple[torch.Tensor, torch.Tensor]:
+    """
+    Computes the weighted, smoothed cross entropy of every sample of a single class, the common part of the multi-class
+    loss of the classification-like tasks (compute_classification_loss), of the pixel loss of the semantic segmentation
+    (compute_segmentation_cross_entropy) and of the frame loss of the sequence labelling and frame selection
+    (compute_sequence_labelling_loss), each normalising the sum of the weighted losses by the sum of the weights.
+
+    The weight of the true class of a sample multiplies its whole smoothed loss, so that the smoothed target stays the
+    optimum of every sample whatever the class weights. The 'weight' argument of the PyTorch cross entropy instead
+    weights the smoothing part class by class, which pulls every sample towards the heavily weighted classes (rare
+    classes, and above all a class absent from training, weighted like a class of a single sample), while its weighted
+    mean divides by the true class weights only. Without label smoothing both give the same losses.
+
+    With a focal gamma, every term of the smoothed target is multiplied by the focal factor (1 - p_c) ** gamma of its
+    own class c, the categorical focal cross entropy of a soft target (as categorical_focal_crossentropy of
+    keras/src/losses/losses.py): the term of the true class is lowered on the samples already well classified, while the
+    smoothing terms of the other classes, whose probabilities are small, keep about their full weight and still hold
+    back over-confident samples. Multiplying the whole smoothed loss by the factor of the true class would let it fall
+    to 0 as the true probability reaches 1, undoing the smoothing. Without label smoothing it is the focal loss
+    (1 - p_t) ** gamma * -log p_t.
+
+    Args:
+        class_logits (torch.Tensor): The [N, K, ...] class logits, the classes on the second axis.
+        labels (torch.Tensor): The [N, ...] int64 class indices, IGNORED_LABEL_INDEX for a sample without class.
+        label_smoothing (float): The label smoothing, 0 for none.
+        class_weights (torch.Tensor): The [K] weight of every class.
+        focal_gamma (float): The focusing parameter of the focal factor, 0 for the plain cross entropy.
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor]: The [N, ...] weighted losses of the samples and the [N, ...] weights of
+            their true classes, both 0 for a sample without class.
+    """
+    labelled_samples = labels != IGNORED_LABEL_INDEX
+    true_classes = labels.clamp(min=0)
+    if focal_gamma > 0:
+        # Focal factor of the true class on its term, from the log-probabilities of every class
+        log_probabilities = torch.log_softmax(input=class_logits, dim=1)
+        true_log_probabilities = log_probabilities.gather(dim=1, index=true_classes.unsqueeze(dim=1)).squeeze(dim=1)
+        sample_losses = -(1.0 - label_smoothing) * (1.0 - true_log_probabilities.exp()) ** focal_gamma * \
+            true_log_probabilities
+
+        # Smoothing terms of every class, each with the focal factor of its own class
+        if label_smoothing > 0:
+            focal_log_probabilities = (1.0 - log_probabilities.exp()) ** focal_gamma * log_probabilities
+            sample_losses = sample_losses - label_smoothing / class_logits.shape[1] * focal_log_probabilities.sum(dim=1)
+        sample_losses = sample_losses * labelled_samples
+    else:
+        # Smoothed cross entropy of every sample, 0 for a sample without class
+        sample_losses = torch.nn.functional.cross_entropy(input=class_logits, target=labels,
+                                                          ignore_index=IGNORED_LABEL_INDEX,
+                                                          label_smoothing=label_smoothing, reduction="none")
+
+    # Weight of the true class of every sample on its whole loss, 0 for a sample without class
+    sample_weights = class_weights[true_classes] * labelled_samples
+    return sample_losses * sample_weights, sample_weights
 
 
 def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor, output_mode: str,
@@ -43,16 +104,12 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
         torch.Tensor: The scalar loss.
     """
     if output_mode == "multi_class":
-        # Smoothed cross entropy of every sample, 0 for a sample without class
-        sample_losses = torch.nn.functional.cross_entropy(input=class_logits, target=labels,
-                                                          ignore_index=IGNORED_LABEL_INDEX,
-                                                          label_smoothing=label_smoothing, reduction="none")
-
-        # Weight of the true class of every sample, 0 for a sample without class, the weighted losses averaged over the
-        # sum of the weights like the weighted mean of the cross entropy
-        labelled_samples = labels != IGNORED_LABEL_INDEX
-        sample_weights = class_weights[labels.clamp(min=0)] * labelled_samples
-        return (sample_losses * sample_weights).sum() / sample_weights.sum()
+        # Smoothed cross entropy of every sample weighted by its true class, averaged over the sum of the weights like
+        # the weighted mean of the cross entropy
+        weighted_losses, sample_weights = compute_weighted_cross_entropy(
+            class_logits=class_logits, labels=labels, label_smoothing=label_smoothing, class_weights=class_weights,
+            focal_gamma=0.0)
+        return weighted_losses.sum() / sample_weights.sum()
 
     # Smooth the multi-hot targets towards 0.5, the same amount for the positive and the negative classes
     smoothed_targets = labels * (1.0 - label_smoothing) + 0.5 * label_smoothing

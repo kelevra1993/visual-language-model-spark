@@ -1,7 +1,7 @@
 """
 Tests of vision_training/models/sequence/frame_selection_decoding.py: the optimality of the Hungarian assignment of the
-frame selection, the greedy completion of the classes short of frames, the ranks, candidates and decoded frame labels,
-and the outputs of the deployed decoding with its low-confidence flags.
+frame selection, the greedy completion of the classes short of frames by decreasing probability, the ranks, candidates
+and decoded frame labels, and the outputs of the deployed decoding with its low-confidence flags.
 """
 
 import itertools
@@ -76,6 +76,24 @@ def test_greedy_decoding_keeps_the_best_frames_and_completes_the_short_classes()
     selected_frames = decode_frame_selection(probabilities=probabilities, unselected_class_index=0,
                                              frames_per_class=1, decoding="greedy")
     assert selected_frames.tolist() == [[0], [3]]
+
+
+def test_greedy_completion_follows_the_probabilities_not_the_class_order() -> None:
+    """
+    Verifies that the classes short of frames are completed by decreasing probability over every pair of a free frame
+    and a short class, not class by class in class index order: every frame prefers the unselected class, frame 0
+    holding 0.48 of class B and 0.03 of class A. Class B takes frame 0 and class A its best remaining frame 1, whatever
+    the order of A and B in the label mapping, where the completion in class order let class A, listed first, take
+    frame 0 for its 0.03.
+    """
+    probabilities = np.array(object=[[0.03, 0.48, 0.49], [0.02, 0.01, 0.97], [0.01, 0.02, 0.97]])
+
+    # Classes A and B at the indices 0 and 1, then at the indices 1 and 0, the unselected class 2
+    selected_frames = decode_frame_selection(probabilities=probabilities, unselected_class_index=2,
+                                             frames_per_class=1, decoding="greedy")
+    swapped_selected_frames = decode_frame_selection(probabilities=probabilities[:, [1, 0, 2]],
+                                                     unselected_class_index=2, frames_per_class=1, decoding="greedy")
+    assert selected_frames.tolist() == [[1], [0]] and swapped_selected_frames.tolist() == [[0], [1]]
 
 
 def test_ranks_candidates_and_frame_labels() -> None:
