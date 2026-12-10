@@ -41,7 +41,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
 | L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
 | L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
 | L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
@@ -60,12 +59,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Learning Hindrances
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
-
-### L2. Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `backbone.py:128`, `fully_connected_block.py:94-101`, `feature_neck.py:44`, `detection_head.py:76`, `mask_head.py:72,159`, `segmentation_decoder.py:99` (contrast with `hrnet.py:27-40`, which already disables bias before normalization)
-- **Mechanism:** BatchNorm subtracts the channel mean, mathematically cancelling any preceding additive bias. Those biases receive only floating-point cancellation noise (plus weight decay), waste optimizer and EMA updates, and can block Conv+BN kernel fusion.
-- **Fix:** Set `bias = (normalization not in ("batch", "sequence"))` on post-activation Conv/Linear layers followed by normalization.
 
 ### L3. No 1×1 projection shortcuts in `ConvolutionBlock`
 - **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+4.17` points Top-1 at `384×384`; also contributed to `+2.90` points fg-mIoU in 36-class segmentation)

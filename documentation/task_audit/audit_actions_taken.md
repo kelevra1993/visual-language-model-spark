@@ -29,6 +29,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B10, worker_init_fn | Not implemented | The loader workers keep their default seeding; each loader runs one worker. |
 | B10, minor edge cases | Not implemented | Manifest reentrancy, negative record indices, the forked random state and duplicate sample identifiers stay as they are. |
 | L1 | Implemented | With a weight decay above 0, biases, normalization layers and positional embeddings are not decayed; no shipped configuration uses one. |
+| L2 | Not implemented | The biases before BatchNorm stay: they change no output, and removing them would break the loading of every checkpoint and pretrained model. |
 
 ## Classification
 
