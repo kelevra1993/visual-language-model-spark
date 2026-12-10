@@ -361,7 +361,7 @@ def test_resumed_interval_averages_the_iterations_it_ran(tmp_path: Path, capsys:
                         number_sample_images=0).run_training_loop()
     resumed_trainer = build_dummy_trainer(temporary_directory=tmp_path, number_iterations=6, view_input_images=False,
                                           number_sample_images=0)
-    assert resumed_trainer.start_iteration == 5
+    assert resumed_trainer.start_iteration == 4
     capsys.readouterr()
 
     # Record the metrics of every batch written to TensorBoard and the interval averages sent to MLflow

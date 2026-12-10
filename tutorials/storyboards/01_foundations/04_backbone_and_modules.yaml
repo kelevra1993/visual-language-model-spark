@@ -263,10 +263,10 @@ scenes:
       - {type: box, box: [720, 240, 980, 330], text: "3×3 conv\n32 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
       - {type: box, box: [380, 410, 640, 500], text: "1×1 conv\nreduction", font: diagram_small, outline: blue, appear: 0}
       - {type: arrow, points: [[648, 455], [712, 455]], appear: 0}
-      - {type: box, box: [720, 410, 980, 500], text: "5×5 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
+      - {type: box, box: [720, 410, 980, 500], text: "two 3×3 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
       - {type: box, box: [380, 580, 640, 670], text: "3×3 max\npooling", font: diagram_small, appear: 0}
       - {type: arrow, points: [[648, 625], [712, 625]], appear: 0}
-      - {type: box, box: [720, 580, 980, 670], text: "3×3 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
+      - {type: box, box: [720, 580, 980, 670], text: "1×1 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
       - {type: arrow, points: [[648, 115], [1352, 260]], appear: 1}
       - {type: arrow, points: [[988, 285], [1352, 330]], appear: 1}
       - {type: arrow, points: [[988, 455], [1352, 410]], appear: 1}
@@ -276,9 +276,10 @@ scenes:
       - {type: box, box: [1620, 320, 1750, 420], text: "layer\noutput", font: diagram_small, appear: 1}
       - {type: text, position: [1180, 690], text: "INCEPTION_STARTING_BLOCK = {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", font: diagram_monospace, anchor: lm, appear: 2, highlight: [2]}
     narration:
-      - "With inception on, every layer replaces its convolution with four branches side by side: a one by one convolution, a three by three and a five by five convolution after a one by one reduction, and a max pooling followed by a three by three convolution."
+      - "With inception on, every layer replaces its convolution with four branches side by side: a one by one convolution, a three by three convolution and two stacked three by three convolutions after a one by one reduction, and a max pooling followed by a one by one convolution."
       - "The branches share the filters of the layer, a quarter, a half, an eighth and an eighth, and their outputs are concatenated, so the number of filters must be a multiple of eight."
       - "Inception always starts at block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}, the blocks before it keeping their plain convolutions, and it adds the token INC{{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}} to the run name."
+      - "As in the batch normalized version of inception, the reductions and the first of the two stacked convolutions are normalized like the block, and the two stacked convolutions cover the same five by five pixels as a single five by five convolution, with fewer weights."
 
   - kind: html
     page: 01_foundations/receptive_field

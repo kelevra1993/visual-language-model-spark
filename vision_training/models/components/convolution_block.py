@@ -1,7 +1,8 @@
 """
 Convolution block shared by the Backbone, the region proposal heads and the detection heads: convolutions with batch,
 layer or sequence normalization, activation, dropout and pooling, optionally with Squeeze-and-Excitation, residual
-shortcuts (original or pre-activation placement) and Inception modules, plus the channel layer normalization it uses
+shortcuts (original or pre-activation placement, with optional 1x1 projection shortcuts on a channel change) and
+Inception modules, plus the channel layer normalization it uses
 and the receptive field layers it lists.
 """
 
@@ -76,6 +77,9 @@ class ConvolutionBlock(nn.Module):
           networks: the branch can lower the values of the shortcut as well as raise them, and Squeeze-and-Excitation
           rescales the residual branch only and never the shortcut, which would otherwise be halved at every pair by
           the gates of about 0.5 of an untrained network.
+        - Projection shortcuts, with the original placement of the residual shortcuts: a block whose first layer
+          changes the channel count passes its input through a 1x1 convolution and a normalization, so that its
+          first pair starts from the block input as with equal channels, every layer being inside a pair.
         - Pre-activation residual shortcuts ("Identity Mappings in Deep Residual Networks", He et al., 2016), with
           the residual shortcuts: every layer normalizes and activates its input before its convolution, the layer
           closing a pair adds the shortcut to its recalibrated convolution output with nothing after the addition, so
@@ -88,14 +92,16 @@ class ConvolutionBlock(nn.Module):
     (convolution, normalization, activation, dropout per layer, then pooling), so checkpoints trained with the
     plain configuration keep identical state_dict keys. The pre-activation layers are stored as normalization,
     activation, convolution and dropout, the normalization covering the input channels of the layer, so that their
-    checkpoints cannot be loaded by the original placement.
+    checkpoints cannot be loaded by the original placement. The projection shortcut is kept outside `self.block`
+    (`projection_convolution`, `projection_normalization`), only in the blocks of two layers or more changing their
+    channel count.
     """
 
     def __init__(self, input_channels: int, output_channels: int, bias: bool, number_layers: int,
                  kernel_size: int, stride: int, padding: int, feature_map_normalization: str,
                  batch_normalization_momentum: float, activation: bool, dropout_rate: float, add_pooling: bool,
                  device: torch.device, dtype: torch.dtype, squeeze_and_excite: bool, residual: bool,
-                 pre_activation: bool, inception: bool) -> None:
+                 pre_activation: bool, projection_shortcut: bool, inception: bool) -> None:
         """
         Builds the layers of the block, the unit stacked by the backbones, the decoders and the heads of every
         task, from the settings of their configuration section, after checking the requested normalization.
@@ -126,6 +132,10 @@ class ConvolutionBlock(nn.Module):
             pre_activation (bool): Whether the residual shortcuts use the pre-activation placement (normalization and
                 activation before every convolution, nothing after the addition, the block output normalized and
                 activated). Requires the residual shortcuts and the activation.
+            projection_shortcut (bool): Whether a block changing the channel count adds a 1x1 convolution and a
+                normalization on the shortcut of its first pair, which then starts from the block input, instead of
+                leaving its first layer outside the pairs. Requires the residual shortcuts in the original placement,
+                and changes nothing in a block keeping its channel count.
             inception (bool): Whether to replace every plain convolution with an Inception module.
         """
         super(ConvolutionBlock, self).__init__()
@@ -142,6 +152,9 @@ class ConvolutionBlock(nn.Module):
         self.residual = residual
         self.pre_activation = pre_activation
         self.inception = inception
+
+        # The projection shortcut only exists in a block changing its channel count with a pair to close (2+ layers)
+        self.projection_shortcut = projection_shortcut and input_channels != output_channels and number_layers >= 2
 
         # Validate the requested normalization strategy, kept with its momentum for every normalization layer built
         normalization_strategy = str(feature_map_normalization).lower().strip()
@@ -160,9 +173,15 @@ class ConvolutionBlock(nn.Module):
         if pre_activation and not (residual and activation):
             raise ValueError("Pre-activation shortcuts require the residual shortcuts and the activation.")
 
+        # The projection shortcuts project the shortcut of a pair in the original placement
+        if projection_shortcut and not (residual and not pre_activation):
+            raise ValueError("Projection shortcuts require the residual shortcuts in the original placement, without "
+                             "pre-activation.")
+
         # When the first layer changes the channel count, the block input cannot be added to a layer output,
-        # so the shortcut pairs are shifted by one layer (parity 1) and start from the first layer's output
-        self.residual_parity = 1 if input_channels != output_channels else 0
+        # so the shortcut pairs are shifted by one layer (parity 1) and start from the first layer's output, unless a
+        # projection shortcut brings the block input to the output channels
+        self.residual_parity = 1 if input_channels != output_channels and not self.projection_shortcut else 0
 
         # Initialize a list to hold the sequence of layers for the block
         layers = []
@@ -197,6 +216,7 @@ class ConvolutionBlock(nn.Module):
             if inception:
                 layers.append(InceptionConvolution(input_channels=current_input_channels,
                                                    output_channels=output_channels, bias=bias,
+                                                   build_normalization_layer=self.build_normalization_layer,
                                                    device=device, dtype=dtype))
             else:
                 layers.append(nn.Conv2d(in_channels=current_input_channels, out_channels=output_channels,
@@ -241,6 +261,18 @@ class ConvolutionBlock(nn.Module):
                                                                        dtype=dtype)
             self.output_activation = nn.ReLU(inplace=False)
 
+        # Projection shortcut of a block changing its channel count: a 1x1 convolution, without bias when a
+        # normalization follows it, then the normalization of the block, kept outside self.block
+        self.projection_convolution = None
+        self.projection_normalization = None
+        if self.projection_shortcut:
+            self.projection_normalization = self.build_normalization_layer(channels=output_channels, device=device,
+                                                                           dtype=dtype)
+            self.projection_convolution = nn.Conv2d(in_channels=input_channels, out_channels=output_channels,
+                                                    kernel_size=1, stride=1, padding=0,
+                                                    bias=self.projection_normalization is None, device=device,
+                                                    dtype=dtype)
+
         # Conditionally apply max pooling at the end of the block to reduce the spatial dimensions of the feature map
         self.pooling_index = None
         if add_pooling:
@@ -279,8 +311,8 @@ class ConvolutionBlock(nn.Module):
     def apply_layer_module(module: nn.Module, input_tensor: torch.Tensor,
                            sequence_grouping: Optional[SequenceGrouping]) -> torch.Tensor:
         """
-        Applies one module of the layers of the block, the sequence normalization layers receiving the sequence of
-        every frame of the batch.
+        Applies one module of the layers of the block, the sequence normalization layers and the Inception modules,
+        whose inner convolutions are normalized like the block, receiving the sequence of every frame of the batch.
 
         Args:
             module (nn.Module): The convolution, normalization or activation module.
@@ -290,7 +322,7 @@ class ConvolutionBlock(nn.Module):
         Returns:
             torch.Tensor: The output of the module.
         """
-        if isinstance(module, SequenceBatchNormalization):
+        if isinstance(module, (SequenceBatchNormalization, InceptionConvolution)):
             return module(input_tensor=input_tensor, sequence_grouping=sequence_grouping)
         return module(input_tensor)
 
@@ -338,9 +370,16 @@ class ConvolutionBlock(nn.Module):
 
         # Iterate through each convolution layer of the block
         for layer_index, module_indices in enumerate(self.layer_module_indices):
-            # Store the layer input as the shortcut that will be added two layers later
+            # Store the layer input as the shortcut that will be added two layers later, the block input of a block
+            # changing its channel count going through its projection shortcut
             if self.residual and layer_index % 2 == self.residual_parity:
                 shortcut_tensor = current_tensor
+                if layer_index == 0 and self.projection_convolution is not None:
+                    shortcut_tensor = self.projection_convolution(current_tensor)
+                    if self.projection_normalization is not None:
+                        shortcut_tensor = self.apply_layer_module(module=self.projection_normalization,
+                                                                  input_tensor=shortcut_tensor,
+                                                                  sequence_grouping=sequence_grouping)
             closes_pair = self.residual and layer_index % 2 == (1 - self.residual_parity) and layer_index != 0
 
             # Apply the convolution, normalization and activation modules of this layer, in their order, the
@@ -399,7 +438,8 @@ class ConvolutionBlock(nn.Module):
         Counts the shortcut additions of the block, made by compute_layers at every layer closing a residual pair, so
         that the summaries of the Backbone and of the detection and mask heads list the residual shortcuts of a block
         only when it adds one. A block whose first layer changes the channel count closes its first pair at its third
-        layer (parity 1), so with two layers it adds none and computes like a block without shortcuts.
+        layer (parity 1), so with two layers it adds none and computes like a block without shortcuts, unless it has a
+        projection shortcut, which closes its first pair at its second layer.
 
         Returns:
             int: The number of shortcut additions, 0 without the residual shortcuts.
@@ -422,6 +462,8 @@ class ConvolutionBlock(nn.Module):
         residual_name = None
         if self.residual and self.count_residual_additions() > 0:
             residual_name = "Pre-Activation Residual Shortcuts" if self.pre_activation else "Residual Shortcuts"
+            if self.projection_shortcut:
+                residual_name = "Residual Shortcuts With Projection"
         elif self.pre_activation:
             residual_name = "Pre-Activation Layers"
 
@@ -437,7 +479,8 @@ class ConvolutionBlock(nn.Module):
         """
         Lists the spatial operations of the block used by the Backbone to compute its receptive field.
 
-        Inception layers are described by their largest spatial path (1x1 then 5x5, equivalent to a 5x5 kernel).
+        Inception layers are described by their largest spatial path (1x1 then two 3x3, equivalent to a 5x5
+        kernel).
         Squeeze-and-Excitation and residual shortcuts do not change the convolutional receptive field.
 
         Returns:

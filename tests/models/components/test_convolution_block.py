@@ -38,7 +38,7 @@ def test_convolution_block() -> None:
             "kernel_size": 3, "stride": 1, "padding": 1, "batch_normalization_momentum": 0.1,
             "feature_map_normalization": "none", "activation": False, "dropout_rate": 0.0, "add_pooling": False,
             "device": device, "dtype": dtype, "squeeze_and_excite": False, "residual": False, "pre_activation": False,
-            "inception": False
+            "projection_shortcut": False, "inception": False
         },
         # Two convolutions with batch normalization and activation
         "batch_norm_and_activation": {
@@ -46,7 +46,7 @@ def test_convolution_block() -> None:
             "kernel_size": 3, "stride": 1, "padding": 1, "batch_normalization_momentum": 0.1,
             "feature_map_normalization": "batch", "activation": True, "dropout_rate": 0.0, "add_pooling": False,
             "device": device, "dtype": dtype, "squeeze_and_excite": False, "residual": False, "pre_activation": False,
-            "inception": False
+            "projection_shortcut": False, "inception": False
         },
         # Two convolutions with layer normalization over the channels and activation
         "layer_norm_and_activation": {
@@ -54,7 +54,7 @@ def test_convolution_block() -> None:
             "kernel_size": 3, "stride": 1, "padding": 1, "batch_normalization_momentum": 0.1,
             "feature_map_normalization": "layer", "activation": True, "dropout_rate": 0.0, "add_pooling": False,
             "device": device, "dtype": dtype, "squeeze_and_excite": False, "residual": False, "pre_activation": False,
-            "inception": False
+            "projection_shortcut": False, "inception": False
         },
         # Three strided convolutions with a larger kernel, batch normalization, dropout and the final pooling
         "deep_with_pooling_and_dropout": {
@@ -62,7 +62,7 @@ def test_convolution_block() -> None:
             "kernel_size": 5, "stride": 2, "padding": 2, "batch_normalization_momentum": 0.1,
             "feature_map_normalization": "batch", "activation": True, "dropout_rate": 0.5, "add_pooling": True,
             "device": device, "dtype": dtype, "squeeze_and_excite": False, "residual": False, "pre_activation": False,
-            "inception": False
+            "projection_shortcut": False, "inception": False
         }
     }
 

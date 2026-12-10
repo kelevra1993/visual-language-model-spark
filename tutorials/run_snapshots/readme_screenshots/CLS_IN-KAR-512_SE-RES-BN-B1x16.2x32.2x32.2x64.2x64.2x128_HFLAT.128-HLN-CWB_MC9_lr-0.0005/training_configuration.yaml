@@ -194,6 +194,7 @@ Backbone:
   modules:
     residual_nets: true
     residual_nets_v2: false
+    residual_projections: false
     inception: false
     squeeze_and_excite: true
   pretrained:

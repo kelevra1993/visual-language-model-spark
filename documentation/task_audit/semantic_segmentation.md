@@ -116,7 +116,6 @@ To unblock 35-class segmentation and improve convergence across all multi-class 
 ### L6. Additional medium-severity segmentation learning hindrances
 - **Uncapped `"balanced"` class weights (`classification_losses.py:96-109`, `segmentation_checks.py:190-194`, Medium-High, Confirmed on GB10):** Only `"none"` or uncapped $N / (K \cdot N_c)$ exist, giving 105×–1 500× weight ratios on rare classes. Confirmed on real 35-class `synthetic_shapes` (`256×256`, 1 200 steps): uncapped `"balanced"` over-predicted foreground (`39.04 %` bg vs `75.2 %` true, `40.86 %` binary FG IoU, `5.40 %` fg mIoU), whereas dampened $\sqrt{N / (K \cdot N_c)}$ weights kept `85.01 %` binary FG IoU and reached **`12.07 %` fg mIoU (`2.2×` higher than both unweighted CE and uncapped balanced)**. Add dampened weighting (square-root or ENet $1 / \ln(1.02 + f_c)$).
 - **Backbone receptive field `282 px` < `410 px` max shape size (`backbone.py:322-362`, `configuration_synthetic_shapes.yaml:198-209`, Medium, Confirmed):** With `last_max_pooling: False`, interior pixels of large hollow vs filled shapes cannot see opposite borders; enable `last_max_pooling: True` or a dilated/ASPP bottleneck.
-- **Shared optimizer/BN issues (`base_trainer.py:806-843`, `segmentation_decoder.py:99`, Medium):** See [general.md L1 & L2](general.md#l1-global-weight_decay-is-applied-to-normalization-layers-biases-and-embeddings).
 
 ---
 

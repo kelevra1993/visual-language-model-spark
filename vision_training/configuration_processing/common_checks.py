@@ -418,7 +418,8 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
                                   key_paths=["Backbone.last_max_pooling", "Backbone.normalization.input_normalization",
                                              "Backbone.normalization.per_sample_normalization",
                                              "Backbone.modules.squeeze_and_excite", "Backbone.modules.residual_nets",
-                                             "Backbone.modules.residual_nets_v2", "Backbone.modules.inception"])
+                                             "Backbone.modules.residual_nets_v2",
+                                             "Backbone.modules.residual_projections", "Backbone.modules.inception"])
 
     # The pre-activation placement is a placement of the residual shortcuts
     residual_nets = get_configuration_value(configuration=model_configuration,
@@ -428,6 +429,14 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
     if residual_nets_v2 is True and residual_nets is False:
         errors.append("'Backbone.modules.residual_nets_v2' must be False when 'Backbone.modules.residual_nets' is "
                       "False: it places the residual shortcuts before the activations.")
+
+    # The projection shortcuts project the shortcuts of the original placement only
+    residual_projections = get_configuration_value(configuration=model_configuration,
+                                                   key_path="Backbone.modules.residual_projections")
+    if residual_projections is True and (residual_nets is False or residual_nets_v2 is True):
+        errors.append("'Backbone.modules.residual_projections' must be False when 'Backbone.modules.residual_nets' is "
+                      "False or 'Backbone.modules.residual_nets_v2' is True: the projection shortcuts are made for "
+                      "the residual shortcuts of the original placement.")
 
     # Feature map normalization strategy of the convolution blocks
     feature_map_normalization = get_configuration_value(configuration=model_configuration,

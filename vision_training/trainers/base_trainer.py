@@ -144,6 +144,10 @@ NON_FINITE_BENCHMARK_LOSS_MESSAGE = ("Training measurements stopped: the loss be
                                      "learning rate and the losses of the configuration, then run the benchmark "
                                      "again.")
 
+# Names of the parameters of more than one dimension never decayed by the weight decay (split_weight_decay_groups): the
+# learned positional embedding of the transformer temporal module
+UNDECAYED_PARAMETER_NAMES = ("positional_embedding",)
+
 
 class NonFiniteLossError(RuntimeError):
     """
@@ -185,6 +189,43 @@ def stop_training_on_error(failure_description: str) -> Iterator[None]:
         yield
     except Exception as error:
         raise TrainingStopError(f"{failure_description}: {type(error).__name__}: {error}") from error
+
+
+def split_weight_decay_groups(parameter_groups: List[Dict[str, Any]], model: nn.Module) -> List[Dict[str, Any]]:
+    """
+    Splits every parameter group of the optimizer (BaseTrainer.create_optimizer) into its weights, decayed by the
+    weight decay of the run, and its parameters left without decay: the vectors (biases, scales and shifts of the
+    normalization layers) and the positional embeddings of the transformer temporal module, whose decay pulls the
+    feature scales and the position codes towards zero instead of regularizing. Each part keeps the options of its
+    group (its learning rate), the parameters without decay at a weight decay of 0, and a part without parameters is
+    left out.
+
+    Args:
+        parameter_groups (List[Dict[str, Any]]): The parameter groups, each with its 'params' and optionally its own
+            'lr'.
+        model (nn.Module): The model holding the parameters, whose parameter names give the positional embeddings.
+
+    Returns:
+        List[Dict[str, Any]]: The groups of the decayed weights and of the parameters without decay, in the order of
+            the given groups.
+    """
+    # Parameters never decayed: the vectors and the positional embeddings
+    undecayed_identifiers = {id(parameter) for parameter_name, parameter in model.named_parameters()
+                             if parameter.ndim <= 1 or parameter_name.split(".")[-1] in UNDECAYED_PARAMETER_NAMES}
+
+    # Every group split in two, its decayed weights first, its other options kept
+    split_groups = []
+    for parameter_group in parameter_groups:
+        group_options = {key: value for key, value in parameter_group.items() if key != "params"}
+        decayed_parameters = [parameter for parameter in parameter_group["params"]
+                              if id(parameter) not in undecayed_identifiers]
+        undecayed_parameters = [parameter for parameter in parameter_group["params"]
+                                if id(parameter) in undecayed_identifiers]
+        if decayed_parameters:
+            split_groups.append({"params": decayed_parameters, **group_options})
+        if undecayed_parameters:
+            split_groups.append({"params": undecayed_parameters, **group_options, "weight_decay": 0.0})
+    return split_groups
 
 
 class BaseTrainer(ABC):
@@ -842,7 +883,8 @@ class BaseTrainer(ABC):
         deeper than its source backbone puts only its loaded blocks in its group (see get_transferred_part), its next
         blocks learning at the learning rate of the run in the first group, as the other new layers, and so do the
         classification, detection, mask and keypoint heads loaded without their class layers ('pretrained.class_layer'
-        or 'class_layers' False), their class layers learning in the first group.
+        or 'class_layers' False), their class layers learning in the first group. With a weight decay above 0,
+        create_optimizer splits every group into its decayed weights and its parameters without decay.
 
         Returns:
             torch.optim.Optimizer: The optimizer at the configured learning rate.
@@ -869,6 +911,8 @@ class BaseTrainer(ABC):
         Creates the optimizer of 'Optimization.optimizer' with its weight decay over parameter groups, at the learning
         rate of the run for the groups without their own: Adam (weight decay added to the gradients), AdamW (weight
         decay decoupled from the gradients) or SGD with Nesterov momentum 0.9. Used for the model by build_optimizer.
+        The weight decay only applies to the weights: with a weight decay above 0, every group is split in two
+        (split_weight_decay_groups), its biases, normalization layers and positional embeddings at a weight decay of 0.
 
         Args:
             parameter_groups (List[Dict[str, Any]]): The parameter groups, each with its 'params' and optionally its
@@ -879,6 +923,11 @@ class BaseTrainer(ABC):
         """
         optimizer_name = self.optimization_configuration["optimizer"]
         weight_decay = self.optimization_configuration["weight_decay"]
+
+        # With a weight decay, every group is split into its decayed weights and its parameters never decayed (biases,
+        # normalization scales and shifts, positional embeddings); without one, the layout of the groups is unchanged
+        if weight_decay > 0:
+            parameter_groups = split_weight_decay_groups(parameter_groups=parameter_groups, model=self.model)
         if optimizer_name == "adamw":
             return torch.optim.AdamW(params=parameter_groups, lr=self.learning_rate, weight_decay=weight_decay)
         if optimizer_name == "sgd":

@@ -28,6 +28,12 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | B10, plasma borders and CLAHE padding guard | Not implemented | The plasma map keeps its border compensation and the CLAHE tiles keep their padding check. |
 | B10, worker_init_fn | Not implemented | The loader workers keep their default seeding; each loader runs one worker. |
 | B10, minor edge cases | Not implemented | Manifest reentrancy, negative record indices, the forked random state and duplicate sample identifiers stay as they are. |
+| L1 | Implemented | With a weight decay above 0, biases, normalization layers and positional embeddings are not decayed; no shipped configuration uses one. |
+| L2 | Not implemented | The biases before BatchNorm stay: they change no output, and removing them would break the loading of every checkpoint and pretrained model. |
+| L3 | Implemented | Backbone.modules.residual_projections (RESP, off by default, ResNet v1 only) adds 1×1 projection shortcuts to the backbone blocks changing their channel count. |
+| L7, InceptionConvolution | Implemented | BN-Inception: the reductions and the first of two 3×3 (replacing the 5×5) normalized like the block, a 1×1 pooling projection. |
+| L5 | Not implemented | Images stay shrunk with bilinear interpolation; area interpolation, alone or mixed in as an augmentation, was dropped (one-seed gain, needs a token and a matching serving resize). |
+| L7, PyTorch default initialization | Implemented | Optimization.weight_initialization: "pytorch" (default) or "he" (He normal on every convolution and linear layer trained from scratch). |
 
 ## Classification
 
