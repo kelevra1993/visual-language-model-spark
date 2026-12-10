@@ -59,7 +59,7 @@ To find your way in the code, the table below lists the file and main functions 
 
 | Role | File | Main functions or classes |
 |---|---|---|
-| Trainer | `vision_training/trainers/keypoint_trainer.py`, `vision_training/trainers/coco_split_trainer.py` | `KeypointTrainer`: `prepare_batch`, `augment_batch`, `forward_pass`, `predict_batch`, `accumulate_evaluation_batch`, `compute_evaluation_results`, `build_sample_image`; `CocoSplitTrainer.read_test_manifest` |
+| Trainer | `vision_training/trainers/keypoint_trainer.py`, `vision_training/trainers/coco_split_trainer.py` | `KeypointTrainer`: `prepare_batch`, `augment_batch`, `forward_pass`, `predict_batch`, `group_candidates`, `accumulate_evaluation_batch`, `compute_evaluation_results`, `build_sample_image`; `CocoSplitTrainer.read_test_manifest` |
 | Keypoint definitions | `vision_training/data/keypoints/keypoint_categories.py`, `vision_training/configuration_processing/configuration_loader.py` | `read_keypoint_categories`, `inject_keypoint_categories` |
 | Dataset and loaders | `vision_training/data/detection/coco_dataset.py`, `vision_training/data/loaders.py` | `CocoDetectionDataset.add_keypoints`, `collate_function`, `get_keypoint_dataloaders` |
 | Model | `vision_training/models/keypoints/keypoint_detector.py`, `vision_training/models/keypoints/hrnet.py` | `KeypointDetector`, `build_keypoint_channel_table`, `extract_keypoint_candidates`, `compute_peak_offsets`; `HighResolutionNetwork`, `BranchTransition`, `ExchangeModule`, `HigherResolutionBranch`, `build_prediction_head` |
@@ -115,9 +115,10 @@ Whenever a checkpoint is evaluated, the run folder, TensorBoard and MLflow recei
 
 | Output | Content |
 |---|---|
-| `Results.txt` | one block per checkpoint and kind of weights: `Matched Objects`, `PCK@0.05`, `Mean OKS`, `Mean Keypoint Error (pixels)`, the OKS mAP tables; with `per_class_report` the OKS AP per class, `OKS Per Class Recall` with its 95 % interval, the keypoint accuracy per class and per keypoint (Step 4.10). Rates as percentages (`94.17 %`); files, TensorBoard and MLflow keep 0 to 1 |
+| `Results.txt` | one block per checkpoint and kind of weights: `Matched Objects`, `PCK@0.05`, `Mean OKS`, `Mean Keypoint Error (pixels)`, the OKS mAP and mAR tables (all the objects, the five relative sizes only with `evaluation.size_report`, False here); with `per_class_report` the OKS AP per class, `OKS Per Class Recall` with its 95 % interval, the keypoint accuracy per class and per keypoint (Step 4.10). Rates as percentages (`94.17 %`); files, TensorBoard and MLflow keep 0 to 1 |
 | `Evaluation/Iteration_<n>/` | `class_metrics.csv` (per class: `oks_` average precisions, `oks_recall_50` to `oks_recall_75_upper`, keypoint accuracy), `keypoint_metrics.csv` (per keypoint: labelled, found, PCK, mean error), `Samples/<image>.png` (Ground Truth next to Prediction, 1028x560), `EMA/` with the same for the averaged weights. No confusion matrix, no error images |
-| `Tensorboard/Test`, `Tensorboard/Test_EMA` | the OKS mAPs (overall and per size, none for a size without objects), mARs, keypoint accuracy and per-class AP@0.5 as `Test <name>` (`Test OKS mAP@0.5/area`, `Test Keypoint Accuracy/Matched Objects`; 71 scalars with the three COCO sizes of the examples, 65 without small objects), and 16 sample images as `Test Samples/<image>` |
+| `Tensorboard/Test`, `Tensorboard/Test_EMA` | the OKS mAPs (overall and per relative size, none for a size without objects), mARs, keypoint accuracy and per-class AP@0.5 as `Test <name>` (`Test OKS mAP@0.5/area`, `Test Keypoint Accuracy/Matched Objects`; 75 scalars when the five sizes hold objects, 42 global and 33 per-class, 6 fewer per empty size, 1 fewer when no keypoint is found), and 16 sample images as `Test Samples/<image>`. Every size is logged, whatever `size_report` |
+| `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration (the scalars of both kinds of weights, `ema_` for the averaged ones) and the curve of `OKS mAP@0.5/area` drawn from it, updated after every evaluation |
 | `Tensorboard/Train` (`Validation` only with `validation_iteration_ratio` above 0) | `Loss/Total`, `Loss/Heatmap`, `Loss/Tag Pull`, `Loss/Tag Push` (and `Learning Rate`) |
 | `Weights/Iteration_<n>/model_<n>.pt` | about 51 MB, four times the 12.50 MB of weights (averaged weights and two Adam moments), with the source runs of `Backbone`, `HRNet` and `KeypointHead` |
 
@@ -127,7 +128,7 @@ So that you know what a trained model reaches: the tutorial run of `keypoint_foc
 
 In case a result surprises you, check these first.
 - **A flip or a large rotation never renames a keypoint**: after a left-right flip, `left_hand` lies on the right and is still trained as `left_hand`. These types only suit names independent of side and orientation ([tasks reference, Keypoint Detection](../reference/tasks_reference.md#keypoint-detection-kpt), Augmentation).
-- **`residual_nets: True` adds no shortcut in the stem**: its three blocks all change the channel count (Step 2.11). Only the HRNet branches and the higher resolution refinement have residual pairs.
+- **`residual_nets: True` adds no shortcut in the stem**: its three blocks all change the channel count (Step 2.11). Only the HRNet branches and the higher resolution refinement have residual pairs. `Backbone.modules.residual_projections: True` (`RESP` token, False here) would give blocks 2 and 3 one shortcut each, through a 1x1 projection.
 - **A keypoint head transferred with its channel layers** (`KeypointHead.pretrained.class_layers: True`) is checked on the class and keypoint name of every channel, which the source `data.json` records since 2026-11-20 (`compare_keypoint_channels()` of `model_transfer.py`). An older keypoint run can only initialise a head without them. The export names every channel in `keypoint_channels.json` (Step 6.6), so a client needs no training labels.
 - **`Matched Objects` and `Mean Keypoint Error (pixels)` need an OKS of at least 0.5** (`MINIMUM_MATCH_SIMILARITY`). Before 2026-10-25 any OKS above 0 matched, so older evaluations can give more matches and larger errors.
 - **The export needs a GPU**: `export_experiment()` loads the checkpoint on CUDA (Step 6.1).
@@ -161,7 +162,8 @@ main()  --configuration_path to a keypoint_detection configuration
 │   ├── get_keypoint_dataloaders() -> CocoDetectionDataset(load_keypoints=True)   one whole image per sample
 │   ├── get_test_sample_classes() + choose_sample_identifiers()                  16 fixed test images
 │   ├── KeypointDetector.__init__()   channel table, stem, HighResolutionNetwork, prediction head, higher resolution branch
-│   └── initialise_pretrained_components() / print_summary() / estimate_export_sizes()
+│   ├── initialize_weights()                                   'Optimization.weight_initialization', "pytorch" here
+│   └── initialise_pretrained_components() / release_shared_manifests() / print_summary() / estimate_export_sizes()
 └── run_training_loop()  [STAGE 3]
     ├── get_next_batch() -> CocoDetectionDataset.__getitem__() -> add_keypoints()
     ├── augment_batch() -> DataAugmenter.augment_batch(keypoints=...)          keypoints moved, never renamed
@@ -171,7 +173,7 @@ main()  --configuration_path to a keypoint_detection configuration
     │   └── compute_tag_losses()                               pull and push
     ├── backward / step_optimizer() + moving average of the weights
     └── run_test_evaluation()  [STAGE 4]   trained weights, then use_averaged_weights() for EMA
-        ├── predict_batch() -> extract_keypoint_candidates() + group_keypoint_candidates()
+        ├── predict_batch() -> extract_keypoint_candidates() + group_candidates() -> group_keypoint_candidates()
         ├── save_sample_images() -> build_keypoint_sample_grid()
         ├── evaluate_image_keypoints() -> compute_squared_extended_box_distances() + match_ground_truth_objects()
         ├── summarise_average_precisions(overlap_type="keypoints") + summarise_keypoint_accuracy()
@@ -259,7 +261,7 @@ get_trainer_class(task="keypoint_detection") -> <class 'vision_training.trainers
 
 ## Stage 2 — Trainer Initialization
 
-> Real outputs of building the trainer on the redirected configuration with the iterations of Stage 3 (batch size 8), MLflow off. The construction took 0.86 s on CPU.
+> Real outputs of building the trainer on the redirected configuration with the iterations of Stage 3 (batch size 8), MLflow off. The construction took 0.86 s on CPU at the time; with the export size estimates now printed at launch, it takes about 7 s, 5.5 s of them for the estimates.
 
 ### Step 2.1 — `KeypointTrainer.__init__()` → `build_keypoint_tables()`
 `build_keypoint_tables()` turns the keys of `keypoint_categories` into integers and sets `maximum_keypoints`, the keypoint count of the largest class (18, the hollow nonagon): every per-object keypoint tensor has 18 positions, smaller classes being padded. It builds two tables indexed by class:
@@ -344,7 +346,7 @@ The detector has one heatmap and one tag channel per keypoint of every class, a 
 | `keypoint_head["prediction_convolution"]` | `build_prediction_head()`: 3x3 from 16 to 256 channels with batch normalization and ReLU, then 1x1 to 486 (243 heatmap logits, then 243 tags) at 1/4 |
 | `keypoint_head["higher_resolution_branch"]` | `HigherResolutionBranch`: concatenates the 16 features with the 486 predictions, 4x4 transposed convolution of stride 2 (502 to 16 channels), 2 × `blocks_per_branch` refinement convolutions, a head 16 → 256 → 243 heatmap logits at 1/2; transferred and frozen with the head |
 
-The last 1x1 convolution of both heads starts with a normal of standard deviation 0.001 (`HEAD_INITIALISATION_STANDARD_DEVIATION`), the heatmap bias at logit(0.01) = −4.595 (`HEATMAP_PRIOR_PROBABILITY`) and the tag bias at 0. Every cell thus starts at probability 0.01, so the focal loss of the many empty cells is small from the start.
+The last 1x1 convolution of both heads starts with a normal of standard deviation 0.001 (`HEAD_INITIALISATION_STANDARD_DEVIATION`), the heatmap bias at logit(0.01) = −4.595 (`HEATMAP_PRIOR_PROBABILITY`) and the tag bias at 0. Every cell thus starts at probability 0.01, so the focal loss of the many empty cells is small from the start. These layers are marked by `keep_initialization()`, so `Optimization.weight_initialization: "he"` leaves them as they are.
 ```text
 channel_table[ 1 ] [0, 1, 2, 3, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]
 channel_table[ 33 ] [238, 239, 240, 241, 242, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]
@@ -353,10 +355,10 @@ higher_resolution_branch  ConvTranspose2d(502, 16, 4x4, stride 2) ... heatmap_he
 ```
 
 ### Step 2.9 — `initialise_pretrained_components()` + `build_optimizer()` + `get_tracked_metrics()`
-The transferable components are `Backbone`, `HRNet` and `KeypointHead` (with its higher resolution branch), each with a `pretrained` section (all null here). With `KeypointHead.pretrained.class_layers: False` (the default), the head is loaded without its last heatmap and tag convolutions, and the transposed convolution takes the source rows of the features only: a run of any keypoints gives the hidden layers. With `True`, the source must predict the same `class.keypoint` channels in the same order, read from its `data.json`; a source started before 2026-11-20 is refused. The tracked metrics are `Total Loss`, `Heatmap Loss`, `Tag Pull Loss` and `Tag Push Loss`.
+Right after `build_model()`, `initialize_weights()` applies `Optimization.weight_initialization` to the whole detector: `"pytorch"` here keeps the weights each layer drew when built, `"he"` draws every convolution and linear layer again; the transferred components and a resumed checkpoint replace them. The transferable components are `Backbone`, `HRNet` and `KeypointHead` (with its higher resolution branch), each with a `pretrained` section (all null here). With `KeypointHead.pretrained.class_layers: False` (the default), the head is loaded without its last heatmap and tag convolutions, and the transposed convolution takes the source rows of the features only: a run of any keypoints gives the hidden layers. With `True`, the source must predict the same `class.keypoint` channels in the same order, read from its `data.json`; a source started before 2026-11-20 is refused. `Optimization.weight_decay` is 0 here; above 0, `split_weight_decay_groups()` decays the weights only, never the biases and normalization layers. The tracked metrics are `Total Loss`, `Heatmap Loss`, `Tag Pull Loss` and `Tag Push Loss`.
 
 ### Step 2.10 — `print_experiment_information()` (→ `describe_split()` → `count_split_images_and_annotations()`)
-Every split line gives its images and annotations, distractors included; an epoch is 300 / 8 = 38 iterations.
+Every split line gives its images and annotations, distractors included; an epoch is 300 / 8 = 38 iterations. The split lines are the last readers of the manifests shared by `read_manifests_once()`, so `release_shared_manifests()` frees them right after this summary.
 ```text
 - Train Data Folder       : train (300 images, 1084 annotations)
 - Test Data Folder        : test (30 images, 102 annotations)
@@ -371,7 +373,11 @@ Every split line gives its images and annotations, distractors included; an epoc
 **Example output** (the model rebuilt on CPU; shortened)
 ```text
 Final Backbone output shape: [1, 64, 128, 128]
-HRNet Stage 3 (4 branches): 1/4 [1, 16, 128, 128], 1/8 [1, 32, 64, 64], 1/16 [1, 64, 32, 32], 1/32 [1, 128, 16, 16]
+ - Stage 3 (4 branches)
+   - Branch 1/4  : [1, 16, 128, 128]
+   - Branch 1/8  : [1, 32, 64, 64]
+   - Branch 1/16 : [1, 64, 32, 32]
+   - Branch 1/32 : [1, 128, 16, 16]
 ```
 The keypoint head is 16 × 9 × 256 + 2 × 256 + 256 × 486 + 486 = 162,278 parameters; the branch is mostly its transposed convolution (128,512). The stem sees only 30 pixels; context comes from the lower HRNet branches.
 
@@ -556,7 +562,7 @@ Last Checkpoint Saved At Iteration 60. Exiting Training.
 Tensorboard/Test/         65 scalars and 16 sample images per evaluation                             (iterations 30 and 60)
 Tensorboard/Test_EMA/     64 scalars and 16 sample images per evaluation                             (iterations 30 and 60)
 ```
-Test_EMA lacks `Keypoint Accuracy/Mean Keypoint Error (pixels)`: the averaged weights matched no object, so they have no error to log. The current code writes these scalars as `Test <name>` (`Test OKS mAP@0.5/area`) and the samples as `Test Samples/<image>`.
+Test_EMA lacks `Keypoint Accuracy/Mean Keypoint Error (pixels)`: the averaged weights matched no object, so they have no error to log. These counts come from the COCO object sizes of that time; the current code logs the five relative sizes (75 scalars when every size holds objects, "What A Run Writes"), writes these scalars as `Test <name>` (`Test OKS mAP@0.5/area`) and the samples as `Test Samples/<image>`.
 
 ---
 
@@ -571,7 +577,7 @@ The evaluation of every task (`classification_workflow.md`, Stage 4): trained we
 An empty `images` list, filled image by image on the CPU, since objects can only be compared within one image.
 
 ### Step 4.3 — `prepare_batch()` + `predict_batch()`
-`predict_batch()` runs the detector without ground truth (candidates of Step 3.10, no loss), then groups every image with `group_keypoint_candidates()` and the `KeypointHead.inference` settings, except `object_score_threshold`, set to 0 to keep the low-confidence end of the curves. Objects come by decreasing score, keypoints in network input pixels, NaN when not found.
+`predict_batch()` runs the detector without ground truth (candidates of Step 3.10, no loss), then `group_candidates()`, also used by the test split parity of the exports, groups every image with `group_keypoint_candidates()` and the `KeypointHead.inference` settings, except `object_score_threshold`, set to 0 to keep the low-confidence end of the curves. Objects come by decreasing score, keypoints in network input pixels, NaN when not found.
 ```text
 candidate_positions (8, 243, 30, 2)   candidate_scores (8, 243, 30)   candidate_tags (8, 243, 30)
 grouped_objects   list of 8, every image: labels (D,)  keypoints (D, 18, 2)  keypoint_scores (D, 18)  scores (D,)
@@ -662,7 +668,7 @@ iteration 60, whole split:   Matched Objects 0.0111   PCK@0.05 0.0017   Mean OKS
 At iteration 60 only a hollow trapezoid was matched, with 1 of its 8 keypoints found (√5 = 2.24 pixels away) and an OKS of 0.1223. These outputs predate 2026-10-25, when any OKS above 0 matched; with the minimum of 0.5 that object is missed and the three rates are 0. Iteration 2000 gives Matched Objects 100.00 %, PCK@0.05 94.57 %, Mean OKS 93.37 % and a mean error of 6.1648 pixels.
 
 ### Step 4.8 — `summarise_average_precisions(overlap_type="keypoints")`
-The average precision of `object_detection_workflow.md` on the OKS instead of the box IoU (`title_prefix="OKS"`, `name_prefix="OKS "`, `column_prefix="oks_"`): the area under the precision-recall curve at OKS 0.5, 0.75, 0.95 and 0.5 to 0.95, the five object sizes relative to the network input (`object_detection_workflow.md`, Step 4.14), the mean average recall, per-class APs, and the OKS recall of every class at 0.5 and 0.75 with its exact (Clopper-Pearson) 95 % interval (`object_detection_workflow.md`, Step 4.11). Objects are taken by decreasing score; each is a true positive when its OKS with its best ground truth reaches the threshold and no more confident object took it. As in pycocotools, a non-true-positive is ignored when an object without labelled keypoint reaches the threshold with it (`ignored_overlaps`) and is a crowd or still free (`find_free_ignored_object()`): a crowd takes any number, another object only one.
+The average precision of `object_detection_workflow.md` on the OKS instead of the box IoU (`title_prefix="OKS"`, `name_prefix="OKS "`, `column_prefix="oks_"`): the area under the precision-recall curve at OKS 0.5, 0.75, 0.95 and 0.5 to 0.95, the five object sizes relative to the network input (`object_detection_workflow.md`, Step 4.14; in the report only with `evaluation.size_report`), the mean average recall, per-class APs, and the OKS recall of every class at 0.5 and 0.75 with its exact (Clopper-Pearson) 95 % interval (`object_detection_workflow.md`, Step 4.11). Objects are taken by decreasing score; each is a true positive when its OKS with its best ground truth reaches the threshold and no more confident object took it. As in pycocotools, a non-true-positive is ignored when an object without labelled keypoint reaches the threshold with it (`ignored_overlaps`) and is a crowd or still free (`find_free_ignored_object()`): a crowd takes any number, another object only one.
 ```text
 iteration 2000:  OKS mAP@0.5/area 0.9417   OKS mAP@0.75/area 0.9099   OKS mAP@0.95/area 0.7966   OKS mAP@[0.5:0.95]/area 0.8960
 ```
@@ -680,22 +686,35 @@ class_index,class,keypoint,labelled,found,percentage_correct_keypoints,mean_erro
 No test object is under 32 pixels, so the `_small` columns of that time are empty. The current columns are `_under_1_16` to `_1_2_and_above`.
 
 ### Step 4.10 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The headline metric is `KEYPOINT_HEADLINE_METRIC` = `OKS mAP@0.5/area`. The report gives the keypoint accuracy, then the `OKS Mean Average Precision` table (all the objects, then every size) and the recalls, then with the per-class report the per-class APs, `OKS Per Class Recall`, and the accuracy per class and per keypoint. Rates are written as percentages (`report_formatting.py`); counts and the mean error (4 decimals) keep their values.
+The headline metric is `KEYPOINT_HEADLINE_METRIC` = `OKS mAP@0.5/area`. The report gives the keypoint accuracy, then the `OKS Mean Average Precision` and `OKS Mean Average Recall` tables (the `All Objects` row, then every relative size only with `evaluation.size_report`, False here), then with the per-class report the per-class APs, `OKS Per Class Recall`, and the accuracy per class and per keypoint. Rates are written as percentages (`report_formatting.py`); counts and the mean error (4 decimals) keep their values.
 
-**Example: the report of iteration 60** (shortened, with the COCO sizes and the layout of that time; the current `OKS Mean Average Precision` table has an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`)
+**Example: the report of the current code** (shortened), the untrained detector of Stage 2 (iteration 0) on the 30 test images of a dataset generated again on 2026-12-10 (91 objects with keypoints), `size_report` False
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-Iteration 60 · 30 Test Images · 2026-10-18 00:24 ═══════════════════════════════════════════════════════════════════════
-  Matched Objects   1.11 %   PCK@0.05                       0.17 %
-  Mean OKS          0.14 %   Mean Keypoint Error (pixels)   2.2361
+Iteration 0 · 30 Test Images · 2026-12-10 14:10 ════════════════════════════════════════════════════════════════════════
+  Matched Objects   0.00 %   PCK@0.05                       0.00 %
+  Mean OKS          0.00 %   Mean Keypoint Error (pixels)   —
+  Sample Images : 16 fixed test images
 
-  OKS Mean Average Precision By Object Size (Area)
-   Object Size           Objects   mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
-   Small (< 32²)               0         —          —          —                —
-   Medium (32² to 96²)        56    0.00 %     0.00 %     0.00 %           0.00 %
+  OKS Mean Average Precision
+    Objects         Count     mAP@0.5     mAP@0.75     mAP@0.95     mAP@[0.5:0.95]
+  ──────────────────────────────────────────────────────────────────────────────────
+    All Objects        91      0.00 %       0.00 %       0.00 %             0.00 %
+
+  OKS Mean Average Recall
+    Objects         Count     mAR@0.5     mAR@0.75     mAR@0.95     mAR@[0.5:0.95]
+  ──────────────────────────────────────────────────────────────────────────────────
+    All Objects        91      0.00 %       0.00 %       0.00 %             0.00 %
+  Objects found by any detection kept for the evaluation, averaged over the classes.
   ...
+  - Results : Results.txt
+  - Class Metrics : class_metrics.csv
+  - Keypoint Metrics : keypoint_metrics.csv
+  - Sample Images : Samples
+  - Evaluation Curves : evaluation_curves.png
 ```
+The iteration 60 block of the run had the same grid (Matched Objects 1.11 %, PCK@0.05 0.17 %, Mean OKS 0.14 %, mean error 2.2361) above a table of the COCO sizes of that time.
 
 The table below compares the four evaluations of the run with iteration 2000 of the GPU run on the same images.
 
@@ -747,7 +766,7 @@ iteration   OKS mAP@0.5/area   Keypoint Accuracy/Matched Objects   ...   Keypoin
    60       0.0                0.011111                            ...   2.236068                                         0.0
    45       0.0                0.000000                            ...   NaN                                              0.0
 ```
-`evaluation_summary.csv` has 130 columns: the iteration, 64 scalars of the trained weights, the same 64 prefixed `ema_`. The mean error is NaN when no keypoint was found. It is written in `experiments/<run>/Checkpoint_Evaluation/` with the files of Step 4.9 per iteration and a `Results.txt` of 2888 lines.
+`evaluation_summary.csv` had 130 columns then: the iteration, 64 scalars of the trained weights, the same 64 prefixed `ema_`. The current file holds the iteration, the scalars of the trained weights (the AP@0.5 of every class with the per-class report, the five relative sizes), the same prefixed `ema_`, and `ema_number_updates`. The mean error is NaN when no keypoint was found. It is written in `experiments/<run>/Checkpoint_Evaluation/` with the files of Step 4.9 per iteration and a `Results.txt` of 2888 lines.
 
 ### Step 5.6 — `run_test_evaluation()` for each checkpoint
 Every checkpoint is loaded with its moving average and evaluated as in Stage 4, trained weights first. The batch size changes nothing, the metrics covering the whole split.

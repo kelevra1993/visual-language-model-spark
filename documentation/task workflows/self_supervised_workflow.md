@@ -6,7 +6,7 @@ The examples come from real runs on CPU:
 - **Stages 1 and 2**: `configurations/self_supervised/configuration_synthetic_shapes.yaml` (9 shape classes, 256 pixel images, batch size 128, SimCLR), run folder in a temporary folder, 2 loading workers.
 - **Stages 3, 4 and 5**: the same configuration shortened to 64 pixel images, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a console summary every 4, a validation batch every 10, 2 loading workers, the first 1000 test images, MLflow on, seeded with 0. A second run of 4 iterations with `ProjectionHead.method: barlow_twins` (no MLflow) gives the Barlow Twins outputs. Stage 5 evaluates on the first 200 test images. After 12 iterations the representations are almost random, so the metrics are poor on purpose.
 
-Stages 1 and 2 date from 2026-10-24 (Steps 1.2 and 2.1 from 2026-11-12), Stages 3 to 5 from 2026-10-23. The grouped batches example of Step 2.10 was checked against the code only.
+Stages 1 and 2 date from 2026-10-24 (Steps 1.2 and 2.1 from 2026-11-12, Step 2.20 from 2026-12-10), Stages 3 to 5 from 2026-10-23 (the report block of Step 4.12 from 2026-12-10). The grouped batches example of Step 2.10 was checked against the code only.
 
 ## Read This First
 
@@ -21,10 +21,12 @@ To find your way in the stages below, this block follows one image from its mani
 ```text
 <split>/labels.json  {"id": 1, "file_name": "train_000000.png", "category_id": 6}    label_mapping.json {"1": 0, ..}
 <split>/data/train_000000.png (512 px) ─► ClassificationDataset(keep_unlabelled_samples=True): read_image, resize 256
-   sample {images [3, 256, 256] uint8, labels: class index or -100 (read by the evaluation only), sample_identifiers}
+   sample {images [3, 256, 256] uint8, labels: class index or -100 (read by the evaluation only), sample_identifiers,
+           image_windows [4] float32: the image inside the letterbox bars, [0, 0, 256, 256] for a square image}
 DataLoader (batch 128, drop_last for train and validation) ─► prepare_batch: images [128, 3, 256, 256] float32
 forward_pass ─► DataAugmenter.create_views (float32, autocast off): first and second views [128, 3, 256, 256]
-   every activated type drawn per image and per view; random_solarize and random_black_out on the second view only
+   every activated type drawn per image and per view, crops inside the image window; random_solarize and
+   random_black_out on the second view only
 SelfSupervisedModel.encode() of the 2N = 256 views in one pass (the batch normalization sees both views):
    Backbone: InputNormalizer x / 255 - 0.5, 6 ConvolutionBlocks (SE, shortcuts in blocks 3 and 5) ─► [256, 128, 8, 8]
    ─► global_pooling average ─► representations [256, 128] ─► ProjectionHead: Linear 512, BatchNorm, ReLU, Linear 128
@@ -119,7 +121,7 @@ Suppose a self-supervised run behaves unexpectedly: these behaviours are the fir
 - **A cue shared by both views.** The colour of a shape (colour types off) or its position (crops too large) lets the loss fall without learning. A `Positive Pair Accuracy` near 100 % long before the k-NN accuracy rises shows it ([tasks reference, Self-Supervised Learning](../reference/tasks_reference.md#self-supervised-learning-ssl)).
 - **A crop can miss a small object.** Crops go down to a fifth of the area. Both views of `test_000006.png` (a circle near the left border) are crops of 22 % and 24 % to the right of the circle: the loss pulls two backgrounds together.
 - **Views, batch size, learning rate and grouped batches give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set.
-- **Blocks 2, 4 and 6 add no residual shortcut**, and a transferred backbone keeps this layout (Step 2.14).
+- **Blocks 2, 4 and 6 add no residual shortcut**, and a transferred backbone keeps this layout (Step 2.14). `Backbone.modules.residual_projections: True` (`RESP` token, False here) would give each of them one shortcut, through a 1x1 projection.
 - **The k-NN only predicts the classes of its reference images.** A test class without labelled training image is never right (yellow note). The reference images are encoded again at every evaluation: 1,750 for the 35 classes of the synthetic configuration, about 218,000 for the ImageNet-22k example (`configuration_example.yaml`).
 
 ## Table of Contents
@@ -150,8 +152,10 @@ main()                                          reads --configuration_path, buil
 │       │       ClassificationDataset(keep_unlabelled_samples=True), build_grouped_batch_sampler(), build_native_loader()
 │       ├── choose_sample_identifiers()          8 fixed test images
 │       ├── build_model() -> SelfSupervisedModel: build_backbone(), global_pooling, ProjectionHead()
+│       ├── initialize_weights()               'Optimization.weight_initialization', "pytorch" here
 │       ├── initialise_pretrained_components() / build_optimizer() / MetricTracker.__init__()
-│       ├── print_experiment_information() / print_summary() / print_export_size_summary()
+│       ├── print_experiment_information() / release_shared_manifests() / print_summary()
+│       │       print_export_size_summary()
 │       ├── view_input_batches()                only with view_input_images, then exits
 │       └── restore_last_model()
 └── trainer.run_training_loop() -> run_training_iterations()  [STAGE 3]
@@ -160,7 +164,7 @@ main()                                          reads --configuration_path, buil
         ├── run_model_iteration(): prepare_batch(), augment_batch() (unchanged), forward_pass()
         │       DataAugmenter.create_views() -> SelfSupervisedModel.forward(): encode(), compute_method_loss(),
         │       compute_embedding_standard_deviation()
-        ├── training_loss.backward() / step_optimizer()
+        ├── training_loss.backward() / track_iteration_metrics() / step_optimizer()
         ├── save_model() / validation pass / print_interval_summary()   on their iterations
         └── run_test_evaluation()                on multiples of weight_saving_iterations  -> [STAGE 4]
 
@@ -291,9 +295,10 @@ SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR
 ```
 
 ### Step 2.5 — `DataAugmenter()`
-The `DataAugmenter` of every task (`vision_training/data/augmentations.py`), here with `self_supervised=True`. The types keep the flags and probabilities of the configuration and take the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` (a crop of 20 % to 100 % of the area, a colour jitter of x0.6 to x1.2, a hue turned by up to 36 degrees...; table in the [training reference, Data Augmentation](../reference/training_reference.md#data-augmentation)). Its `create_views(images)` draws the two views of a batch (Step 3.12):
+The `DataAugmenter` of every task (`vision_training/data/augmentations.py`), here with `self_supervised=True`. The types keep the flags and probabilities of the configuration and take the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` (a crop of 20 % to 100 % of the area, a colour jitter of x0.6 to x1.2, a hue turned by up to 36 degrees...; table in the [training reference, Data Augmentation](../reference/training_reference.md#data-augmentation)). Its `create_views(images, image_windows)` draws the two views of a batch (Step 3.12):
 - every activated type is drawn for each view of each image with its own probability; the global `probability` is ignored;
 - `random_solarize` and `random_black_out` (`SECOND_VIEW_ONLY_TYPES`) are drawn for the second view only, as in BYOL and Barlow Twins;
+- the random resized crop is drawn inside the window of the image (`image_windows` of the batch), never over the black bars of a letterboxed image;
 - the views are computed in float32 with the autocast off, and returned with the augmentation report of every view.
 
 **Example: the settings of the augmenter**
@@ -311,7 +316,7 @@ crop_area_range: (0.2, 1.0)   brightness_factor_range: (0.6, 1.2)   maximum_hue_
 ### Step 2.6 — `setup_training_paths()`
 It creates the run folder, copies the YAML file as written and writes `label_dictionary.json`; the data record follows once the loaders exist. Before it, `restore_run_label_dictionary()` and `check_resumed_data()` handle a resumed run, as for every task (`classification_workflow.md`, Step 2.6).
 
-**Example: the run folder after the construction** (the configuration file was 28,255 bytes on 2026-10-24 and 16,151 bytes on 2026-11-27)
+**Example: the run folder after the construction** (the configuration file was 28,255 bytes on 2026-10-24; the shipped one is 16,718 bytes on 2026-12-10)
 ```text
 Tensorboard/                    folder
 Weights/                        folder
@@ -352,6 +357,7 @@ manifest sample:  {'id': 1, 'file_name': 'train_000000.png', 'category_id': 6}
 first kept:       {'identifier': 145458, 'file_name': 'train_145457.png', 'class_indices': [5], 'groups': {}}
 dataset[0]:       images [3, 256, 256] torch.uint8 in [14, 231]   labels () torch.int64 = 5   sample_identifiers 145458
 ```
+Since 2026-12-10 every sample also holds `image_windows`, the float32 [4] window [left, top, right, bottom] of the image in the network input (`compute_image_window()`), [0, 0, 256, 256] for these square images; the views crop inside it.
 
 ### Step 2.10 — `build_native_loader()`
 
@@ -368,7 +374,7 @@ sample identifiers:  {1, 2, 6, 7, 9, 11, 13, 15}
 ```
 
 ### Step 2.12 — `build_model()`
-Creates the `SelfSupervisedModel` from the model registry (`TASK_MODEL_CLASSES["self_supervised"]`).
+Creates the `SelfSupervisedModel` from the model registry (`TASK_MODEL_CLASSES["self_supervised"]`). Right after it, `initialize_weights()` applies `Optimization.weight_initialization` to the whole model: `"pytorch"` here keeps the weights each layer drew when built, `"he"` draws every convolution and linear layer again; a transferred backbone and a resumed checkpoint replace them.
 
 ### Step 2.13 — `SelfSupervisedModel.__init__()`
 The model (`vision_training/models/self_supervised/self_supervised_model.py`) has three parts: the `backbone` (Step 2.14), the `global_pooling` giving the **representation** kept after training, and the `projection_head` giving the **embedding** of the loss, thrown away after training. Its methods:
@@ -423,6 +429,7 @@ pretrained settings: {'Backbone': None}
 ```text
 Adam, 1 parameter group, learning rate 0.0005, weight decay 0.0   exponential moving average: None
 ```
+With `Optimization.weight_decay` above 0, `split_weight_decay_groups()` splits every group so that only the weights are decayed, never the biases and normalization layers.
 
 ### Step 2.18 — `get_tracked_metrics()` + `MetricTracker.__init__()`
 The tracked metrics depend on the method (`METHOD_TRACKED_METRICS`): its loss, its batch metrics and the embedding standard deviation. `get_percent_tracked_metrics()` (`METHOD_PERCENT_TRACKED_METRICS`) gives the rates printed as percentages: the positive pair accuracy of SimCLR, none for Barlow Twins.
@@ -437,7 +444,7 @@ get_percent_tracked_metrics(): simclr ['positive_pair_accuracy'], barlow_twins [
 ```
 
 ### Step 2.19 — `print_experiment_information()` (→ `describe_split()` → `count_split_samples()`)
-`describe_split()` counts the images and categories of every manifest. The 3906 iterations per epoch are 500000 / 128 rounded down, since `DROPS_LAST_TRAINING_BATCH` is set (`classification_workflow.md`, Step 2.10).
+`describe_split()` counts the images and categories of every manifest. The 3906 iterations per epoch are 500000 / 128 rounded down, since `DROPS_LAST_TRAINING_BATCH` is set (`classification_workflow.md`, Step 2.10). These split lines are the last readers of the manifests shared by `read_manifests_once()`, so `release_shared_manifests()` frees them right after the summary.
 
 **Example output** (shortened)
 ```text
@@ -542,6 +549,7 @@ images               [8, 3, 64, 64] torch.uint8 in [0, 253]
 labels               [8] torch.int64                  [5, 8, 2, 7, 8, 2, 6, 0]
 sample_identifiers   [8] torch.int64                  [261621, 86285, 422277, 300679, 496458, 349760, 109902, 396162]
 ```
+A batch of the current code also holds `image_windows` [8, 4] float32, [0, 0, 64, 64] for these square images; `prepare_batch()` leaves it on the CPU for `create_views()`.
 
 ### Step 3.8 — `set_training_mode()`
 `model.train()`: the batch normalization uses the statistics of the batch (Step 4.9 explains what changes at evaluation).
@@ -565,7 +573,7 @@ labels  [8] torch.int64              -> [8] torch.int64
 It returns the batch unchanged. The views are drawn in `forward_pass()` (Step 3.12), so the validation batches, which skip `augment_batch()`, get random views too.
 
 ### Step 3.12 — `forward_pass()` → `DataAugmenter.create_views()`
-`forward_pass()` draws two views of every image, then calls `SelfSupervisedModel.forward(input_tensor=first_views, second_view_tensor=second_views)`. Every activated type is drawn for each image and each view. Only the second view can be solarized or blacked out.
+`forward_pass()` draws two views of every image with `create_views(images, image_windows)`, then calls `SelfSupervisedModel.forward(input_tensor=first_views, second_view_tensor=second_views)`. Every activated type is drawn for each image and each view. Only the second view can be solarized or blacked out.
 
 **Example: the augmentations drawn for the two views of one image** (drawn outside the run with seed 0, `describe_report()` giving the lines)
 ```text
@@ -636,10 +644,10 @@ With a diagonal near 0, the invariance term alone is close to D = 128. This expl
 ### Step 3.17 — `compute_batch_metrics()`
 It returns the batch metrics given by the model with its loss, without extra computation.
 
-### Step 3.18 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-Adds the batch metrics to the interval trackers and writes them to `Tensorboard/Train` at every iteration, the losses in the `Loss` section.
+### Step 3.18 — `training_loss.backward()` + `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+The backward pass is queued first. `track_iteration_metrics()` then reads the batch metrics from the device in one transfer, stops a batch whose total loss is NaN or infinite before its optimizer step, adds the metrics to the interval trackers and writes them to `Tensorboard/Train` at every iteration, the losses in the `Loss` section.
 
-### Step 3.19 — `training_loss.backward()` + `step_optimizer()`
+### Step 3.19 — `step_optimizer()`
 As for every task (`classification_workflow.md`).
 
 ### Step 3.20 — validation pass
@@ -696,7 +704,7 @@ Last Checkpoint Saved At Iteration 12. Exiting Training.
 
 ## Stage 4 — Test Evaluation of a Checkpoint
 
-> The examples below are real outputs of the evaluation of iterations 6 and 12 of the Stage 3 run (1000 test images, batch size 8, `per_class_report: True`). They predate three changes: the recall intervals (2026-11-01, the `recall_lower` and `recall_upper` columns and the `Per Class k-NN Recall` table), the reference training images (2026-11-11: the k-NN numbers below come from a leave-one-out vote among test images, and the note now names the training images) and the evaluation summary and curves (2026-11-18).
+> The examples below are real outputs of the evaluation of iterations 6 and 12 of the Stage 3 run (1000 test images, batch size 8, `per_class_report: True`), except the report block of Step 4.12, taken from the current code. They predate three changes: the recall intervals (2026-11-01, the `recall_lower` and `recall_upper` columns and the `Per Class k-NN Recall` table), the reference training images (2026-11-11: the k-NN numbers below come from a leave-one-out vote among test images, and the note now names the training images) and the evaluation summary and curves (2026-11-18).
 
 ### Step 4.1 — `run_test_evaluation()`
 The evaluation loop of every task (`classification_workflow.md`, Step 4.1). The test images are encoded as they are, without views, as in deployment. Then the k-NN encodes the reference images with the same weights, under its own progress bar `k-NN Reference Images` (`(EMA Weights)` added for the averaged weights; Step 4.8).
@@ -805,31 +813,48 @@ class_index,class,samples,precision,recall,f1
 ### Step 4.12 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
 Each time a checkpoint is evaluated, its block goes to the console and `Results.txt`, its scalars and samples to TensorBoard, its metrics and `class_metrics.csv` to MLflow. Then `update_evaluation_curves()` writes its row into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again.
 
-**Example output: the block of iteration 12** (also appended to `Results.txt`; the file names at the end are clickable links)
+**Example output: the block of the current code** (also appended to `Results.txt`; the file names at the end are clickable links). It comes from the untrained model of Stage 2 on the 200 test images of a dataset of 35 classes generated on 2026-12-10, with 1,000 training images; shortened.
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-Iteration 12 · 1000 Test Images · 2026-10-23 02:19 ═════════════════════════════════════════════════════════════════════
-  k-NN Accuracy                       12.10 %   k-NN Balanced Accuracy   11.65 %
-  k-NN Macro F1                       11.13 %   Effective Rank           1.0458
-  Representation Standard Deviation   0.0008
-  Labelled Test Images : 1000 of 1000
-  k-NN : 20 neighbours among the other labelled test images
+Iteration 0 · 200 Test Images · 2026-12-10 14:14 ═══════════════════════════════════════════════════════════════════════
+  k-NN Accuracy                       1.50 %   k-NN Balanced Accuracy   2.30 %
+  k-NN Macro F1                       1.56 %   Effective Rank           1.0047
+  Representation Standard Deviation   0.0001
+  Labelled Test Images : 200 of 200
+
+  k-NN : 20 neighbours among 1000 labelled training images of 35 classes (50 per class at most)
+
+  k-NN : 1 training classes without labelled test image, kept as possible predictions
+
   Sample Images : 8 fixed test images
 
   Per Class k-NN Metrics
-   Class       Samples   Precision    Recall        F1
-  ─────────────────────────────────────────────────────
-   pentagon         99      4.76 %    2.02 %    2.84 %
+   Class                  Samples   Precision    Recall        F1
+  ────────────────────────────────────────────────────────────────
+   square                       2      0.00 %    0.00 %    0.00 %
    ...
-   triangle        125     15.07 %   26.40 %   19.19 %
-  k-nearest neighbour classification (20 neighbours) of the labelled test images by the other ones. Worst F1 first, ties
-  in class order. — : no labelled test image of the class.
+   triangle                     5     25.00 %   20.00 %   22.22 %
+   hollow_square                0           —         —         —
+  k-nearest neighbour classification (20 neighbours) of the labelled test images by labelled training images. Worst F1
+  first, ties in class order. — : no labelled test image of the class.
+
+  Per Class k-NN Recall
+                                                95 %      95 %
+   Class                  Samples    Recall    Lower     Upper
+  ─────────────────────────────────────────────────────────────
+   square                       2    0.00 %   0.00 %   84.19 %
+   ...
+  Worst Recall first, ties in class order.
+  95 % Lower and Upper : exact (Clopper-Pearson) interval, the counted samples being independent.
+  — : no samples of the class.
+
   - Results : Results.txt
   - Class Metrics : class_metrics.csv
   - Sample Images : Samples
+  - Evaluation Curves : evaluation_curves.png
 ```
-The current code writes the k-NN note of Step 2.1 instead, "by labelled training images" in place of "by the other ones" in the legend, adds the `Per Class k-NN Recall` table and prints `Evaluation Curves : evaluation_curves.png` after the links.
+The block of iteration 12 of the Stage 3 run had the same grid (k-NN Accuracy 12.10 %, Balanced Accuracy 11.65 %, Macro F1 11.13 %, Effective Rank 1.0458), but the note of the old leave-one-out vote ("k-NN : 20 neighbours among the other labelled test images"), no recall table and no `Evaluation Curves` link.
 
 After the two evaluations, `Tensorboard/Test` holds 32 scalars (5 global + 27 per class) at steps 6 and 12, and MLflow 44 metric keys. The current code names them `Test/k-NN Accuracy` and `Test k-NN Precision/<class>`, the samples `Test Samples/<sample>`. A run started after 2026-11-18 also sends `Input_Samples/`, `evaluation_curves.png` and `Evaluation/evaluation_summary.csv` to MLflow. With `Optimization.exponential_moving_average` on, the averaged weights are evaluated the same way, in `Evaluation/Iteration_<n>/EMA/` and `Tensorboard/Test_EMA`.
 
