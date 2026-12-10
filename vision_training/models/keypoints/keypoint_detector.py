@@ -24,6 +24,7 @@ from vision_training.data.keypoints.heatmap_targets import build_keypoint_target
 from vision_training.losses.keypoint_losses import compute_heatmap_loss, compute_tag_losses
 from vision_training.models.backbones.backbone import build_backbone
 from vision_training.models.components.weight_initialization import keep_initialization
+from vision_training.models.detection.target_assignment import compile_for_gpu
 from vision_training.models.keypoints.hrnet import (BRANCH_SCALE_FACTOR, HigherResolutionBranch, HighResolutionNetwork,
                                                     build_prediction_head)
 from vision_training.models.task_model import TaskModel
@@ -239,11 +240,11 @@ class KeypointDetector(TaskModel):
     width) gives one heatmap and one tag map per keypoint of every class. With the higher resolution branch, a second
     set of heatmaps is predicted at 1/2 of the image from the features and these predictions.
 
-    Outputs: 'heatmaps' (the sigmoid of the heatmap logits) and 'tags' [B, C, H / 4, W / 4], with the higher resolution
-    branch 'higher_resolution_heatmaps' [B, C, H / 2, W / 2]; with the ground truth, the 'heatmap_loss' (computed on
-    the logits, without the cells of the ignored regions), 'tag_pull_loss' and 'tag_push_loss'; without it, the
-    keypoint candidates of every channel of extract_keypoint_candidates ('candidate_positions', 'candidate_scores',
-    'candidate_tags').
+    Outputs: the 'tags' [B, C, H / 4, W / 4]; with the ground truth, the 'heatmap_loss' (computed on the logits,
+    without the cells of the ignored regions), 'tag_pull_loss' and 'tag_push_loss'; without it, the 'heatmaps' (the
+    sigmoid of the heatmap logits) [B, C, H / 4, W / 4], with the higher resolution branch the
+    'higher_resolution_heatmaps' [B, C, H / 2, W / 2], and the keypoint candidates of every channel of
+    extract_keypoint_candidates ('candidate_positions', 'candidate_scores', 'candidate_tags').
     """
 
     def __init__(self, configuration: Dict[str, Any], device: torch.device = None, dtype: torch.dtype = None) -> None:
@@ -321,10 +322,10 @@ class KeypointDetector(TaskModel):
                 ground_truth_labels: Optional[List[torch.Tensor]] = None,
                 ignored_regions: Optional[torch.Tensor] = None) -> Dict[str, Any]:
         """
-        Predicts the heatmaps and tags of a batch of whole images, the heatmaps being the sigmoid of the predicted
-        logits. With the ground truth, builds the targets on the device and returns the heatmap loss of the logits
-        (summed over the strides, leaving out the cells of the ignored regions) and the weighted tag losses; without
-        it, extracts the keypoint candidates of every channel.
+        Predicts the heatmap logits and tags of a batch of whole images. With the ground truth, builds the targets on
+        the device and returns the heatmap loss of the logits (summed over the strides, leaving out the cells of the
+        ignored regions) and the weighted tag losses, without computing the heatmaps; without it, gives the heatmaps,
+        the sigmoid of the logits, and extracts the keypoint candidates of every channel.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
@@ -337,25 +338,28 @@ class KeypointDetector(TaskModel):
                 every cell. Unused without the ground truth. Defaults to None.
 
         Returns:
-            Dict[str, Any]: The 'heatmaps' and 'tags' (and 'higher_resolution_heatmaps'), plus the three losses with
-                the ground truth, or the keypoint candidates without it.
+            Dict[str, Any]: The 'tags' with the three losses with the ground truth; without it, the 'tags', the
+                'heatmaps' (and 'higher_resolution_heatmaps') and the keypoint candidates.
         """
         stem_features, _ = self.backbone(input_tensor=input_tensor)
         features = self.high_resolution_network(input_tensor=stem_features)
         predictions = self.keypoint_head["prediction_convolution"](features)
         heatmap_logits = [predictions[:, :self.number_channels]]
-        outputs = {"heatmaps": torch.sigmoid(heatmap_logits[0]), "tags": predictions[:, self.number_channels:]}
+        outputs = {"tags": predictions[:, self.number_channels:]}
 
-        # Higher resolution heatmaps from the features and the logits and tags of the quarter resolution
-        higher_resolution_heatmaps = None
+        # Higher resolution heatmap logits from the features and the logits and tags of the quarter resolution
         if self.higher_resolution:
             heatmap_logits.append(self.keypoint_head["higher_resolution_branch"](features=features,
                                                                                   predictions=predictions))
-            higher_resolution_heatmaps = torch.sigmoid(heatmap_logits[1])
-            outputs["higher_resolution_heatmaps"] = higher_resolution_heatmaps
 
-        # Keypoint candidates of every channel at inference
+        # Heatmaps of every stride, the sigmoid of their logits, and the keypoint candidates of every channel at
+        # inference only: the losses read the logits, so that a training step holds no heatmap of probabilities
         if ground_truth_keypoints is None:
+            outputs["heatmaps"] = torch.sigmoid(heatmap_logits[0])
+            higher_resolution_heatmaps = None
+            if self.higher_resolution:
+                higher_resolution_heatmaps = torch.sigmoid(heatmap_logits[1])
+                outputs["higher_resolution_heatmaps"] = higher_resolution_heatmaps
             candidates = extract_keypoint_candidates(heatmaps=outputs["heatmaps"], tags=outputs["tags"],
                                                      higher_resolution_heatmaps=higher_resolution_heatmaps,
                                                      maximum_candidates=self.maximum_candidates)
@@ -371,11 +375,15 @@ class KeypointDetector(TaskModel):
                                          heatmap_strides=heatmap_strides, tag_stride=HEATMAP_STRIDE,
                                          heatmap_sigma=self.heatmap_sigma, ignored_regions=ignored_regions)
 
-        # Heatmap loss of every stride, without the cells of the ignored regions when there are some
+        # Heatmap loss of every stride, without the cells of the ignored regions when there are some, fused on the GPU
+        # (compile_for_gpu): run eagerly, its float32 [B, C, h, w] intermediates take about 14 times the memory. Its
+        # compiled backward pass runs once, without retain_graph
         ignored_cells = targets["ignored_cells"] if ignored_regions is not None else [None] * len(heatmap_logits)
-        outputs["heatmap_loss"] = sum(compute_heatmap_loss(predicted_logits=stride_logits,
-                                                           target_heatmaps=target_heatmaps,
-                                                           ignored_cells=stride_ignored_cells)
+        heatmap_loss_function = compile_for_gpu(function=compute_heatmap_loss) if input_tensor.is_cuda else \
+            compute_heatmap_loss
+        outputs["heatmap_loss"] = sum(heatmap_loss_function(predicted_logits=stride_logits,
+                                                            target_heatmaps=target_heatmaps,
+                                                            ignored_cells=stride_ignored_cells)
                                       for stride_logits, target_heatmaps, stride_ignored_cells
                                       in zip(heatmap_logits, targets["heatmaps"], ignored_cells, strict=True))
         pull_loss, push_loss = compute_tag_losses(tag_maps=outputs["tags"], tag_indices=targets["tag_indices"],

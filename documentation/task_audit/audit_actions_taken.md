@@ -63,3 +63,12 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
 | B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |
 | L3 | Not implemented | Squeeze and excitation stays on; it is turned off per training run when wanted. |
+
+## Keypoint Detection
+
+If you are looking for a finding that left [keypoint_detection.md](keypoint_detection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| P1 | Implemented | On the GPU the heatmap loss runs compiled (compile_for_gpu): 14 times less memory and time, same loss and gradients. |
+| P2 | Implemented | The forward pass with the ground truth computes no sigmoid heatmaps; the inference alone makes them. |

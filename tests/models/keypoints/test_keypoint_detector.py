@@ -6,11 +6,12 @@ Gaussian peak is found exactly wherever it lies in its cell, a maximum on the bo
 sorted and padded with zero scores, and the higher resolution heatmaps are averaged at half the image resolution), and
 the forward pass of the KeypointDetector on the keypoint fixture with the higher resolution branch, with and without
 the 3x3 hidden convolution of the prediction heads (the outputs and their shapes, the first heatmaps at the prior
-probability and the first tags near 0, the heatmaps the sigmoid of the logits, the losses given only with the ground
-truth and equal to the losses of the logits and of the targets, the heatmap loss training every heatmap channel and the
-tag losses the tags of the cells of the labelled keypoints only, and the heatmap loss leaving out the cells of the
-ignored regions but their keypoint cells), and the bias of the convolutions of the high resolution network and of the
-keypoint head, kept only without normalization.
+probability and the first tags near 0, the heatmaps given without the ground truth only, the losses given only with
+the ground truth and equal to the losses of the logits and of the targets, the heatmap loss training every heatmap
+channel and the tag losses the tags of the cells of the labelled keypoints only, the heatmap loss leaving out the cells
+of the ignored regions but their keypoint cells, and on the GPU the compiled heatmap loss giving the eager loss and
+gradients), and the bias of the convolutions of the high resolution network and of the keypoint head, kept only without
+normalization.
 """
 
 import pytest
@@ -18,11 +19,13 @@ import torch
 
 from functools import partial
 from torch import nn
-from typing import List, Tuple
+from typing import Callable, List, Tuple
 
 from vision_training.data.keypoints.heatmap_targets import build_keypoint_targets
 from vision_training.losses.keypoint_losses import compute_heatmap_loss, compute_tag_losses
 from vision_training.models.components.weight_initialization import initialize_weights
+from vision_training.models.detection import target_assignment
+from vision_training.models.keypoints import keypoint_detector
 from vision_training.models.keypoints.keypoint_detector import (HEATMAP_STRIDE, KeypointDetector,
                                                                 extract_keypoint_candidates)
 from tests.fixtures.configuration_fixtures import get_keypoint_model_configuration
@@ -55,6 +58,23 @@ def keep_predictions(module: nn.Module, inputs: Tuple[torch.Tensor, ...], output
         retained_predictions (List[torch.Tensor]): The list receiving the predictions.
     """
     retained_predictions.append(output)
+
+
+def record_compiled_function(function: Callable, compiled_functions: List[Callable]) -> Callable:
+    """
+    Stand-in of compile_for_gpu in the keypoint detector, recording every function the detector compiles before
+    compiling it, so that the test of the GPU heatmap loss sees that the forward pass runs the compiled loss. It
+    compiles with the function compile_for_gpu wraps, outside its cache, which the anchor matching tests count.
+
+    Args:
+        function (Callable): The function the detector compiles.
+        compiled_functions (List[Callable]): The list receiving the compiled functions.
+
+    Returns:
+        Callable: The function compiled as compile_for_gpu compiles it.
+    """
+    compiled_functions.append(function)
+    return target_assignment.compile_for_gpu.__wrapped__(function=function)
 
 
 def test_candidates_come_back_to_their_keypoints() -> None:
@@ -224,7 +244,7 @@ def test_detector_gives_candidates_without_ground_truth(higher_resolution: bool,
 def test_losses_train_every_heatmap_and_the_tags_of_the_keypoints(higher_resolution: bool, hidden_width: int) -> None:
     """
     Verifies that with the ground truth of an image of two rectangles and a triangle next to an image without object,
-    the heatmaps are the sigmoid of the predicted logits, the heatmap loss is the sum of the heatmap losses of these
+    no heatmap is computed (the losses read the logits), the heatmap loss is the sum of the heatmap losses of the
     logits and of the targets at every stride and the tag losses are the weighted pull and push losses of the targets,
     that every heatmap channel of both images receives a gradient from the heatmap loss (the empty ones are trained
     towards zero), and that the tags receive one from the tag losses only at the cells of the labelled keypoints (the
@@ -253,13 +273,9 @@ def test_losses_train_every_heatmap_and_the_tags_of_the_keypoints(higher_resolut
                     ground_truth_labels=GROUND_TRUTH_LABELS)
     for hook_handle in hook_handles:
         hook_handle.remove()
-    assert {"heatmap_loss", "tag_pull_loss", "tag_push_loss"} <= set(outputs)
-
-    # The heatmaps are the sigmoid of the logits
+    # The tags and the losses only, the heatmaps being left to the inference
+    assert set(outputs) == {"tags", "heatmap_loss", "tag_pull_loss", "tag_push_loss"}
     heatmap_logits = [retained_predictions[0][:, :7]] + retained_predictions[1:]
-    assert torch.allclose(input=outputs["heatmaps"], other=torch.sigmoid(heatmap_logits[0]))
-    if higher_resolution:
-        assert torch.allclose(input=outputs["higher_resolution_heatmaps"], other=torch.sigmoid(heatmap_logits[1]))
 
     # The losses are those of the targets, at the strides 4 and 2 with the branch
     heatmap_strides = [HEATMAP_STRIDE, HEATMAP_STRIDE // 2] if higher_resolution else [HEATMAP_STRIDE]
@@ -350,6 +366,65 @@ def test_heatmap_loss_leaves_out_the_ignored_regions(higher_resolution: bool) ->
     assert int((ignored_cells & keypoint_cells).sum()) == 4
     assert not trained_cells[ignored_cells & ~keypoint_cells].any()
     assert bool(trained_cells[~ignored_cells | keypoint_cells].all())
+
+
+@pytest.mark.skipif(condition=not torch.cuda.is_available(), reason="The compiled heatmap loss runs on the GPU.")
+def test_gpu_heatmap_loss_is_compiled_and_gives_the_eager_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that on the GPU the detector computes its heatmap loss with the loss compiled by compile_for_gpu, with
+    and without ignored regions, and that this loss and its gradients on the predictions of both heads are those of
+    the eager loss of the same logits and targets within float32 rounding.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Replaces compile_for_gpu in the detector by a stand-in recording the
+            compiled functions.
+    """
+    compiled_functions = []
+    monkeypatch.setattr(target=keypoint_detector, name="compile_for_gpu",
+                        value=partial(record_compiled_function, compiled_functions=compiled_functions))
+    torch.manual_seed(seed=0)
+    device = torch.device("cuda")
+    configuration, _, dtype = get_keypoint_model_configuration(higher_resolution=True, hidden_width=16)
+    model = KeypointDetector(configuration=configuration, device=device, dtype=dtype).train()
+    images = torch.rand(size=(2, 3, IMAGE_SIZE, IMAGE_SIZE), device=device) * 255.0
+    keypoints = [image_keypoints.to(device=device) for image_keypoints in GROUND_TRUTH_KEYPOINTS]
+    labels = [image_labels.to(device=device) for image_labels in GROUND_TRUTH_LABELS]
+    ignored_regions = torch.zeros(size=(2, IMAGE_SIZE, IMAGE_SIZE), dtype=torch.uint8, device=device)
+    ignored_regions[0, 32:, 32:] = 1
+
+    for batch_ignored_regions in [None, ignored_regions]:
+        # The logits of both strides kept by hooks, the quarter resolution ones followed by the tags
+        retained_predictions = []
+        hook_handles = [prediction_module.register_forward_hook(
+            hook=partial(keep_predictions, retained_predictions=retained_predictions))
+            for prediction_module in [model.keypoint_head["prediction_convolution"],
+                                      model.keypoint_head["higher_resolution_branch"]]]
+        outputs = model(input_tensor=images, ground_truth_keypoints=keypoints, ground_truth_labels=labels,
+                        ignored_regions=batch_ignored_regions)
+        for hook_handle in hook_handles:
+            hook_handle.remove()
+
+        # The eager loss of the same logits and targets, and the gradients of both losses on the predictions
+        targets = build_keypoint_targets(keypoints=keypoints, labels=labels, channel_table=model.channel_table,
+                                         number_channels=7, image_height=IMAGE_SIZE, image_width=IMAGE_SIZE,
+                                         heatmap_strides=[HEATMAP_STRIDE, HEATMAP_STRIDE // 2],
+                                         tag_stride=HEATMAP_STRIDE, heatmap_sigma=2.0,
+                                         ignored_regions=batch_ignored_regions)
+        heatmap_logits = [retained_predictions[0][:, :7], retained_predictions[1]]
+        ignored_cells = targets["ignored_cells"] if batch_ignored_regions is not None else [None, None]
+        eager_loss = sum(compute_heatmap_loss(predicted_logits=logits, target_heatmaps=target,
+                                              ignored_cells=stride_ignored_cells)
+                         for logits, target, stride_ignored_cells
+                         in zip(heatmap_logits, targets["heatmaps"], ignored_cells, strict=True))
+        # The eager graph is kept for the compiled backward pass, which can run only once
+        eager_gradients = torch.autograd.grad(outputs=eager_loss, inputs=retained_predictions, retain_graph=True)
+        compiled_gradients = torch.autograd.grad(outputs=outputs["heatmap_loss"], inputs=retained_predictions)
+        assert torch.allclose(input=outputs["heatmap_loss"], other=eager_loss, rtol=1e-5)
+        assert all(torch.allclose(input=compiled_gradient, other=eager_gradient, rtol=1e-4, atol=1e-8)
+                   for compiled_gradient, eager_gradient in zip(compiled_gradients, eager_gradients, strict=True))
+
+    # Both forward passes computed the heatmap loss of their strides with the compiled loss
+    assert compiled_functions == [compute_heatmap_loss] * 2
 
 
 @pytest.mark.parametrize("feature_map_normalization, expected_bias", [("batch", False), ("layer", False),

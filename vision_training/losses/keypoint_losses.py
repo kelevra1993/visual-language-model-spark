@@ -34,7 +34,11 @@ def compute_heatmap_loss(predicted_logits: torch.Tensor, target_heatmaps: torch.
     except on the ignored cells (the objects without labelled keypoint, such as the COCO crowds), whose terms are left
     out in every channel: the heatmaps learn neither keypoints nor their absence there. A keypoint cell lying in an
     ignored region stays trained, its keypoint being labelled. It is computed in float32 from the logits, log(p) and
-    log(1 - p) being the log-sigmoids of the logit and of its opposite.
+    log(1 - p) being the log-sigmoids of the logit and of its opposite. On the GPU the keypoint detector runs it
+    compiled (compile_for_gpu of models/detection/target_assignment.py): eagerly, its float32 intermediates of the
+    size of the heatmaps take about 3.4 GiB for 4 images of 243 channels at 256 x 256 cells and 0.4 s for their
+    forward and backward passes, fused into a few kernels 0.24 GiB and 28 ms, the loss and its gradient within float32
+    rounding of the eager ones.
 
     Args:
         predicted_logits (torch.Tensor): The [B, C, h, w] predicted heatmap logits, before the sigmoid.

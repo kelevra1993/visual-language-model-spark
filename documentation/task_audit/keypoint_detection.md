@@ -13,14 +13,13 @@ If you train, evaluate, benchmark, or export bottom-up HRNet + Associative Embed
 
 ## Priority Overview
 
-Before reading the detailed breakdowns, use this table to prioritize fixes — especially the Critical VRAM, grouping, and AE push-loss findings that directly affect the upcoming Stage 0 / Stage 0b keypoint benchmark.
+Before reading the detailed breakdowns, use this table to prioritize fixes — especially the Critical grouping and AE push-loss findings that directly affect the upcoming Stage 0 / Stage 0b keypoint benchmark.
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
 | B1 | Bug | High (revised) | Confirmed (GB10) | `models/keypoints/keypoint_grouping.py:48-63` | Hungarian matching keeps finite invalid costs (`d >= tag_threshold`); on `Iteration_6000` (`1 024` imgs), `B1` + `M1` while keeping `np.round(d)` beat repo (`96.33 %` @0.5, `87.59 %` @[0.5:0.95]) |
 | B2 | Bug | Critical | Confirmed (GB10) | `losses/keypoint_losses.py:105,112-113` | `push_losses.mean()` dilutes push ~7× (`raw_push` stuck at `0.1134`, `inter=0.187` in `512 px` `E1`); `E3` (`B7 + B2/L2`, `push_w=0.025`) lifted `inter` **`+39.6 %`** (`0.261`, `ratio 3.33`) |
 | L1 | Learning / Perf | Critical | Confirmed / Hypothesis | `coco_dataset.py:254,482-516`, `keypoint_losses.py:65-66`, `configuration_example.yaml:2` | `52.10 %` of COCO 2017 training images have zero keypoints and stay unfiltered (>52 % wasted compute + ~200× negative focal gradient spikes on empty batches without grad clipping) |
-| P1 | Performance / Memory | Critical | Confirmed (GB10) | `losses/keypoint_losses.py:49-66` | `compute_heatmap_loss` takes `987.16 ms / 30.85 GiB` at `B=32, C=243, 256 px` (`~61.7 GiB` at `B=64`); `torch.compile` cuts runtime **`21.3×`** (`23.29 ms`) & VRAM **`8.1×`** (`1.90 GiB`) |
 | B3 | Bug | Medium (revised) | Naive Fix Refuted (GB10) | `models/keypoints/keypoint_grouping.py:50` | Replacing `np.round(d)` with continuous `d` **CRASHED** `Iteration_6000` OKS mAP by **`-11.60` to `-12.93` pts** (`87.53 % -> 74.60–75.96 %`) because phantom 1-peak noise objects stole real keypoints! |
 | B4 | Bug | High | Confirmed | `heatmap_targets.py:50-63`, `keypoint_detector.py:135-144` | Overwriting `values[:, radius, radius] = 1.0` breaks DARK's log-Gaussian parabola ($\hat{\delta} = \delta / (1 + \delta^2)$, up to 20 % bias), compounded by focal loss pushing neighbors to `0` |
 | B5 | Bug | High | Confirmed | `keypoint_detector.py:193-196`, `keypoint_grouping.py:112-121` | `heatmaps == window_maxima` retains every tied cell in saturated plateaus (guaranteed in FP16 at `logit >= 6.8`), spawning duplicate false-positive objects |
@@ -31,7 +30,6 @@ Before reading the detailed breakdowns, use this table to prioritize fixes — e
 | L3 | Learning | High | Confirmed / Hypothesis | `keypoint_detector.py:294-296`, `configuration_example.yaml:283` | Heatmaps and tags share one under-dimensioned linear projection (`32 -> 34` on COCO `hidden_width=0`; `128 -> 486` on Stage 0 synthetic shapes) |
 | L4 | Learning | High | Hypothesis | `augmentations.py:149,854-856`, `configuration_example.yaml:130,134` | Missing semantic left/right keypoint swap disables horizontal flip; rotation is hardcoded to `±5°` (vs HigherHRNet's `±30°`) |
 | M1 | Metric / Eval | High | Confirmed (GB10) | `keypoint_grouping.py:48,104,119,126` | Descending-score channel order + score-weighted mean tag (`B1_round + M1`) beat repo with zero retraining (`96.33 %` @0.5 `+0.18` pts, `87.42 %` @0.75 `+0.20` pts, `87.59 %` @[0.5:0.95]) |
-| P2 | Performance / Memory | High | Confirmed | `models/keypoints/keypoint_detector.py:343-359` | Training computes and retains unused `torch.sigmoid` heatmaps in VRAM (`2.55–5.10 GiB` wasted per launch at `B=64, C=243`) |
 | P3 | Performance | High | Confirmed / Hypothesis | `heatmap_targets.py:66-68,121-136`, `keypoint_trainer.py:167-175` | 6 GPU-to-CPU syncs per training step in `build_keypoint_targets` plus `2 * B` copy kernels and unused `image_windows` H2D transfers |
 | P4 | Performance | High | Confirmed (GB10) | `keypoint_grouping.py:42-63,104-109`, `keypoint_trainer.py:259-269` | Skipping empty channels + `n == 1` fast path ran **`2.18×` faster** (`0.5555 s -> 0.2547 s` on `1 024` real `C=243` imgs) with bit-identical OKS mAP |
 | P5 | Performance / Memory | High | Confirmed / Hypothesis | `hrnet.py:240-248,450-452`, `convolution_block.py:228-230,358-360` | 216 per-conv SE blocks in HRNet-W32, heavy `256×256` stride-2 hidden conv (~261 GFLOPs + 4 GiB at `B=64`), and no `torch.compile` / `channels_last` |
@@ -157,21 +155,7 @@ Should multi-person grouping drop valid detections or summary accuracy look oddl
 
 ## Performance, Throughput, And Memory Optimizations
 
-Fixing `compute_heatmap_loss` and training-mode `sigmoid` is essential before launching two parallel `B=64, C=243` Stage-0 runs inside the Spark's 121 GiB unified memory.
-
-### P1. `compute_heatmap_loss` materializes ~40–62 GiB of FP32 intermediates per launch at `B=64, C=243, 512 px`
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`torch.compile` cuts runtime **`21.3×`** and peak VRAM **`8.1×`**!)
-- **Location:** `vision_training/losses/keypoint_losses.py:49-66`
-- **Mechanism:** One FP32 `[64, 243, 256, 256]` tensor is `4.08 GiB`. Measured directly on GB10 (`C=243`, BF16 forward+backward):
-  - Stride-4 (`128×128`): `B=16 -> 125.27 ms / 3.87 GiB`, `B=32 -> 247.84 ms / 7.72 GiB`, **`B=64 -> 510.61 ms / 15.43 GiB`**.
-  - Stride-2 (`256×256`): `B=8 -> 248.46 ms / 7.72 GiB`, **`B=16 -> 495.70 ms / 15.43 GiB`**, **`B=32 -> 987.16 ms / 30.85 GiB`** (scaling linearly to **`~1 974 ms` / `~61.70 GiB`** at `B=64` for stride-2 alone!).
-  - **`torch.compile(compute_heatmap_loss)`** on the exact same `C=243, H=256, B=16` input dropped runtime from **`495.70 ms -> 23.29 ms` (`21.3×` faster)** and peak VRAM from **`15.426 GiB -> 1.898 GiB` (`8.1×` less VRAM — saving ~`54 GiB` at `B=64`)**!
-- **Fix:** Decorate/wrap `compute_heatmap_loss` with `@torch.compile` (or compute `positive_losses` only on `logits[positive_cells]` + custom autograd), immediately unlocking two parallel `B=64` Stage-0 runs on the Spark.
-
-### P2. Unused `torch.sigmoid` heatmaps computed and retained during training (`2.55–5.10 GiB` wasted per launch)
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/models/keypoints/keypoint_detector.py:343-359`
-- **Mechanism:** Computes autograd-tracked `torch.sigmoid` for stride-4 and stride-2 heatmaps on every training step even though all losses take raw `heatmap_logits` and `tags`. Gate `torch.sigmoid` strictly inside the `ground_truth_keypoints is None` inference branch.
+Should a training step stall on host synchronizations, CPU grouping or HRNet kernel launches, these are the remaining speed and memory findings.
 
 ### P3. 6 GPU-to-CPU syncs per step in `build_keypoint_targets` + unused H2D transfers
 - **Severity:** High · **Status:** Confirmed sync points / Hypothesis on exact speedup
