@@ -11,7 +11,7 @@ The examples come from CPU runs, so the GPU stayed free, as the table below show
 
 ## Read This First
 
-The semantic segmentation task (`task: "semantic_segmentation"`, run name code `SEG`) learns the class of every pixel. The model is a U-Net. The shared `Backbone` is the encoder; its block outputs before pooling are the skip connections. The `SegmentationDecoder` brings the last feature map back to the input resolution level by level. A 1x1 head gives K logits per pixel, background being class 0 (K = 10 for 9 shapes). Labels are single-channel uint8 PNG masks holding the category of every pixel, 255 for pixels left out of losses and metrics.
+The semantic segmentation task (`task: "semantic_segmentation"`, run name code `SEG`) learns the class of every pixel. The model is a U-Net. The `Backbone`, one backbone design for every task, is the encoder; its block outputs before pooling are the skip connections. The `SegmentationDecoder` brings the last feature map back to the input resolution level by level. A 1x1 head gives K logits per pixel, background being class 0 (K = 10 for 9 shapes). Labels are single-channel uint8 PNG masks holding the category of every pixel, 255 for pixels left out of losses and metrics.
 
 Choose SEG when every pixel needs a class and objects need not be told apart (two touching squares form one region). Choose INS for the mask of every object, DET for boxes, KPT for named points, CLS for one label per image. Large images can be trained on tiles (`Data.tiling`) and scored at their original resolution (`evaluation.original_resolution`).
 
@@ -38,7 +38,7 @@ evaluation     summed on the device over the test split: confusion [10, 10], bou
                Frequency Weighted IoU, the same per class with ROC AUC and average precision, the 95 %
                interval of every recall (Korn-Graubard, bootstrap over the test images)
 export         InferenceSegmenter: images [B, 3, 512, 512] -> class_map [B, 512, 512] int64,
-               class_probabilities [B, 10, 512, 512]; the input contract of the run (keep_ratio, 512, BGR, version 2)
+               class_probabilities [B, 10, 512, 512]; the input contract of the run (keep_ratio, 512, BGR, version 3)
                in preprocessing.json next to the model and in the metadata of model.onnx
 ```
 
@@ -51,7 +51,7 @@ If you are looking for the code of a step, the table lists the files of the task
 | Trainer | `vision_training/trainers/segmentation_trainer.py` | `SegmentationTrainer` and its hooks |
 | Dataset and loaders | `vision_training/data/segmentation/segmentation_dataset.py`, `vision_training/data/loaders.py` | `SegmentationDataset`, `build_class_lookup_table`, `get_segmentation_dataloaders` |
 | Model | `vision_training/models/segmentation/semantic_segmenter.py`, `segmentation_decoder.py` | `SemanticSegmenter` (`compute_mask_losses`), `SegmentationDecoder`, `compute_skip_block_numbers` |
-| Losses | `vision_training/losses/segmentation_losses.py` | `compute_segmentation_cross_entropy`, `compute_dice_loss`, `compute_lovasz_softmax_loss`, `compute_boundary_loss` |
+| Losses | `vision_training/losses/segmentation_losses.py`, `vision_training/losses/classification_losses.py` | `compute_segmentation_cross_entropy` (on `compute_weighted_cross_entropy`, shared with the classification and the sequence labelling), `compute_dice_loss`, `compute_lovasz_softmax_loss`, `compute_boundary_loss` |
 | Metrics and report | `vision_training/evaluation/segmentation/segmentation_metrics.py`, `boundary_metrics.py`, `segmentation_report.py` | `compute_pixel_confusion_matrix`, `compute_segmentation_metrics`, `compute_boundary_metrics`, `build_segmentation_class_table` |
 | Recall intervals | `vision_training/evaluation/recall_intervals.py` | `compute_bootstrap_recall_intervals`, `build_recall_interval_table` |
 | Curves and confusion matrix | `vision_training/evaluation/classification/score_curves.py`, `confusion_matrix.py` | `compute_histogram_score_curves`, `save_score_curve_images`, `save_confusion_matrix_image` |
@@ -144,6 +144,7 @@ main()                                                 give a semantic_segmentat
 │   ├── get_run_name() -> build_segmentation_sections()
 │   ├── build_dataloaders() -> get_segmentation_dataloaders() -> SegmentationDataset + build_class_lookup_table
 │   ├── build_model() -> SemanticSegmenter (backbone, SegmentationDecoder, head) + compute_class_weights()
+│   ├── initialize_weights()                           Optimization.weight_initialization, before any transfer
 │   ├── initialise_pretrained_components() / build_optimizer() / get_tracked_metrics() / print_summary()
 │   └── restore_last_model() -> load_model()           class weights of the current configuration set again
 └── run_training_loop() -> run_training_iterations()   [STAGE 3]
@@ -152,7 +153,7 @@ main()                                                 give a semantic_segmentat
     │   ├── prepare_batch() / augment_batch()          masks follow every geometric type
     │   ├── forward_pass() -> Backbone (+ skips) -> SegmentationDecoder -> head -> compute_mask_losses()
     │   └── compute_batch_metrics()                    pixel accuracy and mean IoU of the batch
-    ├── backward() / step_optimizer() / save_model() / validation pass / summaries
+    ├── backward() / track_iteration_metrics() / step_optimizer() / save_model() / validation pass / summaries
     └── run_test_evaluation()                          [STAGE 4]
         ├── per test batch: predict_batch() (tile by tile when tiled), accumulate_evaluation_batch(),
         │                   save_sample_images()
@@ -222,7 +223,7 @@ get_trainer_class(task="semantic_segmentation") -> <class 'vision_training.train
 
 ## Stage 2 — Trainer Initialization
 
-> The examples below come from building the trainer on `configuration_synthetic_shapes.yaml` (512 pixels, batch size 16), run folder in a temporary folder. The construction took 0.3 s on CPU.
+> The examples below come from building the trainer on `configuration_synthetic_shapes.yaml` (512 pixels, batch size 16), run folder in a temporary folder. The construction took 2.4 s on CPU when built again on 2026-12-10, 2.1 s of them for the Export Sizes panel (Step 2.23).
 
 ### Step 2.1 — `SegmentationTrainer.__init__()`
 Before the shared constructor, the trainer stores what its hooks read: `SegmentationLoss`, the deep supervision weights, the tiling settings, `save_predicted_masks`, `original_resolution` and `boundary_tolerance` (see Configuration Keys).
@@ -263,7 +264,7 @@ SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32
 The augmenter of the classification; here the masks follow the images (Step 3.11). The configuration turns on 6 of 28 types (`random_crop`, `random_left_right_flip`, `random_rotation`, `brightness_contrast_saturation`, `random_noise`, `random_haze`) with probability 0.4.
 
 ### Step 2.6 — `setup_training_paths()`
-As for every task (`classification_workflow.md`, Step 2.6): a resumed run keeps the classes of its `label_dictionary.json`, then the run folder gets `Tensorboard/`, `Weights/`, `label_dictionary.json` and `training_configuration.yaml`. With `class_weighting: "balanced"` it also gets `class_pixel_counts.json` (Step 2.18).
+As for every task (`classification_workflow.md`, Step 2.6): a resumed run keeps the classes of its `label_dictionary.json`, then the run folder gets `Tensorboard/`, `Weights/`, `label_dictionary.json` and `training_configuration.yaml`; `data.json` follows the loaders (Step 2.7). With `class_weighting: "balanced"` it also gets `class_pixel_counts.json` (Step 2.18).
 
 ### Step 2.7 — `build_dataloaders()`
 This hook builds the loaders (Step 2.8), the validation one only when the run reads it (`classification_workflow.md`, Step 2.7). It keeps `class_names` (background first) and `class_colours`, one BGR colour per class (black background), for the input viewer and the samples.
@@ -310,7 +311,7 @@ names                     -> test_000000, test_000028, test_000057, ..., test_00
 ```
 
 ### Step 2.12 — `build_model()`
-This hook creates the `SemanticSegmenter` from `TASK_MODEL_CLASSES["semantic_segmentation"]` (Step 2.13), then copies the class weights into `model.class_weights` (Step 2.18). `BaseTrainer` moves the model to the device and dtype.
+This hook creates the `SemanticSegmenter` from `TASK_MODEL_CLASSES["semantic_segmentation"]` (Step 2.13), then copies the class weights into `model.class_weights` (Step 2.18). `BaseTrainer` then draws the starting weights with `initialize_weights()` (`Optimization.weight_initialization`: `"pytorch"` here keeps the weights each layer drew when built, `"he"` redraws every convolution and linear layer from the He normal law) and moves the model to the device and dtype. Transferred components (Step 2.19) and a resumed checkpoint (Step 2.25) replace these weights.
 
 **Example: the components of the model**
 ```text
@@ -348,6 +349,7 @@ So that one can check the last level reaches the input resolution, the segmenter
 ```text
 ╭─────────────────────── Segmentation Decoder And Head ────────────────────────╮
 │ Upsampling    : transposed                                                   │
+│ Normalization : batch                                                        │
 │ Bottleneck    : 16x16x128                                                    │
 │  - Level Of Block 5                                                          │
 │    - Skip Connection : 32x32x64                                              │
@@ -378,7 +380,7 @@ Only losses with a non-zero weight are tracked, so the console, TensorBoard and 
 Here they are `total_loss`, `segmentation_loss` (Cross Entropy Loss), `dice_loss`, `pixel_accuracy` and `mean_iou`.
 
 ### Step 2.22 — `print_experiment_information()` (→ `describe_split()` → `count_split_samples()`)
-Every path is a terminal link (`format_path_link()`). The splits print as `train (2000 images, 9 categories)`.
+Every path is a terminal link (`format_path_link()`). The splits print as `train (2000 images, 9 categories)`. These split lines are the last readers of the manifests read once by `main()`, so `release_shared_manifests()` frees them right after, before the panels of Step 2.23.
 
 ### Step 2.23 — `print_summary()` / `print_receptive_field_summary()`
 The backbone and decoder panels are in Steps 2.14 and 2.17. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
@@ -451,7 +453,7 @@ sample_identifiers   [4] torch.int64               [120, 1237, 1626, 1323]
 `model.train()`: the segmenter then returns only logits and losses, no per-pixel softmax.
 
 ### Step 3.9 — `run_model_iteration()`
-The same function for training and validation batches (`classification_workflow.md`, Step 3.11): prepare, augment, forward, sum of the `_loss` outputs, batch metrics, tracking.
+The same function for training and validation batches (`classification_workflow.md`, Step 3.11): prepare, augment, forward, sum of the `_loss` outputs, batch metrics. Nothing is read from the device here: the metrics are tracked once the backward pass is queued (Step 3.17).
 
 ### Step 3.10 — `prepare_batch()`
 The images become `torch.float32` on the device; the masks stay `[4, 64, 64]` `torch.int64`.
@@ -504,11 +506,11 @@ With deep supervision, the same losses on every head's upsampled logits, times t
 ### Step 3.16 — `compute_batch_metrics()` (→ `compute_pixel_confusion_matrix()` + `compute_segmentation_metrics()`)
 The predicted class of a pixel is the argmax of its logits. `compute_pixel_confusion_matrix()` counts the labelled pixels of every (true, predicted) pair with one `bincount`. `compute_segmentation_metrics()` gives the pixel accuracy and the mean IoU of the classes present or predicted in the batch. No second forward pass runs. The first batch gives `pixel_accuracy` 0.2665 and `mean_iou` 0.0424.
 
-### Step 3.17 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-The Train curves start at `Total Loss` 3.0491, 2.9684, 2.9365, 2.9298 and `Pixel Accuracy` 0.2665, 0.4165, 0.4551, 0.5035 (iterations 1 to 4).
+### Step 3.17 — `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+It runs right after `training_loss.backward()` is queued (Step 3.18) and reads the metrics of the batch from the device in one transfer. A NaN or infinite total loss stops the step here, before the optimizer step. The Train curves start at `Total Loss` 3.0491, 2.9684, 2.9365, 2.9298 and `Pixel Accuracy` 0.2665, 0.4165, 0.4551, 0.5035 (iterations 1 to 4).
 
 ### Step 3.18 — `training_loss.backward()` + `step_optimizer()`
-The optimizer steps with unclipped gradients at the schedule's learning rate (`classification_workflow.md`, Step 3.22). The gradient norm, measured for this document, is 1.8968, 1.7794 and 1.8824 at iterations 1 to 3, at a constant learning rate of 0.001.
+The backward pass is queued right after the forward pass, before the metrics are read (Step 3.17). The optimizer then steps with unclipped gradients at the schedule's learning rate (`classification_workflow.md`, Step 3.22). The gradient norm, measured for this document, is 1.8968, 1.7794 and 1.8824 at iterations 1 to 3, at a constant learning rate of 0.001.
 
 ### Step 3.19 — validation pass
 **Example: iteration 10**
