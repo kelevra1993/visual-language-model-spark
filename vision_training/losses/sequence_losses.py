@@ -1,8 +1,8 @@
 """
 Losses of the sequence labelling (M2M) and frame selection (SEL) tasks: the per-frame classification loss with label
 smoothing, ignoring the padding frames (IGNORED_LABEL_INDEX), and the selection loss making the frames of a sequence
-compete for every wanted class. Called by models/sequence/sequence_labeller.py and models/sequence/frame_selector.py
-during training.
+compete for every wanted class on their log-odds against the unselected class. Called by
+models/sequence/sequence_labeller.py and models/sequence/frame_selector.py during training.
 """
 
 import torch
@@ -44,25 +44,35 @@ def compute_frame_selection_loss(class_logits: torch.Tensor, labels: torch.Tenso
                                  wanted_class_mask: torch.Tensor) -> torch.Tensor:
     """
     Computes the selection loss of the frame selection task, which answers "which frames of this sequence are the
-    best for this class" rather than "which class is this frame": for every wanted class, the softmax of its logit
-    over the frames of the sequence is trained towards its true frames (1 / N on each of its N true frames). The
-    frames of a sequence then compete for every class, as the decoding of the selection makes them do. The padding
-    frames (label -100) take no part, and a class without true frame in a sequence is left out.
+    best for this class" rather than "which class is this frame": for every wanted class, the softmax over the frames
+    of the sequence of its log-odds against the unselected class, z(f, c) - z(f, unselected), is trained towards its
+    true frames (1 / N on each of its N true frames). The frames of a sequence then compete for every class with the
+    gain the Hungarian decoding ranks them by, log p(f, c) - log p(f, unselected), equal to these log-odds. Like the
+    per-frame probabilities and both decodings, the loss is unchanged by an offset added to all the logits of a frame:
+    on the raw logits, a frame raising its unselected logit with its wanted one could bring the loss near 0 while
+    every decoding picks another frame. The padding frames (label -100) take no part, and a class without true frame
+    in a sequence is left out.
 
     Args:
         class_logits (torch.Tensor): The [B, T, K] class logits of every frame.
         labels (torch.Tensor): The [B, T] int64 class index of every frame, -100 for the padding frames.
         wanted_class_mask (torch.Tensor): The [K] weights of the classes, 1 for the wanted classes and 0 for the
-            unselected class.
+            single unselected class (FrameSelector.get_unselected_class_index), whose logit is read through the mask
+            without leaving the device.
 
     Returns:
         torch.Tensor: The scalar loss, averaged over the wanted classes of every sequence.
     """
     real_frames = labels != IGNORED_LABEL_INDEX
     logits = class_logits.float()
+    class_mask = wanted_class_mask.to(dtype=logits.dtype)
+
+    # Log-odds of every class against the unselected class in every frame, the gain of the Hungarian decoding
+    unselected_logits = (logits * (1.0 - class_mask)).sum(dim=-1, keepdim=True)
+    log_odds = logits - unselected_logits
 
     # Distribution of every class over the real frames of its sequence, the padding frames getting no probability
-    masked_logits = logits.masked_fill(mask=~real_frames[:, :, None], value=torch.finfo(logits.dtype).min)
+    masked_logits = log_odds.masked_fill(mask=~real_frames[:, :, None], value=torch.finfo(logits.dtype).min)
     frame_log_probabilities = torch.log_softmax(input=masked_logits, dim=1).masked_fill(
         mask=~real_frames[:, :, None], value=0.0)
 
@@ -74,6 +84,5 @@ def compute_frame_selection_loss(class_logits: torch.Tensor, labels: torch.Tenso
 
     # Cross entropy of every class of every sequence, averaged over the wanted classes holding true frames
     class_losses = -(target_distributions * frame_log_probabilities).sum(dim=1)
-    counted_classes = (number_true_frames > 0).to(dtype=logits.dtype) * wanted_class_mask[None, :].to(
-        dtype=logits.dtype)
+    counted_classes = (number_true_frames > 0).to(dtype=logits.dtype) * class_mask[None, :]
     return (class_losses * counted_classes).sum() / counted_classes.sum().clamp(min=1.0)

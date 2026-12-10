@@ -24,7 +24,8 @@ batch   images [16, T, 3, 256, 256] float32   sequence_mask [16, T]   labels [16
         ▼
 GRU 1x128 bidirectional ─> [16, T, 256] ─> ClassificationHead [64] ─> class_logits [16, T, 4]
         │ classification_loss: cross entropy of every real frame (class_weights, label_smoothing)
-        │ selection_loss x selection_loss_weight 1.0: softmax of every wanted class over the frames of its sequence
+        │ selection_loss x selection_loss_weight 1.0: softmax over the frames of its sequence of the log-odds
+        │ of every wanted class against unselected, z(f, c) - z(f, unselected)
         ▼
 test    probabilities [T, 4] of every sequence ─> hungarian and greedy decodings ─> chosen frames [W=3, N=1]
         │ selection, ranking and frame metrics, thresholds at target_precision 0.99, bootstrap intervals
@@ -294,7 +295,7 @@ The PyTorch `DataLoader` of the classification, with `collate_padded_sequences`:
 `get_sample_class_indices()` lists the wanted classes of the frames of every test sequence. Every sequence counts for its most frequent class, the lowest index on a tie. Here every sequence holds each wanted class once, so all fall under `circle`, and the 8 samples are spread evenly: identifiers 0, 8, 17, 25, 34, 42, 51 and 59.
 
 ### Step 2.11 — `build_model()` → `FrameSelector.__init__()`
-The frame selector is the sequence labeller (`sequence_labelling_workflow.md`, Step 2.11). It adds `selection_loss_weight` and the `wanted_class_mask` buffer; the trainer sets 0 on the unselected class. The mask limits the selection loss to the wanted classes and, saved with the weights, tells exported models which class is unselected (`get_unselected_class_index()`).
+The frame selector is the sequence labeller (`sequence_labelling_workflow.md`, Step 2.11). It adds `selection_loss_weight` and the `wanted_class_mask` buffer; the trainer sets 0 on the unselected class. The mask limits the selection loss to the wanted classes and gives it the unselected logit of every frame. Saved with the weights, it tells exported models which class is unselected (`get_unselected_class_index()`).
 
 **Example: the components of the model**
 ```text
@@ -338,7 +339,7 @@ A new run prints `We Generate A New Model That Will Be Trained From Scratch.` an
 
 ## Stage 3 — Training Loop
 
-> The examples below are real outputs of the shortened CPU run (64 pixel frames, batch size 4, 12 iterations; an epoch is 125 iterations). Its run name is `SEL_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1`. It predates the input samples (2026-11-18, `classification_workflow.md`, Step 3.1).
+> The examples below are real outputs of the shortened CPU run (64 pixel frames, batch size 4, 12 iterations; an epoch is 125 iterations). Its run name is `SEL_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1`. It predates the input samples (2026-11-18, `classification_workflow.md`, Step 3.1) and the selection loss on the log-odds (2026-12-10, Step 3.10): its selection losses are those of the raw logits.
 
 ### Step 3.1 — `trainer.run_training_loop()` → `run_training_iterations()`
 The loop of every task (`classification_workflow.md`, Step 3.1). This table shows what happens at each iteration of the run.
@@ -414,7 +415,7 @@ selection_loss        2.0299 (scalar)            <- the mean of ln 7, ln 12, ln 
 ```
 
 ### Step 3.10 — `compute_frame_selection_loss()`
-The per-frame loss answers "which class is this frame"; the selection loss answers "which frames of this sequence are the best for this class". For every wanted class of every sequence, the softmax of the class logit is taken over the real frames of the sequence. Its cross entropy with the target `1/N` on each of the `N` true frames is computed. The losses are averaged over the wanted classes (`wanted_class_mask`) that have true frames. The frames thus compete for every class, as in the decodings. Equal logits give `ln T` for `T` real frames, hence the 2.0299 of Step 3.9.
+The per-frame loss answers "which class is this frame"; the selection loss answers "which frames of this sequence are the best for this class". For every wanted class of every sequence, the softmax over the real frames of the sequence is taken of the log-odds of the class against the unselected class, `z(f, c) − z(f, unselected)`, the unselected logit read through `wanted_class_mask`. Its cross entropy with the target `1/N` on each of the `N` true frames is computed. The losses are averaged over the wanted classes (`wanted_class_mask`) that have true frames. The frames thus compete for every class with the gain the Hungarian decoding ranks them by (Step 4.9). Like the per-frame probabilities and both decodings, the loss does not change when an offset is added to all the logits of a frame. On the raw logits it did: a true frame raising its unselected logit with its wanted one brought the loss near 0 while every decoding picked another frame (`[[10, 12, 0], [2, 0, -5]]` with class 1 unselected gave 0.000335; the log-odds give 4.0181). Equal log-odds give `ln T` for `T` real frames, hence the 2.0299 of Step 3.9.
 
 ### Step 3.11 — `compute_batch_metrics()` → `compute_frame_accuracy()`
 The share of real frames whose most probable class is their class, unselected frames included.

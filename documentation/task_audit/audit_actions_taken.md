@@ -80,3 +80,11 @@ If you are looking for a finding that left [sequence_labelling.md](sequence_labe
 | Finding | Status | Summary |
 |---|---|---|
 | B1, label smoothing with class weights | Implemented | The class weight multiplies the whole smoothed loss of a frame, so smoothing no longer pulls towards heavily weighted classes. |
+
+## Frame Selection
+
+If you are looking for a finding that left [frame_selection.md](frame_selection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| L1, selection loss on raw logits | Implemented | The selection loss takes the log-odds against the unselected class, the gain of the Hungarian decoding, unchanged by a per-frame offset. |

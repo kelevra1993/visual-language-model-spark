@@ -1,10 +1,11 @@
 """
 Tests of vision_training/losses/sequence_losses.py: compute_sequence_labelling_loss, which only counts the labelled
 frames, weights the whole smoothed loss of a frame by its true class (the smoothed target kept as optimum whatever the
-class weights) and gives 0 for a batch without any, and compute_frame_selection_loss, the softmax of every wanted
-class over the frames of its sequence.
+class weights) and gives 0 for a batch without any, and compute_frame_selection_loss, the softmax over the frames of
+its sequence of the log-odds of every wanted class against the unselected class.
 """
 
+import math
 import pytest
 import torch
 
@@ -95,9 +96,10 @@ def test_smoothed_sequence_labelling_loss_keeps_its_optimum_whatever_the_class_w
 
 def test_frame_selection_loss_makes_the_frames_compete_for_every_wanted_class() -> None:
     """
-    Verifies the selection loss on two sequences: for every wanted class, the cross entropy of the softmax of its
-    logit over the real frames of the sequence against its true frames (half on each of two true frames), averaged
-    over the wanted classes of every sequence, the unselected class and the padding frames taking no part.
+    Verifies the selection loss on two sequences: for every wanted class, the cross entropy of the softmax over the
+    real frames of the sequence of its log-odds against the unselected class (its logit minus the unselected logit of
+    the frame) against its true frames (half on each of two true frames), averaged over the wanted classes of every
+    sequence, the unselected class and the padding frames taking no part as classes.
     """
     class_logits = torch.randn(size=(2, 4, 3), generator=torch.Generator().manual_seed(0))
     # Classes 0 and 1 are wanted, class 2 is unselected; the first sequence holds class 0 twice, the second sequence
@@ -107,17 +109,35 @@ def test_frame_selection_loss_makes_the_frames_compete_for_every_wanted_class() 
     loss = compute_frame_selection_loss(class_logits=class_logits, labels=labels, wanted_class_mask=wanted_class_mask)
 
     # Expected loss, class by class, over the real frames of every sequence
-    first_class_zero = -0.5 * (torch.log_softmax(input=class_logits[0, :, 0], dim=0)[[0, 2]]).sum()
-    first_class_one = -torch.log_softmax(input=class_logits[0, :, 1], dim=0)[1]
-    second_class_zero = -torch.log_softmax(input=class_logits[1, :3, 0], dim=0)[2]
-    second_class_one = -torch.log_softmax(input=class_logits[1, :3, 1], dim=0)[1]
+    log_odds = class_logits - class_logits[:, :, 2:]
+    first_class_zero = -0.5 * (torch.log_softmax(input=log_odds[0, :, 0], dim=0)[[0, 2]]).sum()
+    first_class_one = -torch.log_softmax(input=log_odds[0, :, 1], dim=0)[1]
+    second_class_zero = -torch.log_softmax(input=log_odds[1, :3, 0], dim=0)[2]
+    second_class_one = -torch.log_softmax(input=log_odds[1, :3, 1], dim=0)[1]
     expected_loss = (first_class_zero + first_class_one + second_class_zero + second_class_one) / 4
     assert loss.item() == pytest.approx(expected_loss.item(), rel=1e-5)
 
-    # Any logits on the padding frame, or for the unselected class, give the same loss
+    # Any logits on the padding frame, or any offset added to all the logits of a frame, give the same loss
     changed_logits = class_logits.clone()
     changed_logits[1, 3] = 100.0
-    changed_logits[:, :, 2] = -50.0
+    changed_logits = changed_logits + torch.tensor(data=[[5.0, -3.0, 0.5, 20.0], [-7.0, 1.0, 2.0, 0.0]])[:, :, None]
     assert compute_frame_selection_loss(class_logits=changed_logits, labels=labels,
                                         wanted_class_mask=wanted_class_mask).item() == pytest.approx(loss.item(),
                                                                                                      rel=1e-5)
+
+
+def test_frame_selection_loss_follows_the_frame_every_decoding_picks() -> None:
+    """
+    Verifies the counterexample of the frame selection audit, a sequence of two frames whose raw logits gave a selection
+    loss of 0.000335 although every decoding picks the wrong frame: frame 0, the true frame of the wanted class 0,
+    holds the larger wanted logit (10 against 2) but an even larger unselected logit (12), so that its log-odds -2 are
+    below the +2 of frame 1, which the Hungarian gain and the per-frame probabilities (0.119 against 0.881) prefer. On
+    the log-odds the loss is ln(1 + e^4) = 4.018, the frame the decodings pick getting the probability over the frames.
+    """
+    class_logits = torch.tensor(data=[[[10.0, 12.0, 0.0], [2.0, 0.0, -5.0]]])
+    labels = torch.tensor(data=[[0, 1]])
+    loss = compute_frame_selection_loss(class_logits=class_logits, labels=labels,
+                                        wanted_class_mask=torch.tensor(data=[1.0, 0.0, 1.0]))
+
+    assert loss.item() == pytest.approx(expected=math.log(1.0 + math.exp(4.0)), rel=1e-6)
+    assert int(torch.softmax(input=class_logits[0], dim=-1)[:, 0].argmax()) == 1
