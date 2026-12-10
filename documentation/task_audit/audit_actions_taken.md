@@ -39,6 +39,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | M3, iterations per epoch and MLflow sample count | Not implemented | Both keep counting the unfiltered manifests. |
 | M3, class names split source | Not implemented | The detection tasks keep reading their class names from the test split. |
 | M3, EMA metrics and lagged BatchNorm statistics | Not implemented | Pointer to L6 removed; L6 itself is decided on its own. |
+| L5 | Not implemented | Images stay shrunk with bilinear interpolation; area interpolation, alone or mixed in as an augmentation, was dropped (one-seed gain, needs a token and a matching serving resize). |
 
 ## Classification
 

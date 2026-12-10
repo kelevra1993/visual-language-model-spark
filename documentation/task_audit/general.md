@@ -40,7 +40,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
 | L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
 | P4 | Performance | High | Confirmed (GB10) | `main.py`, `base_trainer.py:365-395,836-843` | `torch.compile(default)` on NCHW cuts step time `-16.7 %` and peak VRAM `-24.9 %` on GB10; eager `channels_last` cuts `-12.0 %`; TF32+benchmark cuts FP32 `-12.7 %` |
 | P5 | Performance / Memory | High | Confirmed | `main.py:60-68`, `manifest_cache.py:54-70`, `base_trainer.py:408-444` | `read_manifests_once()` holds 11–15 GiB of parsed manifests through model init and inside `benchmark_speed()` / `view_input_images()` |
@@ -55,11 +54,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
 
-### L5. `preprocess_image` downsamples with `cv2.INTER_LINEAR` (no antialiasing) across all non-tiled tasks
-- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+0.83` points Top-1 at `512 -> 384 px`)
-- **Location:** `vision_training/data/preprocessing.py:117-159`; `vision_training/deployment/input_contract.py:62,464`
-- **Mechanism:** Shrinking high-resolution photos to `256` or `512` pixels with `cv2.INTER_LINEAR` samples only a 2×2 source neighborhood per output pixel, causing Moiré aliasing and erasing thin edges and Extra-Small objects (`SegmentationDataset.cut_tile` already uses `cv2.INTER_AREA` when shrinking). Measured on GB10 (`384×384` real 35-class `synthetic_shapes` downsampled only `1.33×` from `512 px`, 3 000 cosine steps, identical seed 42): `cv2.INTER_AREA` (`A2`) beat `cv2.INTER_LINEAR` (`A8`) by **`+0.83` points Top-1** (**`85.54 %` vs `84.71 %`**, `val_top5 99.71 %` vs `99.40 %`, `val_ce 0.4392` vs `0.4574`).
-- **Fix:** Use `cv2.INTER_AREA` when downsampling (gated by a configuration option and reflected in `input_contract.py` so existing deployed models stay compatible).
 
 ### L6. EMA double-smooths BatchNorm running statistics with a 5 000-step lag
 - **Severity:** Medium (calibrated from Medium-High) · **Status:** Lag confirmed on GB10; **copying live BN refuted (`-11.06` pts)**, `update_bn` confirmed (`+2.28` pts while moving)
