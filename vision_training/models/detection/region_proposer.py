@@ -387,22 +387,26 @@ class RegionProposalFilter(nn.Module):
         """
         Fills the slots of every image left without proposal after the suppression with copies of random valid
         proposals of the same image, for all the images at once, so that every image gives the target assignment and
-        the detection heads the same number of real boxes.
+        the detection heads the same number of real boxes. An image without any valid proposal ("per_level" leaving
+        out every proposal clamped to an empty box, e.g. all regressed out of the image early in a training) keeps its
+        selected boxes in every slot, all of them staying invalid in the mask of the filter.
 
         Args:
             boxes (torch.Tensor): The selected bounding boxes of shape [B, P, 4], the valid ones first in every image.
             scores (torch.Tensor): The objectness scores for those boxes of shape [B, P].
             origins (torch.Tensor): The block origin indices for those boxes of shape [B, P].
-            valid_mask (torch.Tensor): The boolean mask of the valid proposals of shape [B, P], at least one per image.
+            valid_mask (torch.Tensor): The boolean mask of the valid proposals of shape [B, P], possibly none in an
+                image.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: The padded boxes of shape [B, P, 4], scores of shape
                 [B, P], and origins of shape [B, P].
         """
-        # Random valid slot of every image, uniform over its number of valid proposals (the first slots)
+        # Random valid slot of every image, uniform over its number of valid proposals (the first slots), the first
+        # slot for an image without valid proposal, whose gather would otherwise read slot -1 (a device-side assert)
         number_valid = valid_mask.sum(dim=1, keepdim=True)
         random_valid_slots = (torch.rand(size=valid_mask.shape, device=valid_mask.device) * number_valid).long()
-        random_valid_slots = torch.minimum(input=random_valid_slots, other=number_valid - 1)
+        random_valid_slots = torch.minimum(input=random_valid_slots, other=(number_valid - 1).clamp(min=0))
 
         # Every valid slot keeps its own proposal, every padding slot takes the one of its random valid slot
         slots = torch.arange(end=valid_mask.shape[1], device=valid_mask.device).expand_as(valid_mask)

@@ -2,7 +2,8 @@
 Tests of vision_training/losses/detection_losses.py: the Complete-IoU loss against the CIoU and DIoU losses of
 torchvision on both sides of the IoU of 0.5 from which it weighs the aspect ratios, its values for equal, scaled and
 degenerate boxes, and the localisation losses: the smooth L1 on the offsets of the region proposal network, and the
-smooth L1 or the CIoU loss on the boxes they decode to of the detection heads ('Detector.box_loss').
+smooth L1 or the plain L1 on the offsets or the CIoU loss on the boxes they decode to of the detection heads
+('Detector.box_loss').
 """
 
 import math
@@ -168,6 +169,38 @@ def test_localisation_loss_reads_the_box_loss_of_its_section() -> None:
     with pytest.raises(expected_exception=ValueError, match="Unknown box loss 'generalized_iou'"):
         compute_localisation_loss(box_loss="generalized_iou", regression_predictions=regression_predictions,
                                   regression_targets=regression_targets, reference_boxes=anchors)
+
+
+def test_plain_l1_box_loss_keeps_its_gradient_near_the_target() -> None:
+    """
+    Verifies the "l1" box loss of the detection heads, the smooth L1 of beta 0: the summed absolute differences of the
+    offsets, above the smooth L1 by at most beta / 2 per offset, whose gradient keeps a size of 1 per offset near the
+    target, where the quadratic part of the smooth L1 shrinks it below 1; zero without positive.
+    """
+    # Two positives: offsets far from their targets, then offsets within beta = 1/9 of them
+    regression_targets = torch.tensor(data=[[0.1, -0.2, 0.05, 0.3], [0.0, 0.0, 0.0, 0.0]])
+    differences = torch.tensor(data=[[0.5, -0.4, 0.2, -0.3], [0.02, -0.01, 0.03, -0.05]])
+    regression_predictions = (regression_targets + differences).requires_grad_(True)
+    anchors = torch.tensor(data=[[10.0, 10.0, 50.0, 60.0], [100.0, 80.0, 140.0, 160.0]])
+
+    # Summed absolute differences, above the smooth L1 by at most beta / 2 per offset
+    l1_loss = compute_localisation_loss(box_loss="l1", regression_predictions=regression_predictions,
+                                        regression_targets=regression_targets, reference_boxes=anchors)
+    smooth_l1_loss = compute_localisation_loss(box_loss="smooth_l1", regression_predictions=regression_predictions,
+                                               regression_targets=regression_targets, reference_boxes=anchors)
+    assert torch.allclose(input=l1_loss, other=differences.abs().sum())
+    assert 0.0 < float((l1_loss - smooth_l1_loss).detach()) <= 8 * LOCALISATION_LOSS_BETA / 2
+
+    # Gradients of the offsets near the target: 1 in size with the plain L1, below 1 with the smooth L1
+    l1_gradients, = torch.autograd.grad(outputs=l1_loss, inputs=regression_predictions)
+    smooth_l1_gradients, = torch.autograd.grad(outputs=smooth_l1_loss, inputs=regression_predictions)
+    assert torch.allclose(input=l1_gradients, other=torch.sign(input=differences))
+    assert bool((smooth_l1_gradients[1].abs() < 1.0).all())
+
+    # A batch without positive
+    assert float(compute_localisation_loss(box_loss="l1", regression_predictions=torch.zeros(size=(0, 4)),
+                                           regression_targets=torch.zeros(size=(0, 4)),
+                                           reference_boxes=torch.zeros(size=(0, 4)))) == 0.0
 
 
 def test_region_proposal_localisation_loss_is_the_smooth_l1_of_the_offsets() -> None:

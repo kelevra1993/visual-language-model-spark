@@ -20,7 +20,7 @@ Before reading the detailed findings, use this summary table to triage the highe
 |---|---|---|---|---|---|
 | B1 | Bug | Critical | Confirmed | `model_transfer.py:44,134-136,526-546`, `instance_segmentation_checks.py:242-250`, `instance_segmenter.py:63-74` | `MaskHead.pretrained` is completely unusable for the default benchmark-winning Design A architecture (`mask_fine_inputs` sits outside `mask_heads_dictionary`); Design B transfer skips channel-width validation |
 | P1 | Performance / Memory | High (revised) | Confirmed / Fix Revised (GB10) | `instance_segmentation_trainer.py:38-39,308,377-420`, `mask_operations.py:82-109,149-188` | Hoist GT segment cuts outside chunk loop & return `prediction_areas`; **do NOT use a per-box Python ROI loop** (measured **`7.4×` SLOWER** at `512 px`: `1.347 s` vs `0.182 s`) |
-| P2 | Performance / Memory | High | Confirmed (GB10) | `mask_operations.py:41-51`, `instance_segmenter.py:280-285`, `two_stage_detector.py:525-531,719-721` | `build_mask_targets` measured `4.09 ms / 0.187 GiB` (`B=8, 1024 px, 15 inst`), scaling with `B` and instance count alongside inherited detector syncs |
+| P2 | Performance / Memory | High | Confirmed (GB10) | `mask_operations.py:41-51`, `instance_segmenter.py:280-285`, `two_stage_detector.py:719-721` | `build_mask_targets` measured `4.09 ms / 0.187 GiB` (`B=8, 1024 px, 15 inst`), scaling with `B` and instance count alongside inherited detector syncs |
 | B2 | Bug | Low | Refuted (PyTorch 2.14) | `instance_segmenter.py:280-294,311-345`, `mask_head.py:74,161,258-398`, `instance_segmentation_losses.py:26-27` | Empty `[0, C, H, W]` into `BatchNorm2d.train()` is a safe no-op on PyTorch 2.14.0+cu130 GB10 (zero NaNs, untouched running stats) |
 | B3 | Bug | High | Confirmed (GB10) | `models/instance_segmentation/mask_operations.py:71-79,82-109` | `paste_instance_masks` leaks `18 756` non-zero pixels outside a `512×512` box (`8 024` pixels `>= 0.3`, peak `0.4727`) |
 | L1 | Learning | High | Confirmed / Fix Revised (GB10) | `mask_head.py:168-198,294-308`, `instance_segmentation_losses.py:31-32`, `configuration_example.yaml:110-120,437-443` | Reproduced Design A's `-1.63` Box drop (`+7.10` Mask); **upsample BN & `reg_w=2` refuted** (`-2.09` to `-4.43` Box); **`0.5×` aux FPN mask + `beta=0.0, reg_w=0.25` (`H9`)** hit **`+3.15` EMA Box @0.5 / `+1.63` EMA Mask @[0.5:0.95]** |
@@ -30,7 +30,6 @@ Before reading the detailed findings, use this summary table to triage the highe
 | M2 | Metric / Eval | Low-Medium (revised) | Confirmed / Minor on converged (GB10) | `instance_segmentation_trainer.py:412-418`, `object_sizes.py:19,71,92` | 0-pixel empty masks stay high-score FPs misbinned to `Extra Small`, but affected only `3 / 36 536` (`0.008 %`) detections on converged `Iteration_6000` |
 | P3 | Performance / Memory | High | Confirmed | `mask_head.py:200-201,308`, `instance_segmentation_losses.py:30-31`, `instance_segmenter.py:400-401` | `mask_predictor` computes and retains all `C` class channels (`[R, C, M, M]`, 0.45–7.7 GiB) only to slice 1 class per RoI (`C×` waste) |
 | P4 | Performance / Memory | High | Confirmed (GB10) | `instance_segmentation_trainer.py:120-126,150-159`, `augmentations.py:889-934,1363-1543` | Expanding `instance_index_maps` before GPU geometric augs is `2.52×` slower at `B=8, 512 px, 15 inst` (`16.21 ms` vs `6.42 ms`); box H2D transforms are overwritten |
-| P5 | Performance | High | Confirmed | `base_trainer.py:2628-2637`, `instance_segmenter.py:238-250`, `two_stage_detector.py:957-970` | Validation-loss passes run full `postprocess_detections` AND a full `predict_detection_masks` pass on up to `B × 100` boxes, then discard all outputs |
 | P6 | Performance | High | Confirmed | `inference_instance_segmenter.py:95-140`, `mask_head.py:263-268`, `instance_segmenter.py:331-333` | Design B pools `skip_blocks_at_pool_size` redundantly `L` times (`3–4×`); export runs the full 129M-MAC/box mask branch on ~90 % empty padding slots up to `maximum_detections: 100` |
 
 ---
@@ -59,7 +58,6 @@ In order to unlock pretrained transfer for the winning Design A mask head and el
 - **Mechanism:** For pixels strictly outside `[x1, x2] × [y1, y2]` within `0.5 * w / M` of a box edge, `build_interpolation_weights` produces `weight[0]` or `weight[M - 1]` in `(0, 0.5)`, contradicting the docstring (`"0 outside the boxes"`). Whenever `mask_threshold < 0.5` (such as `0.4`), binary masks spill outside boxes and into letterbox padding. (Pair the fix with [M1](#m1-zero-padded-border-fall-off-in-paste_instance_masks-erodes-tight-box-and-large-object-masks) border-clamped inside-box pasting!)
 
 ### B4. Medium-severity INS bugs
-- **Zero-area letterbox boxes survive NMS and enter `MaskHead` (`box_operations.py:262-283`, `postprocessing.py:412-488`, `instance_segmenter.py:365-403`, Medium, Confirmed):** Same root cause as [object_detection.md B4](object_detection.md#b4-postprocess_detections-keeps-zero-area-boxes-collapsed-on-letterbox-edges-and-nms-never-suppresses-them); zero-area detections waste `MaskHead` compute and paste to empty masks that pollute Extra-Small Mask AP.
 - **Error captions contradict error highlights under `original_resolution: True` (`instance_segmentation_trainer.py:258-284,313-325`, Medium, Confirmed):** Error highlighting uses original-resolution match indices while caption text prints network-resolution mask IoUs.
 - **Unclipped polygon vertices in `compute_segmentation_bounding_box` (`coco_masks.py:266-273`, `coco_dataset.py:143-149,621-624`, Medium, Confirmed):** Out-of-image polygon vertices leak into `anchor_recall.csv` and vanished-mask fallback boxes.
 
@@ -78,11 +76,11 @@ To recover Design A's box localization drop and improve mask boundary precision 
      - `INS1` (`no Design A`, `994k` params): LIVE Box `36.52 %` @0.5 / `25.98 %` @[0.5:0.95] (`EMA 35.74 %` / `25.39 %`) | Mask `21.50 %` (`EMA 20.97 %`).
      - `INS2` (`Design A repo`, `1 088k` params): LIVE Box `34.63 %` @0.5 / `24.35 %` @[0.5:0.95] (`EMA 34.04 %` / `23.97 %`) | Mask `28.60 %` (`@0.95 = 8.22 %`; `EMA 28.07 %`).
      - **`H5` (`Design A + BN after upsampling ONLY` — REFUTED):** dropped to `31.50 %` / `22.26 %` Box (**`-2.09` points**) and `25.99 %` Mask (**`-2.61` points**) — normalizing upsampled mask features removes semantic confidence magnitude before fusion.
-     - **`H6` (`Design A + BN + reg_w=2.0`, `beta=1/9` — REFUTED) & `INS3` (`+ beta=0.0` — REFUTED):** dropped further to `19.92 %` Box / `22.71 %` Mask (`H6`) and `11.32 %` Box / `12.89 %` Mask (`INS3`) because `compute_detection_losses` divides by `N_pos`, so raising `reg_w` starves `det_cls` (see [object_detection.md L5](object_detection.md#l5-1-1-1-1-regression-weights-with-smooth_l1-beta-19-starve-tight-box-gradients-map095-ceiling)).
+     - **`H6` (`Design A + BN + reg_w=2.0`, `beta=1/9` — REFUTED) & `INS3` (`+ beta=0.0` — REFUTED):** dropped further to `19.92 %` Box / `22.71 %` Mask (`H6`) and `11.32 %` Box / `12.89 %` Mask (`INS3`) because `compute_detection_losses` divides by `N_pos`, so raising `reg_w` starves `det_cls` (see L5 of the object detection in [audit_actions_taken.md](audit_actions_taken.md#object-detection)).
      - **`H8` (`Design A + 0.5×` auxiliary FPN-only mask BCE loss before `image_branch` concat, `+2 340` training-only params, ZERO inference cost):** beat `INS2` on **every metric** — LIVE Box **`35.38 %` @0.5 / `24.67 %` @[0.5:0.95]** (`@0.95 0.37 %`; EMA **`35.14 %` (`+1.10` points) / `24.55 %` (`+0.58` points)**) and Mask **`28.91 %` LIVE / `28.79 %` EMA (`+0.72` points)**.
      - **`H7` (`Design A + H4 beta=0.0, reg_w=0.25`):** Box @0.5 **`37.19 %` (`+2.56` points)** / @[0.5:0.95] `24.06 %` and Mask **`29.34 %` LIVE (`+0.74` points) / `28.56 %` EMA**.
      - **`H9` (`Design A + H4 beta=0.0, reg_w=0.25` + `0.5×` aux FPN mask loss):** **best overall Mask mAP (`30.00 %` LIVE / `29.70 %` EMA, `+1.40` / `+1.63` points over `INS2`) AND best Box mAP@0.5 (`37.52 %` LIVE / `37.19 %` EMA, `+2.89` / `+3.15` points over `INS2`, surpassing `INS1`!)** with `24.64 %` / `24.53 %` Box @[0.5:0.95] (`det_cls = 0.319` lowest of all runs).
-- **Fix:** **Do NOT add BN after `MaskHead.upsampling_layers` or raise `reg_w` above `1.0`.** Instead, add a lightweight training-only `1×1` auxiliary FPN mask loss before `image_branch` concatenation (restoring FPN boundary supervision at zero inference cost) and pair with Detectron2-scaled Stage-2 regression (`beta = 0.0, reg_w = 0.25`).
+- **Fix:** **Do NOT add BN after `MaskHead.upsampling_layers` or raise `reg_w` above `1.0`.** Instead, add a lightweight training-only `1×1` auxiliary FPN mask loss before `image_branch` concatenation (restoring FPN boundary supervision at zero inference cost) and pair with Detectron2-scaled Stage-2 regression (`beta = 0.0, reg_w = 0.25`: `Detector.box_loss: "l1"` with `Optimization.loss_weights.detection_regression_loss: 0.25`).
 
 ### L2. `configuration_example.yaml` ships with accuracy-hurting defaults for COCO
 - **Severity:** High · **Status:** Confirmed by static code proof and INS benchmark history
@@ -142,10 +140,10 @@ Because INS spends substantial time in test-split mask IoU evaluation, per-image
   4. **GB10 Benchmark Warning (`200` `512 px` images from `Iteration_6000`):** Replacing batched GPU pasting with a naive Python per-box ROI crop loop ran **`7.4×` SLOWER** (`1.347 s` vs `0.182 s`, `0.14×` speedup, `0.0` max IoU diff) because per-box CUDA kernel launch overhead swamps full-canvas batched `bmm` at `512 px`.
 - **Fix:** Keep batched GPU chunking; hoist GT segments and areas outside the chunk loop (largest win at `1024 px` / `12 MP`), return `prediction_areas` from `compute_mask_intersection_over_union`, and call `.cpu().tolist()` once per batch.
 
-### P2. ~136 GPU-to-CPU syncs and ~2.2 GiB of `uint8 -> float32` mask copies per training step in `build_mask_targets`
+### P2. ~72 GPU-to-CPU syncs and ~2.2 GiB of `uint8 -> float32` mask copies per training step in `build_mask_targets`
 - **Severity:** High (calibrated from Critical on GB10) · **Status:** Confirmed empirically on GB10 (`4.09 ms / 0.187 GiB` for `build_mask_targets` at `B=8, 1024 px, 15 inst`; scales with `B` and instance count)
-- **Location:** `mask_operations.py:41-51`; `instance_segmenter.py:280-285,383,392-394`; `two_stage_detector.py:525-531,719-721`
-- **Mechanism:** `build_mask_targets` loops over all `B = 64` images calling `torch.nonzero` (`64` CUDA syncs) and casting `[N_i, 1024, 1024]` `uint8` masks to `float32` (~`2.2 GiB`/step) purely to sample `28×28` targets — on top of `64` syncs in `_rearrange_predictions_by_batch` and `8` level-partition syncs.
+- **Location:** `mask_operations.py:41-51`; `instance_segmenter.py:280-285,383,392-394`; `two_stage_detector.py:719-721`
+- **Mechanism:** `build_mask_targets` loops over all `B = 64` images calling `torch.nonzero` (`64` CUDA syncs) and casting `[N_i, 1024, 1024]` `uint8` masks to `float32` (~`2.2 GiB`/step) purely to sample `28×28` targets — on top of `8` level-partition syncs.
 - **Fix:** Compute per-image GT mask offsets on CPU for zero-sync offset-batched `roi_align`, or sample directly from `uint8` masks / compact `instance_index_maps` via a compiled bilinear kernel.
 
 ### P3. `MaskHead.mask_predictor` computes and stores all `C` class channels only to slice 1 class (`C×` waste)
@@ -159,11 +157,6 @@ Because INS spends substantial time in test-split mask IoU evaluation, per-image
 - **Location:** `instance_segmentation_trainer.py:120-126,150-159`; `augmentations.py:764-786,889-934,1363-1543`
 - **Mechanism:** `prepare_batch` expands `[B, 1024, 1024]` index maps into `[N_i, 1024, 1024]` stacks *before* geometric augmentations even though every mask geometric op uses exact nearest-neighbor / permutation (lossless on integer `0..255` maps). Additionally, `augment_sample` runs synchronous H2D box transfers in `random_zoom_out`, `random_translation`, and `rotate` only to overwrite `bounding_boxes` with `compute_mask_bounding_boxes(instance_masks)` at line 920.
 - **Fix:** Keep `instance_index_maps` compact through geometric augmentations and skip box geometric transforms when `moves_instance_masks and keypoints is None`.
-
-### P5. Validation-loss passes execute wasted NMS + `predict_detection_masks` on up to `B × 100` boxes
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `base_trainer.py:2628-2637`; `instance_segmenter.py:238-250`; `two_stage_detector.py:957-970`
-- **Mechanism:** Validation checks only `if not self.training:`, running full NMS and full `103M MAC/box` mask inference on up to `4 000` boxes every `validation_iteration_ratio` steps only to discard them. Gate both on `not self.training and ground_truth_bounding_boxes is None`.
 
 ### P6. Redundant `L×` Design-B skip pooling, export padding slots, double RLE decode, and uncompiled `MaskHead`
 - **Severity:** High / Medium · **Status:** Confirmed (`P6a`, `P6b`, `P7`) / Hypothesis (`P8`)

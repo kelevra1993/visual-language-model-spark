@@ -90,3 +90,25 @@ If you are looking for a finding that left [frame_selection.md](frame_selection.
 | L1, selection loss on raw logits | Implemented | The selection loss takes the log-odds against the unselected class, the gain of the Hungarian decoding, unchanged by a per-frame offset. |
 | B2 | Implemented | Loading a checkpoint whose unselected class differs from 'Selection.unselected_category' stops with both classes named; no run name token. |
 | B4 | Implemented | The greedy decoding completes the short classes by decreasing probability over every free frame and short class, whatever the class order. |
+
+## Object Detection
+
+In case you look for a finding that left [object_detection.md](object_detection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1 | Implemented | An image whose proposals are all left out by "per_level" keeps no valid proposal instead of reading slot -1. |
+| B4, zero-area detections | Implemented | A box clipped by the image window to no width or height never becomes a detection, in the eager and export paths. |
+| P1, regrouping by image in training | Implemented | `_rearrange_predictions_by_batch` runs in the evaluation without ground truth only; the other syncs of P1 stay. |
+| P2 | Implemented | The heads decode no box in training, and the validation pass skips the final detections; same losses. |
+| P4 | Implemented | `torch.topk` on the random keys of every kind replaces the full sort, same draw: 31 to 12.7 ms and 0.28 to 0.07 GiB for 16 x 330 240 anchors (shared GPU). |
+| L5 | Implemented | `Detector.box_loss: "l1"` (smooth L1 of beta 0, `DL1` token) is opt-in, every configuration keeping `smooth_l1`; the audit paired it with a `detection_regression_loss` weight of 0.25. |
+
+## Instance Segmentation
+
+Should you look for a finding that left [instance_segmentation.md](instance_segmentation.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B4, zero-area letterbox boxes | Implemented | Fixed with B4 of the object detection: no zero-area detection reaches the mask heads. |
+| P5 | Implemented | The validation pass skips the final detections and their masks, which it never reads; same losses. |

@@ -3,7 +3,8 @@ Tests of vision_training/models/detection/region_proposer.py: the batched propos
 proposals of every image after the suppression and pads the images left short with copies of their own survivors,
 the per-image suppression of the training keeping the same proposals as the single call of the deployment, and the
 selection level by level ('RegionProposal.proposal_selection' "per_level"), which ranks and suppresses the proposals
-of every level on its own and leaves out the proposals clamped to an empty box.
+of every level on its own and leaves out the proposals clamped to an empty box, an image losing all of them keeping
+no valid proposal without failing.
 """
 
 import pytest
@@ -168,6 +169,35 @@ def test_per_level_selection_leaves_out_the_empty_proposals() -> None:
             suppress_per_image=True, proposal_selection=proposal_selection)
         assert valid_mask[0].tolist() == expected_valid_mask
         assert selected_boxes[0, :len(expected_boxes)].tolist() == expected_boxes
+
+
+def test_image_whose_proposals_all_collapse_keeps_no_valid_proposal() -> None:
+    """
+    Verifies the proposal filter on a batch where every proposal of the first image was regressed out of the image, so
+    that the selection level by level leaves out all of them, clamped to empty boxes: the filter runs without reading
+    slot -1 (a device-side assert on the GPU), the first image keeps no valid proposal and only its own selected boxes,
+    and the second image keeps its survivors, its other slots filled with copies of them.
+    """
+    proposal_filter = RegionProposalFilter(configuration={
+        "training": {"pre_nms_proposals": 3, "post_nms_proposals": 3},
+        "inference": {"pre_nms_proposals": 3, "post_nms_proposals": 3}, "nms_iou_threshold": 0.5,
+        "proposal_selection": "per_level"}, level_sizes=[3]).train()
+
+    # First image: three boxes left or right of the 100 pixel image; second image: two disjoint boxes and a duplicate
+    boxes = torch.tensor(data=[[[-30.0, 0.0, -10.0, 20.0], [120.0, 40.0, 150.0, 60.0], [-5.0, 50.0, 0.0, 70.0]],
+                               [[0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 10.0, 9.0], [50.0, 50.0, 60.0, 60.0]]])
+    logits = torch.tensor(data=[[3.0, 2.0, 1.0], [3.0, 2.0, 1.0]])
+    origins = torch.tensor(data=[[5, 5, 5], [5, 5, 5]])
+    filtered_boxes, _, _, valid_proposal_mask = proposal_filter(proposal_boxes=boxes, proposal_scores=logits,
+                                                                proposal_origins=origins, input_image_size=100)
+
+    # No valid proposal in the first image, its slots holding its own empty boxes; the second image padded
+    assert valid_proposal_mask.tolist() == [[False, False, False], [True, True, False]]
+    first_image_boxes = filtered_boxes[0].tolist()
+    assert all(box in [[0.0, 0.0, 0.0, 20.0], [100.0, 40.0, 100.0, 60.0], [0.0, 50.0, 0.0, 70.0]]
+               for box in first_image_boxes)
+    assert filtered_boxes[1, :2].tolist() == [[0.0, 0.0, 10.0, 10.0], [50.0, 50.0, 60.0, 60.0]]
+    assert filtered_boxes[1, 2].tolist() in [[0.0, 0.0, 10.0, 10.0], [50.0, 50.0, 60.0, 60.0]]
 
 
 def test_per_level_selection_keeps_the_same_proposals_in_the_eager_and_export_forms() -> None:

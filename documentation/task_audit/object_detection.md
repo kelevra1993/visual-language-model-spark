@@ -18,22 +18,18 @@ Before reading the detailed sections, use this summary to prioritize the highest
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| B1 | Bug | Critical | Confirmed (GB10) | `models/detection/region_proposer.py:84-85,149-173,385-413` | Unrecoverable CUDA device-side assert (`index -1` gather) reproduced on GB10 when `"per_level"` filters out all proposals of an image |
 | B2 | Bug | Critical | Confirmed (GB10) | `models/detection/postprocessing.py:48-50,113-135,281-344,439-459`, `export_formats.py:284-294` | At `C=601, B=1`: export `iou` crashes (`cudaErrorInvalidValue`) at `P=1000` (`2.17 s/img` at `P=300`); export `distance_iou` takes `923.55 ms` / `23.02 GiB` at `P=1000` |
 | L1 | Learning | Critical | Confirmed (GB10) | `configurations/object_detection/configuration_{small,medium,large}_model.yaml:276-292,407`, `detection_head.py:86-102` | `512 px` 35-class `2×2` factorial: `shared [256, 256]` (`825k` params) jumped **`+25.90` pts @0.5 / `+18.06` pts @[0.5:0.95]** (`29.03 %` / `20.27 %`) vs `per_level [64, 32]` (`3.13 %` / `2.21 %`) |
 | L2 | Learning | Critical | Confirmed (GB10) | `models/detection/target_assignment.py:320-364`, `configurations/object_detection/configuration_{small,medium,large}_model.yaml:270-292,345` | `background_iou_threshold.min: 0.1` starves Level 3 & 7 of negatives (`100.0 %` vs `0.0 %` pure-background FP rate in GB10 probe) |
-| P1 | Performance | Critical | Confirmed (GB10) | `two_stage_detector.py:518-538,613-623,719-721,948-951`, `detection_losses.py:198-210,242` | `torch.profiler` measured `52.0` `cudaStreamSynchronize` (`4.53 ms` = `9.2 %` of step time) & `34.0` `nonzero` per step + dead `_rearrange_predictions_by_batch` |
+| P1 | Performance | Critical | Confirmed (GB10) | `two_stage_detector.py:613-623,719-721`, `detection_losses.py:198-210,242` | `torch.profiler` measured `52.0` `cudaStreamSynchronize` (`4.53 ms` = `9.2 %` of step time) & `34.0` `nonzero` per step, the syncs of the skipped `_rearrange_predictions_by_batch` included |
 | B3 | Bug | Low | Refuted (PyTorch 2.14) | `two_stage_detector.py:719-723,762-781`, `detection_head.py:74-83` | Empty `(0, C, 7, 7)` into `BatchNorm2d.train()` is a safe no-op on PyTorch 2.14.0+cu130 GB10 (`K_l == 1` BN running-stat noise still applies) |
-| B4 | Bug | High | Confirmed | `region_proposer.py:143-145`, `postprocessing.py:412-413,422-488` | `clamp_boxes_to_image_windows` collapses letterbox-bar boxes to zero area, which are never filtered and never suppressed by NMS |
+| B4 | Bug | Low | Confirmed | `region_proposer.py:143-145` | `RegionProposalFilter` clamps proposals to `[0, S]`, not to the image windows, so proposals inside the letterbox bars take proposal slots and Stage-2 compute |
 | B5 | Bug | High | Confirmed | `postprocessing.py:434-437,454-458`, `box_operations.py:28,119` | Eager vs export DIoU-NMS epsilon differs by $1024^2 \approx 10^6\times$ (pixel coords vs normalized coords with fixed `1e-7`) |
 | L3 | Learning | High | Confirmed / Hypothesis | `two_stage_detector.py:719-723`, `inference_detector.py:242-261` | Proposals always pool from their spawning RPN level instead of canonical FPN scale assignment after RPN regression |
 | L4 | Learning | High | Confirmed | `region_proposer.py:228-240`, `detection_head.py:96-102`, `configuration_{small,medium,large}_model.yaml:65,90,95,262` | 100× oversized box-regressor init (`std ~0.10`), no background prior bias, zero warmup, no grad clip, full backbone LR (`1.0`), and Large config still at `1e-3` |
-| L5 | Learning | High | Confirmed / Fix Calibrated (GB10) | `box_operations.py:19-24`, `detection_losses.py:23,112-114,255` | Naive `beta=0.0, reg_w=1.0` **hurt `-6.36` pts** (`13.91 %` vs `20.27 %`), but Detectron2-scaled `beta=0.0, reg_w=0.25` jumped **`+8.32` pts @0.5 / `+3.57` pts @[0.5:0.95]** (`37.35 %` / `23.84 %`) |
 | M1 | Metric / Eval | Medium-High | Confirmed (GB10) | `configurations/object_detection/*.yaml:39-43`, `detection_trainer.py:179,621` | `thr=0.001` added `+0.24` pts @0.5 / `+0.13` pts @[0.5:0.95] on 35-class shapes (`Iteration_5000`); expected larger on 601-class hierarchical Open Images |
 | M2 | Metric / Eval | High | Confirmed | `detection_trainer.py:738-773,881-899`, `configuration_{example,small,medium,large}_model.yaml:14-20` | `class_thresholds.json` is calibrated and evaluated on the same test split (val folder equals test folder in shipped configs) |
-| P2 | Performance | High | Confirmed (GB10) | `detection_head.py:206-208`, `two_stage_detector.py:957-971` | Wasted training decode (`+1.64 ms / 0.115 GiB` at `B=4, P=512, C=602`); wasted validation-loss NMS (`+4.77 ms` at `B=4, 512 px`) |
 | P3 | Performance | Low | Revised (GB10) | `target_assignment.py:125-147,235-243`, `anchors.py:123-159` | `add_ground_truth_proposals` is already compiled (`compile_for_gpu`) and costs only `0.50 ms / 0.006 GiB` at `B=8, 327k` anchors |
-| P4 | Performance | High | Confirmed (GB10) | `target_assignment.py:463-471` | `sample_positive_and_negative_training_targets` takes `8.44 ms / 0.316 GiB` (`B=16 × 330k`) vs `0.41 ms / 0.064 GiB` random draw (`20.7×` faster) |
 | P5 | Performance | High | Confirmed | `detection_trainer.py:691-702,764-793`, `postprocessing.py:167-244`, `mean_average_precision.py:465-787`, `inference_detector.py:251-262` | 160–768 GPU syncs/batch in eval accumulation, per-iter `torch.equal` sync in DIoU-NMS, Python confusion loops, 36 060-iter mAP loop, and 5× redundant export head execution |
 
 ---
@@ -41,12 +37,6 @@ Before reading the detailed sections, use this summary to prioritize the highest
 ## Bugs
 
 To prevent unrecoverable CUDA crashes, export OOMs, and silent detection/export mismatches, address these verified bugs first.
-
-### B1. Unrecoverable CUDA device-side assert (`index -1`) when `"per_level"` drops all proposals of an image
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`CUDA error: device-side assert triggered` at `region_proposer.py:410`)
-- **Location:** `vision_training/models/detection/region_proposer.py:84-85,149-173,385-413`
-- **Mechanism:** Under `"per_level"` (default in all 5 DET configs), `find_nonempty_proposals` filters out any clamped proposal with width or height `< 1e-3`. If every pre-NMS proposal of an image collapses outside `[0, input_image_size]` (for example during early high-LR steps), `number_valid = valid_mask.sum(dim=1, keepdim=True)` equals `0`. Line 405 then computes `torch.minimum(random_valid_slots, number_valid - 1) = -1`, and `torch.gather` (`lines 410-412`) triggers an out-of-bounds `-1` gather—an unrecoverable CUDA device-side assert that poisons the CUDA context and bypasses `BaseTrainer`'s non-finite recovery.
-- **Fix:** Clamp `other=(number_valid - 1).clamp(min=0)` at `region_proposer.py:405`.
 
 ### B2. `InferenceDetector` export postprocessing crashes (`cudaErrorInvalidValue`), OOMs, unrolls ~1 250 graph nodes, and loses float32 precision at 601-class Open Images scale
 - **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`iou` export crashes at `P=1000` and takes `2.17 s/img` at `P=300`; `distance_iou` takes `923.55 ms` / `23.02 GiB` at `B=1, P=1000`)
@@ -64,11 +54,11 @@ To prevent unrecoverable CUDA crashes, export OOMs, and silent detection/export 
 - **Mechanism:** Verified on GB10 (PyTorch 2.14.0+cu130): passing `(0, 64, 7, 7)` into standalone `BatchNorm2d.train()` (FP32, BF16, FP16) AND full `roi_align -> Conv2d -> BatchNorm2d.train() -> ReLU -> Linear` + `backward()` succeeds cleanly with zero exceptions, zero NaNs, and untouched `running_mean`/`running_var`. However, with `Detector.shared: False` and `feature_map_normalization: "batch"` on Open Images, `K_l == 1` still updates BN running statistics (`momentum = 0.1`) from a single `7×7` RoI, destabilizing Level 6/7 eval statistics.
 - **Fix:** Guard `K_l == 0` (bypass BN or use `GroupNorm`/`LayerNorm` or `Detector.shared: True` so all batch RoIs share one stable BN batch).
 
-### B4. `postprocess_detections` keeps zero-area boxes collapsed on letterbox edges, and NMS never suppresses them
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/models/detection/region_proposer.py:143-145`; `vision_training/models/detection/postprocessing.py:412-413,422-488`
-- **Mechanism:** Under `keep_ratio: True`, `RegionProposalFilter` clamps proposals to `[0, S]` (allowing proposals completely inside black letterbox bars into Stage 2). `postprocess_detections` then clamps boxes to `image_windows`, collapsing out-of-window boxes into zero-area lines (`x1 == x2` or `y1 == y2`) without filtering `(x2 > x1) & (y2 > y1)`. Because `IoU == 0` and `DIoU <= 0` for zero-area boxes, even exact duplicates survive NMS, consume `maximum_detections` slots, create Extra-Small false positives, and feed zero-area RoIs into `MaskHead` in `InstanceSegmenter`.
-- **Fix:** Add `(boxes[..., 2] > boxes[..., 0]) & (boxes[..., 3] > boxes[..., 1])` to `candidate_mask` at `postprocessing.py:423` (and clamp RPN proposals to `image_windows` when available).
+### B4. `RegionProposalFilter` clamps proposals to the input, not to the image windows
+- **Severity:** Low (the zero-area detections these proposals gave are left out by `postprocess_detections` since, see [audit_actions_taken.md](audit_actions_taken.md#object-detection)) · **Status:** Confirmed by static code proof
+- **Location:** `vision_training/models/detection/region_proposer.py:143-145`
+- **Mechanism:** Under `keep_ratio: True`, `RegionProposalFilter` clamps proposals to `[0, S]`, so proposals lying completely inside the black letterbox bars take `post_nms_proposals` slots and Stage-2 RoIAlign and head compute, before `postprocess_detections` clips them to a line in the window and leaves them out.
+- **Fix:** Clamp RPN proposals to `image_windows` when available.
 
 ### B5. Eager vs export DIoU-NMS epsilon differs by $1024^2 \approx 10^6\times$
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -127,17 +117,6 @@ Whenever 601-class Open Images detectors plateau early, struggle with rare/small
   4. `configuration_large_model.yaml:65` still sets `learning_rate: 1.0e-3` while Small and Medium were lowered to `2.0e-4`.
 - **Fix:** Initialize Stage-2 box regressor with `std=0.001` (RPN `0.01`), add linear warmup (`500–1 000` steps) + optional grad-norm clipping + `learning_rate_multiplier: 0.1` for pretrained backbones, and align Large's LR.
 
-### L5. `(1, 1, 1, 1)` regression weights with `smooth_l1` `beta = 1/9` starve tight-box gradients (`mAP@0.95` ceiling)
-- **Severity:** High · **Status:** Confirmed mathematically and empirically on GB10 (critical weighting discovery: naive `beta=0.0, reg_w=1.0` **hurt `-6.36` pts**, while Detectron2-scaled `beta=0.0, reg_w=0.25` gained **`+8.32` pts @0.5 / `+3.57` pts @[0.5:0.95]**!)
-- **Location:** `box_operations.py:19-24`; `detection_losses.py:23,112-114,255`; `object_detection_experiment_plan.md:93,231`
-- **Mechanism:** With unscaled `(1, 1, 1, 1)` deltas and `beta = 1/9 ≈ 0.111`, once a box reaches `IoU ≈ 0.85` (`|e| ≈ 0.02`), `smooth_l1_loss` enters its quadratic basin (`loss ≈ 0.0072`, ~50× smaller than classification loss, gradient shrinking linearly to `0`). In an isolated GB10 regression probe (`smooth_l1(beta=1/9)`), `(1, 1, 1, 1)` stalled at `63.67 %` (step 150) / `80.27 %` (step 300) boxes reaching `IoU >= 0.95` vs `96.19 %` / `97.95 %` for `(10, 10, 5, 5)` (corroborated on converged `Iteration_5000` `DET_..._MC35`, which hit `68.60 %` @0.75 yet only `0.52 %` @0.95).
-- **GB10 Full `TwoStageDetector` Ablation (`512×512`, `shared [256, 256]`, `825 659` params, 2 000 cosine steps, `B=16`, seed 42):**
-  - `DET3` (naive pure L1 `beta = 0.0, reg_w = 1.0`): **DROPPED to `20.07 %` @0.5 / `16.14 %` @0.75 / `13.91 %` @[0.5:0.95] (`-6.36` points vs `DET2`!)** — because `compute_detection_losses` divides box regression by `N_pos` (not `N_total = 128` like Detectron2), unscaled pure L1 doubled `det_reg` (`0.205` vs `0.094`) and slowed 35-class classification inside the shared FC head (`det_cls 0.437` vs `0.387`).
-  - `DET2` (repo `beta = 1/9, reg_w = 1.0`): `29.03 %` @0.5 / `23.97 %` @0.75 / `20.27 %` @[0.5:0.95] (`EMA 28.25 %` / `19.66 %`, `det_cls = 0.387`).
-  - **`H3` (`beta = 0.01, reg_w = 0.5`):** **`31.86 %` @0.5 (`+2.83` points) / `24.93 %` @0.75 (`+0.96` points) / `21.35 %` @[0.5:0.95] (`+1.08` points LIVE / `+1.27` points EMA)** (`det_cls = 0.349`).
-  - **`H4` (`beta = 0.0, reg_w = 0.25`, matching Detectron2's `N_pos / N_total ≈ 1/4`):** **`37.35 %` @0.5 (`+8.32` points!) / `27.58 %` @0.75 (`+3.61` points!) / `23.84 %` @[0.5:0.95] (`+3.57` points LIVE / `+3.51` points EMA!)** (`det_cls = 0.350`, zero extra parameters!).
-- **Fix:** Pair lowering Stage-2 `smooth_l1_loss` `beta` to `0.0` (or `0.01`) strictly with re-scaling `loss_weights.detection_regression_loss` to `0.25` (or `0.5` at `beta = 0.01`, or dividing regression by `N_total` as in Detectron2) so box gradients do not overpower `detection_classification_loss`.
-
 ### L6. Medium-severity detection learning hindrances
 - **`FeatureNeck` 4:1 variance accumulation & PANet ReLU asymmetry (`feature_neck.py:111-135,155-181`, Medium, Confirmed / Hypothesis):** Unscaled top-down additions `lateral[l] + interpolate(pyramid[l+1])` grow variance `1 -> 5` from Level 7 to Level 3 (drowning Level 3's fresh lateral signal 4:1); in `path_aggregation` (used in all 3 Open Images configs), Level 3 outputs signed pre-ReLU features while Levels 4–7 output post-ReLU non-negative features.
 - **Suboptimal shipped defaults (`configuration_example.yaml:100`, `configuration_{small,medium,large}_model.yaml:143,153,199`, `region_proposer.py:228-230,267`, Medium, Confirmed):** `configuration_example.yaml` leaves EMA off despite its +8.00-point benchmark gain; Open Images configs enable `random_black_out` (128×128 black squares erasing small objects while keeping their GT boxes), `random_aspect_crop` alongside `keep_ratio: True`, and `random_rotation` (±5° inflates axis-aligned GT boxes by ~17 %); `RegionProposal.forward` constructs a fresh `nn.ReLU()` module every call.
@@ -177,33 +156,17 @@ Should mAP or deployed precision disagree with expectations on Open Images or oc
 
 Because two-stage detection training and 4-hour test evaluations are bottlenecked by host syncs, redundant anchor scans, and Python eval loops, these optimizations offer the largest wall-clock returns.
 
-### P1. 34–82 blocking GPU-to-CPU syncs per training step and 100 % dead `_rearrange_predictions_by_batch`
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`torch.profiler`: `52.0` `cudaStreamSynchronize` / `34.0` `aten::nonzero` / `276.0` `aten::item` per step = `4.53 ms` out of `49.40 ms`, `9.2 %` of step time)
-- **Location:** `two_stage_detector.py:518-538,613-623,719-721,948-951`; `detection_losses.py:198-210,242`; `base_trainer.py:2986,2998-2999`
-- **Mechanism:**
-  1. `_rearrange_predictions_by_batch` runs `B` (16–64) `torch.where` syncs and 5 `torch.stack` copies of `[B, 128, 602, 4]` **whose output is never read during training** (neither by `TwoStageDetector` nor by `InstanceSegmenter`).
-  2. `_prepare_detector_inputs` masks 7 tensors with `sampled_mask` (`7` `nonzero()` syncs instead of 1); `_forward_detections` adds `L` `torch.where` syncs; `compute_region_proposal_losses` adds `5` boolean-mask syncs; `compute_detection_losses` adds `1` `torch.where` sync.
-- **Fix:** Skip `_rearrange_predictions_by_batch` when `self.training` (and use `argsort + reshape` during inference), precompute `nonzero()` indices once (or return fixed `[B, K]` indices from P4), and use masked weighted loss sums instead of boolean indexing.
-
-### P2. Wasted 1.23M-box decoding during training and wasted NMS/postprocessing during validation-loss passes
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`+1.64 ms / 0.115 GiB` wasted training decode at `B=4, P=512, C=602`; `+4.77 ms` wasted val NMS at `B=4, 512 px, 20 cls`)
-- **Location:** `detection_head.py:206-208`; `two_stage_detector.py:957-971`; `instance_segmenter.py:247-250`
-- **Mechanism:**
-  1. `DetectionHead.predict_from_pooled_features` unconditionally decodes `box_regressions.detach()` across all `K × C` (`1 232 896` boxes, ~100 MB per step at `B=16, C=602`) even during training when nothing reads `detection_boxes`.
-  2. During validation-loss passes (`eval()` + GT boxes passed), `two_stage_detector.py:957` checks `if not self.training:` instead of `if not self.training and ground_truth_bounding_boxes is None:`, running full `postprocess_detections` (and `predict_detection_masks` in INS) only to discard all results.
-- **Fix:** Gate `apply_regression_predictions` on `not self.training`, and gate `postprocess_detections` / `predict_detection_masks` on `not self.training and ground_truth_bounding_boxes is None`.
+### P1. 34–82 blocking GPU-to-CPU syncs per training step
+- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`torch.profiler`: `52.0` `cudaStreamSynchronize` / `34.0` `aten::nonzero` / `276.0` `aten::item` per step = `4.53 ms` out of `49.40 ms`, `9.2 %` of step time, measured while the training step still ran `_rearrange_predictions_by_batch`, skipped since, see [audit_actions_taken.md](audit_actions_taken.md#object-detection))
+- **Location:** `two_stage_detector.py:613-623,719-721`; `detection_losses.py:198-210,242`; `base_trainer.py:2986,2998-2999`
+- **Mechanism:** `_prepare_detector_inputs` masks 7 tensors with `sampled_mask` (`7` `nonzero()` syncs instead of 1); `_forward_detections` adds `L` `torch.where` syncs; `compute_region_proposal_losses` adds `5` boolean-mask syncs; `compute_detection_losses` adds `1` `torch.where` sync.
+- **Fix:** Precompute `nonzero()` indices once (or have `sample_positive_and_negative_training_targets` return fixed `[B, K]` indices), use masked weighted loss sums instead of boolean indexing, and use `argsort + reshape` in `_rearrange_predictions_by_batch`, which still runs in the evaluation.
 
 ### P3. `add_ground_truth_proposals` scans all 330 240 anchors every step instead of closed-form nearest-grid lookup
 - **Severity:** Low (downgraded from High after GB10 timing) · **Status:** Revised on GB10 (`compile_for_gpu` already reduces `B=8, 327 360` anchors to `0.50 ms/step` and `0.006 GiB` after warmup)
 - **Location:** `target_assignment.py:125-147,235-243`; `two_stage_detector.py:589-591,979-982`; `anchors.py:123-159`
 - **Mechanism:** Every step, `add_ground_truth_proposals` runs chunked IoU against all 330 240 anchors purely to pick each GT box's best level, and then `batch_assign_targets_to_anchors` scans all 330 240 anchors a second time. Yet `Anchors.compute_best_iou` already proves the exact best anchor lies at the single nearest grid cell (`75` comparisons instead of `330 240` — a `4 400×`–`22 000×` reduction).
 - **Fix:** Vectorize `Anchors.compute_best_iou` on GPU to assign `object_levels` in $O(G \cdot L \cdot A_{\text{cell}})$.
-
-### P4. `sample_positive_and_negative_training_targets` sorts 5.28M anchors (~168 MB) every step to pick 256 samples
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`8.44 ms / 0.316 GiB` current vs `0.41 ms / 0.064 GiB` random draw — `20.7×` faster, saving `8.03 ms/step`)
-- **Location:** `vision_training/models/detection/target_assignment.py:463-471`
-- **Mechanism:** Runs full $O(A \log A)$ `torch.argsort` + `scatter_` over `B × 330 240 = 5.28M` elements (~168 MB temps) every step just to select 256 anchors per image.
-- **Fix:** Replace with two `torch.topk(..., k=min(desired_total, A), dim=1)` calls on masked random keys, cutting temporary memory ~4× and producing compact `[B, 256]` index tensors directly.
 
 ### P5. Evaluation and export inference bottlenecks
 - **Severity:** High · **Status:** Confirmed by static code proof

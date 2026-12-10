@@ -588,7 +588,7 @@ instance_masks list of 2: (4, 512, 512) uint8, (3, 512, 512) uint8      <- uncha
 Geometric augmentations move the masks with the image (`InterpolationMode.NEAREST_EXACT`). Each box becomes the tight box of its moved mask (`compute_mask_bounding_boxes()`), since a rotated box would grow. The visible share is measured on mask pixels, scaled by the zoom applied; `clean_bounding_boxes()` removes objects under 1 pixel wide or under 25 % visible (`MINIMUM_VISIBLE_AREA_FRACTION`). Photometric types leave the masks unchanged. Every type is off here.
 
 ### Step 3.9 — `forward_pass()` → `InstanceSegmenter.forward(ground_truth_bounding_boxes=..., ground_truth_labels=..., ground_truth_masks=...)`
-`forward()` returns the outputs of `forward_instance_segmentation_stages()`. It runs `forward_detection_stages()` (Step 3.10), then with the ground truth `compute_proposal_mask_loss()` (Steps 3.11 to 3.13), and in evaluation mode `predict_detection_masks()` (Step 4.3). Boxes without masks raise `ValueError: The instance segmenter needs the ground truth masks with the ground truth boxes.` The trainer sums every `_loss` key, each times its `Optimization.loss_weights` weight (1 in the shipped configurations).
+`forward()` returns the outputs of `forward_instance_segmentation_stages()`. It runs `forward_detection_stages()` (Step 3.10), then with the ground truth `compute_proposal_mask_loss()` (Steps 3.11 to 3.13), and in evaluation mode without ground truth `predict_detection_masks()` (Step 4.3). Boxes without masks raise `ValueError: The instance segmenter needs the ground truth masks with the ground truth boxes.` The trainer sums every `_loss` key, each times its `Optimization.loss_weights` weight (1 in the shipped configurations).
 
 **Example: the outputs of the first iteration of the CPU run**
 ```text
@@ -659,7 +659,7 @@ iteration 12: backbone 15.9901   region_proposer_dictionary 4.3910   detector_he
 ```
 
 ### Step 3.16 — validation pass
-The 5000-iteration run has none. In the CPU run, at iteration 10, one batch runs in `eval()` mode without gradients, with boxes, labels and masks. It computes the same five losses and also predicts masks, which validation does not use.
+The 5000-iteration run has none. In the CPU run, at iteration 10, one batch runs in `eval()` mode without gradients, with boxes, labels and masks. It computes the same five losses. The final detections and their masks, which validation does not read, are skipped.
 
 **Example: the validation batch of iteration 10 of the CPU run**
 ```text

@@ -484,8 +484,8 @@ def check_sampling_configuration(model_configuration: Dict[str, Any], section_ke
 
 def check_box_loss_configuration(model_configuration: Dict[str, Any]) -> List[str]:
     """
-    Verifies the localisation loss of the detection heads ('Detector.box_loss'), the smooth L1 on the regression
-    offsets or the CIoU loss on the decoded boxes, which detection_losses.py computes on the sampled positive
+    Verifies the localisation loss of the detection heads ('Detector.box_loss'), the smooth L1 or the plain L1 on the
+    regression offsets or the CIoU loss on the decoded boxes, which detection_losses.py computes on the sampled positive
     proposals, the region proposal network always using the smooth L1.
 
     Args:

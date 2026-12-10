@@ -117,6 +117,33 @@ def test_distance_nms_paths_agree_at_the_threshold_and_on_equal_scores() -> None
         assert detections["final_detection_boxes"][0, :3].tolist() == [boxes[2], boxes[0], boxes[1]]
 
 
+def test_boxes_clipped_to_an_empty_box_never_become_detections() -> None:
+    """
+    Verifies that the boxes the clipping to the image window reduces to a line never become detections, with either
+    criterion in the eager path and in the export path: two confident boxes of a letterboxed image lying in its padding
+    above the window, the same box twice, and a box leaving the window by its left side with zero width, would all
+    survive the NMS (an IoU of 0 even between the copies), while a box overlapping the window is kept, clipped to it.
+    """
+    # One image whose window starts at y = 32, four proposals, classes (background, A): three boxes clipped to a line
+    probabilities = torch.tensor(data=[[[0.05, 0.95], [0.05, 0.95], [0.1, 0.9], [0.2, 0.8]]])
+    boxes = [[10.0, 0.0, 40.0, 20.0], [10.0, 0.0, 40.0, 20.0], [-20.0, 50.0, -5.0, 80.0], [60.0, 20.0, 90.0, 60.0]]
+    settings = {"classification_scores": torch.log(input=probabilities),
+                "detection_boxes": torch.tensor(data=[[[box] * 2 for box in boxes]]),
+                "valid_proposal_mask": torch.ones(size=(1, 4), dtype=torch.bool),
+                "image_windows": torch.tensor(data=[[0.0, 32.0, 128.0, 96.0]]), "score_threshold": 0.5,
+                "nms_iou_threshold": 0.5, "nms_distance_exponent": 1.0, "maximum_detections": 4,
+                "input_image_size": 128}
+
+    # Only the box overlapping the window, clipped to it, in both paths and with both criteria
+    for nms_criterion in ["iou", "distance_iou"]:
+        for suppress_candidates_only in [True, False]:
+            detections = postprocess_detections(**settings, nms_criterion=nms_criterion,
+                                                suppress_candidates_only=suppress_candidates_only)
+            assert detections["number_detections"].tolist() == [1], (nms_criterion, suppress_candidates_only)
+            assert detections["final_detection_boxes"][0, 0].tolist() == [60.0, 32.0, 90.0, 60.0]
+            assert int(detections["final_detection_proposal_indices"][0, 0]) == 3
+
+
 @pytest.mark.parametrize(argnames=("neck_type", "nms_criterion", "nms_distance_exponent", "proposal_selection"),
                          argvalues=[("none", "iou", 1.0, "joint"), ("path_aggregation", "iou", 1.0, "joint"),
                                     ("none", "distance_iou", 0.6, "joint"),

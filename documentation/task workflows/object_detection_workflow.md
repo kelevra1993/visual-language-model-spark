@@ -216,7 +216,7 @@ main()                                    entry point of every task, --configura
         │   │   │   ├── RegionProposalFilter.forward() -> select_best_proposals()
         │   │   │   ├── _prepare_detector_inputs()   add_ground_truth_proposals, assignment, sampling
         │   │   │   ├── _forward_detections() -> DetectionHead.forward()
-        │   │   │   ├── aggregate_detection_outputs() + _rearrange_predictions_by_batch()
+        │   │   │   ├── aggregate_detection_outputs()   no regrouping by image nor final detections with ground truth
         │   │   │   ├── assign_region_proposal_targets() + compute_region_proposal_losses()
         │   │   │   └── compute_detection_losses()
         │   ├── backward, then track_iteration_metrics() -> MetricTracker.accumulate() + log_to_tensorboard()
@@ -338,7 +338,7 @@ The input and backbone tokens are those of every image task. This table gives th
 | `RPL` | after the region proposal heads, with `proposal_selection: "per_level"` |
 | `RSH` | after the region proposal convolutions, with `RegionProposal.shared: True` |
 | `DSH` | after the detection head layers, with `Detector.shared: True` |
-| `DCIOU` | after the detection heads, with `Detector.box_loss: "complete_iou"` |
+| `DCIOU`, `DL1` | after the detection heads, with `Detector.box_loss: "complete_iou"` or `"l1"` |
 | `KD` | own section after the optimizer section, with `Distillation.teacher_experiment_folder` set; the teacher, temperature, weight and unlabelled images give no token |
 
 A setting that differs between levels is written for every level, joined with `+`.
@@ -659,7 +659,7 @@ objectness of image 0 (sigmoid): min 0.4179   max 0.5723   mean 0.4970
 3. the NMS of every image at `RegionProposal.nms_iou_threshold` (0.5 in this run, 0.7 now);
 4. the `post_nms_proposals` best survivors (500 in training, 250 in inference).
 
-With `"joint"`, the top-k and NMS run over all levels together, so the many small anchors of block 5 take most slots. `"per_level"` runs them per level, leaves out boxes clamped narrower than 1e-3 pixel, then keeps the best over all levels. The NMS is the only step run image by image (`suppress_overlapping_proposals()`, one torchvision `nms` call per image). The exported detector runs one call over the batch (`suppress_stacked_groups()`), keeping the same proposals. An image with fewer survivors is padded with copies of random survivors. The filter also returns the mask of real survivors, read by the proposal recall (Step 4.15).
+With `"joint"`, the top-k and NMS run over all levels together, so the many small anchors of block 5 take most slots. `"per_level"` runs them per level, leaves out boxes clamped narrower than 1e-3 pixel, then keeps the best over all levels. The NMS is the only step run image by image (`suppress_overlapping_proposals()`, one torchvision `nms` call per image). The exported detector runs one call over the batch (`suppress_stacked_groups()`), keeping the same proposals. An image with fewer survivors is padded with copies of random survivors; one without any keeps its own boxes, all invalid. The filter also returns the mask of real survivors, read by the proposal recall (Step 4.15).
 
 **Example output**
 ```text
@@ -687,14 +687,14 @@ image 1: sampled labels {0: 124, 1: 3, 5: 1}
 ```
 
 ### Step 3.15 — `_forward_detections()` → `DetectionHead.forward()`
-Every proposal goes to the head of its level: `roi_align()` cuts its 7x7 map, the head gives a logit and offsets per class, applied to give one box per class (`detection_boxes`). A shared head (`Detector.shared`, `predict_level_detections()`) pools the proposals of every level from the map of their level, runs once on all of them, so its batch statistics cover every level, and splits the outputs back per level.
+Every proposal goes to the head of its level: `roi_align()` cuts its 7x7 map, the head gives a logit and offsets per class. In `eval()` mode the offsets are applied to give one box per class (`detection_boxes`); training reads the offsets only, so the boxes are not decoded (`None`). A shared head (`Detector.shared`, `predict_level_detections()`) pools the proposals of every level from the map of their level, runs once on all of them, so its batch statistics cover every level, and splits the outputs back per level.
 
-In the example, levels 5, 6 and 7 receive 244, 9 and 3 of the 256 sampled proposals (`detection_boxes (244, 10, 4)` on level 5).
+In the example, levels 5, 6 and 7 receive 244, 9 and 3 of the 256 sampled proposals (`box_regressions (244, 10, 4)` on level 5).
 
-### Step 3.16 — `aggregate_detection_outputs()` + `_rearrange_predictions_by_batch()`
-The level outputs are concatenated, then grouped by image.
+### Step 3.16 — `aggregate_detection_outputs()`
+The level outputs are concatenated. With ground truth (training and validation), only the losses are read (Steps 3.17 and 3.18), so nothing more runs. Without ground truth in `eval()` mode (Step 4.3), `_rearrange_predictions_by_batch()` groups them by image for the final detections.
 
-**Example output**
+**Example output** (recorded when the training pass still grouped them by image)
 ```text
 by image:   classification_scores (2, 128, 10)   box_regressions (2, 128, 10, 4)   detection_boxes (2, 128, 10, 4)
 ```
@@ -709,7 +709,7 @@ by image:   classification_scores (2, 128, 10)   box_regressions (2, 128, 10, 4)
 | otherwise (0.3 to 0.5, and below 0.1) | ignored |
 | the best anchor of a ground truth box (IoU above 0) | foreground, whatever its IoU |
 
-The object detection configurations keep the minimum of 0.1; the instance segmentation ones set 0.0 (audit H1). A small box sharing its best anchor with a larger one gets none. `sample_positive_and_negative_training_targets()` keeps per image at most `number_training_positives` (128) foreground anchors, filled to `total_training_samples` (256) with background ones. `compute_region_proposal_losses()` then computes both losses. The classification loss is the binary cross entropy of the sampled objectness. The regression loss is the smooth L1 (beta 1/9, `LOCALISATION_LOSS_BETA`) on the offsets of the sampled foreground anchors, summed and divided by their number (`REGION_PROPOSAL_BOX_LOSS`).
+The object detection configurations keep the minimum of 0.1; the instance segmentation ones set 0.0 (audit H1). A small box sharing its best anchor with a larger one gets none. `sample_positive_and_negative_training_targets()` keeps per image at most `number_training_positives` (128) foreground anchors, filled to `total_training_samples` (256) with background ones: every anchor draws a random key, and `torch.topk` finds the smallest keys of each kind without sorting all the anchors. `compute_region_proposal_losses()` then computes both losses. The classification loss is the binary cross entropy of the sampled objectness. The regression loss is the smooth L1 (beta 1/9, `LOCALISATION_LOSS_BETA`) on the offsets of the sampled foreground anchors, summed and divided by their number (`REGION_PROPOSAL_BOX_LOSS`).
 
 **Example: the anchors of the first batch**
 ```text
@@ -722,7 +722,7 @@ losses: classification 0.6702   regression 0.4774
 ```
 
 ### Step 3.18 — `compute_detection_losses()`
-The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. In the example: classification 1.0863, regression 1.4856.
+The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. With `"l1"` it is the plain L1 (smooth L1 of beta 0), whose gradient does not fade near the target; the audit paired it with a `detection_regression_loss` weight of 0.25. In the example: classification 1.0863, regression 1.4856.
 
 With a teacher, `compute_distillation_loss(output_mode="multi_class")` adds the `distillation_loss`: T² · KL(softmax(teacher / T) ‖ softmax(student / T)) with T the `temperature`, summed over the classes, averaged over the sampled proposals, in float32. The T² keeps its gradients at the scale of the ground truth loss. It weighs `weight` in the total loss and the detection classification loss 1 − `weight` (Step 2.17). The box regression is not distilled.
 
@@ -746,7 +746,7 @@ gradient norm: iteration 1: 42.3099   iteration 2: 40.7255   iteration 3: 33.939
 ```
 
 ### Step 3.21 — validation pass
-In the CPU run, at iteration 10, a validation batch runs in `eval()` mode with its ground truth: the filter keeps the inference numbers of proposals, the ground truth boxes are added (Step 3.14), and the detector returns its four losses.
+In the CPU run, at iteration 10, a validation batch runs in `eval()` mode with its ground truth: the filter keeps the inference numbers of proposals, the ground truth boxes are added (Step 3.14), and the detector returns its four losses. It decodes the boxes but skips the regrouping by image and the final detections, which validation never reads.
 
 **Example output: the CPU run**
 ```text
@@ -812,7 +812,7 @@ final_detection_labels   [2, 100]           number_detections        [2] [100, 1
 
 ### Step 4.4 — `postprocess_detections()`
 These steps turn the head outputs into the final detections:
-1. the softmax of the class logits, background left out, gives one candidate per proposal and foreground class, its box clipped to the window of its image (`clamp_boxes_to_image_windows()`), so no box reaches the padding of the letterbox;
+1. the softmax of the class logits, background left out, gives one candidate per proposal and foreground class, its box clipped to the window of its image (`clamp_boxes_to_image_windows()`), so no box reaches the padding of the letterbox, a box clipped to no width or height (outside the window) being left out;
 2. one `batched_nms()` call suppresses, per image and class, boxes overlapping a better one by more than `Detector.nms_iou_threshold` (0.8 in the CPU run, 0.5 now);
 3. the survivors reaching the score threshold are kept, the `maximum_detections` (100) best per image returned, empty places padded with score 0, label 0 and an empty box. The threshold is one number in the evaluation, one per class in the `InferenceDetector` (`class_score_thresholds`, set by the export).
 
