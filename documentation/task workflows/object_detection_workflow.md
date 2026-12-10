@@ -659,7 +659,7 @@ objectness of image 0 (sigmoid): min 0.4179   max 0.5723   mean 0.4970
 3. the NMS of every image at `RegionProposal.nms_iou_threshold` (0.5 in this run, 0.7 now);
 4. the `post_nms_proposals` best survivors (500 in training, 250 in inference).
 
-With `"joint"`, the top-k and NMS run over all levels together, so the many small anchors of block 5 take most slots. `"per_level"` runs them per level, leaves out boxes clamped narrower than 1e-3 pixel, then keeps the best over all levels. The NMS is the only step run image by image (`suppress_overlapping_proposals()`, one torchvision `nms` call per image). The exported detector runs one call over the batch (`suppress_stacked_groups()`), keeping the same proposals. An image with fewer survivors is padded with copies of random survivors. The filter also returns the mask of real survivors, read by the proposal recall (Step 4.15).
+With `"joint"`, the top-k and NMS run over all levels together, so the many small anchors of block 5 take most slots. `"per_level"` runs them per level, leaves out boxes clamped narrower than 1e-3 pixel, then keeps the best over all levels. The NMS is the only step run image by image (`suppress_overlapping_proposals()`, one torchvision `nms` call per image). The exported detector runs one call over the batch (`suppress_stacked_groups()`), keeping the same proposals. An image with fewer survivors is padded with copies of random survivors; one without any keeps its own boxes, all invalid. The filter also returns the mask of real survivors, read by the proposal recall (Step 4.15).
 
 **Example output**
 ```text

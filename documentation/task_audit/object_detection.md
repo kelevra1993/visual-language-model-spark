@@ -18,7 +18,6 @@ Before reading the detailed sections, use this summary to prioritize the highest
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
-| B1 | Bug | Critical | Confirmed (GB10) | `models/detection/region_proposer.py:84-85,149-173,385-413` | Unrecoverable CUDA device-side assert (`index -1` gather) reproduced on GB10 when `"per_level"` filters out all proposals of an image |
 | B2 | Bug | Critical | Confirmed (GB10) | `models/detection/postprocessing.py:48-50,113-135,281-344,439-459`, `export_formats.py:284-294` | At `C=601, B=1`: export `iou` crashes (`cudaErrorInvalidValue`) at `P=1000` (`2.17 s/img` at `P=300`); export `distance_iou` takes `923.55 ms` / `23.02 GiB` at `P=1000` |
 | L1 | Learning | Critical | Confirmed (GB10) | `configurations/object_detection/configuration_{small,medium,large}_model.yaml:276-292,407`, `detection_head.py:86-102` | `512 px` 35-class `2×2` factorial: `shared [256, 256]` (`825k` params) jumped **`+25.90` pts @0.5 / `+18.06` pts @[0.5:0.95]** (`29.03 %` / `20.27 %`) vs `per_level [64, 32]` (`3.13 %` / `2.21 %`) |
 | L2 | Learning | Critical | Confirmed (GB10) | `models/detection/target_assignment.py:320-364`, `configurations/object_detection/configuration_{small,medium,large}_model.yaml:270-292,345` | `background_iou_threshold.min: 0.1` starves Level 3 & 7 of negatives (`100.0 %` vs `0.0 %` pure-background FP rate in GB10 probe) |
@@ -41,12 +40,6 @@ Before reading the detailed sections, use this summary to prioritize the highest
 ## Bugs
 
 To prevent unrecoverable CUDA crashes, export OOMs, and silent detection/export mismatches, address these verified bugs first.
-
-### B1. Unrecoverable CUDA device-side assert (`index -1`) when `"per_level"` drops all proposals of an image
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`CUDA error: device-side assert triggered` at `region_proposer.py:410`)
-- **Location:** `vision_training/models/detection/region_proposer.py:84-85,149-173,385-413`
-- **Mechanism:** Under `"per_level"` (default in all 5 DET configs), `find_nonempty_proposals` filters out any clamped proposal with width or height `< 1e-3`. If every pre-NMS proposal of an image collapses outside `[0, input_image_size]` (for example during early high-LR steps), `number_valid = valid_mask.sum(dim=1, keepdim=True)` equals `0`. Line 405 then computes `torch.minimum(random_valid_slots, number_valid - 1) = -1`, and `torch.gather` (`lines 410-412`) triggers an out-of-bounds `-1` gather—an unrecoverable CUDA device-side assert that poisons the CUDA context and bypasses `BaseTrainer`'s non-finite recovery.
-- **Fix:** Clamp `other=(number_valid - 1).clamp(min=0)` at `region_proposer.py:405`.
 
 ### B2. `InferenceDetector` export postprocessing crashes (`cudaErrorInvalidValue`), OOMs, unrolls ~1 250 graph nodes, and loses float32 precision at 601-class Open Images scale
 - **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`iou` export crashes at `P=1000` and takes `2.17 s/img` at `P=300`; `distance_iou` takes `923.55 ms` / `23.02 GiB` at `B=1, P=1000`)

@@ -63,3 +63,11 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
 | B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |
 | L3 | Not implemented | Squeeze and excitation stays on; it is turned off per training run when wanted. |
+
+## Object Detection
+
+In case you look for a finding that left [object_detection.md](object_detection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1 | Implemented | An image whose proposals are all left out by "per_level" keeps no valid proposal instead of reading slot -1. |
