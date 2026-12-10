@@ -32,6 +32,7 @@ If you are looking for a finding that left [general.md](general.md), or its copy
 | L2 | Not implemented | The biases before BatchNorm stay: they change no output, and removing them would break the loading of every checkpoint and pretrained model. |
 | L3 | Implemented | Backbone.modules.residual_projections (RESP, off by default, ResNet v1 only) adds 1×1 projection shortcuts to the backbone blocks changing their channel count. |
 | L7, InceptionConvolution | Implemented | BN-Inception: the reductions and the first of two 3×3 (replacing the 5×5) normalized like the block, a 1×1 pooling projection. |
+| L5 | Not implemented | Images stay shrunk with bilinear interpolation; area interpolation, alone or mixed in as an augmentation, was dropped (one-seed gain, needs a token and a matching serving resize). |
 
 ## Classification
 
