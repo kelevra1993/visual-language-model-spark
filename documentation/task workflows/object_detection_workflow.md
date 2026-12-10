@@ -338,7 +338,7 @@ The input and backbone tokens are those of every image task. This table gives th
 | `RPL` | after the region proposal heads, with `proposal_selection: "per_level"` |
 | `RSH` | after the region proposal convolutions, with `RegionProposal.shared: True` |
 | `DSH` | after the detection head layers, with `Detector.shared: True` |
-| `DCIOU` | after the detection heads, with `Detector.box_loss: "complete_iou"` |
+| `DCIOU`, `DL1` | after the detection heads, with `Detector.box_loss: "complete_iou"` or `"l1"` |
 | `KD` | own section after the optimizer section, with `Distillation.teacher_experiment_folder` set; the teacher, temperature, weight and unlabelled images give no token |
 
 A setting that differs between levels is written for every level, joined with `+`.
@@ -722,7 +722,7 @@ losses: classification 0.6702   regression 0.4774
 ```
 
 ### Step 3.18 — `compute_detection_losses()`
-The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. In the example: classification 1.0863, regression 1.4856.
+The classification loss is the cross entropy of the sampled proposals, background included. The regression loss is the smooth L1 (beta 1/9) on the offsets of the true class of every foreground proposal, summed and divided by their number (0 with none). With `Detector.box_loss: "complete_iou"` it is 1 - CIoU of the decoded boxes. With `"l1"` it is the plain L1 (smooth L1 of beta 0), whose gradient does not fade near the target; the audit paired it with a `detection_regression_loss` weight of 0.25. In the example: classification 1.0863, regression 1.4856.
 
 With a teacher, `compute_distillation_loss(output_mode="multi_class")` adds the `distillation_loss`: T² · KL(softmax(teacher / T) ‖ softmax(student / T)) with T the `temperature`, summed over the classes, averaged over the sampled proposals, in float32. The T² keeps its gradients at the scale of the ground truth loss. It weighs `weight` in the total loss and the detection classification loss 1 − `weight` (Step 2.17). The box regression is not distilled.
 

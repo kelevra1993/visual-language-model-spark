@@ -158,6 +158,19 @@ def use_complete_iou_detector_box_loss(experiment_configuration: Dict[str, Any],
     model_configuration["Detector"]["box_loss"] = "complete_iou"
 
 
+def use_plain_l1_detector_box_loss(experiment_configuration: Dict[str, Any],
+                                   model_configuration: Dict[str, Any]) -> None:
+    """
+    Trains the box regression of the detection heads with the plain L1 on the offsets (the smooth L1 of beta 0), the
+    region proposal network always using the smooth L1.
+
+    Args:
+        experiment_configuration (Dict[str, Any]): The experiment configuration, modified in place.
+        model_configuration (Dict[str, Any]): The model configuration, modified in place.
+    """
+    model_configuration["Detector"]["box_loss"] = "l1"
+
+
 def select_proposals_per_level(experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any]) -> None:
     """
     Selects the region proposals level by level, a top-k and a suppression for every level, as torchvision and
@@ -245,6 +258,7 @@ def test_final_nms_settings_keep_the_run_name(nms_criterion: str, nms_distance_e
     (add_feature_pyramid, REFERENCE_RUN_NAME.replace("_L567_", "_L567-NFPN32BN_")),
     (add_path_aggregation, REFERENCE_RUN_NAME.replace("_L567_", "_L567-NPAN64LN_")),
     (use_complete_iou_detector_box_loss, REFERENCE_RUN_NAME.replace("-D7.2x64.256.128_", "-D7.2x64.256.128-DCIOU_")),
+    (use_plain_l1_detector_box_loss, REFERENCE_RUN_NAME.replace("-D7.2x64.256.128_", "-D7.2x64.256.128-DL1_")),
     (select_proposals_per_level, REFERENCE_RUN_NAME.replace("_RBN-R2x64_", "_RBN-R2x64-RPL_")),
     (share_the_detection_heads, REFERENCE_RUN_NAME.replace("_RBN-R2x64_", "_RBN-R2x64-RSH-RPL_").replace(
         "-D7.2x64.256.128_", "-D7.2x64.256.128-DSH_"))])

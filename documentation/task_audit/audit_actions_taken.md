@@ -75,6 +75,7 @@ In case you look for a finding that left [object_detection.md](object_detection.
 | P1, regrouping by image in training | Implemented | `_rearrange_predictions_by_batch` runs in the evaluation without ground truth only; the other syncs of P1 stay. |
 | P2 | Implemented | The heads decode no box in training, and the validation pass skips the final detections; same losses. |
 | P4 | Implemented | `torch.topk` on the random keys of every kind replaces the full sort, same draw: 31 to 12.7 ms and 0.28 to 0.07 GiB for 16 x 330 240 anchors (shared GPU). |
+| L5 | Implemented | `Detector.box_loss: "l1"` (smooth L1 of beta 0, `DL1` token) is opt-in, every configuration keeping `smooth_l1`; the audit paired it with a `detection_regression_loss` weight of 0.25. |
 
 ## Instance Segmentation
 

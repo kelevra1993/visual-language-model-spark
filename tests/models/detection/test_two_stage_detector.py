@@ -19,6 +19,7 @@ from unittest.mock import patch
 from tests.models.detection.test_detector_baseline import EXPECTED_TRAINING_LOSSES, get_fixed_batch
 from tests.testing_utilities import build_test_model, build_whole_input_windows
 from vision_training.deployment.export_specifications import compare_detections
+from vision_training.losses.detection_losses import LOCALISATION_LOSS_BETA
 from vision_training.models.detection.inference_detector import InferenceDetector
 from vision_training.models.detection.postprocessing import postprocess_detections
 from vision_training.models.detection.two_stage_detector import TwoStageDetector
@@ -143,6 +144,30 @@ def test_complete_iou_box_loss_trains_the_detection_heads_only() -> None:
     assert regressor_gradients and all(gradient is not None and bool(torch.isfinite(input=gradient).all())
                                        for gradient in regressor_gradients)
     assert any(float(gradient.abs().sum()) > 0 for gradient in regressor_gradients)
+
+
+def test_plain_l1_box_loss_trains_the_detection_heads_only() -> None:
+    """
+    Verifies that the 'Detector.box_loss' set to "l1" (the smooth L1 of beta 0) changes the localisation loss of the
+    detection heads and nothing else: the same seed sampling the same positives, the classification losses and the
+    region proposal localisation loss are those of "smooth_l1", while the detection regression loss is above the smooth
+    L1 one by at most beta / 2 for each of the 4 offsets of a positive, every positive counting once.
+    """
+    images, boxes, labels = get_fixed_batch()
+    losses = {}
+    for box_loss in ["smooth_l1", "l1"]:
+        model = build_test_model(dtype=torch.float64, box_loss=box_loss).train()
+        torch.manual_seed(seed=2)
+        with torch.no_grad():
+            losses[box_loss] = model(input_tensor=images, image_windows=build_whole_input_windows(images=images),
+                                     ground_truth_bounding_boxes=boxes, ground_truth_labels=labels)
+
+    # Classification losses and the region proposal localisation loss unchanged, the detection one above smooth L1
+    for loss_name in ["region_proposal_classification_loss", "detection_classification_loss",
+                      "region_proposal_localisation_loss"]:
+        assert torch.equal(input=losses["l1"][loss_name], other=losses["smooth_l1"][loss_name])
+    loss_increase = float(losses["l1"]["detection_regression_loss"] - losses["smooth_l1"]["detection_regression_loss"])
+    assert 0.0 < loss_increase <= 4 * LOCALISATION_LOSS_BETA / 2
 
 
 def test_final_nms_criterion_of_the_configuration_suppresses_the_evaluated_detections() -> None:

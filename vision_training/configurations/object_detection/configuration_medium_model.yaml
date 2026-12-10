@@ -123,7 +123,7 @@ Optimization:
     region_proposal_localisation_loss: 1.0
     # Class of the sampled detection proposals, background included.
     detection_classification_loss: 1.0
-    # Box loss of the positive detection proposals (Detector.box_loss).
+    # Box loss of the positive detection proposals (Detector.box_loss); the audit paired "l1" with 0.25.
     detection_regression_loss: 1.0
 
 # Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened
@@ -436,8 +436,8 @@ Detector:
   number_training_positives: 64
   # Positive and negative proposals sampled per image.
   total_training_samples: 128
-  # Box loss of the positive proposals: "smooth_l1" on the offsets, or "complete_iou" (1 - CIoU of the
-  # decoded boxes, https://arxiv.org/abs/2005.03572).
+  # Box loss of the positive proposals: "smooth_l1" or "l1" (smooth L1 of beta 0) on the offsets, or "complete_iou"
+  # (1 - CIoU of the decoded boxes, https://arxiv.org/abs/2005.03572).
   box_loss: "smooth_l1"
   # True: one detection head reading the RoIs of every level (Mask R-CNN), run once in the export; needs the same
   # detector and level channels (a neck) on every level. False: one head per level.

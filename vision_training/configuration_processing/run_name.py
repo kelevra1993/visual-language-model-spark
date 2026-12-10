@@ -20,9 +20,9 @@ NORMALIZATION_CODES = {"batch": "BN", "layer": "LN", "none": "NN", "sequence": "
 # Run name code of every neck of the detection tasks, written after the levels (no token without neck)
 NECK_TYPE_CODES = {"feature_pyramid": "FPN", "path_aggregation": "PAN"}
 
-# Code of the box loss of the detection heads (DCIOU), without token for the smooth L1 so that the runs written before
-# the CIoU loss keep their names
-BOX_LOSS_CODES = {"complete_iou": "CIOU"}
+# Code of the box loss of the detection heads (DCIOU, DL1), without token for the smooth L1 so that the runs written
+# before the other box losses keep their names
+BOX_LOSS_CODES = {"complete_iou": "CIOU", "l1": "L1"}
 
 # Code of the selection of the region proposals level by level (RPL), without token for the selection over all the
 # levels at once ("joint") so that the runs written before the setting keep their names
@@ -277,11 +277,11 @@ def build_detection_sections(model_configuration: Dict[str, Any]) -> List[List[s
     (R<normalization>, R<layers>x<filters>, RSH when a single head is shared by the levels ('RegionProposal.shared'),
     RPL with the selection of the proposals level by level, then RPT and RFRZ when they are transferred and frozen),
     the detector heads (modules DSE, DRES, DINC, D<normalization>, D<RoIAlign pool size>.<layers>x<filters>.<fully
-    connected sizes>, DSH when a single head is shared by the levels ('Detector.shared'), DCIOU with the CIoU box loss,
-    then DPT, DRCL when their class layers stay random, and DFRZ when they are transferred and frozen) and the classes
-    (BIN or MC<foreground classes>, the categories merged into one class counting once). The levels are the keys of 'DetectionLevels', whose anchor
-    counts, region proposal and detector settings are written once when identical on every level, otherwise joined with
-    '+' in level order.
+    connected sizes>, DSH when a single head is shared by the levels ('Detector.shared'), DCIOU or DL1 with the CIoU or
+    plain L1 box loss, then DPT, DRCL when their class layers stay random, and DFRZ when they are transferred and
+    frozen) and the classes (BIN or MC<foreground classes>, the categories merged into one class counting once). The
+    levels are the keys of 'DetectionLevels', whose anchor counts, region proposal and detector settings are written
+    once when identical on every level, otherwise joined with '+' in level order.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration, with its label dictionary.
@@ -332,7 +332,7 @@ def build_detection_sections(model_configuration: Dict[str, Any]) -> List[List[s
                                                       section_name="RegionProposal")
 
     # Detector heads: modules, normalization, the RoIAlign pool size, convolutions and fully connected layers, then the
-    # CIoU box loss
+    # box loss other than the smooth L1
     detector_modules = detector_configuration["modules"]
     detector_tokens = []
     if detector_modules["squeeze_and_excite"]:

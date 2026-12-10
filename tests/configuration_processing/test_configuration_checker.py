@@ -460,7 +460,7 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
                                  "'bidirectional_pyramid'.", "'Neck.output_channels'",
                                  "'Neck.normalization.feature_map_normalization' must be one of ['batch', 'layer', "
                                  "'none'], got 'group'."]),
-    (set_unknown_box_loss, ["'Detector.box_loss' must be one of ['smooth_l1', 'complete_iou'], got 'iou'."]),
+    (set_unknown_box_loss, ["'Detector.box_loss' must be one of ['smooth_l1', 'complete_iou', 'l1'], got 'iou'."]),
     (set_invalid_final_nms_settings, ["'Detector.nms_criterion' must be one of ['iou', 'distance_iou'], got "
                                       "'soft_nms'.",
                                       "'Detector.nms_distance_exponent' must be a finite positive number, got 0."]),

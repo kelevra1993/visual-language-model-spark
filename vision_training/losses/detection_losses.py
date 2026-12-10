@@ -1,10 +1,10 @@
 """
 Losses of the two-stage detector: the classification and localisation losses of the region proposal network and of
 the detection head, the localisation loss of the region proposal network being the smooth L1 on the regression offsets
-and that of the detection head the smooth L1 or the Complete-IoU loss on the boxes they decode to ('Detector.box_loss'),
-with the anchor targets of the region proposal network they are computed on (assign_region_proposal_targets). Called by
-the forward pass of models/detection/two_stage_detector.py during training, which also returns these anchor targets to
-the training target viewer ('view_training_targets').
+and that of the detection head the smooth L1 or the plain L1 on the offsets, or the Complete-IoU loss on the boxes they
+decode to ('Detector.box_loss'), with the anchor targets of the region proposal network they are computed on
+(assign_region_proposal_targets). Called by the forward pass of models/detection/two_stage_detector.py during training,
+which also returns these anchor targets to the training target viewer ('view_training_targets').
 """
 
 import math
@@ -22,9 +22,9 @@ from vision_training.models.detection.target_assignment import (batch_assign_tar
 # between their quadratic and linear parts, that of the Faster R-CNN implementations of Detectron and torchvision
 LOCALISATION_LOSS_BETA = 1 / 9
 
-# Localisation losses of 'Detector.box_loss': the smooth L1 on the offsets, or 1 - CIoU between the decoded boxes and
-# their targets (Zheng et al., https://arxiv.org/abs/2005.03572)
-BOX_LOSSES = ["smooth_l1", "complete_iou"]
+# Localisation losses of 'Detector.box_loss': the smooth L1 on the offsets, 1 - CIoU between the decoded boxes and
+# their targets (Zheng et al., https://arxiv.org/abs/2005.03572), or the plain L1 on the offsets (smooth L1, beta 0)
+BOX_LOSSES = ["smooth_l1", "complete_iou", "l1"]
 
 # Localisation loss of the region proposal network, always the smooth L1 on the offsets: the CIoU loss is an option of
 # the detection heads only, as in the published Faster R-CNN (https://arxiv.org/abs/2005.03572)
@@ -93,8 +93,9 @@ def compute_localisation_loss(box_loss: str, regression_predictions: torch.Tenso
     """
     Sums the localisation loss of the sampled positive anchors of the region proposal network or of the sampled
     positive proposals of the detection heads, which their callers divide by the number of positives: the smooth L1
-    between the predicted and target offsets, or 1 - CIoU between the boxes both decode to from their anchors or
-    proposals, the target offsets decoding back to the matched ground truth boxes.
+    between the predicted and target offsets, the plain L1 between them ("l1", the smooth L1 of beta 0, whose gradient
+    keeps its size near the target where the quadratic part of the smooth L1 fades it), or 1 - CIoU between the boxes
+    both decode to from their anchors or proposals, the target offsets decoding back to the matched ground truth boxes.
 
     Args:
         box_loss (str): One of BOX_LOSSES, REGION_PROPOSAL_BOX_LOSS for the region proposal network or the
@@ -109,9 +110,11 @@ def compute_localisation_loss(box_loss: str, regression_predictions: torch.Tenso
     Raises:
         ValueError: If the box loss is not one of BOX_LOSSES.
     """
-    if box_loss == "smooth_l1":
+    # Smooth L1 on the offsets, quadratic below LOCALISATION_LOSS_BETA, or linear everywhere for the plain L1
+    if box_loss in ["smooth_l1", "l1"]:
         return torch.nn.functional.smooth_l1_loss(input=regression_predictions, target=regression_targets,
-                                                  beta=LOCALISATION_LOSS_BETA, reduction="sum")
+                                                  beta=LOCALISATION_LOSS_BETA if box_loss == "smooth_l1" else 0.0,
+                                                  reduction="sum")
     if box_loss == "complete_iou":
         # Decode the predicted and target offsets in the precision of the anchors or proposals, float32 whatever the
         # precision of the head outputs under the bfloat16 mixed precision, then compare the boxes
