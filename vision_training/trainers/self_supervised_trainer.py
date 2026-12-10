@@ -367,15 +367,17 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Encodes the test images without views, as in deployment.
+        Encodes the test and reference images without views, as in deployment, into their representations only
+        (SelfSupervisedModel.represent): the evaluation reads nothing else, so the projection head, up to 99 % of the
+        weights of a Barlow Twins model, does not run.
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
 
         Returns:
-            Dict[str, Any]: The representations and embeddings of the images.
+            Dict[str, Any]: The [B, F] 'representations' of the images.
         """
-        return self.model(input_tensor=batch["images"])
+        return {"representations": self.model.represent(images=batch["images"])}
 
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """
@@ -416,7 +418,7 @@ class SelfSupervisedTrainer(BaseTrainer):
             accumulator (Dict[str, Any]): The 'representations', 'labels' and 'sample_identifiers' lists, extended in
                 place.
             batch (Dict[str, Any]): The prepared test batch.
-            predictions (Dict[str, Any]): The representations and embeddings of the test images.
+            predictions (Dict[str, Any]): The representations of the test images.
             sample_indices (List[int]): The indices of the samples to keep.
         """
         accumulator["representations"].append(predictions["representations"][sample_indices].detach().float().cpu())
@@ -569,7 +571,7 @@ class SelfSupervisedTrainer(BaseTrainer):
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
-            predictions (Dict[str, Any]): The representations and embeddings of the test images.
+            predictions (Dict[str, Any]): The representations of the test images.
             sample_index (int): The index of the image in the batch.
 
         Returns:
@@ -583,9 +585,10 @@ class SelfSupervisedTrainer(BaseTrainer):
             first_view, second_view, _, _ = self.data_augmenter.create_views(
                 images=image, image_windows=batch["image_windows"][sample_index:sample_index + 1])
 
-        # Similarity of the representations of both views, the model being in evaluation mode
-        view_representations = self.model(input_tensor=torch.cat(tensors=[first_view, second_view],
-                                                                 dim=0).to(dtype=self.dtype))["representations"]
+        # Similarity of the representations of both views, the model being in evaluation mode, without the projection
+        # head
+        view_representations = self.model.represent(images=torch.cat(tensors=[first_view, second_view],
+                                                                     dim=0).to(dtype=self.dtype))
         view_similarity = float(torch_functional.cosine_similarity(x1=view_representations[0:1],
                                                                    x2=view_representations[1:2], dim=1))
 

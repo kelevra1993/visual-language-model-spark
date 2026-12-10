@@ -1,7 +1,8 @@
 """
 Inference-only wrapper of the trained SelfSupervisedModel returning the L2 normalized representations of preprocessed
-images, without views nor loss, for the similarity searches and nearest neighbour classifications of a deployment.
-Built by vision_training/deployment/export_specifications.py for the TorchScript and ONNX exports served by Triton.
+images, without views, loss nor projection head, for the similarity searches and nearest neighbour classifications of a
+deployment. Built by vision_training/deployment/export_specifications.py for the TorchScript and ONNX exports served by
+Triton.
 """
 
 import torch
@@ -22,13 +23,16 @@ class InferenceEncoder(nn.Module):
 
     def __init__(self, model: SelfSupervisedModel) -> None:
         """
-        Wraps a trained self-supervised model.
+        Keeps the backbone and the global pooling of a trained self-supervised model, the parts its representations
+        read: the projection head, used by the training loss only and up to 99 % of the weights of a Barlow Twins
+        model, stays out of the exported files.
 
         Args:
             model (SelfSupervisedModel): The trained self-supervised model.
         """
         super(InferenceEncoder, self).__init__()
-        self.model = model
+        self.backbone = model.backbone
+        self.global_pooling = model.global_pooling
         self.input_image_size = model.backbone.input_image_size
         self.representation_size = model.representation_size
 
@@ -43,4 +47,6 @@ class InferenceEncoder(nn.Module):
         Returns:
             torch.Tensor: The [B, F] L2 normalized representations.
         """
-        return torch_functional.normalize(input=self.model.represent(images=images), dim=1)
+        # Pooled final feature map of the backbone, as SelfSupervisedModel.represent gives it, L2 normalized
+        final_feature_map, _ = self.backbone(input_tensor=images)
+        return torch_functional.normalize(input=self.global_pooling(input=final_feature_map), dim=1)

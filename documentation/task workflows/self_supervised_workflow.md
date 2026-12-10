@@ -165,7 +165,8 @@ main()                                          reads --configuration_path, buil
         └── run_test_evaluation()                on multiples of weight_saving_iterations  -> [STAGE 4]
 
 run_test_evaluation(iteration)  [STAGE 4]
-├── for each test batch: predict_batch() (no second view), accumulate_evaluation_batch(), save_sample_images()
+├── for each test batch: predict_batch() (represent(), no projection head), accumulate_evaluation_batch(),
+│       save_sample_images()
 ├── compute_evaluation_results(): compute_effective_rank(), compute_nearest_neighbour_results()
 │       encode_reference_images(), compute_nearest_neighbour_predictions(), confusion matrix, recall intervals
 └── report_evaluation() -> report_evaluation_results() + track_evaluation() + update_evaluation_curves()
@@ -371,9 +372,9 @@ Creates the `SelfSupervisedModel` from the model registry (`TASK_MODEL_CLASSES["
 
 ### Step 2.13 — `SelfSupervisedModel.__init__()`
 The model (`vision_training/models/self_supervised/self_supervised_model.py`) has three parts: the `backbone` (Step 2.14), the `global_pooling` giving the **representation** kept after training, and the `projection_head` giving the **embedding** of the loss, thrown away after training. Its methods:
-- `represent()`: backbone then pooling, `[N, 128]`.
+- `represent()`: backbone then pooling, `[N, 128]`, the only part the evaluation runs (Stage 4).
 - `encode()`: returns `representations` and `embeddings`.
-- `forward(input_tensor, second_view_tensor=None)`: without second view it only encodes (Stage 4). With it, it encodes both views as one batch of 2N, splits the embeddings, calls `compute_method_loss()` and adds the `embedding_standard_deviation` of the first views (Step 3.15).
+- `forward(input_tensor, second_view_tensor=None)`: without second view it only encodes. With it, it encodes both views as one batch of 2N, splits the embeddings, calls `compute_method_loss()` and adds the `embedding_standard_deviation` of the first views (Step 3.15).
 
 This table lists the components and their parameters.
 
@@ -455,12 +456,13 @@ get_percent_tracked_metrics(): simclr ['positive_pair_accuracy'], barlow_twins [
 ```
 
 ### Step 2.20 — `print_summary()` / `print_receptive_field_summary()`
-The backbone panel (Step 2.14), the Projection Head panel (Step 2.15) and the receptive field (with `diagnosis_modes.compute_receptive_field`). Then the Export Sizes panel (`estimate_export_sizes()`, `print_export_size_summary()`, as in `classification_workflow.md`, Step 2.24). The exported encoder never runs the projection head, so the exported parameters, ONNX files and TensorRT engines leave out its 132,736 parameters. The PyTorch weights and TorchScript file still hold them, and the checkpoint keeps them to resume.
+The backbone panel (Step 2.14), the Projection Head panel (Step 2.15) and the receptive field (with `diagnosis_modes.compute_receptive_field`). Then the Export Sizes panel (`estimate_export_sizes()`, `print_export_size_summary()`, as in `classification_workflow.md`, Step 2.24). The exported encoder (`InferenceEncoder`) holds the backbone and the pooling only, so the exported parameters, the PyTorch weights, the TorchScript and ONNX files and the TensorRT engines leave out the 132,736 parameters of the projection head; the checkpoint keeps them to resume.
 
-**Example output: the Export Sizes panel** (estimated on CPU on 2026-11-25, shortened)
+**Example output: the Export Sizes panel** (estimated on CPU on 2026-12-10, shortened)
 ```text
 │ Exported Parameters : 438,368 of 571,104                 │
-│    PyTorch FP32 Weights         2.33 MB  ± 1 %           │
+│    PyTorch FP32 Weights         1.80 MB  ± 1 %           │
+│    TorchScript FP32             1.93 MB  traced          │
 │    ONNX                         1.78 MB  ± 3 %           │
 │    TensorRT FP16 Engine  1.16 - 2.12 MB  range           │
 │    Training Checkpoint          6.96 MB  ± 1 %           │
@@ -717,20 +719,19 @@ end:   125 entries in each list, every representation entry [8, 128] torch.float
 Same function as in training (Step 3.10).
 
 ### Step 4.4 — `predict_batch()`
-`SelfSupervisedModel.forward(input_tensor=images)` without second view: `encode()` only.
+`SelfSupervisedModel.represent(images)`: the backbone and the pooling, without second view. The evaluation reads the representations only, so the projection head does not run; `predict_batch()` returns `{"representations": ...}`.
 
 **Example: the first test batch of iteration 12**
 ```text
 images            [8, 3, 64, 64] torch.float32 in [0, 245]
 representations   [8, 128] torch.float32 in [0, 0.084]
-embeddings        [8, 128] torch.float32 in [-0.24, 0.22]
 ```
 
 ### Step 4.5 — `accumulate_evaluation_batch()`
-Keeps the representations (`.detach().float().cpu()`), labels and identifiers. The embeddings are not kept: the representation is what is evaluated.
+Keeps the representations (`.detach().float().cpu()`), labels and identifiers: the representation is what is evaluated.
 
 ### Step 4.6 — `save_sample_images()` → `build_sample_image()`
-For each fixed test image of Step 2.11: the image next to two random views, captioned with its class (or `unlabelled`) and the cosine similarity of the two view representations. The views are drawn from the seed `SAMPLE_VIEWS_SEED` (20000) plus the sample identifier, inside `fork_random_state()` (copies of the Python and PyTorch random states), so every evaluation compares the same views and the training random state is unchanged. `add_caption_bar()` writes the caption in a 24 pixel black bar (`CAPTION_BAR_HEIGHT`).
+For each fixed test image of Step 2.11: the image next to two random views, captioned with its class (or `unlabelled`) and the cosine similarity of the two view representations (`represent()`, without the projection head). The views are drawn from the seed `SAMPLE_VIEWS_SEED` (20000) plus the sample identifier, inside `fork_random_state()` (copies of the Python and PyTorch random states), so every evaluation compares the same views and the training random state is unchanged. `add_caption_bar()` writes the caption in a 24 pixel black bar (`CAPTION_BAR_HEIGHT`).
 
 **Example: the sample images of iteration 12**
 ```text
