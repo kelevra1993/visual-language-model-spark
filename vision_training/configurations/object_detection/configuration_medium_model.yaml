@@ -123,7 +123,7 @@ Optimization:
     region_proposal_localisation_loss: 1.0
     # Class of the sampled detection proposals, background included.
     detection_classification_loss: 1.0
-    # Box loss of the positive detection proposals (Detector.box_loss); the audit paired "l1" with 0.25.
+    # Box loss of the positive detection proposals (Detector.box_loss); "l1" goes with a regression loss weight of 0.25.
     detection_regression_loss: 1.0
 
 # Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened
