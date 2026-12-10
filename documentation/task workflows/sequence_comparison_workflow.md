@@ -5,7 +5,7 @@ This document follows one sequence comparison run (CMP: one class per pair of se
 The examples come from real runs on CPU, so that the GPU stayed free:
 - **Stages 1 and 2**: `vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml` (2 classes `loss_of_object` and `same_number_of_objects`, at most 50 frames per member, 512 pixels, batch size 16, mean pooling, difference fusion). Its dataset (`/home/robert_kelevra/Data/sequence_data/synthetic_object_loss_pairs`) then held members of 2 to 6 frames of 128 pixels. It was generated again on 2026-11-18 (2 to 12 frames of 512 pixels, 2 to 6 objects in the before member), and the README run trained on it.
 - **Stages 3, 4 and 5**: the same configuration at 64 pixels, batch size 4, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, a validation batch every 10, error images and MLflow on. The network then predicts `same_number_of_objects` for every pair (loss near ln 2 = 0.693): the metrics are poor on purpose.
-- **Differences from the current code**: the Stage 3 run (2026-10-10) shows `Top-1 Accuracy` (`top_k: 1`), where k is now fixed at 5 (`Top-5 Accuracy`, always 100.00 % for 2 classes). It ran in float32, where the code now runs bfloat16 autocast (Step 3.9). It predates the ROC and precision-recall curves. The current evaluation outputs come from the README run in `~/Data/tutorial_runs/readme_screenshots/`, `CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2`, trained for 1,000 iterations on 2026-11-19, checkpoints 500 and 1000 evaluated into its `Checkpoint_Evaluation` folder.
+- **Differences from the current code**: the Stage 3 run (2026-10-10) shows `Top-1 Accuracy` (`top_k: 1`), where k is now fixed at 5 (`Top-5 Accuracy`, always 100.00 % for 2 classes). It ran in float32, where the code now runs bfloat16 autocast (Step 3.9). It predates the ROC and precision-recall curves, the nine significant digits of the probabilities of `predictions.csv` and the current layout of the report blocks (Step 4.11). The current evaluation outputs come from the README run in `~/Data/tutorial_runs/readme_screenshots/`, `CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2`, trained for 1,000 iterations on 2026-11-19, checkpoints 500 and 1000 evaluated into its `Checkpoint_Evaluation` folder.
 - Rates are shown as the code prints them (`46.00 %`); files, TensorBoard and MLflow keep values between 0 and 1.
 
 Console paths are terminal hyperlinks (`format_path_link()` of `vision_training/utilities/os_utilities.py`), written here as `file://` URIs.
@@ -58,7 +58,7 @@ Should you need to change one part of the task, this table gives the file holdin
 | Model | `vision_training/models/sequence/sequence_comparator.py`, `frame_encoder.py` | `SequenceComparator`: `encode_members`, `summarise_members`, `forward`; `encode_frames` |
 | Fusion | `vision_training/models/sequence/member_fusion.py` | `MemberFusion`: `attend_across_members`, `attend_to_member`, `combine_member_vectors`; `FUSION_TYPES`, `SEQUENCE_NORMALIZATION_SCOPES` |
 | Temporal modules | `vision_training/models/sequence/temporal_modules.py` | `build_temporal_module`, `MaskedMeanPooling` and the 6 other types |
-| Frame pooling, head and loss | `vision_training/models/classification/classification_head.py`, `vision_training/losses/classification_losses.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead`, `compute_classification_loss` |
+| Frame pooling, head and loss | `vision_training/models/classification/classification_head.py`, `vision_training/losses/classification_losses.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead`, `compute_classification_loss`, `compute_weighted_cross_entropy` |
 | Metrics and evaluation | `vision_training/evaluation/classification/` | the functions of CLS: `compute_confusion_matrix`, `find_class_thresholds`, `compute_class_score_curves`, ... |
 | Configuration checks | `vision_training/configuration_processing/sequence_checks.py` | `check_sequence_comparison_configuration`, `check_fusion_configuration`, `check_sequence_settings`, `check_temporal_model_configuration` |
 | Run name | `vision_training/configuration_processing/run_name.py` | `build_sequence_comparison_sections`, `build_fusion_tokens` |
@@ -121,7 +121,7 @@ Suppose a comparison run behaves unexpectedly: these behaviours are the first to
 - Training and evaluation encode both members as one padded batch; the export encodes every member on its own (Step 3.10). In evaluation mode both paths agree: four test pairs padded to 6 frames per member, or alone without masks, differ by 6e-08 (random weights, 128 pixels, CPU).
 - The synthetic configuration keeps the left-right flip as its only geometric augmentation. A crop, shift or rotation can cut an object or push it out, changing the count of a pair (comment of `Data.data_augmentation.types` in `configuration_synthetic_pairs.yaml`). Grayscale stays off too: an object matching the luminance of the background would vanish.
 - Every `Fusion` setting is required and checked for every fusion type, even when unused (`check_fusion_configuration()` of `sequence_checks.py`).
-- Blocks 2 and 4 of the synthetic backbone change the channel count in their first layer and add no residual shortcut; only blocks 3 and 5 add one (`count_residual_additions()` of `convolution_block.py`).
+- Blocks 2 and 4 of the synthetic backbone change the channel count in their first layer and add no residual shortcut; only blocks 3 and 5 add one (`count_residual_additions()` of `convolution_block.py`). `Backbone.modules.residual_projections: True` (False here, `RESP` token) would give blocks 2 and 4 a 1x1 projection shortcut.
 - `Iterations Per Epoch` and the split descriptions count the pairs before the label mapping. A pair of an unmapped category is left out by the dataset only (`count_split_pairs()` of `split_description.py`, left as it is).
 - The test loader shuffles the pairs, so the row order of `predictions.csv` changes between evaluations (`build_native_loader()`).
 
@@ -150,18 +150,22 @@ main()                                    reads --configuration_path, builds the
 │       ├── get_device() / get_run_name() / DataAugmenter() / setup_training_paths()
 │       ├── build_dataloaders() -> get_sequence_dataloaders(label_type="pair") -> SequencePairDataset
 │       ├── build_model() -> SequenceComparator: backbone + pooling, temporal module, MemberFusion, ClassificationHead
+│       ├── initialize_weights()   Optimization.weight_initialization: PyTorch default or He
 │       ├── initialise_pretrained_components() / build_optimizer() / MetricTracker(counts_frames=True)
-│       ├── print_experiment_information() / print_summary() (Member Fusion panel) / export sizes
+│       ├── print_experiment_information() / release_shared_manifests() / print_summary() (Member Fusion panel)
+│       │   / export sizes
 │       └── view_input_batches() / restore_last_model()
 └── trainer.run_training_loop()  [STAGE 3]
     └── run_training_iterations()
         ├── save_input_samples() / TensorBoard writers / start_experiment_tracking()
         └── for each training_iteration up to number_iterations (the total of the run):
             ├── get_next_batch()   SequencePairDataset.__getitem__() + collate_padded_sequences(members_per_sample=2)
-            ├── run_model_iteration()   prepare_batch, augment_batch (one draw per pair), forward_pass:
-            │       split_pair_batch -> encode_members -> attend_across_members -> summarise_members
-            │       -> combine_member_vectors -> classification_head -> compute_classification_loss
-            ├── backward / step_optimizer / save_model / validation pass / interval summary
+            ├── run_training_step()
+            │   ├── run_model_iteration()   prepare_batch, augment_batch (one draw per pair), forward_pass:
+            │   │       split_pair_batch -> encode_members -> attend_across_members -> summarise_members
+            │   │       -> combine_member_vectors -> classification_head -> compute_classification_loss
+            │   └── backward / track_iteration_metrics() (metrics read once, NaN loss check) / step_optimizer
+            ├── save_model / validation pass / interval summary
             └── run_test_evaluation() on the multiples of weight_saving_iterations   -> [STAGE 4]
 
 run_test_evaluation(iteration)  [STAGE 4]   the evaluation of CLS on pairs, then update_evaluation_curves()
@@ -314,7 +318,7 @@ sample_image_identifiers  -> [0, 3, 65, 68, 123, 137, 198, 199]
 ```
 
 ### Step 2.12 — `build_model()`
-The classification hook creates the `SequenceComparator` from `TASK_MODEL_CLASSES["sequence_comparison"]` (Step 2.13) and, only with `class_weighting: "balanced"`, sets its class weights from `get_class_counts()`. This configuration keeps `"none"`, so they stay 1.
+The classification hook creates the `SequenceComparator` from `TASK_MODEL_CLASSES["sequence_comparison"]` (Step 2.13) and, only with `class_weighting: "balanced"`, sets its class weights from `get_class_counts()`. This configuration keeps `"none"`, so they stay 1. `BaseTrainer.__init__()` then draws the starting weights with `Optimization.weight_initialization` (`initialize_weights()`): `"pytorch"`, the value of the configuration, keeps the weights each layer draws when built; `"he"` draws every convolution and linear layer from the He normal law with biases at 0, the cross attention keeping its own.
 
 **Example: the components of the model**
 ```text
@@ -366,7 +370,7 @@ Adam, base_learning_rates [0.001]     tracked: Total Loss, Classification Loss, 
 ```
 
 ### Step 2.20 — `print_experiment_information()` (→ `describe_split()` → `count_split_pairs()`)
-`count_split_pairs()` counts the pairs, the frames of both members and the kept pairs (both members non-empty and within `maximum_sequence_length`; the category is not checked). The kept pairs make an epoch.
+`count_split_pairs()` counts the pairs, the frames of both members and the kept pairs (both members non-empty and within `maximum_sequence_length`; the category is not checked). The kept pairs make an epoch. These split lines are the last reader of the manifests: right after the panel, `release_shared_manifests()` frees those parsed once by `read_manifests_once()` and gives their memory back.
 
 **Example output**
 ```text
@@ -501,13 +505,17 @@ summarise_members -> before (4, 64), after (4, 64)
 ```
 
 ### Step 3.13 — `member_fusion.combine_member_vectors()` + `ClassificationHead.forward()` + `compute_classification_loss()`
+The loss is the cross entropy of the sequence classification (`sequence_classification_workflow.md`, Step 3.16), the weight of the true class of a pair multiplying its whole smoothed loss (`compute_weighted_cross_entropy()`).
+
 **Example: the first batch**
 ```text
 combine_member_vectors -> (4, 192)      [before, after, after - before]
 classification_head    -> (4, 2)        classification_loss = 0.7293
 ```
 
-### Step 3.14 — `compute_batch_metrics()` + `MetricTracker.accumulate()` + `log_to_tensorboard()`
+### Step 3.14 — `compute_batch_metrics()` + `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+Once the backward pass of Step 3.15 is queued, `track_iteration_metrics()` reads the batch metrics from the device in one transfer and stops a batch with a NaN or infinite loss before its optimizer step; the tracker then adds them to the interval sums and TensorBoard gets one point per iteration.
+
 **Example: the Train curves**
 ```text
 Total Loss   1: 0.7293, 2: 0.6944, ..., 11: 0.5966, 12: 0.5344
@@ -516,6 +524,8 @@ Accuracy     1: 0.2500, 2: 0.5000, ..., 11: 1.0000, 12: 1.0000
 The current code writes the losses as `Loss/Total` and `Loss/Classification` (also at the validation pass of Step 3.15).
 
 ### Step 3.15 — `training_loss.backward()` + `step_optimizer()` + validation pass
+`run_training_step()` queues the backward pass before the metrics of Step 3.14 are read, and steps the optimizer after them.
+
 **Example output**
 ```text
 gradient norm: iteration 1: 1.7714   iteration 2: 1.1179   iteration 3: 1.4277        learning rate 0.001 (constant)
@@ -621,13 +631,12 @@ As for CLS (`classification_workflow.md`, Steps 4.13 and 4.14): `recall_lower` a
                                        "same_number_of_objects": null}}
 ```
 
-**Example: `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the README run** (16 `loss_of_object` pairs predicted `same_number_of_objects` and 7 the other way; the threshold of `same_number_of_objects` stays empty, its precision never reaching 99 %)
+**Example: `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the README run** (16 `loss_of_object` pairs predicted `same_number_of_objects` and 7 the other way; the threshold of `same_number_of_objects` stays empty, its precision never reaching 99 %; the `average_precision` column of the recorded file, no longer written, left out)
 ```text
-class_index,class,samples,precision,recall,recall_lower,recall_upper,f1,roc_auc,average_precision,threshold_at_target_precision,recall_at_target_precision
-0,loss_of_object,98,0.921348,0.836735,0.748450,0.903701,0.877005,0.942177,0.959691,0.906770,0.714286
-1,same_number_of_objects,102,0.855856,0.931373,0.863703,0.971965,0.892019,0.942177,0.885416,,
+class_index,class,samples,precision,recall,recall_lower,recall_upper,f1,roc_auc,threshold_at_target_precision,recall_at_target_precision
+0,loss_of_object,98,0.921348,0.836735,0.748450,0.903701,0.877005,0.942177,0.906770,0.714286
+1,same_number_of_objects,102,0.855856,0.931373,0.863703,0.971965,0.892019,0.942177,,
 ```
-The current code writes the same columns without `average_precision`.
 
 ### Step 4.10 — `write_predictions_file()`   (only with `save_predictions`)
 `describe_sample()` names a pair by its manifest name.
@@ -642,20 +651,23 @@ test_000148,same_number_of_objects,same_number_of_objects,1,0.476041,0.523959
 ### Step 4.11 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
 The report block and the links of the written files (`classification_workflow.md`, Steps 4.18 and 4.19). The block is also appended to `Results.txt`.
 
-**Example: the current layout, the first block of `Checkpoint_Evaluation/Results.txt` of the README run** (trained on GPU, error images off; at iteration 1000 the accuracy reaches 95.00 %, all 10 errors being `loss_of_object` pairs predicted `same_number_of_objects`)
+**Example: the first block of `Checkpoint_Evaluation/Results.txt` of the README run** (trained on GPU, error images off; at iteration 1000 the accuracy reaches 95.00 %, all 10 errors being `loss_of_object` pairs predicted `same_number_of_objects`). It is rendered by the current report code (`build_report_renderables()`) from the metrics of that evaluation: three double rules open the block and every table has its legend.
 ```text
-Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ──────────────────────────────────────────────────────────────────────
-  Accuracy        88.50 %   Balanced Accuracy         88.41 %
-  Macro F1        88.45 %   Top-5 Accuracy            100.00 %
-  Macro ROC AUC   94.22 %   Macro Average Precision   92.26 %
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ══════════════════════════════════════════════════════════════════════
+  Accuracy    88.50 %    Balanced Accuracy    88.41 %
+  Macro F1    88.45 %    Top-5 Accuracy       100.00 %
   Sample Images : 8 fixed test pairs
 
   Per Class Metrics
-                                                                                  Average   Threshold    Recall
-   Class                    Samples   Precision    Recall        F1   ROC AUC   Precision     @ P99 %   @ P99 %
-  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   loss_of_object                98     92.13 %   83.67 %   87.70 %   94.22 %     95.97 %      0.9068   71.43 %
-   same_number_of_objects       102     85.59 %   93.14 %   89.20 %   94.22 %     88.54 %           —         —
+                                                                                Threshold    Recall
+   Class                    Samples   Precision    Recall        F1   ROC AUC     @ P99 %   @ P99 %
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+   loss_of_object                98     92.13 %   83.67 %   87.70 %   94.22 %      0.9068   71.43 %
+   same_number_of_objects       102     85.59 %   93.14 %   89.20 %   94.22 %           —         —
+  Worst F1 first, ties in class order. — : no samples of the class, no negative for the ROC AUC, or the precision 99 %
+  is never reached.
 
   Per Class Recall
                                                    95 %      95 %
@@ -663,9 +675,12 @@ Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ─────────�
   ────────────────────────────────────────────────────────────────
    loss_of_object                98   83.67 %   74.84 %   90.37 %
    same_number_of_objects       102   93.14 %   86.37 %   97.20 %
+  Worst Recall first, ties in class order.
+  95 % Lower and Upper : exact (Clopper-Pearson) interval, the counted samples being independent.
+  — : no samples of the class.
 ```
 
-The current code no longer prints the `Macro ROC AUC` and `Macro Average Precision` line, nor the `Average Precision` column of the per-class table. The evaluation writes 9 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 6 per class as `Test <metric>/<class>`, the top-k accuracy and the per-class ROC AUC staying in the block) and 9 images (8 samples as `Test Samples/<pair>`, then `Test Images/Confusion Matrix`), the three curve images staying in the evaluation folder. MLflow gets the `test/` metrics (with `test/best_Accuracy`), 6 `test_class/` scalars and the three curve images.
+In the console, the four global rates are badges coloured from red to green, and so are the rates of the tables; `Results.txt` stays plain text. The evaluation writes 9 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 6 per class as `Test <metric>/<class>`, the top-k accuracy and the per-class ROC AUC staying in the block) and 9 images (8 samples as `Test Samples/<pair>`, then `Test Images/Confusion Matrix`), the three curve images staying in the evaluation folder. MLflow gets the `test/` metrics (with `test/best_Accuracy`), 6 `test_class/` scalars and the three curve images.
 
 After the tracking, `update_evaluation_curves()` writes the row of the iteration into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again (best iteration ringed). It prints `  - Evaluation Curves : file:///.../evaluation_curves.png` under the block and, with tracking on, sends both files to the root of the MLflow run.
 

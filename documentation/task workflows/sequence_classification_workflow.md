@@ -8,7 +8,7 @@ The examples come from real runs on CPU:
 - **Stages 1 and 2**: `vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml` (4 classes `moving_left`, `moving_right`, `moving_up`, `moving_down`, `maximum_sequence_length: 50`, 128 pixel frames, batch size 16), on a generated dataset of 2000 training, 200 validation and 200 test sequences of 2 to 12 frames. The dataset the configuration points to (`/home/robert_kelevra/Data/sequence_data/synthetic_moving_shapes`, 2026-11-18) has the same counts at 512 pixels.
 - **Stages 3, 4 and 5**: the same configuration shortened to 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, a validation batch every 10, error images and MLflow on. It predicts `moving_down` for every sequence (about 25 % accuracy, a loss near ln 4 = 1.386): the metrics are poor on purpose.
 
-This short run dates from 2026-10-18, before the ROC and precision-recall curves, the `flatten` pooling (it used `average`), the fixed top-5 accuracy (it shows `Top-2 Accuracy`) and the bfloat16 autocast. Each step says where the current code prints more. Rates are shown as the current code writes them (`23.50 %`); files, TensorBoard and MLflow keep 0 to 1. The current outputs come from the README runs of `~/Data/tutorial_runs/readme_screenshots/` (`M2O_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HFLAT.64_MC4` at 256 pixels, an `average` run and a `flatten` run at 512 pixels) and from the 128 pixel flatten README run of 2026-10-23 evaluated again on 2026-11-12 (Steps 4.10 to 4.13). Console paths are terminal hyperlinks (`format_path_link()`); the examples write the `file://` URI they open.
+This short run dates from 2026-10-18, before the ROC and precision-recall curves, the `flatten` pooling (it used `average`), the fixed top-5 accuracy (it shows `Top-2 Accuracy`), the bfloat16 autocast and the current layout of the report blocks (Step 4.13). Each step says where the current code prints more. Rates are shown as the current code writes them (`23.50 %`); files, TensorBoard and MLflow keep 0 to 1. The current outputs come from the README runs of `~/Data/tutorial_runs/readme_screenshots/` (`M2O_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HFLAT.64_MC4` at 256 pixels, an `average` run and a `flatten` run at 512 pixels) and from the 128 pixel flatten README run of 2026-10-23 evaluated again on 2026-11-12 (Steps 4.10 to 4.13). Console paths are terminal hyperlinks (`format_path_link()`); the examples write the `file://` URI they open.
 
 ## Read This First
 
@@ -137,13 +137,15 @@ main() -> load_experiment_configuration() -> check_sequence_classification_confi
        -> SequenceClassificationTrainer(...)  [STAGE 2]
           BaseTrainer.__init__(): get_run_name(), build_dataloaders() -> get_sequence_dataloaders()
              (SequenceDataset, collate_padded_sequences), build_model() -> SequenceClassifier (backbone,
-             global pooling, build_temporal_module(keep_time_axis=False), ClassificationHead),
-             initialise_pretrained_components(), MetricTracker(counts_frames=True), printouts, restore_last_model()
+             global pooling, build_temporal_module(keep_time_axis=False), ClassificationHead), initialize_weights(),
+             initialise_pretrained_components(), MetricTracker(counts_frames=True), print_experiment_information(),
+             release_shared_manifests(), the other printouts, restore_last_model()
        -> run_training_loop() -> run_training_iterations()  [STAGE 3], for each iteration:
              get_next_batch() (read_sequence_frames, padding), MetricTracker.count_frames(),
-             run_model_iteration(): prepare_batch(), augment_batch() (one draw per sequence), forward_pass()
-                -> encode_frames(), temporal_module, classification_head, compute_classification_loss()
-             backward, step_optimizer(), save_model(), validation, print_interval_summary(),
+             run_training_step(): run_model_iteration(): prepare_batch(), augment_batch() (one draw per sequence),
+                forward_pass() -> encode_frames(), temporal_module, classification_head, compute_classification_loss()
+                then backward, track_iteration_metrics(), step_optimizer()
+             save_model(), validation, print_interval_summary(),
              run_test_evaluation()  [STAGE 4]: the classification evaluation on whole sequences, frame grids for
                 Samples/ and Errors/, report_evaluation() + update_evaluation_curves()
 scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]: evaluate_checkpoints() -> run_test_evaluation()
@@ -280,7 +282,7 @@ collate     functools.partial(<function collate_padded_sequences>, members_per_s
 ```
 
 ### Step 2.9 — `SequenceDataset.__init__()`
-It reads the `categories` and `sequences` of the manifest; each sequence gives its `id`, `name`, ordered `frames` (paths relative to `data/`) and `category_id`. Every sequence is one sample. Sequences of an unmapped category or without frames are left out first (one yellow note). Then every sequence longer than `maximum_sequence_length` is left out with a red warning, followed by a red total. The per-frame category check is for M2M and SEL only. The kept sequences are shuffled once and packed into `SerializedRecords` (`classification_workflow.md`, Step 2.9), found by identifier with `sequences.find_record()`. No frame is read here.
+It reads the `categories` and `sequences` of the manifest; each sequence gives its `id`, `name`, ordered `frames` (paths relative to `data/`) and `category_id`. Every sequence is one sample. Sequences of an unmapped category or without frames are left out first. Every sequence longer than `maximum_sequence_length` is left out with a red warning, followed by a red total. The unmapped and empty sequences get one yellow note after these warnings. The per-frame category check is for M2M and SEL only. The kept sequences are shuffled once and packed into `SerializedRecords` (`classification_workflow.md`, Step 2.9), found by identifier with `sequences.find_record()`. No frame is read here.
 
 **Example: the lengths of the training sequences**
 ```text
@@ -315,7 +317,7 @@ sample_image_identifiers  -> [0, 1, 2, 4, 195, 197, 198, 199]
 ```
 
 ### Step 2.12 — `build_model()`
-The classification hook creates the `SequenceClassifier` from `TASK_MODEL_CLASSES["sequence_classification"]` (Step 2.13). With `class_weighting: "balanced"` it sets `model.class_weights` from `get_class_counts()`.
+The classification hook creates the `SequenceClassifier` from `TASK_MODEL_CLASSES["sequence_classification"]` (Step 2.13). With `class_weighting: "balanced"` it sets `model.class_weights` from `get_class_counts()`. `BaseTrainer.__init__()` then draws the starting weights with `Optimization.weight_initialization` (`initialize_weights()`): `"pytorch"`, the value of the configuration, keeps the weights each layer draws when built; `"he"` draws every convolution and linear layer from the He normal law with biases at 0, the GRU and LSTM keeping theirs. Steps 2.17 and 2.23 may replace them.
 
 **Example: the components of the model**
 ```text
@@ -330,7 +332,7 @@ model.class_weights            buffer [4] torch.float32 [1.0, 1.0, 1.0, 1.0]
 The model turns every frame into one vector with the backbone and a global pooling (Step 2.14), summarises the vectors of a sequence with the temporal module (Step 2.15), and gives the class logits with the classification head (Step 2.16). The backbone is the one of the image tasks, so a backbone trained on images transfers to it.
 
 ### Step 2.14 — `build_backbone()` + `build_global_pooling()`
-The backbone of every task (`classification_workflow.md`, Step 2.14), built for a frame of `image_settings.size`. The global pooling reduces its final map to one vector per frame, whose width `compute_pooled_features()` gives: 64 features for `average` and `max`, or 64 x 8 x 8 = 4096 for `flatten`, which follows the image size. Only blocks 3 and 5 list `Residual Shortcuts`: blocks 2 and 4 change the channel count at their first layer, and block 1 has a single layer.
+The backbone of every task (`classification_workflow.md`, Step 2.14), built for a frame of `image_settings.size`. The global pooling reduces its final map to one vector per frame, whose width `compute_pooled_features()` gives: 64 features for `average` and `max`, or 64 x 8 x 8 = 4096 for `flatten`, which follows the image size. Only blocks 3 and 5 list `Residual Shortcuts`: blocks 2 and 4 change the channel count at their first layer, and block 1 has a single layer. `Backbone.modules.residual_projections: True` (False here, `RESP` token) would give blocks 2 and 4 a 1x1 projection shortcut.
 
 **Example: the block output shapes for a 128×128 frame** (from the backbone panel)
 ```text
@@ -404,7 +406,7 @@ MetricTracker: batch_size 16, validation_iteration_ratio 25, sample_name 'Sequen
 ```
 
 ### Step 2.20 — `print_experiment_information()` (→ `describe_split()` → `count_split_sequences()`)
-`describe_split()` counts the sequences and frames of every split, and the sequences of at most `maximum_sequence_length` frames (`count_split_sequences()`). An epoch is the kept training sequences over the batch size. The count is made before the label mapping (see Pitfalls).
+`describe_split()` counts the sequences and frames of every split, and the sequences of at most `maximum_sequence_length` frames (`count_split_sequences()`). An epoch is the kept training sequences over the batch size. The count is made before the label mapping (see Pitfalls). These split lines are the last reader of the manifests: right after the panel, `release_shared_manifests()` frees those parsed once by `read_manifests_once()` and gives their memory back.
 
 **Example output** (shortened)
 ```text
@@ -511,7 +513,7 @@ interval_frames after each batch: 26, 60, 86, 112          (26 = 4 + 7 + 7 + 8 r
 `model.train()`: dropout on, batch normalization statistics updated.
 
 ### Step 3.10 — `run_model_iteration()`
-The same function for training and validation batches (`classification_workflow.md`, Step 3.11).
+The same function for training and validation batches (`classification_workflow.md`, Step 3.11). For a training batch, `run_training_step()` calls it, then queues the backward pass, reads the metrics (Step 3.18) and steps the optimizer (Step 3.19).
 
 **Example: the first training batch**
 ```text
@@ -559,7 +561,7 @@ With a mask, the sequences are packed (`pack_padded_sequence()`), so the GRU sto
 ```
 
 ### Step 3.16 — `ClassificationHead.forward()` + `compute_classification_loss()`
-The head gives the class logits, then the loss of the classification (`classification_workflow.md`, Steps 3.16 to 3.18): cross entropy weighted by `class_weights`, with `label_smoothing`.
+The head gives the class logits, then the loss of the classification (`classification_workflow.md`, Steps 3.16 to 3.18): the cross entropy with `label_smoothing` (`compute_weighted_cross_entropy()`), the weight of the true class multiplying the whole smoothed loss of a sequence, averaged over the sum of the weights. Here the weights are all 1 and there is no smoothing.
 
 **Example: the first batch**
 ```text
@@ -574,7 +576,9 @@ The batch accuracy, from the argmax of the logits.
 accuracy = 0.25          (1 sequence of 4 right)
 ```
 
-### Step 3.18 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
+### Step 3.18 — `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+Once the backward pass of Step 3.19 is queued, `track_iteration_metrics()` reads the batch metrics from the device in one transfer and stops a batch with a NaN or infinite loss before its optimizer step. `accumulate()` adds them to the interval sums and `log_to_tensorboard()` writes one point per iteration.
+
 **Example: the Train curves**
 ```text
 Total Loss   1: 1.3803, 2: 1.4069, 3: 1.4105, 4: 1.4166, 5: 1.4618, 6: 1.3604, 7: 1.3056, 8: 1.4383, 9: 1.3274, 10: 1.3969, 11: 1.4032, 12: 1.3981
@@ -582,6 +586,8 @@ Accuracy     1: 0.2500, 2: 0.2500, 3: 0.0000, 4: 0.0000, 5: 0.2500, 6: 0.2500, 7
 ```
 
 ### Step 3.19 — `training_loss.backward()` + `step_optimizer()`
+The backward pass is queued before the metrics of Step 3.18 are read; the optimizer step comes after them.
+
 **Example: the gradient norm of the first steps and the learning rate**
 ```text
 iteration 1: 1.5764    iteration 2: 1.3961    iteration 3: 1.7311        learning rate 0.001 (constant)
@@ -739,14 +745,13 @@ In the 128 pixel README run, the current file starts with `"logit_temperature": 
 ### Step 4.11 — `build_class_metrics_rows()` + `write_class_metrics_file()` + `save_confusion_matrix_image()` + `save_score_curve_images()`
 `class_metrics.csv` is written at every evaluation. With `per_class_report`, the evaluation also writes `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png` and `precision_recall_thresholds.png`, and adds the `roc_auc` column (`classification_workflow.md`, Steps 4.14 and 4.15). `recall_lower` and `recall_upper` hold the exact 95 % interval of every recall. The images write percentages; the CSV keeps 0 to 1.
 
-**Example: `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the 128 pixel README run** (on CPU, thresholds within 0.0002 of its GPU evaluation)
+**Example: `Checkpoint_Evaluation/Iteration_500/class_metrics.csv` of the 128 pixel README run** (on CPU, thresholds within 0.0002 of its GPU evaluation; the `average_precision` column of the recorded file, no longer written, left out)
 ```text
-class_index,class,samples,precision,recall,recall_lower,recall_upper,f1,roc_auc,average_precision,threshold_at_target_precision,recall_at_target_precision
-0,moving_left,49,1.000000,0.979592,0.891458,0.999483,0.989691,1.000000,1.000000,0.213187,1.000000
-1,moving_right,52,1.000000,1.000000,0.931518,1.000000,1.000000,1.000000,1.000000,0.520205,1.000000
+class_index,class,samples,precision,recall,recall_lower,recall_upper,f1,roc_auc,threshold_at_target_precision,recall_at_target_precision
+0,moving_left,49,1.000000,0.979592,0.891458,0.999483,0.989691,1.000000,0.213187,1.000000
+1,moving_right,52,1.000000,1.000000,0.931518,1.000000,1.000000,1.000000,0.520205,1.000000
 ...
 ```
-The current code writes the same columns without `average_precision`.
 
 ### Step 4.12 — `write_predictions_file()`   (only with `save_predictions`)
 One row per test sequence, in test loader order. `describe_sample()` names a sequence by its name and its first and last frames. Probabilities have nine significant digits, so thresholds found again from the file match `class_thresholds.json`.
@@ -760,26 +765,39 @@ test_000077,test_000077/000000.png,test_000077/000001.png,moving_down,moving_dow
 
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the 128 pixel README run evaluated again with main fa41856, in the current layout; the current code no longer prints its `Macro ROC AUC` and `Macro Average Precision` line, nor the `Average Precision` column of the per-class table.
+The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the block of the 128 pixel README run evaluated again with main fa41856, rendered by the current report code (`build_report_renderables()`) from the metrics of that evaluation: three double rules open the block, the notes are an empty line apart and every table has its legend. In the console, `Accuracy`, `Balanced Accuracy`, `Macro F1` and `Top-5 Accuracy` are badges coloured from red to green, and so are the rates of the tables; `Results.txt` stays plain text.
 
 **Example output: the block of iteration 500** (shortened)
 ```text
-Iteration 500 · 200 Test Sequences · 2026-11-12 20:53 ──────────────────────────────────────────────────────────────────
-  Accuracy        99.50 %    Balanced Accuracy         99.49 %
-  Macro F1        99.47 %    Top-5 Accuracy            100.00 %
-  Macro ROC AUC   100.00 %   Macro Average Precision   100.00 %
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+Iteration 500 · 200 Test Sequences · 2026-11-12 20:53 ══════════════════════════════════════════════════════════════════
+  Accuracy    99.50 %    Balanced Accuracy    99.49 %
+  Macro F1    99.47 %    Top-5 Accuracy       100.00 %
   Error Images : 1 in 1 class pairs, at most 2 per pair
+
   Sample Images : 8 fixed test sequences
 
   Per Class Metrics
-                                                                           Average   Threshold     Recall
-   Class          Samples   Precision     Recall         F1    ROC AUC   Precision     @ P99 %    @ P99 %
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────
-   moving_down         46     97.87 %   100.00 %    98.92 %   100.00 %    100.00 %      0.9532   100.00 %
+                                                                         Threshold     Recall
+   Class          Samples   Precision     Recall         F1    ROC AUC     @ P99 %    @ P99 %
+  ────────────────────────────────────────────────────────────────────────────────────────────
+   moving_down         46     97.87 %   100.00 %    98.92 %   100.00 %      0.9532   100.00 %
+   moving_left         49    100.00 %    97.96 %    98.97 %   100.00 %      0.2132   100.00 %
    ...
+  Worst F1 first, ties in class order. — : no samples of the class, no negative for the ROC AUC, or the precision 99 %
+  is never reached.
 
   Per Class Recall
+                                          95 %       95 %
+   Class          Samples     Recall     Lower      Upper
+  ────────────────────────────────────────────────────────
+   moving_left         49    97.96 %   89.15 %    99.95 %
    ...
+  Worst Recall first, ties in class order.
+  95 % Lower and Upper : exact (Clopper-Pearson) interval, the counted samples being independent.
+  — : no samples of the class.
+
   - Results : file:///.../Checkpoint_Evaluation/Results.txt
   - Confusion Matrix Table : file:///.../Checkpoint_Evaluation/Iteration_500/confusion_matrix.csv
   ...
@@ -791,7 +809,7 @@ The short run of Stage 3 gives at iteration 12 `Accuracy 23.50 %`, `Top-2 Accura
 
 ## Stage 5 — Standalone Checkpoint Evaluation (Optional)
 
-> The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the Stage 3 run (checkpoints 3, 6, 9 and 12), with `--iteration all`, `--batch_size 16` and the first 40 test sequences (`labels.json` reduced, `data/` linked). They were recorded on 2026-10-18 with `top_k: 2`, before the curves and the recall intervals. Paths and rates are shown as the current code writes them, except the folder: `Checkpoint_Evaluation/` of the examples is now `Checkpoint_Evaluation_split_<parent folder>_test_reduced/`, the folder of another split (Step 5.1).
+> The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the Stage 3 run (checkpoints 3, 6, 9 and 12), with `--iteration all`, `--batch_size 16` and the first 40 test sequences (`labels.json` reduced, `data/` linked). They were recorded on 2026-10-18 with `top_k: 2`, before the curves and the recall intervals, so the block of Step 5.6 keeps the report layout of that day (Step 4.13 shows the current one). Paths and rates are shown as the current code writes them, except the folder: `Checkpoint_Evaluation/` of the examples is now `Checkpoint_Evaluation_split_<parent folder>_test_reduced/`, the folder of another split (Step 5.1).
 
 ### Step 5.1 — `scripts/evaluation/evaluate_checkpoint.py`
 The script of every task (`classification_workflow.md`, Stage 5). Give the run as `--experiment_folder` and, if needed, another labelled split as `--test_data_folder` (with `labels.json` and `data/`). `--maximum_error_images_per_class_pair` turns the error images on (default 100000 per pair, `None` keeping the setting of the run); `--target_precisions` (several such as `0.99 0.95 0.90`) replaces the target precision of the run; the NMS settings are for detection only. The evaluation is written in `Checkpoint_Evaluation/` (`Checkpoint_Evaluation_split_<parent folder>_<split folder>/` for another split). Sequences longer than the run's `maximum_sequence_length` are left out with the red warnings of Step 2.9.
