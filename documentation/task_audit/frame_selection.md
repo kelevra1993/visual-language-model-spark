@@ -18,9 +18,7 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
 | M1 | Metric / Eval | Critical | Confirmed | `frame_selection_trainer.py:505-518,541-566`, `frame_selection_metrics.py:141-183` | Deployment confidence thresholds are fit on the test split, scored on the same test split, and exported directly to Triton (selection bias) |
-| B2 | Bug | High | Confirmed | `run_name.py:541-559`, `frame_selection_trainer.py:145-147`, `base_trainer.py:3348` | `unselected_category` is omitted from the run name, so resuming with a changed `unselected_category` silently overwrites `model.wanted_class_mask` with the old checkpoint's buffer |
 | B3 | Bug | High | Confirmed | `models/sequence/frame_selection_decoding.py:23,88-90` | `decode_hungarian_selection` clips probabilities at `1e-12` before `log`, creating gain saturation ties on confident frames and rank collapse (swapped picks) on low-probability frames |
-| B4 | Bug | High | Confirmed | `models/sequence/frame_selection_decoding.py:131-140` | `decode_greedy_selection` fills under-selected classes in fixed ascending class-index order rather than global probability order |
 | L2 | Learning | High | Confirmed (GB10) | `configurations/frame_selection/configuration_example.yaml:115,312`, `frame_selection_trainer.py:157-158` | Real `FrameSelector`: adding balanced CE to Hungarian log-odds (`F3`) jumped step-400 H_acc **`+13.34` pts** (`87.67 %` vs `74.33 %`) and step-1200 exact seq **`+8.00` pts** (`92.50 %` vs `84.50 %`); batch `Accuracy` masks collapse |
 | L3 | Learning | High | Confirmed | `configurations/frame_selection/configuration_example.yaml:135-146` | Default `random_left_right_flip: True` (`p = 0.5`) and `random_crop: True` (`p = 0.25`) risk corrupting orientation-dependent and framing-quality labels |
 | M2 | Metric / Eval | High | Confirmed | `sequence_dataset.py:175-193,315-338`, `frame_selection_metrics.py:148,165-177` | Dataset loader rejects any sequence missing a wanted class, so `low_confidence` thresholds are never calibrated against absent-class sequences |
@@ -32,13 +30,7 @@ Before reading the detailed breakdowns, use this table to triage the highest-imp
 
 ## Bugs
 
-In order to prevent silent EMA threshold mismatches, resume buffer corruption, and Hungarian/Greedy decoding defects, fix these verified bugs first.
-
-### B2. `Selection.unselected_category` is absent from the run name, silently corrupting `wanted_class_mask` on resume
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `configuration_processing/run_name.py:541-559`; `trainers/frame_selection_trainer.py:145-147`; `trainers/base_trainer.py:3348`
-- **Mechanism:** `build_frame_selection_sections` encodes only `FPC` and `SLW`. If `unselected_category` changes on resume, `load_state_dict` overwrites `model.wanted_class_mask` with the old checkpoint's buffer, causing `FrameSelector`'s selection loss and exported `model.get_unselected_class_index()` to disagree with `FrameSelectionTrainer.unselected_class_index`.
-- **Fix:** Encode `unselected_category` in the run name (or assert `model.get_unselected_class_index() == self.unselected_class_index` immediately after `load_state_dict`).
+In order to keep the Hungarian decoding exact and the deployed decoder checked, fix these verified bugs first.
 
 ### B3. `decode_hungarian_selection` clips probabilities at `1e-12` before `log`, creating gain saturation ties and low-probability swapped picks
 - **Severity:** High (regime-dependent; triggers when `|Δz| > 27.6` in FP32, `> 11–16` in FP16, or on very hard low-prob classes) · **Status:** Confirmed statically (on converged `Iteration_2000` synthetic shapes, `max|logit| = 19.12 < 27.6`, so all Hungarian variants tied at `98.17 %` / `95.50 %` exact)
@@ -47,12 +39,6 @@ In order to prevent silent EMA threshold mismatches, resume buffer corruption, a
   1. **Confident-frame saturation:** Whenever `p(f, u) < 1e-12` ($z_{f,c} - z_{f,u} \gtrsim 27.6$ in FP32, or as low as `11–16` in FP16 where `p(f, u)` underflows to `0.0`), gains saturate identically to `+27.631` and `linear_sum_assignment` breaks ties by arbitrary frame index instead of logit margin.
   2. **Low-probability rank collapse:** When all frames have `p(f, c) < 1e-12` for a hard class, `log(clip(p, 1e-12))` is constant `-27.631`, so `gains[f, c] = -27.631 - log(p(f, u))` ranks frames solely by **lowest unselected probability** — actively steering the Hungarian solver onto frames belonging to *other* wanted classes (swapped picks!).
 - **Fix:** Pass FP32 `class_logits` (or `log_softmax`) into the decoder so gains are exact `logits[:, wanted] - logits[:, [unselected]]` with zero underflow; if restricted to probabilities, lower `MINIMUM_PROBABILITY` to `np.finfo(np.float32).tiny` as an interim mitigation.
-
-### B4. `decode_greedy_selection` completes under-selected classes in fixed ascending class-index order
-- **Severity:** High · **Status:** Confirmed by static code proof (tied at `98.33 %` / `95.50 %` exact on converged `Iteration_2000` synthetic shapes where under-selection rarely triggered)
-- **Location:** `vision_training/models/sequence/frame_selection_decoding.py:131-140`
-- **Mechanism:** After trimming over-predicted classes, line 132 loops `for wanted_index, class_index in enumerate(wanted_class_indices):`. Class `0` can therefore steal a free frame with `p(f, c0) = 0.03` that class `1` strongly preferred at `p(f, c1) = 0.48` (merely because `p(f, u) = 0.49`), making Greedy Selection Accuracy depend on class order in `label_mapping.json`.
-- **Fix:** Sort all `(frame, deficient_class)` pairs by descending probability (or descending $p(f, c) / p(f, u)$) and assign globally.
 
 ### B5. Medium-severity SEL bugs
 - **Unvalidated `class_thresholds.json` class count & silent `[0.0] * W` fallback (`frame_selection_deployment.py:81-98,118-123`, Medium, Confirmed):** `build_decoding_settings` does not verify `len(class_thresholds) == len(wanted_class_indices)` or `unselected_class`; when a checkpoint is unevaluated, it sets `[0.0] * W`, marking every production pick high-confidence instead of `[None] * W` (fail-safe low-confidence) or refusing export.

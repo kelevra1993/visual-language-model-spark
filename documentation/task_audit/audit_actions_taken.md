@@ -88,3 +88,5 @@ If you are looking for a finding that left [frame_selection.md](frame_selection.
 | Finding | Status | Summary |
 |---|---|---|
 | L1, selection loss on raw logits | Implemented | The selection loss takes the log-odds against the unselected class, the gain of the Hungarian decoding, unchanged by a per-frame offset. |
+| B2 | Implemented | Loading a checkpoint whose unselected class differs from 'Selection.unselected_category' stops with both classes named; no run name token. |
+| B4 | Implemented | The greedy decoding completes the short classes by decreasing probability over every free frame and short class, whatever the class order. |

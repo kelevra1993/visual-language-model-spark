@@ -35,6 +35,7 @@ from vision_training.models.sequence.frame_selection_decoding import (NO_FRAME, 
                                                                       get_wanted_class_indices)
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.sequence_labelling_trainer import SequenceLabellingTrainer
+from vision_training.utilities.os_utilities import format_path_link
 from vision_training.utilities.visualization import build_frame_selection_image, convert_image_to_array
 
 # Title of the per-class table of the report
@@ -145,6 +146,35 @@ class FrameSelectionTrainer(SequenceLabellingTrainer):
         model = super().build_model()
         model.wanted_class_mask[self.unselected_class_index] = 0.0
         return model
+
+    def load_model(self, iteration: int) -> None:
+        """
+        Loads a checkpoint of the run (resumed training, evaluation of a checkpoint), then checks that the unselected
+        class saved with its weights (the 'wanted_class_mask' buffer) is the one 'Selection.unselected_category' gives:
+        the setting gives no token to the run name, and the checkpoint would otherwise silently replace the unselected
+        class of the configuration in the selection loss and the exports, while the evaluation decodes with the other.
+
+        Args:
+            iteration (int): The exact iteration number identifying the checkpoint to load.
+
+        Raises:
+            ValueError: If the checkpoint marks another unselected class than the configuration.
+        """
+        super().load_model(iteration=iteration)
+
+        # Unselected class of the checkpoint against the one of the configuration
+        checkpoint_unselected_class_index = self.model.get_unselected_class_index()
+        if checkpoint_unselected_class_index != self.unselected_class_index:
+            checkpoint_class_name = self.class_names[checkpoint_unselected_class_index]
+            unselected_category = self.model_configuration["Selection"]["unselected_category"]
+            raise ValueError(f"The checkpoint of iteration {iteration} marks the class {checkpoint_class_name!r} "
+                             f"({checkpoint_unselected_class_index}) as unselected, but "
+                             f"'Selection.unselected_category' ({unselected_category!r}) gives the class "
+                             f"{self.class_names[self.unselected_class_index]!r} ({self.unselected_class_index}): the "
+                             f"unselected class of a run is saved with its weights and cannot change. Keep the value "
+                             f"the run was trained with (the category of the class {checkpoint_class_name!r}), or "
+                             f"train a new run with another 'ExperimentConfiguration.run_name_suffix' or "
+                             f"'experiment_folder' : {format_path_link(path=self.weights_directory)}")
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """

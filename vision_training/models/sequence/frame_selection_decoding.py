@@ -102,10 +102,11 @@ def decode_greedy_selection(probabilities: np.ndarray, unselected_class_index: i
                             frames_per_class: int) -> np.ndarray:
     """
     Chooses the frames of every wanted class with the greedy rule: every frame takes its most probable class, a wanted
-    class taken by too many frames keeps the most probable ones (the others becoming unselected), then a wanted class
-    taken by too few frames is completed, class by class in class order, with the unselected frames most probable for
-    it. Cheaper than the Hungarian assignment, it can give a frame to a class that only slightly prefers it over
-    another class that has no better frame.
+    class taken by too many frames keeps the most probable ones (the others becoming unselected), then the classes
+    taken by too few frames are completed with the unselected frames, every pair of a free frame and a class still
+    short of frames taken by decreasing probability of the class in the frame, so that the order of the classes in the
+    label mapping changes nothing. Cheaper than the Hungarian assignment, it can give a frame to a class that only
+    slightly prefers it over another class that has no better frame.
 
     Args:
         probabilities (np.ndarray): The [T, K] class probabilities of every frame of the sequence.
@@ -128,16 +129,22 @@ def decode_greedy_selection(probabilities: np.ndarray, unselected_class_index: i
         class_frames.append(ordered_frames[:frames_per_class].tolist())
         frame_labels[ordered_frames[frames_per_class:]] = unselected_class_index
 
-    # Every class still short of frames takes the unselected frames most probable for it, class by class
-    for wanted_index, class_index in enumerate(wanted_class_indices):
-        number_missing_frames = frames_per_class - len(class_frames[wanted_index])
-        if number_missing_frames <= 0:
+    # Pairs of an unselected frame and a wanted class still short of frames, in class then frame order for the ties
+    short_wanted_indices = [wanted_index for wanted_index in range(len(wanted_class_indices))
+                            if len(class_frames[wanted_index]) < frames_per_class]
+    free_frames = np.flatnonzero(frame_labels == unselected_class_index)
+    pair_wanted_indices = np.repeat(a=np.array(object=short_wanted_indices, dtype=np.int64), repeats=len(free_frames))
+    pair_frames = np.tile(A=free_frames, reps=len(short_wanted_indices))
+    pair_class_indices = np.array(object=wanted_class_indices, dtype=np.int64)[pair_wanted_indices]
+    pair_probabilities = probabilities[pair_frames, pair_class_indices]
+
+    # Every pair taken by decreasing probability, while its frame is free and its class still short of frames
+    for pair_index in np.argsort(a=-pair_probabilities, kind="stable").tolist():
+        wanted_index, frame_index = int(pair_wanted_indices[pair_index]), int(pair_frames[pair_index])
+        if frame_labels[frame_index] != unselected_class_index or len(class_frames[wanted_index]) >= frames_per_class:
             continue
-        free_frames = np.flatnonzero(frame_labels == unselected_class_index)
-        completing_frames = free_frames[np.argsort(-probabilities[free_frames, class_index],
-                                                   kind="stable")][:number_missing_frames]
-        class_frames[wanted_index] += completing_frames.tolist()
-        frame_labels[completing_frames] = class_index
+        class_frames[wanted_index].append(frame_index)
+        frame_labels[frame_index] = wanted_class_indices[wanted_index]
     return order_selected_frames(probabilities=probabilities, class_frames=class_frames,
                                  wanted_class_indices=wanted_class_indices, frames_per_class=frames_per_class)
 
