@@ -12,7 +12,7 @@ The outputs come from three sources, listed in the table below.
 
 The run configuration is the synthetic configuration with 5000 iterations instead of 2000, an evaluation every 500 instead of 250, MLflow on and the folder `experiments/workflow_runs`. It keeps the augmentation probabilities of that time (0.3, now 0.25; `random_haze` the only type on) and loaded one mask per object (`Data.instance_index_maps` did not exist). The dataset was generated again on 2026-11-18 with 35 classes, textured backgrounds, low contrast, smaller, cut and occluded shapes.
 
-> The CPU examples predate the changes below; the 5000-iteration run shows the first four, the Neck and instance index map changes leave the outputs unchanged, and the last one changes the size tables.
+> The CPU examples predate the changes below; the 5000-iteration run shows the first four, the Neck and instance index map changes leave the outputs unchanged, and the object size change alters the size tables.
 > - Region proposal NMS 0.7 and detector NMS 0.5 (were 0.5 and 0.8); `RegionProposal.background_iou_threshold.min: 0.0`.
 > - Mask and box `Mean Average Recall` tables, `evaluation.original_resolution`, and IoU 0.95 columns (`351a4d1`); column and scalar counts below are those of that time.
 > - Mask overlaps paste 64 masks at a time at 512 pixels (`MASK_OVERLAP_REFERENCE_PIXELS`), where Step 4.5 pastes 16.
@@ -20,6 +20,9 @@ The run configuration is the synthetic configuration with 5000 iterations instea
 > - A `Neck` section (`type: "none"`, no layer).
 > - One instance index map per image (`Data.instance_index_maps: True`, Step 2.9), expanded into the same masks (Step 3.7).
 > - Five object sizes relative to the image side instead of the COCO small, medium and large (`object_detection_workflow.md`, Step 4.14), and the anchor recall of the training and test splits at the first launch only, with `anchor_recall.png` (Step 2.18). The size tables and columns of Stage 4 keep the COCO sizes of that time.
+> - Training and validation passes computing the losses only: no regrouping by image, no final detections and no detection masks (Steps 3.9 and 3.16). Step 3.9 shows the per-proposal outputs of that time.
+> - Final detections leaving out the boxes clipped by the image window to no width or height, so no empty box reaches the mask heads (Step 4.4).
+> - `Optimization.weight_initialization` (`"pytorch"`, the PyTorch default, in the shipped files), which leaves the outputs unchanged (Step 2.12).
 >
 > The synthetic configuration uses blocks of 16 and 32 filters, two anchor scales per level, mask heads `[3, 32]`, batch 64 and 2000 iterations; its detector settings are in the Configuration Keys table. The finished INS benchmark (`documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md`) kept settings that are not shipped.
 
@@ -43,11 +46,12 @@ batch   images [64, 3, 512, 512] · instance_index_maps [64, 512, 512] · boxes,
 Backbone ─► block 5 [64, 32, 16, 16] · block 6 [64, 32, 8, 8] · block 7 [64, 32, 8, 8]      the detector of DET
    ▼ RegionProposal per level: 2304 anchors, RPN losses; joint selection: 500 proposals per image (250 in evaluation)
    ▼ training: + ground truth boxes, 128 proposals per image sampled, at most 64 positive (IoU >= 0.5)
-DetectionHead per level: RoIAlign 7x7 ─► logits [64, 128, 36] · offsets [64, 128, 36, 4] ─► detection losses
+DetectionHead per level: RoIAlign 7x7 ─► logits [64 x 128, 36] · offsets [64 x 128, 36, 4] ─► detection losses
 MaskHead of the level of every positive proposal: RoIAlign 14x14 ─► 3 conv x 32 ─► ConvTranspose2d 2x2 ─► 28x28
    ─► 1x1 conv ─► logits [R, 36, 28, 28] ─► mask_loss: BCE of the channel of the ground truth class against the
    matched ground truth mask cropped to the proposal by RoIAlign 28x28 (aligned), thresholded at 0.5
-   ▼ evaluation: postprocess_detections (score >= 0.05, 0.5 deployed, greedy NMS 0.5, top 100), mask heads on the boxes
+   ▼ evaluation: postprocess_detections (empty boxes dropped, score >= 0.05, 0.5 deployed, greedy NMS 0.5, top 100),
+     mask heads on the boxes
 final_detection_boxes [B, 100, 4] · _scores · _labels · final_detection_masks [B, 100, 28, 28], detected class
    ▼ paste_instance_masks into 512 x 512 at the boxes, >= mask_threshold 0.5, mask IoU with the ground truth masks
 evaluate_detections on the masks, then on the boxes ─► mAP@0.5 / 0.75 / 0.95 / [0.5:0.95] · by size · mAR · per class
@@ -107,7 +111,7 @@ Before changing the synthetic configuration, look at the keys below: they change
 | `ExperimentConfiguration.evaluation.original_resolution` | False | True scores boxes and masks on the original test images |
 | `Neck`, `RegionProposal`, `Detector`, `DetectionLevels.<level>.anchors` ... | `"none"`, `"joint"`, background min 0.0, `"iou"`, learning rate 2e-4 (DET: `"feature_pyramid"`, `"per_level"`, 0.1, `"distance_iou"` 0.6, 1e-3) | the detector (`object_detection_workflow.md`) |
 | `Detector.inference.score_threshold`, `maximum_detections` | 0.5, 100 | the deployed detections, each with its mask, at this threshold for the classes without a class threshold |
-| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.99 | detections kept for the mAP; precision of the class thresholds, on the mask APs, built into the export and the confusion matrix (`null`: no class thresholds, every class at `Detector.inference.score_threshold`) |
+| `ExperimentConfiguration.evaluation.score_threshold`, `target_precision` | 0.05, 0.9 | detections kept for the mAP; precision of the class thresholds, on the mask APs, built into the export and the confusion matrix (`null`: no class thresholds, every class at `Detector.inference.score_threshold`) |
 
 ### What A Run Writes
 Whenever a run is launched or a checkpoint evaluated, the table below lists what reaches the run folder, TensorBoard and MLflow.
@@ -119,7 +123,7 @@ Whenever a run is launched or a checkpoint evaluated, the table below lists what
 | every evaluation | `Evaluation/evaluation_summary.csv` (one row per checkpoint, `ema_` columns) and `evaluation_curves.png` |
 | every `weight_saving_iterations` checkpoint | `Evaluation/Iteration_<n>/`: `class_metrics.csv` (box and `mask_` columns, Step 4.8), `class_thresholds.json`, `confusion_matrix.csv` and `.png` (matched by mask IoU 0.5), `proposal_recall.csv`, `Samples/`, `Errors/` with `error_dumps`, the same in `EMA/` |
 | `Results.txt` | one report per evaluation (two with EMA), nine tables (Step 4.7) |
-| TensorBoard | `Train`: total loss and five losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, ..., `Loss/Mask`), learning rate; `Test` and `Test_EMA`: 126 evaluation scalars for 20 classes as `Test <name>` (`Test Mask mAP@0.5/area`), 8 samples as `Test Samples/<image>`, confusion matrix as `Test Images/Confusion Matrix` |
+| TensorBoard | `Train`: total loss and five losses in the `Loss` section (`Loss/Total`, `Loss/RPN Classification`, ..., `Loss/Mask`), learning rate; `Test` and `Test_EMA`: the box and mask evaluation scalars as `Test <name>` (`Test Mask mAP@0.5/area`; 126 for 20 classes in the run of Stages 3 to 5, Step 4.10), 8 samples as `Test Samples/<image>`, confusion matrix as `Test Images/Confusion Matrix` |
 
 The two runs this document quotes give the results below at their last checkpoint.
 
@@ -168,7 +172,9 @@ main()                                                     give an instance_segm
 │   │   └── get_detection_dataloaders(load_instance_masks=True, load_instance_index_maps=...,
 │   │                                 load_original_instances=...) -> CocoDetectionDataset + build_native_loader
 │   ├── build_model() -> InstanceSegmenter: TwoStageDetector + MaskFineInputs + MaskHead per level
+│   ├── initialize_weights()                               Optimization.weight_initialization: PyTorch default or He
 │   ├── initialise_pretrained_components() / build_optimizer() / get_tracked_metrics()   5 losses + Total Loss
+│   ├── print_experiment_information() / release_shared_manifests()   parsed labels.json files freed
 │   ├── print_summary() / estimate_export_sizes() / diagnosis modes (exit)
 │   ├── analyse_training_data()                            anchor recall on the boxes of the segmentations, first launch
 │   └── restore_last_model()
@@ -406,7 +412,7 @@ The same 8 test images every evaluation, spread over the test split (`object_det
 Here the sample identifiers are `{1, 4, 6, 9, 12, 15, 17, 20}`.
 
 ### Step 2.12 — `build_model()` → `InstanceSegmenter.__init__()`
-`InstanceSegmenter` is a `TwoStageDetector` (`object_detection_workflow.md`, Steps 2.12 to 2.16) with one more `ModuleDict`, `mask_heads_dictionary`: one `MaskHead` per level, built by `_build_mask_heads_dictionary()`. With `MaskHead.shared: True` it holds one head keyed `shared`. That head pools every box from its own level (`pool_box_features()`) and runs once on all boxes (`predict_from_pooled_features()`, through `predict_box_mask_logits()`).
+`InstanceSegmenter` is a `TwoStageDetector` (`object_detection_workflow.md`, Steps 2.12 to 2.16) with one more `ModuleDict`, `mask_heads_dictionary`: one `MaskHead` per level, built by `_build_mask_heads_dictionary()`. With `MaskHead.shared: True` it holds one head keyed `shared`. That head pools every box from its own level (`pool_box_features()`) and runs once on all boxes (`predict_from_pooled_features()`, through `predict_box_mask_logits()`). `BaseTrainer.__init__()` then draws the starting weights of the whole model, mask heads included, with `Optimization.weight_initialization` (`object_detection_workflow.md`, Step 2.12).
 
 **Example: the children of the model and their parameters**
 ```text
@@ -456,6 +462,8 @@ tracked metrics: {'total_loss': 'Total Loss', 'region_proposal_classification_lo
 ```
 
 ### Step 2.15 — `print_experiment_information()` (→ `describe_split()` → `count_split_images_and_annotations()`)
+The split lines are the last reader of the parsed `labels.json` files. Right after the panel, `release_shared_manifests()` frees them and gives their heap memory back (1.2 GB for the three splits of `synthetic_shapes`), the datasets keeping their packed records (Step 2.9).
+
 **Example output**
 ```text
 --------------------------------------
@@ -547,7 +555,7 @@ MLflow Run Created In The Experiment 'instance_segmentation' : 4c0f509b4cfd43cca
 The identifiers go to `<run>/mlflow_run.json`, so a resumed run logs to the same MLflow run and a standalone evaluation tags its run with it (`evaluation_of`, Stage 5).
 
 ### Step 3.4 — `save_model()` → `save_checkpoint()`
-Saved right after the training step of every multiple of 250, so checkpoint N holds N steps (`classification_workflow.md`, Step 3.6). It names the source run of the four transferable components (`pretrained_backbone`, `pretrained_region_proposer_dictionary`, `pretrained_detector_heads_dictionary`, `pretrained_mask_heads_dictionary`, None here) and saves `exponential_moving_average_state`. Current checkpoints also name the source run of the neck (`pretrained_neck`).
+Saved right after the training step of every multiple of 250, so checkpoint N holds N steps (`classification_workflow.md`, Step 3.6). It names the source run of the four transferable components (`pretrained_backbone`, `pretrained_region_proposer_dictionary`, `pretrained_detector_heads_dictionary`, `pretrained_mask_heads_dictionary`, None here) and saves `exponential_moving_average_state`. Current checkpoints also hold `pretrained_backbone_blocks` (`classification_workflow.md`, Step 2.19) and name the source run of the neck (`pretrained_neck`).
 
 **Example: the checkpoints and the keys of the last one**
 ```text
@@ -590,7 +598,7 @@ Geometric augmentations move the masks with the image (`InterpolationMode.NEARES
 ### Step 3.9 — `forward_pass()` → `InstanceSegmenter.forward(ground_truth_bounding_boxes=..., ground_truth_labels=..., ground_truth_masks=...)`
 `forward()` returns the outputs of `forward_instance_segmentation_stages()`. It runs `forward_detection_stages()` (Step 3.10), then with the ground truth `compute_proposal_mask_loss()` (Steps 3.11 to 3.13), and in evaluation mode without ground truth `predict_detection_masks()` (Step 4.3). Boxes without masks raise `ValueError: The instance segmenter needs the ground truth masks with the ground truth boxes.` The trainer sums every `_loss` key, each times its `Optimization.loss_weights` weight (1 in the shipped configurations).
 
-**Example: the outputs of the first iteration of the CPU run**
+**Example: the outputs of the first iteration of the CPU run** (recorded when the training pass still grouped the head outputs by image; the current one returns the five losses only)
 ```text
 classification_scores                 (2, 128, 21) float32
 sliced_origins                        (2, 128) int64
@@ -742,7 +750,7 @@ first detections: boxes [[3.7, 264.9, 60.7, 388.8], [3.7, 200.7, 60.3, 324.7], [
 After 12 iterations the probabilities stay near 0.5: a pasted mask is a rough blob in the middle of its box.
 
 ### Step 4.4 — `postprocess_detections()`
-The post-processing of DET, unchanged (`object_detection_workflow.md`, Step 4.4), with greedy NMS (`"iou"`). The exported `InferenceInstanceSegmenter` runs it as one call over the batch (`suppress_stacked_groups()`). The CPU run keeps 100 detections per image at 0.05, none at 0.5. At iteration 5000, 45,049 test detections reach 0.5.
+The post-processing of DET, unchanged (`object_detection_workflow.md`, Step 4.4), with greedy NMS (`"iou"`). A box clipped by the window to no width or height never becomes a detection, so the mask heads never get an empty box. The exported `InferenceInstanceSegmenter` runs it as one call over the batch (`suppress_stacked_groups()`). The CPU run keeps 100 detections per image at 0.05, none at 0.5. At iteration 5000, 45,049 test detections reach 0.5.
 
 ### Step 4.5 — `accumulate_evaluation_batch()` → `gather_image_detections()` → `compute_mask_overlaps()`
 For every image, `gather_image_detections()` keeps the valid detections with two more entries.
