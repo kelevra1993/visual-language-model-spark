@@ -6,7 +6,6 @@ If you want to understand issues that affect every task built on the repository'
 - [Task Audit Files](#task-audit-files)
 - [Priority Overview](#priority-overview)
 - [Learning Hindrances](#learning-hindrances)
-- [Metric And Evaluation Hindrances](#metric-and-evaluation-hindrances)
 - [Performance, Throughput, And Memory Optimizations](#performance-throughput-and-memory-optimizations)
 - [Verified Non-Issues](#verified-non-issues)
 
@@ -34,17 +33,14 @@ To inspect findings specific to one vision task rather than shared infrastructur
 
 ## Priority Overview
 
-Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across learning hindrances, metric distortions, and speed or memory optimizations.
+Before reading the detailed breakdowns, use this summary table to triage the highest-impact shared findings across learning hindrances and speed or memory optimizations.
 
 | ID | Category | Severity | Status | Location | Summary |
 |---|---|---|---|---|---|
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L4 | Learning | High | Confirmed | `augmentations.py:1308-1379`, `classification_dataset.py:149` | `random_crop` zooms into the image after its CPU downsampling, and the geometric types resample it one after the other |
 | L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
-| M1 | Metric / Eval | High | Confirmed | `loaders.py:51,157,359,423,508`, datasets | Test DataLoaders default to `shuffle=True`, causing non-deterministic `Errors/` dumps, permuted `predictions.csv`, and sequence padding blow-up |
-| M2 | Metric / Eval | Medium-High | Confirmed | `recall_intervals.py:203-227` | Korn-Graubard bootstrap CI degenerates to pixel-level effective sample size when a few groups share identical recall in `(0, 1)`; `np.nanvar` uses `ddof=0` |
 | L6 | Learning / Metric | Medium | Confirmed / Fix Revised (GB10) | `weight_averaging.py:22,138-149` | Copying live BN into EMA **hurt `-11.06` pts** at step 1000 (`45.63 %` vs `56.69 %`); only `update_bn` (50 batches) improved EMA (`+2.28` pts -> `58.97 %` while moving; neutral once converged) |
 | P4 | Performance | High | Confirmed (GB10) | `main.py`, `base_trainer.py:365-395,836-843` | `torch.compile(default)` on NCHW cuts step time `-16.7 %` and peak VRAM `-24.9 %` on GB10; eager `channels_last` cuts `-12.0 %`; TF32+benchmark cuts FP32 `-12.7 %` |
 | P5 | Performance / Memory | High | Confirmed | `main.py:60-68`, `manifest_cache.py:54-70`, `base_trainer.py:408-444` | `read_manifests_once()` holds 11–15 GiB of parsed manifests through model init and inside `benchmark_speed()` / `view_input_images()` |
@@ -58,12 +54,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Learning Hindrances
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
-
-### L4. `random_crop` runs after CPU downsampling, and the geometric augmentations resample one after the other
-- **Severity:** High · **Status:** Confirmed statically
-- **Location:** `vision_training/data/augmentations.py:1308-1379`; `vision_training/data/classification/classification_dataset.py:149`
-- **Mechanism:** Images are downsampled on CPU to `image_size` before GPU cropping zooms back in, discarding high-frequency detail from the source file and stacking up to 4–6 sequential bilinear resamplings when multiple geometric augmentations fire together.
-- **Fix:** Crop before resizing, and compose affine geometric transforms (`rotation`, `translation`, `scale`, `perspective`) into a single `grid_sample` resampling pass.
 
 ### L5. `preprocess_image` downsamples with `cv2.INTER_LINEAR` (no antialiasing) across all non-tiled tasks
 - **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+0.83` points Top-1 at `512 -> 384 px`)
@@ -88,31 +78,6 @@ Whenever convergence is slower than expected or validation metrics plateau early
 - **Custom losses run inside `bfloat16` autocast (`base_trainer.py:2974-2975`, Medium, Confirmed):** `forward_pass` wraps both network execution and task losses in `bfloat16` (7-bit mantissa), risking rounding noise in custom losses (IoU/CIoU, Dice, Focal, Barlow Twins, SimCLR, AE tag losses) unless explicitly upcast to FP32.
 - **Photometric augmentations include black letterbox padding (`augmentations.py:1732-1743,2045-2048`, `device_image_operations.py:180-206`, Medium, Confirmed):** Contrast mean and CLAHE tile CDFs include black `0.0` padding bars, distorting real-pixel contrast and brightening padding bars that remain exact `0` at test/deployment time.
 - **Checkpoint resume omits RNG and DataLoader epoch state (`checkpointing.py:266-270`, Medium, Confirmed):** Frequently resumed runs restart shuffling from the beginning of the dataset.
-
----
-
-## Metric And Evaluation Hindrances
-
-If evaluation reports vary between runs or confidence intervals look suspiciously narrow, check these shared evaluation mechanisms.
-
-### M1. Test DataLoaders default to `shuffle=True` and all datasets pre-shuffle in `__init__`
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/data/loaders.py:51,157,359-360,423,508-509`; `coco_dataset.py:262-263`, `classification_dataset.py:113-114`, `segmentation_dataset.py:117-118`, `sequence_dataset.py:342-343`, `sequence_pair_dataset.py:116-117`
-- **Mechanism:** None of the task loader builders pass `shuffle=False` for the test split.
-  1. `Errors/` dumps (`maximum_per_class_pair: 20`) capture a different random subset at every checkpoint, and `predictions.csv` rows are randomly permuted across runs.
-  2. Shuffling variable-length test sequences mixes 5-frame and 50-frame sequences in the same batch, multiplying padding compute and memory fragmentation during test evaluation.
-- **Fix:** Pass `shuffle=False` to every test dataset and test DataLoader (and optionally sort test sequences by length for minimal padding). Keep `shuffle=True` for validation, which scores a single batch per validation step.
-
-### M2. Korn-Graubard bootstrap recall interval degenerates to pixel-level effective sample size on identical groups
-- **Severity:** Medium-High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/evaluation/recall_intervals.py:203-227`
-- **Mechanism:** When $G > 1$ groups (for example 2 segmentation images with 10 000 pixels each) share identical recall in `(0, 1)`, `has_variance` is `False`, setting `independent_sizes = present_samples` (`20 000` pixels instead of `2` images) and yielding an effective sample size of ~`476` — a falsely tight ±4.50 percentage-point interval from only 2 images. Additionally, `np.nanvar` uses `ddof=0` instead of `ddof=1`.
-- **Fix:** Fall back to `present_groups` (clusters) rather than `present_samples` when variance is zero, add a cluster-level floor for small $G$, and use `ddof=1` when at least 2 valid resamples exist.
-
-### M3. Minor shared reporting inconsistencies
-- **`iterations_per_epoch` and MLflow `number_training_samples` count unfiltered manifests (`split_description.py:31-88`, `base_trainer.py:1332-1348,2752-2755`, Medium, Confirmed):** When `label_mapping.json` filters out unmapped categories, epoch length is over-reported even though `len(self.train_dataloader)` is already known.
-- **Inconsistent `class_names` split source (`coco_split_trainer.py:30-32` vs other trainers, Medium, Confirmed):** Detection, instance segmentation, and keypoints read `class_names` only from `test/labels.json`, whereas classification, segmentation, and sequence trainers read from `train/labels.json`. A category missing from `test/labels.json` degrades `class_names` to raw integer strings and breaks name-based class-layer transfer.
-- **EMA evaluation metrics depressed by lagged BN stats (Medium-High):** See [L6](#l6-ema-double-smooths-batchnorm-running-statistics-with-a-5-000-step-lag).
 
 ---
 
