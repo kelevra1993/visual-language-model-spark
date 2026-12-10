@@ -7,6 +7,8 @@ criterion of its final NMS suppresses the detections of the evaluation, and the 
 never become detections of the evaluation, which match those of the deployed detector. The training targets returned
 for the training target viewer are those the losses were computed on. As the teacher of a knowledge distillation, the
 detector classifies the boxes of its student with the heads of the level of their best anchor (classify_proposals).
+The training and validation passes skip the decoded boxes, the regrouping by image and the final detections they
+never read, at the losses recorded before.
 """
 
 import pytest
@@ -14,13 +16,21 @@ import torch
 
 from unittest.mock import patch
 
-from tests.models.detection.test_detector_baseline import get_fixed_batch
+from tests.models.detection.test_detector_baseline import EXPECTED_TRAINING_LOSSES, get_fixed_batch
 from tests.testing_utilities import build_test_model, build_whole_input_windows
 from vision_training.deployment.export_specifications import compare_detections
 from vision_training.models.detection.inference_detector import InferenceDetector
 from vision_training.models.detection.postprocessing import postprocess_detections
+from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.models.detection.target_assignment import (batch_assign_targets_to_anchors,
                                                                 compute_best_anchor_overlaps)
+
+# Losses of the fixed batch in evaluation mode with ground truth (the validation pass), seed 5, recorded before the passes
+# with ground truth skipped the regrouping by image, the decoded boxes and the final detections they never read
+EXPECTED_VALIDATION_LOSSES = {"region_proposal_classification_loss": 0.6868340969085693,
+                              "region_proposal_localisation_loss": 0.9107653112982489,
+                              "detection_classification_loss": 1.7917532121115598,
+                              "detection_regression_loss": 0.5073973526570194}
 
 
 @pytest.mark.parametrize(argnames="neck_type", argvalues=["none", "path_aggregation"])
@@ -212,6 +222,50 @@ def test_padding_proposals_never_become_evaluated_detections() -> None:
         number_detections = int(eager_outputs["number_detections"][image_index])
         detection_proposals = eager_outputs["final_detection_proposal_indices"][image_index, :number_detections]
         assert bool(eager_outputs["sliced_valid_mask"][image_index, detection_proposals].all())
+
+
+def test_training_and_validation_passes_skip_the_unread_detections() -> None:
+    """
+    Verifies that the passes with ground truth, training and validation (evaluation mode), skip the work whose outputs
+    only the evaluation without ground truth reads, with the losses recorded before: the detection heads decode no box
+    in training mode, with one head per level as with the head shared by the levels, and neither the regrouping of the
+    head outputs by image (_rearrange_predictions_by_batch) nor the final detections (postprocess_detections) run, the
+    outputs holding the four losses alone. The evaluation without ground truth still gives its detections.
+    """
+    images, boxes, labels = get_fixed_batch()
+    windows = build_whole_input_windows(images=images)
+    shared_model = build_test_model(dtype=torch.float64, neck_type="path_aggregation", shared_detector=True).train()
+    with patch.object(target=TwoStageDetector, attribute="_rearrange_predictions_by_batch",
+                      side_effect=AssertionError("regrouped by image with ground truth")), \
+            patch(target="vision_training.models.detection.two_stage_detector.postprocess_detections",
+                  side_effect=AssertionError("final detections computed with ground truth")):
+        # Training and validation passes of the fixed batch, at the losses recorded before the skipped work, each on
+        # the freshly built detector, whose batch normalization statistics no training pass has moved
+        for training_mode, seed, expected_losses in [(True, 2, EXPECTED_TRAINING_LOSSES),
+                                                     (False, 5, EXPECTED_VALIDATION_LOSSES)]:
+            model = build_test_model(dtype=torch.float64).train(mode=training_mode)
+            torch.manual_seed(seed=seed)
+            with torch.no_grad():
+                stages = model.forward_detection_stages(input_tensor=images, image_windows=windows,
+                                                        ground_truth_bounding_boxes=boxes, ground_truth_labels=labels)
+            assert set(stages["model_output_dictionary"]) == set(expected_losses)
+            losses = {key: float(value) for key, value in stages["model_output_dictionary"].items()}
+            assert losses == pytest.approx(expected=expected_losses, rel=1e-9)
+            assert (stages["aggregated_detections_dictionary"]["detection_boxes"] is None) == training_mode
+
+        # The head shared by the levels decodes no box in training either
+        with torch.no_grad():
+            shared_stages = shared_model.forward_detection_stages(input_tensor=images, ground_truth_bounding_boxes=boxes,
+                                                                  ground_truth_labels=labels)
+        assert shared_stages["aggregated_detections_dictionary"]["detection_boxes"] is None
+        assert all(torch.isfinite(input=loss) for loss in shared_stages["model_output_dictionary"].values())
+
+    # The evaluation without ground truth regroups the head outputs and gives the final detections
+    model.eval()
+    with torch.no_grad():
+        outputs = model(input_tensor=images, image_windows=windows)
+    assert {"classification_scores", "detection_boxes", "sliced_origins", "final_detection_boxes"} <= set(outputs)
+    assert not any(key.endswith("_loss") for key in outputs)
 
 
 def test_training_targets_are_those_the_losses_were_computed_on() -> None:

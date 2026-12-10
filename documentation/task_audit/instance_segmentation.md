@@ -20,7 +20,7 @@ Before reading the detailed findings, use this summary table to triage the highe
 |---|---|---|---|---|---|
 | B1 | Bug | Critical | Confirmed | `model_transfer.py:44,134-136,526-546`, `instance_segmentation_checks.py:242-250`, `instance_segmenter.py:63-74` | `MaskHead.pretrained` is completely unusable for the default benchmark-winning Design A architecture (`mask_fine_inputs` sits outside `mask_heads_dictionary`); Design B transfer skips channel-width validation |
 | P1 | Performance / Memory | High (revised) | Confirmed / Fix Revised (GB10) | `instance_segmentation_trainer.py:38-39,308,377-420`, `mask_operations.py:82-109,149-188` | Hoist GT segment cuts outside chunk loop & return `prediction_areas`; **do NOT use a per-box Python ROI loop** (measured **`7.4×` SLOWER** at `512 px`: `1.347 s` vs `0.182 s`) |
-| P2 | Performance / Memory | High | Confirmed (GB10) | `mask_operations.py:41-51`, `instance_segmenter.py:280-285`, `two_stage_detector.py:525-531,719-721` | `build_mask_targets` measured `4.09 ms / 0.187 GiB` (`B=8, 1024 px, 15 inst`), scaling with `B` and instance count alongside inherited detector syncs |
+| P2 | Performance / Memory | High | Confirmed (GB10) | `mask_operations.py:41-51`, `instance_segmenter.py:280-285`, `two_stage_detector.py:719-721` | `build_mask_targets` measured `4.09 ms / 0.187 GiB` (`B=8, 1024 px, 15 inst`), scaling with `B` and instance count alongside inherited detector syncs |
 | B2 | Bug | Low | Refuted (PyTorch 2.14) | `instance_segmenter.py:280-294,311-345`, `mask_head.py:74,161,258-398`, `instance_segmentation_losses.py:26-27` | Empty `[0, C, H, W]` into `BatchNorm2d.train()` is a safe no-op on PyTorch 2.14.0+cu130 GB10 (zero NaNs, untouched running stats) |
 | B3 | Bug | High | Confirmed (GB10) | `models/instance_segmentation/mask_operations.py:71-79,82-109` | `paste_instance_masks` leaks `18 756` non-zero pixels outside a `512×512` box (`8 024` pixels `>= 0.3`, peak `0.4727`) |
 | L1 | Learning | High | Confirmed / Fix Revised (GB10) | `mask_head.py:168-198,294-308`, `instance_segmentation_losses.py:31-32`, `configuration_example.yaml:110-120,437-443` | Reproduced Design A's `-1.63` Box drop (`+7.10` Mask); **upsample BN & `reg_w=2` refuted** (`-2.09` to `-4.43` Box); **`0.5×` aux FPN mask + `beta=0.0, reg_w=0.25` (`H9`)** hit **`+3.15` EMA Box @0.5 / `+1.63` EMA Mask @[0.5:0.95]** |
@@ -30,7 +30,6 @@ Before reading the detailed findings, use this summary table to triage the highe
 | M2 | Metric / Eval | Low-Medium (revised) | Confirmed / Minor on converged (GB10) | `instance_segmentation_trainer.py:412-418`, `object_sizes.py:19,71,92` | 0-pixel empty masks stay high-score FPs misbinned to `Extra Small`, but affected only `3 / 36 536` (`0.008 %`) detections on converged `Iteration_6000` |
 | P3 | Performance / Memory | High | Confirmed | `mask_head.py:200-201,308`, `instance_segmentation_losses.py:30-31`, `instance_segmenter.py:400-401` | `mask_predictor` computes and retains all `C` class channels (`[R, C, M, M]`, 0.45–7.7 GiB) only to slice 1 class per RoI (`C×` waste) |
 | P4 | Performance / Memory | High | Confirmed (GB10) | `instance_segmentation_trainer.py:120-126,150-159`, `augmentations.py:889-934,1363-1543` | Expanding `instance_index_maps` before GPU geometric augs is `2.52×` slower at `B=8, 512 px, 15 inst` (`16.21 ms` vs `6.42 ms`); box H2D transforms are overwritten |
-| P5 | Performance | High | Confirmed | `base_trainer.py:2628-2637`, `instance_segmenter.py:238-250`, `two_stage_detector.py:957-970` | Validation-loss passes run full `postprocess_detections` AND a full `predict_detection_masks` pass on up to `B × 100` boxes, then discard all outputs |
 | P6 | Performance | High | Confirmed | `inference_instance_segmenter.py:95-140`, `mask_head.py:263-268`, `instance_segmenter.py:331-333` | Design B pools `skip_blocks_at_pool_size` redundantly `L` times (`3–4×`); export runs the full 129M-MAC/box mask branch on ~90 % empty padding slots up to `maximum_detections: 100` |
 
 ---
@@ -141,10 +140,10 @@ Because INS spends substantial time in test-split mask IoU evaluation, per-image
   4. **GB10 Benchmark Warning (`200` `512 px` images from `Iteration_6000`):** Replacing batched GPU pasting with a naive Python per-box ROI crop loop ran **`7.4×` SLOWER** (`1.347 s` vs `0.182 s`, `0.14×` speedup, `0.0` max IoU diff) because per-box CUDA kernel launch overhead swamps full-canvas batched `bmm` at `512 px`.
 - **Fix:** Keep batched GPU chunking; hoist GT segments and areas outside the chunk loop (largest win at `1024 px` / `12 MP`), return `prediction_areas` from `compute_mask_intersection_over_union`, and call `.cpu().tolist()` once per batch.
 
-### P2. ~136 GPU-to-CPU syncs and ~2.2 GiB of `uint8 -> float32` mask copies per training step in `build_mask_targets`
+### P2. ~72 GPU-to-CPU syncs and ~2.2 GiB of `uint8 -> float32` mask copies per training step in `build_mask_targets`
 - **Severity:** High (calibrated from Critical on GB10) · **Status:** Confirmed empirically on GB10 (`4.09 ms / 0.187 GiB` for `build_mask_targets` at `B=8, 1024 px, 15 inst`; scales with `B` and instance count)
-- **Location:** `mask_operations.py:41-51`; `instance_segmenter.py:280-285,383,392-394`; `two_stage_detector.py:525-531,719-721`
-- **Mechanism:** `build_mask_targets` loops over all `B = 64` images calling `torch.nonzero` (`64` CUDA syncs) and casting `[N_i, 1024, 1024]` `uint8` masks to `float32` (~`2.2 GiB`/step) purely to sample `28×28` targets — on top of `64` syncs in `_rearrange_predictions_by_batch` and `8` level-partition syncs.
+- **Location:** `mask_operations.py:41-51`; `instance_segmenter.py:280-285,383,392-394`; `two_stage_detector.py:719-721`
+- **Mechanism:** `build_mask_targets` loops over all `B = 64` images calling `torch.nonzero` (`64` CUDA syncs) and casting `[N_i, 1024, 1024]` `uint8` masks to `float32` (~`2.2 GiB`/step) purely to sample `28×28` targets — on top of `8` level-partition syncs.
 - **Fix:** Compute per-image GT mask offsets on CPU for zero-sync offset-batched `roi_align`, or sample directly from `uint8` masks / compact `instance_index_maps` via a compiled bilinear kernel.
 
 ### P3. `MaskHead.mask_predictor` computes and stores all `C` class channels only to slice 1 class (`C×` waste)
@@ -158,11 +157,6 @@ Because INS spends substantial time in test-split mask IoU evaluation, per-image
 - **Location:** `instance_segmentation_trainer.py:120-126,150-159`; `augmentations.py:764-786,889-934,1363-1543`
 - **Mechanism:** `prepare_batch` expands `[B, 1024, 1024]` index maps into `[N_i, 1024, 1024]` stacks *before* geometric augmentations even though every mask geometric op uses exact nearest-neighbor / permutation (lossless on integer `0..255` maps). Additionally, `augment_sample` runs synchronous H2D box transfers in `random_zoom_out`, `random_translation`, and `rotate` only to overwrite `bounding_boxes` with `compute_mask_bounding_boxes(instance_masks)` at line 920.
 - **Fix:** Keep `instance_index_maps` compact through geometric augmentations and skip box geometric transforms when `moves_instance_masks and keypoints is None`.
-
-### P5. Validation-loss passes execute wasted NMS + `predict_detection_masks` on up to `B × 100` boxes
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `base_trainer.py:2628-2637`; `instance_segmenter.py:238-250`; `two_stage_detector.py:957-970`
-- **Mechanism:** Validation checks only `if not self.training:`, running full NMS and full `103M MAC/box` mask inference on up to `4 000` boxes every `validation_iteration_ratio` steps only to discard them. Gate both on `not self.training and ground_truth_bounding_boxes is None`.
 
 ### P6. Redundant `L×` Design-B skip pooling, export padding slots, double RLE decode, and uncompiled `MaskHead`
 - **Severity:** High / Medium · **Status:** Confirmed (`P6a`, `P6b`, `P7`) / Hypothesis (`P8`)

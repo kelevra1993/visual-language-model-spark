@@ -7,7 +7,7 @@ every detection block by the TwoStageDetector, or once for all the blocks when t
 
 import torch
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 from torchvision.ops import roi_align
 from torch import nn
 
@@ -102,7 +102,7 @@ class DetectionHead(nn.Module):
                                                 device=self.device, dtype=self.dtype)
 
     def forward(self, proposal_boxes: torch.Tensor,
-                input_tensor: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+                input_tensor: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """
         Classifies and refines the sampled proposals of the one level this head reads, pooled from the feature map of
         that level. The shared head, which reads several levels, pools the proposals of every level with
@@ -114,8 +114,9 @@ class DetectionHead(nn.Module):
             input_tensor (torch.Tensor): Batched feature map from backbone of shape [Batch, Channels, Height, Width].
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: The class logits [K, number_classes], the box regressions
-                [K, number_classes, 4] and the refined boxes [K, number_classes, 4] of predict_from_pooled_features.
+            Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]: The class logits [K, number_classes], the box
+                regressions [K, number_classes, 4] and the refined boxes [K, number_classes, 4] of
+                predict_from_pooled_features, None in training mode.
 
         Raises:
             ValueError: If the head reads more than one level, the map of the proposals being then ambiguous.
@@ -156,10 +157,12 @@ class DetectionHead(nn.Module):
                          spatial_scale=self.spatial_scales[level_name], sampling_ratio=0, aligned=True)
 
     def predict_from_pooled_features(self, pooled_features: torch.Tensor, proposal_boxes: torch.Tensor
-                                     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+                                     ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """
         Predicts the class logits, the per-class box offsets and the refined boxes of pooled proposals, whatever the
         levels they were pooled from: the convolution block, the fully connected layers and the two output layers.
+        The refined boxes, read by the final detections only, are decoded in evaluation mode: in training mode the
+        losses read the offsets, and decoding the K x number_classes boxes of every step would be wasted.
 
         Args:
             pooled_features (torch.Tensor): The [K, Channels, Pool_Size, Pool_Size] pooled features
@@ -168,12 +171,12 @@ class DetectionHead(nn.Module):
                 followed by the corners, the boxes the offsets are applied to.
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+            Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]: A tuple containing:
                 - classification_scores (torch.Tensor): The predicted class logits of shape [K, number_classes].
                 - box_regressions (torch.Tensor): The predicted bounding box regressions of shape [K, number_classes,
                   4].
-                - detection_boxes (torch.Tensor): The final bounding box coordinates after
-                 applying regression offsets of shape [K, number_classes, 4].
+                - detection_boxes (Optional[torch.Tensor]): The final bounding box coordinates after
+                 applying regression offsets of shape [K, number_classes, 4], None in training mode.
         """
         # Convolutional Block: Process the pooled features
         # Input Shape: [K, Channels, Pool_Size, Pool_Size]
@@ -201,10 +204,10 @@ class DetectionHead(nn.Module):
         number_boxes = box_regressions.shape[0]
         box_regressions = box_regressions.reshape(number_boxes, self.number_classes, 4)
 
-        # The proposal_boxes have shape [K, 5] where the first column is the batch index.
-        # We slice [:, 1:] to extract the [K, 4] bounding box coordinates.
-        detection_boxes = apply_regression_predictions(
-            regression_predictions=box_regressions.detach(),
-            boxes=proposal_boxes[:, 1:])
-
+        # The final boxes of evaluation mode only, the training losses reading the offsets. The proposal_boxes have
+        # shape [K, 5] where the first column is the batch index, sliced [:, 1:] to extract the [K, 4] coordinates
+        if self.training:
+            return classification_scores, box_regressions, None
+        detection_boxes = apply_regression_predictions(regression_predictions=box_regressions.detach(),
+                                                       boxes=proposal_boxes[:, 1:])
         return classification_scores, box_regressions, detection_boxes

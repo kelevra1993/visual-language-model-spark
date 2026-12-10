@@ -164,8 +164,8 @@ class InstanceSegmenter(TwoStageDetector):
                 ground_truth_masks: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
         """
         Runs the two-stage detector, then the mask heads: on the positive sampled proposals with ground truth, giving
-        the mask loss, and in evaluation mode on the final detections, clipped to the window of their image, giving
-        their masks. Its stages are run by forward_instance_segmentation_stages.
+        the mask loss, and in evaluation mode without ground truth on the final detections, clipped to the window of
+        their image, giving their masks. Its stages are run by forward_instance_segmentation_stages.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] input images.
@@ -178,8 +178,8 @@ class InstanceSegmenter(TwoStageDetector):
 
         Returns:
             Dict[str, Any]: The output dictionary of the two-stage detector, with the 'mask_loss' when the ground truth
-                is given, and in evaluation mode the 'final_detection_masks' [B, K, M, M], the mask probabilities of
-                the detected class of every final detection (0 for the padding detections).
+                is given, and in evaluation mode without ground truth the 'final_detection_masks' [B, K, M, M], the
+                mask probabilities of the detected class of every final detection (0 for the padding detections).
 
         Raises:
             ValueError: If ground truth boxes are given without their masks, or the image windows are missing in
@@ -199,8 +199,9 @@ class InstanceSegmenter(TwoStageDetector):
         """
         Runs every stage of the instance segmenter: the stages of the two-stage detector (forward_detection_stages),
         then the mask heads on the positive sampled proposals with ground truth and on the final detections in
-        evaluation mode. Called by forward, and by the training target viewer ('view_training_targets'), which reads
-        the mask targets and the predicted masks of the positive proposals added to the training targets.
+        evaluation mode without ground truth. Called by forward, and by the training target viewer
+        ('view_training_targets'), which reads the mask targets and the predicted masks of the positive proposals added
+        to the training targets.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] input images.
@@ -213,7 +214,7 @@ class InstanceSegmenter(TwoStageDetector):
 
         Returns:
             Dict[str, Any]: The stages of forward_detection_stages, whose 'model_output_dictionary' gains the
-                'mask_loss' with ground truth and the 'final_detection_masks' in evaluation mode, and whose
+                'mask_loss' with ground truth and the 'final_detection_masks' in evaluation mode without it, and whose
                 'training_targets' gain, with ground truth, the outputs of compute_proposal_mask_loss other than the
                 loss ('mask_proposals', 'mask_labels', 'mask_matched_ground_truth_indices', 'mask_targets' and
                 'mask_logits').
@@ -243,8 +244,9 @@ class InstanceSegmenter(TwoStageDetector):
             model_output_dictionary["mask_loss"] = mask_outputs.pop("mask_loss")
             detection_stages["training_targets"].update(mask_outputs)
 
-        # Masks of the final detections
-        if not self.training:
+        # Masks of the final detections, given in evaluation mode without ground truth only, as the detections: the
+        # validation passes read the losses alone
+        if not self.training and ground_truth_bounding_boxes is None:
             model_output_dictionary["final_detection_masks"] = self.predict_detection_masks(
                 feature_maps=feature_maps, skip_feature_maps=skip_feature_maps,
                 model_output_dictionary=model_output_dictionary)

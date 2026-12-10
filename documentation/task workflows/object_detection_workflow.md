@@ -216,7 +216,7 @@ main()                                    entry point of every task, --configura
         │   │   │   ├── RegionProposalFilter.forward() -> select_best_proposals()
         │   │   │   ├── _prepare_detector_inputs()   add_ground_truth_proposals, assignment, sampling
         │   │   │   ├── _forward_detections() -> DetectionHead.forward()
-        │   │   │   ├── aggregate_detection_outputs() + _rearrange_predictions_by_batch()
+        │   │   │   ├── aggregate_detection_outputs()   no regrouping by image nor final detections with ground truth
         │   │   │   ├── assign_region_proposal_targets() + compute_region_proposal_losses()
         │   │   │   └── compute_detection_losses()
         │   ├── backward, then track_iteration_metrics() -> MetricTracker.accumulate() + log_to_tensorboard()
@@ -687,14 +687,14 @@ image 1: sampled labels {0: 124, 1: 3, 5: 1}
 ```
 
 ### Step 3.15 — `_forward_detections()` → `DetectionHead.forward()`
-Every proposal goes to the head of its level: `roi_align()` cuts its 7x7 map, the head gives a logit and offsets per class, applied to give one box per class (`detection_boxes`). A shared head (`Detector.shared`, `predict_level_detections()`) pools the proposals of every level from the map of their level, runs once on all of them, so its batch statistics cover every level, and splits the outputs back per level.
+Every proposal goes to the head of its level: `roi_align()` cuts its 7x7 map, the head gives a logit and offsets per class. In `eval()` mode the offsets are applied to give one box per class (`detection_boxes`); training reads the offsets only, so the boxes are not decoded (`None`). A shared head (`Detector.shared`, `predict_level_detections()`) pools the proposals of every level from the map of their level, runs once on all of them, so its batch statistics cover every level, and splits the outputs back per level.
 
-In the example, levels 5, 6 and 7 receive 244, 9 and 3 of the 256 sampled proposals (`detection_boxes (244, 10, 4)` on level 5).
+In the example, levels 5, 6 and 7 receive 244, 9 and 3 of the 256 sampled proposals (`box_regressions (244, 10, 4)` on level 5).
 
-### Step 3.16 — `aggregate_detection_outputs()` + `_rearrange_predictions_by_batch()`
-The level outputs are concatenated, then grouped by image.
+### Step 3.16 — `aggregate_detection_outputs()`
+The level outputs are concatenated. With ground truth (training and validation), only the losses are read (Steps 3.17 and 3.18), so nothing more runs. Without ground truth in `eval()` mode (Step 4.3), `_rearrange_predictions_by_batch()` groups them by image for the final detections.
 
-**Example output**
+**Example output** (recorded when the training pass still grouped them by image)
 ```text
 by image:   classification_scores (2, 128, 10)   box_regressions (2, 128, 10, 4)   detection_boxes (2, 128, 10, 4)
 ```
@@ -746,7 +746,7 @@ gradient norm: iteration 1: 42.3099   iteration 2: 40.7255   iteration 3: 33.939
 ```
 
 ### Step 3.21 — validation pass
-In the CPU run, at iteration 10, a validation batch runs in `eval()` mode with its ground truth: the filter keeps the inference numbers of proposals, the ground truth boxes are added (Step 3.14), and the detector returns its four losses.
+In the CPU run, at iteration 10, a validation batch runs in `eval()` mode with its ground truth: the filter keeps the inference numbers of proposals, the ground truth boxes are added (Step 3.14), and the detector returns its four losses. It decodes the boxes but skips the regrouping by image and the final detections, which validation never reads.
 
 **Example output: the CPU run**
 ```text

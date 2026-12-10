@@ -443,7 +443,8 @@ class TwoStageDetector(TaskModel):
                 - "sliced_origins" (torch.Tensor): Shape [total_proposals], the detection level of every proposal
                 - "sliced_valid_mask" (torch.Tensor): Shape [total_proposals], False for the padding copies of the
                   region proposal filter
-                - "detection_boxes" (Optional[torch.Tensor]): Shape [total_proposals, number_classes, 4]
+                - "detection_boxes" (Optional[torch.Tensor]): Shape [total_proposals, number_classes, 4], None in
+                  training mode, where the detection heads do not decode the boxes
                 - "sliced_labels" (Optional[torch.Tensor]): Shape [total_proposals] (only in training)
                 - "sliced_regression_targets" (Optional[torch.Tensor]): Shape [total_proposals, 4] (only in training)
                 - "sliced_matched_ground_truth_indices" (Optional[torch.Tensor]): Shape [total_proposals], the index
@@ -479,10 +480,12 @@ class TwoStageDetector(TaskModel):
                 aggregated_regression_targets.append(predictions["sliced_regression_targets"])
                 aggregated_matched_indices.append(predictions["sliced_matched_ground_truth_indices"])
 
+        # The refined boxes of the evaluation mode only, None for every level in training mode
+        decoded_boxes = all(level_boxes is not None for level_boxes in aggregated_detection_boxes)
         return {
             "classification_scores": torch.cat(tensors=aggregated_scores, dim=0),
             "box_regressions": torch.cat(tensors=aggregated_regressions, dim=0),
-            "detection_boxes": torch.cat(tensors=aggregated_detection_boxes, dim=0),
+            "detection_boxes": torch.cat(tensors=aggregated_detection_boxes, dim=0) if decoded_boxes else None,
             "sliced_batch_indices": torch.cat(tensors=aggregated_batch_indices, dim=0),
             "sliced_proposals": torch.cat(tensors=aggregated_proposals, dim=0),
             "sliced_origins": torch.cat(tensors=aggregated_origins, dim=0),
@@ -500,9 +503,10 @@ class TwoStageDetector(TaskModel):
         Re-arranges the flattened network predictions back into a batched list format.
 
         This method groups the predicted class scores, box regressions, final bounding boxes, the detection level
-        of every proposal and the mask of the valid proposals by their original batch index. This is particularly
-        useful during inference or metric calculation, where predictions need to be associated with their specific
-        input images.
+        of every proposal and the mask of the valid proposals by their original batch index. It runs in evaluation
+        mode without ground truth only (forward_detection_stages), where the final detections of every image and the
+        level of their proposal, read by the mask heads of the instance segmenter, need these batched predictions; the
+        training and validation passes read the losses alone and skip its loop over the images.
 
         Args:
             batch_size (int): The total number of images in the batch.
@@ -708,6 +712,7 @@ class TwoStageDetector(TaskModel):
                 outputs:
                 - "classification_scores" (torch.Tensor): Shape [K_scale, number_classes]
                 - "box_regressions" (torch.Tensor): Shape [K_scale, number_classes, 4]
+                - "detection_boxes" (Optional[torch.Tensor]): Shape [K_scale, number_classes, 4], None in training mode
                 - "sliced_labels" (Optional[torch.Tensor]): Shape [K_scale]
                 - "sliced_regression_targets" (Optional[torch.Tensor]): Shape [K_scale, 4]
                 - "sliced_proposals" (torch.Tensor): Shape [K_scale, 5]
@@ -758,7 +763,7 @@ class TwoStageDetector(TaskModel):
 
     def predict_level_detections(self, feature_maps: Dict[str, torch.Tensor],
                                  level_proposals: Dict[str, torch.Tensor]
-                                 ) -> Dict[str, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+                                 ) -> Dict[str, Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]:
         """
         Runs the detection heads on the proposals of every level, for the detection losses and the detections of the
         evaluation: the head of every level on the proposals of its level, even when it has none so that it stays in
@@ -772,9 +777,10 @@ class TwoStageDetector(TaskModel):
                 corners in network input pixels), keyed by level in the order of the feature maps, possibly empty.
 
         Returns:
-            Dict[str, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]: The [K_l, number_classes] class logits, the
-                [K_l, number_classes, 4] box regressions and the [K_l, number_classes, 4] refined boxes of the
-                proposals of every level, keyed by level.
+            Dict[str, Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]: The [K_l, number_classes] class
+                logits, the [K_l, number_classes, 4] box regressions and the [K_l, number_classes, 4] refined boxes of
+                the proposals of every level (None in training mode, DetectionHead.predict_from_pooled_features),
+                keyed by level.
         """
         # One head per level, each run on the proposals of its own level
         if not self.shared_detector:
@@ -790,9 +796,11 @@ class TwoStageDetector(TaskModel):
         head_outputs = detection_head.predict_from_pooled_features(
             pooled_features=pooled_features, proposal_boxes=torch.cat(tensors=list(level_proposals.values()), dim=0))
 
-        # Outputs split back into the proposals of every level, in level order
+        # Outputs split back into the proposals of every level, in level order, the refined boxes staying None in
+        # training mode, where the head does not decode them
         level_counts = [int(proposals.shape[0]) for proposals in level_proposals.values()]
-        split_outputs = [torch.split(output, split_size_or_sections=level_counts, dim=0) for output in head_outputs]
+        split_outputs = [[None] * len(level_counts) if output is None else
+                         torch.split(output, split_size_or_sections=level_counts, dim=0) for output in head_outputs]
         return {level_name: (split_outputs[0][level_position], split_outputs[1][level_position],
                              split_outputs[2][level_position])
                 for level_position, level_name in enumerate(level_proposals)}
@@ -905,23 +913,22 @@ class TwoStageDetector(TaskModel):
                 neck, the backbone blocks themselves without neck), the 'backbone_skip_dictionary' (the skip outputs
                 of the backbone keyed 'skip_<block>', empty for the detector), the
                 'aggregated_detections_dictionary' (see aggregate_detection_outputs), the 'training_targets'
-                (described below) and the 'model_output_dictionary', a unified dictionary containing:
+                (described below) and the 'model_output_dictionary', a unified dictionary containing, in evaluation
+                mode without ground truth only (the training and validation passes reading the losses alone):
                 - "classification_scores" (torch.Tensor): Shape [Batch, Post_NMS_Proposals, number_classes].
                 - "box_regressions" (torch.Tensor): Shape [Batch, Post_NMS_Proposals, number_classes, 4].
                 - "detection_boxes" (torch.Tensor): Shape [Batch, Post_NMS_Proposals, number_classes, 4].
                 - "sliced_origins" (torch.Tensor): Shape [Batch, Post_NMS_Proposals], the level of every proposal.
                 - "sliced_valid_mask" (torch.Tensor): Shape [Batch, Post_NMS_Proposals], False for the padding copies
                   of the region proposal filter, in the order of the head outputs.
-                - the final detections of postprocess_detections, in evaluation mode only, the padding copies giving
-                  none and the boxes clipped to the window of their image, as in the deployed InferenceDetector.
+                - the final detections of postprocess_detections, the padding copies giving none and the boxes
+                  clipped to the window of their image, as in the deployed InferenceDetector.
                 - "proposal_boxes", "proposal_levels" and "valid_proposal_mask" (torch.Tensor): The [Batch,
                   Post_NMS_Proposals, 4] filtered proposals, their level and the mask of the survivors of the
-                  suppression, in evaluation mode only, Post_NMS_Proposals being capped by the pre-NMS count and the
-                  number of anchors.
-                - "region_proposal_classification_loss" (Optional[torch.Tensor]): Scalar loss (if training).
-                - "region_proposal_localisation_loss" (Optional[torch.Tensor]): Scalar loss (if training).
-                - "detection_classification_loss" (Optional[torch.Tensor]): Scalar loss (if training).
-                - "detection_regression_loss" (Optional[torch.Tensor]): Scalar loss (if training).
+                  suppression, Post_NMS_Proposals being capped by the pre-NMS count and the number of anchors.
+                and, with ground truth only (training and validation), the four scalar losses
+                "region_proposal_classification_loss", "region_proposal_localisation_loss",
+                "detection_classification_loss" and "detection_regression_loss".
                 The 'training_targets' (None without ground truth) hold the targets the losses were computed on, for
                 the training target viewer ('view_training_targets'): the [A, 4] 'anchors' of every level with their
                 [A] 'anchor_levels', the [B, A] 'anchor_labels' (1 foreground, 0 background, -1 ignored), the
@@ -990,19 +997,23 @@ class TwoStageDetector(TaskModel):
         aggregated_detections_dictionary = self.aggregate_detection_outputs(
             detection_output_dictionary=detection_output_tensor_dictionary)
 
-        # TODO Function to be renamed
-        # Package the outputs into a unified dictionary for clean extraction
-        # Rearrange the flattened detections back into a batched list format
-        model_output_dictionary = self._rearrange_predictions_by_batch(
-            batch_size=input_tensor.shape[0],
-            detection_batch_indices=aggregated_detections_dictionary["sliced_batch_indices"],
-            prediction_tensors_dictionary=aggregated_detections_dictionary)
+        # The final detections are given in evaluation mode without ground truth only (test evaluation, teacher of a
+        # distillation): the training and validation passes read the losses alone, so that the regrouping by image,
+        # the NMS and the masks of the instance segmenter would be computed for nothing
+        model_output_dictionary = {}
+        if not self.training and ground_truth_bounding_boxes is None:
+            # TODO Function to be renamed
+            # Package the outputs into a unified dictionary for clean extraction
+            # Rearrange the flattened detections back into a batched list format
+            model_output_dictionary = self._rearrange_predictions_by_batch(
+                batch_size=input_tensor.shape[0],
+                detection_batch_indices=aggregated_detections_dictionary["sliced_batch_indices"],
+                prediction_tensors_dictionary=aggregated_detections_dictionary)
 
-        # At inference, turn the raw head outputs into the final thresholded, per-class NMS filtered detections clipped
-        # to the window of their image, with the greedy NMS or DIoU-NMS of 'Detector.nms_criterion', the padding copies
-        # of the proposal filter masked as in the deployed detector, since the NMS cannot remove identical boxes at a
-        # threshold of 1.0 nor empty boxes
-        if not self.training:
+            # Turn the raw head outputs into the final thresholded, per-class NMS filtered detections clipped to the
+            # window of their image, with the greedy NMS or DIoU-NMS of 'Detector.nms_criterion', the padding copies
+            # of the proposal filter masked as in the deployed detector, since the NMS cannot remove identical boxes
+            # at a threshold of 1.0 nor empty boxes
             model_output_dictionary.update(postprocess_detections(
                 classification_scores=model_output_dictionary["classification_scores"],
                 detection_boxes=model_output_dictionary["detection_boxes"],

@@ -5,19 +5,37 @@ truth without masks and the inference instance segmenter reproducing the eager m
 bilinear upsamplings, without and with the finer inputs of the mask heads (image branch, backbone skips, fusion
 convolutions), whose layers and channels are checked against the configuration, and with one mask head shared by the
 levels ('MaskHead.shared'), trained on the positives of every level and refused for levels of different mask heads.
-The stages of the instance segmenter return the mask targets and masks the mask loss was computed on.
+The stages of the instance segmenter return the mask targets and masks the mask loss was computed on, and the passes
+with ground truth skip the final detections and their masks, at the losses recorded before.
 """
 
 import pytest
 import torch
 
 from typing import Any, Dict, List, Optional
+from unittest.mock import patch
 
 from tests.models.detection.test_detector_baseline import get_fixed_batch
 from tests.testing_utilities import build_test_model, build_whole_input_windows
 from vision_training.losses.instance_segmentation_losses import compute_mask_loss
 from vision_training.models.instance_segmentation.inference_instance_segmenter import InferenceInstanceSegmenter
+from vision_training.models.instance_segmentation.instance_segmenter import InstanceSegmenter
 from vision_training.models.instance_segmentation.mask_operations import build_mask_targets
+
+# Losses of the fixed batch with ground truth in training mode (seed 2), then in evaluation mode (the validation pass,
+# seed 5), then the sum of the masks of its final detections without ground truth (seed 3), recorded in that order
+# before the passes with ground truth skipped the final detections and their masks they never read
+EXPECTED_SEGMENTER_TRAINING_LOSSES = {"region_proposal_classification_loss": 0.6914948225021362,
+                                      "region_proposal_localisation_loss": 0.9389231171898904,
+                                      "detection_classification_loss": 1.824884097553785,
+                                      "detection_regression_loss": 0.7420200225082583,
+                                      "mask_loss": 0.6936443448066711}
+EXPECTED_SEGMENTER_VALIDATION_LOSSES = {"region_proposal_classification_loss": 0.6871014833450317,
+                                        "region_proposal_localisation_loss": 0.9104503529897648,
+                                        "detection_classification_loss": 1.7922922801644747,
+                                        "detection_regression_loss": 0.469177360549743,
+                                        "mask_loss": 0.6914305686950684}
+EXPECTED_EVALUATION_MASK_SUM = 18987.757796664802
 
 # Mask heads with a pool size per level and bilinear upsamplings: 7 doubled once to the 14 x 14 masks, 14 never
 # doubled, and 5 doubled once then resized from 10 x 10, on level 7 which detects objects in the test model
@@ -94,7 +112,8 @@ def test_instance_segmenter_trains_and_predicts_masks(mask_head_settings: Option
     """
     Verifies that with ground truth the instance segmenter adds a finite mask loss that reaches the mask heads and the
     image branch of their fine inputs, and that in evaluation mode it gives the [B, K, M, M] mask probabilities of the
-    final detections, within [0, 1] and zero for the padding detections.
+    final detections, within [0, 1] and zero for the padding detections, the validation pass (evaluation mode with
+    ground truth) giving the mask loss without them.
 
     Args:
         mask_head_settings (Optional[Dict[str, Any]]): The mask geometry replacing the one of the fixture, None to
@@ -130,12 +149,12 @@ def test_instance_segmenter_trains_and_predicts_masks(mask_head_settings: Option
         assert bool(detection_masks[image_index, number_detections:].eq(0.0).all())
         assert float(detection_masks[image_index, :number_detections].sum()) > 0.0
 
-    # Validation: evaluation mode with ground truth gives both the mask loss and the detection masks
+    # Validation: evaluation mode with ground truth gives the mask loss, without the detection masks it never reads
     with torch.no_grad():
         outputs = model(input_tensor=images, image_windows=build_whole_input_windows(images=images),
                         ground_truth_bounding_boxes=boxes, ground_truth_labels=labels,
                         ground_truth_masks=masks)
-    assert torch.isfinite(input=outputs["mask_loss"]) and "final_detection_masks" in outputs
+    assert torch.isfinite(input=outputs["mask_loss"]) and "final_detection_masks" not in outputs
 
     # Ground truth boxes without their masks are refused
     with pytest.raises(ValueError, match="needs the ground truth masks"):
@@ -495,3 +514,38 @@ def test_instance_segmentation_stages_return_the_mask_targets_of_the_loss() -> N
             input_tensor=images, image_windows=build_whole_input_windows(images=images))
     assert evaluation_stages["training_targets"] is None
     assert "final_detection_masks" in evaluation_stages["model_output_dictionary"]
+
+
+def test_passes_with_ground_truth_skip_the_masks_of_the_final_detections() -> None:
+    """
+    Verifies that the training and validation passes of the instance segmenter (with ground truth, in training and in
+    evaluation mode) skip the final detections and their masks, which only the evaluation without ground truth reads,
+    at the five losses recorded before, and that this evaluation still gives the masks recorded before.
+    """
+    model = build_test_model(dtype=torch.float64, instance_segmentation=True)
+    images, boxes, labels = get_fixed_batch()
+    windows = build_whole_input_windows(images=images)
+    masks = build_box_masks(boxes=boxes, image_size=model.input_image_size)
+    with patch.object(target=InstanceSegmenter, attribute="predict_detection_masks",
+                      side_effect=AssertionError("masks of the final detections predicted with ground truth")), \
+            patch(target="vision_training.models.detection.two_stage_detector.postprocess_detections",
+                  side_effect=AssertionError("final detections computed with ground truth")):
+        for training_mode, seed, expected_losses in [(True, 2, EXPECTED_SEGMENTER_TRAINING_LOSSES),
+                                                     (False, 5, EXPECTED_SEGMENTER_VALIDATION_LOSSES)]:
+            model.train(mode=training_mode)
+            torch.manual_seed(seed=seed)
+            with torch.no_grad():
+                outputs = model(input_tensor=images, image_windows=windows, ground_truth_bounding_boxes=boxes,
+                                ground_truth_labels=labels, ground_truth_masks=masks)
+            assert set(outputs) == set(expected_losses)
+            losses = {key: float(value) for key, value in outputs.items()}
+            assert losses == pytest.approx(expected=expected_losses, rel=1e-9)
+
+    # Evaluation without ground truth: the masks of the final detections, as recorded before
+    model.eval()
+    torch.manual_seed(seed=3)
+    with torch.no_grad():
+        outputs = model(input_tensor=images, image_windows=windows)
+    assert outputs["number_detections"].tolist() == [100, 100]
+    assert float(outputs["final_detection_masks"].sum()) == pytest.approx(expected=EXPECTED_EVALUATION_MASK_SUM,
+                                                                          rel=1e-9)

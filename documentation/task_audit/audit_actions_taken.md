@@ -72,6 +72,8 @@ In case you look for a finding that left [object_detection.md](object_detection.
 |---|---|---|
 | B1 | Implemented | An image whose proposals are all left out by "per_level" keeps no valid proposal instead of reading slot -1. |
 | B4, zero-area detections | Implemented | A box clipped by the image window to no width or height never becomes a detection, in the eager and export paths. |
+| P1, regrouping by image in training | Implemented | `_rearrange_predictions_by_batch` runs in the evaluation without ground truth only; the other syncs of P1 stay. |
+| P2 | Implemented | The heads decode no box in training, and the validation pass skips the final detections; same losses. |
 
 ## Instance Segmentation
 
@@ -80,3 +82,4 @@ Should you look for a finding that left [instance_segmentation.md](instance_segm
 | Finding | Status | Summary |
 |---|---|---|
 | B4, zero-area letterbox boxes | Implemented | Fixed with B4 of the object detection: no zero-area detection reaches the mask heads. |
+| P5 | Implemented | The validation pass skips the final detections and their masks, which it never reads; same losses. |

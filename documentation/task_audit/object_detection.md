@@ -21,7 +21,7 @@ Before reading the detailed sections, use this summary to prioritize the highest
 | B2 | Bug | Critical | Confirmed (GB10) | `models/detection/postprocessing.py:48-50,113-135,281-344,439-459`, `export_formats.py:284-294` | At `C=601, B=1`: export `iou` crashes (`cudaErrorInvalidValue`) at `P=1000` (`2.17 s/img` at `P=300`); export `distance_iou` takes `923.55 ms` / `23.02 GiB` at `P=1000` |
 | L1 | Learning | Critical | Confirmed (GB10) | `configurations/object_detection/configuration_{small,medium,large}_model.yaml:276-292,407`, `detection_head.py:86-102` | `512 px` 35-class `2×2` factorial: `shared [256, 256]` (`825k` params) jumped **`+25.90` pts @0.5 / `+18.06` pts @[0.5:0.95]** (`29.03 %` / `20.27 %`) vs `per_level [64, 32]` (`3.13 %` / `2.21 %`) |
 | L2 | Learning | Critical | Confirmed (GB10) | `models/detection/target_assignment.py:320-364`, `configurations/object_detection/configuration_{small,medium,large}_model.yaml:270-292,345` | `background_iou_threshold.min: 0.1` starves Level 3 & 7 of negatives (`100.0 %` vs `0.0 %` pure-background FP rate in GB10 probe) |
-| P1 | Performance | Critical | Confirmed (GB10) | `two_stage_detector.py:518-538,613-623,719-721,948-951`, `detection_losses.py:198-210,242` | `torch.profiler` measured `52.0` `cudaStreamSynchronize` (`4.53 ms` = `9.2 %` of step time) & `34.0` `nonzero` per step + dead `_rearrange_predictions_by_batch` |
+| P1 | Performance | Critical | Confirmed (GB10) | `two_stage_detector.py:613-623,719-721`, `detection_losses.py:198-210,242` | `torch.profiler` measured `52.0` `cudaStreamSynchronize` (`4.53 ms` = `9.2 %` of step time) & `34.0` `nonzero` per step, the syncs of the skipped `_rearrange_predictions_by_batch` included |
 | B3 | Bug | Low | Refuted (PyTorch 2.14) | `two_stage_detector.py:719-723,762-781`, `detection_head.py:74-83` | Empty `(0, C, 7, 7)` into `BatchNorm2d.train()` is a safe no-op on PyTorch 2.14.0+cu130 GB10 (`K_l == 1` BN running-stat noise still applies) |
 | B4 | Bug | Low | Confirmed | `region_proposer.py:143-145` | `RegionProposalFilter` clamps proposals to `[0, S]`, not to the image windows, so proposals inside the letterbox bars take proposal slots and Stage-2 compute |
 | B5 | Bug | High | Confirmed | `postprocessing.py:434-437,454-458`, `box_operations.py:28,119` | Eager vs export DIoU-NMS epsilon differs by $1024^2 \approx 10^6\times$ (pixel coords vs normalized coords with fixed `1e-7`) |
@@ -30,7 +30,6 @@ Before reading the detailed sections, use this summary to prioritize the highest
 | L5 | Learning | High | Confirmed / Fix Calibrated (GB10) | `box_operations.py:19-24`, `detection_losses.py:23,112-114,255` | Naive `beta=0.0, reg_w=1.0` **hurt `-6.36` pts** (`13.91 %` vs `20.27 %`), but Detectron2-scaled `beta=0.0, reg_w=0.25` jumped **`+8.32` pts @0.5 / `+3.57` pts @[0.5:0.95]** (`37.35 %` / `23.84 %`) |
 | M1 | Metric / Eval | Medium-High | Confirmed (GB10) | `configurations/object_detection/*.yaml:39-43`, `detection_trainer.py:179,621` | `thr=0.001` added `+0.24` pts @0.5 / `+0.13` pts @[0.5:0.95] on 35-class shapes (`Iteration_5000`); expected larger on 601-class hierarchical Open Images |
 | M2 | Metric / Eval | High | Confirmed | `detection_trainer.py:738-773,881-899`, `configuration_{example,small,medium,large}_model.yaml:14-20` | `class_thresholds.json` is calibrated and evaluated on the same test split (val folder equals test folder in shipped configs) |
-| P2 | Performance | High | Confirmed (GB10) | `detection_head.py:206-208`, `two_stage_detector.py:957-971` | Wasted training decode (`+1.64 ms / 0.115 GiB` at `B=4, P=512, C=602`); wasted validation-loss NMS (`+4.77 ms` at `B=4, 512 px`) |
 | P3 | Performance | Low | Revised (GB10) | `target_assignment.py:125-147,235-243`, `anchors.py:123-159` | `add_ground_truth_proposals` is already compiled (`compile_for_gpu`) and costs only `0.50 ms / 0.006 GiB` at `B=8, 327k` anchors |
 | P4 | Performance | High | Confirmed (GB10) | `target_assignment.py:463-471` | `sample_positive_and_negative_training_targets` takes `8.44 ms / 0.316 GiB` (`B=16 × 330k`) vs `0.41 ms / 0.064 GiB` random draw (`20.7×` faster) |
 | P5 | Performance | High | Confirmed | `detection_trainer.py:691-702,764-793`, `postprocessing.py:167-244`, `mean_average_precision.py:465-787`, `inference_detector.py:251-262` | 160–768 GPU syncs/batch in eval accumulation, per-iter `torch.equal` sync in DIoU-NMS, Python confusion loops, 36 060-iter mAP loop, and 5× redundant export head execution |
@@ -170,21 +169,11 @@ Should mAP or deployed precision disagree with expectations on Open Images or oc
 
 Because two-stage detection training and 4-hour test evaluations are bottlenecked by host syncs, redundant anchor scans, and Python eval loops, these optimizations offer the largest wall-clock returns.
 
-### P1. 34–82 blocking GPU-to-CPU syncs per training step and 100 % dead `_rearrange_predictions_by_batch`
-- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`torch.profiler`: `52.0` `cudaStreamSynchronize` / `34.0` `aten::nonzero` / `276.0` `aten::item` per step = `4.53 ms` out of `49.40 ms`, `9.2 %` of step time)
-- **Location:** `two_stage_detector.py:518-538,613-623,719-721,948-951`; `detection_losses.py:198-210,242`; `base_trainer.py:2986,2998-2999`
-- **Mechanism:**
-  1. `_rearrange_predictions_by_batch` runs `B` (16–64) `torch.where` syncs and 5 `torch.stack` copies of `[B, 128, 602, 4]` **whose output is never read during training** (neither by `TwoStageDetector` nor by `InstanceSegmenter`).
-  2. `_prepare_detector_inputs` masks 7 tensors with `sampled_mask` (`7` `nonzero()` syncs instead of 1); `_forward_detections` adds `L` `torch.where` syncs; `compute_region_proposal_losses` adds `5` boolean-mask syncs; `compute_detection_losses` adds `1` `torch.where` sync.
-- **Fix:** Skip `_rearrange_predictions_by_batch` when `self.training` (and use `argsort + reshape` during inference), precompute `nonzero()` indices once (or return fixed `[B, K]` indices from P4), and use masked weighted loss sums instead of boolean indexing.
-
-### P2. Wasted 1.23M-box decoding during training and wasted NMS/postprocessing during validation-loss passes
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`+1.64 ms / 0.115 GiB` wasted training decode at `B=4, P=512, C=602`; `+4.77 ms` wasted val NMS at `B=4, 512 px, 20 cls`)
-- **Location:** `detection_head.py:206-208`; `two_stage_detector.py:957-971`; `instance_segmenter.py:247-250`
-- **Mechanism:**
-  1. `DetectionHead.predict_from_pooled_features` unconditionally decodes `box_regressions.detach()` across all `K × C` (`1 232 896` boxes, ~100 MB per step at `B=16, C=602`) even during training when nothing reads `detection_boxes`.
-  2. During validation-loss passes (`eval()` + GT boxes passed), `two_stage_detector.py:957` checks `if not self.training:` instead of `if not self.training and ground_truth_bounding_boxes is None:`, running full `postprocess_detections` (and `predict_detection_masks` in INS) only to discard all results.
-- **Fix:** Gate `apply_regression_predictions` on `not self.training`, and gate `postprocess_detections` / `predict_detection_masks` on `not self.training and ground_truth_bounding_boxes is None`.
+### P1. 34–82 blocking GPU-to-CPU syncs per training step
+- **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`torch.profiler`: `52.0` `cudaStreamSynchronize` / `34.0` `aten::nonzero` / `276.0` `aten::item` per step = `4.53 ms` out of `49.40 ms`, `9.2 %` of step time, measured while the training step still ran `_rearrange_predictions_by_batch`, skipped since, see [audit_actions_taken.md](audit_actions_taken.md#object-detection))
+- **Location:** `two_stage_detector.py:613-623,719-721`; `detection_losses.py:198-210,242`; `base_trainer.py:2986,2998-2999`
+- **Mechanism:** `_prepare_detector_inputs` masks 7 tensors with `sampled_mask` (`7` `nonzero()` syncs instead of 1); `_forward_detections` adds `L` `torch.where` syncs; `compute_region_proposal_losses` adds `5` boolean-mask syncs; `compute_detection_losses` adds `1` `torch.where` sync.
+- **Fix:** Precompute `nonzero()` indices once (or have `sample_positive_and_negative_training_targets` return fixed `[B, K]` indices), use masked weighted loss sums instead of boolean indexing, and use `argsort + reshape` in `_rearrange_predictions_by_batch`, which still runs in the evaluation.
 
 ### P3. `add_ground_truth_proposals` scans all 330 240 anchors every step instead of closed-form nearest-grid lookup
 - **Severity:** Low (downgraded from High after GB10 timing) · **Status:** Revised on GB10 (`compile_for_gpu` already reduces `B=8, 327 360` anchors to `0.50 ms/step` and `0.006 GiB` after warmup)
