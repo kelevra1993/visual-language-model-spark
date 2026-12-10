@@ -9,7 +9,6 @@ As the teacher of a knowledge distillation, it classifies the proposals sampled 
 
 import torch
 from torch import nn
-from rich.console import Console
 from rich.panel import Panel
 from typing import Dict, Any, Tuple, Optional, List
 from vision_training.models.backbones.backbone import build_backbone, split_skip_outputs
@@ -27,6 +26,7 @@ from vision_training.models.detection.target_assignment import (turn_boxes_to_tr
 from vision_training.models.detection.postprocessing import postprocess_detections
 from vision_training.losses.detection_losses import (assign_region_proposal_targets, compute_detection_losses,
                                                      compute_region_proposal_losses)
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Key of a head shared by every level in the dictionaries of the region proposal, detection and mask heads, which
 # otherwise hold one head per level keyed by its detection block, so that the transfer, the optimizer groups and the
@@ -1084,7 +1084,7 @@ class TwoStageDetector(TaskModel):
         segmentation training: its type and, with a neck, its normalization and the size and channels of every level
         read by the heads.
         """
-        console = Console(width=60)
+        console = create_terminal_console(width=60)
         summary_text = f"[bold]Type:[/bold] {self.neck.neck_type}"
 
         # With a neck, list its normalization and the maps it gives to the heads of every level
@@ -1107,7 +1107,7 @@ class TwoStageDetector(TaskModel):
         it has its own region proposal head or reads the head shared by the levels, culminating in
         the total number of region proposal anchors across the entire network.
         """
-        console = Console(width=60)
+        console = create_terminal_console(width=60)
 
         # The head shared by the levels is named first, the anchors staying those of every level
         summary_text = ""
@@ -1148,7 +1148,7 @@ class TwoStageDetector(TaskModel):
         pool size, and the spatial scale used for RoI pooling across each configured Detection block,
         or those of every level for the detection head shared by the levels.
         """
-        console = Console(width=80)
+        console = create_terminal_console(width=80)
 
         # Initialize the textual representation of the architecture,
         # including the applied normalization strategy prominently

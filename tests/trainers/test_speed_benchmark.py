@@ -25,6 +25,7 @@ from vision_training.data.synthetic.create_synthetic_dataset import create_synth
 from vision_training.trainers import base_trainer, speed_benchmark
 from vision_training.trainers.classification_trainer import ClassificationTrainer
 from vision_training.trainers.sequence_comparison_trainer import SequenceComparisonTrainer
+from vision_training.utilities.os_utilities import INVISIBLE_SEQUENCE_PATTERN
 from tests.fixtures.dummy_task import DummyDataset, DummyTrainer, build_dummy_configurations
 
 SYNTHETIC_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" / "classification" /
@@ -310,7 +311,7 @@ def test_dummy_benchmark_exits_without_run_folder(tmp_path: Path, capsys: pytest
     shorten_benchmark(monkeypatch=monkeypatch)
     with pytest.raises(expected_exception=SystemExit):
         build_benchmarking_dummy_trainer(temporary_directory=tmp_path, benchmark_speed=True)
-    printed_output = capsys.readouterr().out
+    printed_output = INVISIBLE_SEQUENCE_PATTERN.sub(repl="", string=capsys.readouterr().out)
 
     # Nothing written to the experiments folder, and the allocator uncapped
     assert not (tmp_path / "experiments").exists()
@@ -356,7 +357,7 @@ def test_dummy_benchmark_reads_the_last_checkpoint_without_writing(tmp_path: Pat
     shorten_benchmark(monkeypatch=monkeypatch)
     with pytest.raises(expected_exception=SystemExit):
         build_benchmarking_dummy_trainer(temporary_directory=tmp_path, benchmark_speed=True)
-    printed_output = capsys.readouterr().out
+    printed_output = INVISIBLE_SEQUENCE_PATTERN.sub(repl="", string=capsys.readouterr().out)
     assert "checkpoint of iteration 2 of the run folder" in printed_output
     assert "no checkpoint in the run folder" not in printed_output
     assert {path: path.stat().st_mtime_ns for path in run_folder.rglob("*") if path.is_file()} == files_before
@@ -387,7 +388,7 @@ def test_classification_benchmark_times_the_exported_formats(tmp_path: Path, cap
     with pytest.raises(expected_exception=SystemExit):
         ClassificationTrainer(experiment_configuration=experiment_configuration,
                               model_configuration=model_configuration, configuration_path=configuration_path)
-    printed_output = capsys.readouterr().out
+    printed_output = INVISIBLE_SEQUENCE_PATTERN.sub(repl="", string=capsys.readouterr().out)
     assert not (tmp_path / "experiments").exists()
 
     # Five numbered steps with the export, and TorchScript timed at the batch of 1, the configured batch of 4 and the

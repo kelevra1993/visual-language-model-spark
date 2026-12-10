@@ -15,7 +15,6 @@ exports.
 import math
 import torch
 
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from torch.nn import functional as torch_functional
@@ -27,6 +26,7 @@ from vision_training.models.backbones.backbone import build_backbone
 from vision_training.models.keypoints.hrnet import (BRANCH_SCALE_FACTOR, HigherResolutionBranch, HighResolutionNetwork,
                                                     build_prediction_head)
 from vision_training.models.task_model import TaskModel
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Image pixels per heatmap cell, the resolution of the highest resolution branch of the high resolution network and of
 # the tag maps
@@ -426,8 +426,8 @@ class KeypointDetector(TaskModel):
                          f"[bold]Heatmap Sigma[/bold]       : {self.heatmap_sigma} cells\n"
                          f"[bold]Tag Weights[/bold]         : pull {self.tag_pull_weight:g}, push "
                          f"{self.tag_push_weight:g}")
-        Console(width=90).print(Panel(summary_text, title="[bold]High Resolution Network[/bold]",
-                                      border_style="green"))
+        create_terminal_console(width=90).print(Panel(summary_text, title="[bold]High Resolution Network[/bold]",
+                                                      border_style="green"))
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """

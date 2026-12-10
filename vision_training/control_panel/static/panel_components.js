@@ -889,6 +889,20 @@ Panel.ansiColours = {30: "#5f7e97", 31: "#ef5350", 32: "#addb67", 33: "#ecc48d",
 Panel.escapeHtml = function (text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 };
+
+// Colour of an index of the 256-colour palette of the extended ANSI codes (38;5;n, 48;5;n), written by the rich
+// panels and reports under a 256-colour terminal: the 16 colours of the panel theme, the 6 x 6 x 6 cube, the greys
+Panel.paletteColour = function (index) {
+  if (index < 8) return Panel.ansiColours[30 + index];
+  if (index < 16) return Panel.ansiColours[90 + index - 8];
+  if (index < 232) {
+    const levels = [0, 95, 135, 175, 215, 255];
+    const cubeIndex = index - 16;
+    return `rgb(${levels[Math.floor(cubeIndex / 36)]},${levels[Math.floor(cubeIndex / 6) % 6]},${levels[cubeIndex % 6]})`;
+  }
+  const grey = 8 + 10 * (index - 232);
+  return `rgb(${grey},${grey},${grey})`;
+};
 Panel.consoleToHtml = function (text) {
   text = text.split("\n").map((line) => {
     const parts = line.split("\r");
@@ -903,10 +917,26 @@ Panel.consoleToHtml = function (text) {
     lastIndex = pattern.lastIndex;
     if (match[1] !== undefined) {
       const codes = match[1] ? match[1].split(";").map(Number) : [0];
-      for (const code of codes) {
+      for (let index = 0; index < codes.length; index += 1) {
+        const code = codes[index];
         if (code === 0) { html += "</span>".repeat(openSpans); openSpans = 0; }
         else if (code === 1) { html += '<span style="font-weight:600">'; openSpans += 1; }
+        // Extended text (38) or background (48) colour of the rich reports: 2;r;g;b in true colour, 5;n in 256
+        // colours, its numbers read as part of it rather than as codes of their own (a 0 is not a reset there)
+        else if ((code === 38 || code === 48) && (codes[index + 1] === 2 || codes[index + 1] === 5)) {
+          const trueColour = codes[index + 1] === 2;
+          const colour = trueColour ? `rgb(${codes[index + 2]},${codes[index + 3]},${codes[index + 4]})`
+            : Panel.paletteColour(codes[index + 2]);
+          html += `<span style="${code === 38 ? "color" : "background-color"}:${colour}">`;
+          openSpans += 1;
+          index += trueColour ? 4 : 2;
+        }
         else if (Panel.ansiColours[code]) { html += `<span style="color:${Panel.ansiColours[code]}">`; openSpans += 1; }
+        // Standard background colours (40 to 47, 100 to 107) of a 16-colour terminal, the white ones left to the theme
+        else if (Panel.ansiColours[code - 10] && code !== 47 && code !== 107) {
+          html += `<span style="background-color:${Panel.ansiColours[code - 10]}">`;
+          openSpans += 1;
+        }
       }
     } else {
       if (linkOpen) { html += "</a>"; linkOpen = false; }

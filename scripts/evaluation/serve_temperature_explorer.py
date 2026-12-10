@@ -87,9 +87,9 @@ PERFORMANCE_METRICS = {"multi_class": ["Balanced Accuracy", "Accuracy", "Macro F
                        "multi_label": ["Subset Accuracy", "Micro F1", "Macro F1"]}
 
 # Last lines of the console output of an export shown on the page, and the escape sequences of the colours and links of
-# print_color and format_path_link, removed from it
+# print_color, format_path_link and the rich panels, removed from it
 NUMBER_LOG_LINES = 80
-TERMINAL_ESCAPE_PATTERN = re.compile(pattern=r"\x1b\]8;;[^\x1b]*\x1b\\|\x1b\[[0-9;]*m")
+TERMINAL_ESCAPE_PATTERN = re.compile(pattern=r"\x1b\]8;[^;\x1b]*;[^\x1b]*\x1b\\|\x1b\[[0-9;]*m")
 
 
 class TemperatureExplorerServer(ThreadingHTTPServer):

@@ -17,7 +17,7 @@ import warnings
 import torch
 
 from pathlib import Path
-from rich.console import Console, Group
+from rich.console import Group
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
@@ -31,6 +31,7 @@ from vision_training.deployment.export_formats import (HALF_PRECISION_MODULE_TYP
                                                        hide_known_export_warnings)
 from vision_training.deployment.export_specifications import (build_inference_model, create_random_inputs,
                                                               get_export_specification)
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Largest batch size of the exports of deployment/export_model.py, which caps the batch of the traced example
 EXPORT_MAXIMUM_BATCH_SIZE = 16
@@ -581,7 +582,7 @@ def print_export_size_summary(export_sizes: ExportSizes) -> None:
     Args:
         export_sizes (ExportSizes): The sizes, from estimate_export_sizes.
     """
-    console = Console(width=60)
+    console = create_terminal_console(width=60)
     table = Table(box=None, show_header=True, header_style="bold", pad_edge=False, padding=(0, 2, 0, 0))
     table.add_column(header="Format")
     table.add_column(header="Size", justify="right")

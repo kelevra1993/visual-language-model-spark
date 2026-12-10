@@ -6,10 +6,11 @@ the exports.
 """
 
 from abc import ABC, abstractmethod
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from typing import Dict
+
+from vision_training.utilities.os_utilities import create_terminal_console
 
 
 class TaskModel(nn.Module, ABC):
@@ -63,7 +64,7 @@ class TaskModel(nn.Module, ABC):
         the anchor scales assigned to the block, since anchors much larger than the receptive field cannot be fully
         observed by their feature map cell.
         """
-        console = Console(width=100)
+        console = create_terminal_console(width=100)
 
         receptive_field_information = self.backbone.compute_receptive_field_information()
         block_annotations = self.get_detection_block_annotations()

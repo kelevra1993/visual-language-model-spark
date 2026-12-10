@@ -6,10 +6,11 @@ the summary panel. Their pooling and ordered type lists are also read by the seq
 
 import torch
 
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, Optional
+
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Temporal modules summarising a sequence into one vector without keeping its time axis, many to one only
 POOLING_TEMPORAL_TYPES = ["mean_pooling", "max_pooling", "attention_pooling"]
@@ -36,7 +37,8 @@ def print_sequence_module_summary(title: str, module_configuration: Dict[str, An
     summary_text = "\n".join(f"[bold]{key_name.replace('_', ' ').title():<18}[/bold] : {key_value}"
                              for key_name, key_value in module_configuration.items() if key_name != "pretrained")
     summary_text += f"\n[bold]{'Output Features':<18}[/bold] : {output_features}"
-    Console(width=80).print(Panel(summary_text, title=f"[bold]{title}[/bold]", border_style=border_style))
+    create_terminal_console(width=80).print(Panel(summary_text, title=f"[bold]{title}[/bold]",
+                                                  border_style=border_style))
 
 
 def compute_masked_mean(features: torch.Tensor, sequence_mask: Optional[torch.Tensor]) -> torch.Tensor:

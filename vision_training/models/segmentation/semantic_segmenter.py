@@ -8,7 +8,6 @@ inference_segmenter.py for the exports, which leave the deep supervision heads o
 
 import torch
 
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, Optional
@@ -20,6 +19,7 @@ from vision_training.models.backbones.backbone import build_backbone
 from vision_training.models.segmentation.segmentation_decoder import SegmentationDecoder
 from vision_training.models.task_model import TaskModel
 from vision_training.utilities.mask_morphology import compute_edge_distance_weights
+from vision_training.utilities.os_utilities import create_terminal_console
 
 
 class SemanticSegmenter(TaskModel):
@@ -219,8 +219,9 @@ class SemanticSegmenter(TaskModel):
             summary_text += "\n[bold]Deep Supervision[/bold]  : " + ", ".join(
                 f"level of block {level_key} x {level_weight:g}"
                 for level_key, level_weight in self.deep_supervision_weights.items())
-        Console(width=80).print(Panel(summary_text, title="[bold]Segmentation Decoder And Head[/bold]",
-                                      border_style="green"))
+        create_terminal_console(width=80).print(Panel(summary_text,
+                                                      title="[bold]Segmentation Decoder And Head[/bold]",
+                                                      border_style="green"))
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """

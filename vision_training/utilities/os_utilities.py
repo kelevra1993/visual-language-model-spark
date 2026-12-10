@@ -1,7 +1,8 @@
 """
-General helpers used across the framework, the scripts and the tests: JSON reading, coloured console output,
-dictionary printing, random colours, image path listing, folder linking, the CUDA allocator setting of the training
-launch and the release of the freed heap memory once a dataset has packed its manifest and at the end of the launch.
+General helpers used across the framework, the scripts and the tests: JSON reading, coloured console output (with the
+rich console of the panels and reports, coloured through the pipe of '| tee'), dictionary printing, random colours,
+image path listing, folder linking, the CUDA allocator setting of the training launch and the release of the freed heap
+memory once a dataset has packed its manifest and at the end of the launch.
 """
 
 import ctypes
@@ -15,6 +16,7 @@ import torch
 import numpy as np
 
 from pathlib import Path
+from rich.console import Console
 from typing import Dict, Any, List, Optional
 import inspect
 
@@ -88,8 +90,9 @@ UNDERLINE_OPENER = "\033[4m"
 UNDERLINE_TERMINATOR = "\033[24m"
 
 # Pattern of the escape sequences taking no width in the console: the opening and closing sequences of the hyperlinks
-# and the colour and style codes, such as the underline of their labels
-INVISIBLE_SEQUENCE_PATTERN = re.compile(pattern=r"\033\]8;;[^\033]*\033\\|\033\[[0-9;]*m")
+# (with the 'id=' parameter of the links of the rich consoles) and the colour and style codes, such as the underline of
+# their labels
+INVISIBLE_SEQUENCE_PATTERN = re.compile(pattern=r"\033\]8;[^;\033]*;[^\033]*\033\\|\033\[[0-9;]*m")
 
 
 def format_path_link(path: Path | str, label: Optional[str] = None) -> str:
@@ -149,6 +152,29 @@ def print_color(color: str, output: str, add_separators: bool = False, indent: i
         print(indentation_string + separator)
     else:
         print(color_text(color=color, text=indented_output))
+
+
+def create_terminal_console(width: Optional[int] = None, highlight: bool = True, emoji: bool = True,
+                            soft_wrap: bool = False) -> Console:
+    """
+    Creates the rich console printing a panel or a report of the pipeline to the standard output (the evaluation report
+    of every task, the model summaries of the launch, the speed benchmark and export size panels, the synthetic dataset
+    summary), its colours kept when the output goes through a pipe: the trainings are launched with
+    '| tee -i -a <log>', whose pipe makes rich drop every colour on its own, while the lines of color_text keep theirs.
+    The NO_COLOR environment variable still turns the colours off, and the colour depth follows COLORTERM and TERM.
+
+    Args:
+        width (Optional[int]): The width of the console in characters, None for the width of the terminal. Defaults to
+            None.
+        highlight (bool): Whether rich highlights the numbers and strings of the printed text. Defaults to True.
+        emoji (bool): Whether rich replaces the ':name:' codes with emojis. Defaults to True.
+        soft_wrap (bool): Whether long lines are left unwrapped, so that a line can be continued by a later print.
+            Defaults to False.
+
+    Returns:
+        Console: The console, treated as a terminal whatever the standard output.
+    """
+    return Console(width=width, highlight=highlight, emoji=emoji, soft_wrap=soft_wrap, force_terminal=True)
 
 
 def get_variable_name(target_variable: Any, namespace: Optional[Dict[str, Any]] = None) -> str:

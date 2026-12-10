@@ -5,8 +5,8 @@ plain text for Results.txt (header, metrics, notes, the per-class table worst fi
 names kept as text, the rates listed by the task written as percentages and the other values with 4 decimals, the
 headline metric outside the grid allowed among the percent metrics), the rates of the graded columns coloured from
 red to green in the console only, the graded metrics of the grid as badges on the colour of their rate, the
-highlighted rows and the colour of the confusion matrix note, and the empty lines of the section breaks and the spaces
-of the column spacing.
+highlighted rows and the colour of the confusion matrix note, the empty lines of the section breaks and the spaces
+of the column spacing, and the colours of the console report kept when its output goes through a pipe ('| tee').
 """
 
 import math
@@ -26,7 +26,7 @@ from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_
                                                           format_file_value, format_percentage,
                                                           format_percentage_label, format_percentage_tick,
                                                           format_points, format_points_tick, format_report_value,
-                                                          grade_rate_style, render_report_text)
+                                                          grade_rate_style, print_report, render_report_text)
 
 
 def build_class_table(rows: list, percent_columns: List[str]) -> EvaluationTable:
@@ -301,6 +301,37 @@ def test_graded_metrics_are_badges_on_the_colour_of_their_rate() -> None:
         with pytest.raises(ValueError, match="graded metrics"):
             build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy"], headline_metric="Accuracy",
                                graded_metrics=graded_metrics)
+
+
+def test_console_report_keeps_its_colours_through_a_pipe(capsys: pytest.CaptureFixture,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the report printed in the console keeps its colours when its output is not a terminal, as with the
+    trainings launched with '| tee -i -a <log>' (the captured output of pytest being a pipe too): the badge of the
+    accuracy on the green of its rate, in true colour under COLORTERM=truecolor, and that NO_COLOR still turns the
+    colours off.
+
+    Args:
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed report.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture setting the colour variables of the environment.
+    """
+    results = {**build_results(tables=[], percent_metrics=["Accuracy", "Balanced Accuracy", "Macro F1"]),
+               "graded_metrics": ["Accuracy"]}
+    renderables = build_report_renderables(results=results, iteration=4, timestamp="2026-10-04 14:32",
+                                           per_class_report=True)
+
+    # Colours through the pipe, the badge of the accuracy (83.33 %) on the background of its grade colour
+    monkeypatch.delenv(name="NO_COLOR", raising=False)
+    monkeypatch.setenv(name="COLORTERM", value="truecolor")
+    print_report(renderables=renderables)
+    coloured_output = capsys.readouterr().out
+    badge_colour = grade_rate_style(rate=0.8333333).removeprefix("rgb(").removesuffix(")").replace(",", ";")
+    assert f"48;2;{badge_colour}m" in coloured_output and " 83.33 % " in coloured_output
+
+    # No colour with NO_COLOR
+    monkeypatch.setenv(name="NO_COLOR", value="1")
+    print_report(renderables=renderables)
+    assert "48;2;" not in capsys.readouterr().out
 
 
 def test_highlighted_rows_and_confusion_matrix_note_stand_apart() -> None:

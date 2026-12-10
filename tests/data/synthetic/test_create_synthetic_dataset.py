@@ -55,6 +55,7 @@ from vision_training.data.synthetic.create_synthetic_dataset import (
     generate_counted_shapes_image, generate_image, generate_moving_shape_sequence, generate_object_loss_pair,
     generate_selection_sequence, generate_shape_change_sequence, get_canvas_windows, get_intersection_over_union,
     get_mask_bounding_box, keep_visible_objects, parse_synthetic_dataset_arguments)
+from vision_training.utilities.os_utilities import INVISIBLE_SEQUENCE_PATTERN
 
 IMAGE_SIZE = 256
 
@@ -789,7 +790,7 @@ def test_created_dataset_prints_a_panel_per_split_and_the_generation_times(tmp_p
     create_synthetic_dataset(output_folder=str(tmp_path), image_size=SAMPLE_IMAGE_SIZE, split_sizes=split_sizes,
                              maximum_objects=maximum_objects, minimum_frames=min(2, maximum_frames),
                              maximum_frames=maximum_frames, number_workers=2, task=task)
-    output = capsys.readouterr().out
+    output = INVISIBLE_SEQUENCE_PATTERN.sub(repl="", string=capsys.readouterr().out)
 
     # One panel per split, with its samples, generation time and rate, and the classes of the task in its table
     for split_name, number_samples in split_sizes.items():

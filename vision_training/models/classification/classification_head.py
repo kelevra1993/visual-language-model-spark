@@ -6,7 +6,6 @@ the image classifier and by the sequence classifier, labeller and comparator.
 
 import torch
 
-from rich.console import Console
 from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, List, Optional, Tuple
@@ -14,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.models.backbones.backbone import Backbone
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
+from vision_training.utilities.os_utilities import create_terminal_console
 
 # Global pooling layer of the 'ClassificationHead.global_pooling' settings reducing a feature map to one value per
 # channel, the "flatten" setting keeping every value of the feature map instead
@@ -97,7 +97,8 @@ def print_classification_head_summary(head_configuration: Dict[str, Any], input_
                     f"[bold]Dropout Rate[/bold]       : {head_configuration['dropout_rate']}\n"
                     f"[bold]Output Mode[/bold]        : {head_configuration['output_mode']}\n"
                     f"[bold]Number Of Classes[/bold]  : {number_classes}")
-    Console(width=80).print(Panel(summary_text, title="[bold]Classification Head[/bold]", border_style="green"))
+    create_terminal_console(width=80).print(Panel(summary_text, title="[bold]Classification Head[/bold]",
+                                                  border_style="green"))
 
 
 class ClassificationHead(nn.Module):
