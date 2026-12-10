@@ -17,7 +17,8 @@ DEVICE = torch.device(device="cpu")
 DTYPE = torch.float32
 
 # Complete Backbone modules configuration with every module disabled, as every key must be explicitly set
-PLAIN_MODULES = {"squeeze_and_excite": False, "residual_nets": False, "residual_nets_v2": False, "inception": False}
+PLAIN_MODULES = {"squeeze_and_excite": False, "residual_nets": False, "residual_nets_v2": False,
+                 "residual_projections": False, "inception": False}
 
 
 def test_squeeze_and_excitation_rescales_channels() -> None:
@@ -89,7 +90,8 @@ def test_plain_convolution_block_state_dictionary_keys() -> None:
                                          kernel_size=3, stride=1, padding=1, feature_map_normalization="batch",
                                          batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0,
                                          add_pooling=True, device=DEVICE, dtype=DTYPE, squeeze_and_excite=False,
-                                         residual=False, pre_activation=False, inception=False)
+                                         residual=False, pre_activation=False, projection_shortcut=False,
+                                         inception=False)
 
     # Layout per layer: convolution (0 / 3), batch normalization (1 / 4), activation (2 / 5), then pooling (6)
     expected_keys = ["block.0.weight", "block.0.bias",
@@ -119,7 +121,8 @@ def test_residual_shortcut_placement(squeeze_and_excite: bool) -> None:
                                          batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0,
                                          add_pooling=False,
                                          device=DEVICE, dtype=DTYPE, squeeze_and_excite=squeeze_and_excite,
-                                         residual=True, pre_activation=False, inception=False)
+                                         residual=True, pre_activation=False, projection_shortcut=False,
+                                         inception=False)
 
     # Zero every parameter so that each convolution outputs 0, the second layer then giving ReLU(0 + input)
     with torch.no_grad():
@@ -134,7 +137,7 @@ def test_residual_shortcut_placement(squeeze_and_excite: bool) -> None:
         ConvolutionBlock(input_channels=8, output_channels=8, bias=True, number_layers=2, kernel_size=3, stride=2,
                          padding=1, feature_map_normalization="none", batch_normalization_momentum=0.1, activation=True,
                          dropout_rate=0.0, add_pooling=False, device=DEVICE, dtype=DTYPE, squeeze_and_excite=False,
-                         residual=True, pre_activation=False, inception=False)
+                         residual=True, pre_activation=False, projection_shortcut=False, inception=False)
 
 
 @pytest.mark.parametrize(argnames=("input_channels", "number_layers"), argvalues=[(3, 3)])
@@ -156,7 +159,7 @@ def test_pre_activation_shortcut_placement(input_channels: int, number_layers: i
                                          feature_map_normalization="none", batch_normalization_momentum=0.1,
                                          activation=True, dropout_rate=0.0, add_pooling=False, device=DEVICE,
                                          dtype=DTYPE, squeeze_and_excite=False, residual=True, pre_activation=True,
-                                         inception=False)
+                                         projection_shortcut=False, inception=False)
     convolutions = [module for module in convolution_block.block if isinstance(module, torch.nn.Conv2d)]
     input_tensor = torch.randn(size=(2, input_channels, 6, 6))
     original_input_tensor = input_tensor.clone()
@@ -195,7 +198,7 @@ def build_residual_test_block(input_channels: int, number_layers: int, residual:
                             kernel_size=3, stride=1, padding=1, feature_map_normalization="none",
                             batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0, add_pooling=False,
                             device=DEVICE, dtype=DTYPE, squeeze_and_excite=False, residual=residual,
-                            pre_activation=pre_activation, inception=False).eval()
+                            pre_activation=pre_activation, projection_shortcut=False, inception=False).eval()
 
 
 @pytest.mark.parametrize(argnames=("input_channels", "number_layers", "expected_additions"), argvalues=[(3, 2, 0)])
@@ -274,3 +277,78 @@ def test_backbone_receptive_field() -> None:
                                   for layer in receptive_field_information if layer["is_detection_block_output"]}
 
     assert detection_receptive_fields == {5: 250, 6: 666, 7: 1434}
+
+
+@pytest.mark.parametrize(argnames="squeeze_and_excite", argvalues=[False, True])
+def test_projection_shortcut_puts_every_layer_in_a_pair(squeeze_and_excite: bool) -> None:
+    """
+    Verifies the projection shortcut of a block changing its channel count (3 to 8, two layers), against the formula
+    computed by hand: the block input goes through the 1x1 projection, then is added to the output of the second layer
+    before its activation, so that the block adds one shortcut where it adds none without projection. A block keeping
+    its channel count gets no projection layers, its state keys staying those of the block without projection, and the
+    projection refuses the pre-activation placement.
+
+    Args:
+        squeeze_and_excite (bool): Whether the layers recalibrate their channels with Squeeze-and-Excitation.
+    """
+    torch.manual_seed(seed=0)
+    convolution_block = ConvolutionBlock(input_channels=3, output_channels=8, bias=True, number_layers=2,
+                                         kernel_size=3, stride=1, padding=1, feature_map_normalization="none",
+                                         batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0,
+                                         add_pooling=False, device=DEVICE, dtype=DTYPE,
+                                         squeeze_and_excite=squeeze_and_excite, residual=True, pre_activation=False,
+                                         projection_shortcut=True, inception=False).eval()
+    convolutions = [module for module in convolution_block.block if isinstance(module, torch.nn.Conv2d)]
+    input_tensor = torch.randn(size=(2, 3, 6, 6))
+
+    # The second layer adds the projected block input to its recalibrated output, then activates the sum
+    with torch.no_grad():
+        branch_tensor = torch.relu(input=convolutions[0](input_tensor))
+        if squeeze_and_excite:
+            branch_tensor = convolution_block.squeeze_and_excitation_layers[0](input_tensor=branch_tensor)
+        branch_tensor = convolutions[1](branch_tensor)
+        if squeeze_and_excite:
+            branch_tensor = convolution_block.squeeze_and_excitation_layers[1](input_tensor=branch_tensor)
+        expected_tensor = torch.relu(input=branch_tensor + convolution_block.projection_convolution(input_tensor))
+        output_tensor = convolution_block(input_tensor=input_tensor)
+    assert torch.allclose(input=output_tensor, other=expected_tensor, atol=1e-6)
+    assert convolution_block.count_residual_additions() == 1
+    assert "Residual Shortcuts With Projection" in convolution_block.get_active_module_names()
+
+    # A block keeping its channel count has no projection layers
+    equal_channel_block = build_residual_test_block(input_channels=8, number_layers=2, residual=True,
+                                                    pre_activation=False)
+    projected_equal_channel_block = ConvolutionBlock(
+        input_channels=8, output_channels=8, bias=True, number_layers=2, kernel_size=3, stride=1, padding=1,
+        feature_map_normalization="none", batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0,
+        add_pooling=False, device=DEVICE, dtype=DTYPE, squeeze_and_excite=False, residual=True, pre_activation=False,
+        projection_shortcut=True, inception=False)
+    assert list(projected_equal_channel_block.state_dict().keys()) == list(equal_channel_block.state_dict().keys())
+
+    # The projection is made for the original placement of the residual shortcuts
+    with pytest.raises(expected_exception=ValueError, match="Projection shortcuts require"):
+        ConvolutionBlock(input_channels=3, output_channels=8, bias=True, number_layers=2, kernel_size=3, stride=1,
+                         padding=1, feature_map_normalization="none", batch_normalization_momentum=0.1,
+                         activation=True, dropout_rate=0.0, add_pooling=False, device=DEVICE, dtype=DTYPE,
+                         squeeze_and_excite=False, residual=True, pre_activation=True, projection_shortcut=True,
+                         inception=False)
+
+
+def test_backbone_projection_shortcuts_on_the_blocks_changing_their_channels() -> None:
+    """
+    Verifies that 'residual_projections' gives a projection shortcut, a 1x1 convolution without bias followed by a
+    batch normalization, to the backbone blocks from the second one that change their channel count only, the first
+    block staying plain.
+    """
+    backbone = Backbone(input_channels=3, convolutions={"1": [1, 16], "2": [2, 32], "3": [2, 32]},
+                        modules={**PLAIN_MODULES, "residual_nets": True, "residual_projections": True},
+                        last_max_pooling=False,
+                        normalization={"feature_map_normalization": "batch", "batch_normalization_momentum": 0.1,
+                                       "input_normalization": True, "per_sample_normalization": False},
+                        detection_convolution_block_indices=[], input_image_size=32, device=DEVICE, dtype=DTYPE)
+
+    assert [block.projection_convolution is not None for block in backbone.convolution_blocks] == [False, True, False]
+    projection_convolution = backbone.convolution_blocks[1].projection_convolution
+    assert projection_convolution.kernel_size == (1, 1) and projection_convolution.bias is None
+    assert isinstance(backbone.convolution_blocks[1].projection_normalization, torch.nn.BatchNorm2d)
+    assert [block.count_residual_additions() for block in backbone.convolution_blocks] == [0, 1, 1]

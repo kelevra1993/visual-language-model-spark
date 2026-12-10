@@ -3060,3 +3060,45 @@ def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: py
         load_experiment_configuration(configuration_path=configuration_path)
     assert (f"'{key_path}' is not read by the task '{task_folder}', only by {reading_tasks}: its value would be "
             f"ignored. Delete it from the configuration file.") in capsys.readouterr().out
+
+
+def set_projections_without_residual_shortcuts(configuration: Dict[str, Any]) -> None:
+    """
+    Turns on the projection shortcuts of the backbone without its residual shortcuts.
+
+    Args:
+        configuration (Dict[str, Any]): The raw example configuration, modified in place.
+    """
+    configuration["Backbone"]["modules"].update({"residual_nets": False, "residual_nets_v2": False,
+                                                 "residual_projections": True})
+
+
+def set_projections_with_pre_activation(configuration: Dict[str, Any]) -> None:
+    """
+    Turns on the projection shortcuts of the backbone with the pre-activation placement of its residual shortcuts.
+
+    Args:
+        configuration (Dict[str, Any]): The raw example configuration, modified in place.
+    """
+    configuration["Backbone"]["modules"].update({"residual_nets": True, "residual_nets_v2": True,
+                                                 "residual_projections": True})
+
+
+@pytest.mark.parametrize(argnames="modify_function", argvalues=[set_projections_without_residual_shortcuts,
+                                                                 set_projections_with_pre_activation])
+def test_projection_shortcuts_need_the_original_residual_placement(
+        tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None]) -> None:
+    """
+    Verifies that 'Backbone.modules.residual_projections' is refused without the residual shortcuts and with their
+    pre-activation placement, the projection being made for the shortcuts of the original placement.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        modify_function (Callable[[Dict[str, Any]], None]): Function setting the refused modules.
+    """
+    configuration_path = write_modified_configuration(temporary_directory=tmp_path, modify_function=modify_function)
+
+    with pytest.raises(expected_exception=SystemExit):
+        load_experiment_configuration(configuration_path=configuration_path)
+    assert "'Backbone.modules.residual_projections' must be False when" in " ".join(capsys.readouterr().out.split())

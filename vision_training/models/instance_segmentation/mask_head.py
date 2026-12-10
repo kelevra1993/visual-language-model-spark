@@ -74,7 +74,7 @@ def build_plain_convolutions(input_channels: int, convolutions: List[int], featu
                             feature_map_normalization=feature_map_normalization,
                             batch_normalization_momentum=batch_normalization_momentum, activation=True,
                             dropout_rate=0.0, add_pooling=False, device=device, dtype=dtype, squeeze_and_excite=False,
-                            residual=False, pre_activation=False, inception=False)
+                            residual=False, pre_activation=False, projection_shortcut=False, inception=False)
 
 
 class MaskHead(nn.Module):
@@ -161,7 +161,8 @@ class MaskHead(nn.Module):
             feature_map_normalization=feature_map_normalization,
             batch_normalization_momentum=batch_normalization_momentum, activation=True, dropout_rate=0.0,
             add_pooling=False, device=device, dtype=dtype, squeeze_and_excite=bool(modules["squeeze_and_excite"]),
-            residual=bool(modules["residual_nets"]), pre_activation=False, inception=bool(modules["inception"]))
+            residual=bool(modules["residual_nets"]), pre_activation=False, projection_shortcut=False,
+            inception=bool(modules["inception"]))
 
         # Doublings of the resolution, learned by a transposed convolution or interpolated then convolved with a 3x3
         # kernel, each followed by a ReLU

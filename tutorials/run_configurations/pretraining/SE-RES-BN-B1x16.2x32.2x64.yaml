@@ -79,7 +79,8 @@ Optimization:
   # Optimizer: "adam", "adamw" (decoupled weight decay) or "sgd" (Nesterov momentum 0.9), at
   # ExperimentConfiguration.learning_rate.
   optimizer: "adam"
-  # Optimizer weight decay, 0 to disable.
+  # Optimizer weight decay of the weights (biases, normalization layers and positional embeddings never
+  # decayed), 0 to disable.
   weight_decay: 0.0
   # After the warm-up: "constant", or "cosine" (to minimum_learning_rate_ratio x learning rate over decay_iterations,
   # then constant).
@@ -243,6 +244,10 @@ Backbone:
     # Pre-activation shortcuts (https://arxiv.org/abs/1603.05027): normalization and ReLU before every convolution.
     # Requires residual_nets; RES2 token instead of RES.
     residual_nets_v2: False
+
+    # 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every
+    # layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.
+    residual_projections: False
 
     # Inception modules (https://arxiv.org/abs/1409.4842), output channels multiples of 8.
     inception: False

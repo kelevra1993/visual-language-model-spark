@@ -46,7 +46,7 @@ def build_neck_convolution(input_channels: int, output_channels: int, kernel_siz
                             feature_map_normalization=feature_map_normalization,
                             batch_normalization_momentum=batch_normalization_momentum, activation=activation,
                             dropout_rate=0.0, add_pooling=False, device=device, dtype=dtype, squeeze_and_excite=False,
-                            residual=False, pre_activation=False, inception=False)
+                            residual=False, pre_activation=False, projection_shortcut=False, inception=False)
 
 
 class FeatureNeck(nn.Module):

@@ -1141,3 +1141,24 @@ def test_pretrained_keypoint_head_run_names(freeze: bool, class_layers: bool, ex
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == KEYPOINT_REFERENCE_RUN_NAME.replace(
         "_K17-HH_", expected_section)
+
+
+@pytest.mark.parametrize(argnames=("residual_nets_v2", "residual_projections", "expected_token"),
+                         argvalues=[(False, False, "RES"), (True, False, "RES2"), (False, True, "RESP")])
+def test_residual_placement_tokens(residual_nets_v2: bool, residual_projections: bool, expected_token: str) -> None:
+    """
+    Verifies the backbone token of the residual shortcuts: RES for the original placement, RES2 for the pre-activation
+    placement and RESP for the original placement with projection shortcuts, so that runs of different shortcuts
+    never train in the same folder.
+
+    Args:
+        residual_nets_v2 (bool): The 'Backbone.modules.residual_nets_v2' setting.
+        residual_projections (bool): The 'Backbone.modules.residual_projections' setting.
+        expected_token (str): The expected token replacing RES in the reference run name.
+    """
+    experiment_configuration, model_configuration = get_reference_configurations()
+    model_configuration["Backbone"]["modules"].update({"residual_nets_v2": residual_nets_v2,
+                                                       "residual_projections": residual_projections})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == REFERENCE_RUN_NAME.replace(
+        "_SE-RES-BN-", f"_SE-{expected_token}-BN-")

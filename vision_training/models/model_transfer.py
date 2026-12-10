@@ -73,8 +73,8 @@ BACKBONE_BLOCK_TENSOR_PATTERN = r"convolution_blocks\.(\d+)\."
 LOADED_BACKBONE_BLOCKS_METADATA_KEY = "pretrained_backbone_blocks"
 
 # Backbone module settings added after the first runs, with the value of the runs written before them: a source run
-# without the pre-activation placement of the shortcuts used the original one
-BACKBONE_MODULE_DEFAULTS = {"residual_nets_v2": False}
+# without the pre-activation placement or the projection shortcuts used the original shortcuts without projection
+BACKBONE_MODULE_DEFAULTS = {"residual_nets_v2": False, "residual_projections": False}
 
 # Neck section of the detection runs written before the neck existed, whose heads read the backbone blocks
 NECK_DEFAULTS = {"Neck": {"type": "none"}}

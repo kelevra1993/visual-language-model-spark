@@ -162,12 +162,12 @@ def build_pretrained_tokens(model_configuration: Dict[str, Any], section_name: s
 
 def build_backbone_tokens(model_configuration: Dict[str, Any]) -> List[str]:
     """
-    Builds the backbone section of the run name, shared by every task: the modules (SE, RES or RES2 for the
-    pre-activation shortcuts, INC<starting block>), the feature map normalization (BN, LN or NN), B<layers>x<filters>
-    of every block in order, LMP when a max pooling follows the last block ('last_max_pooling', which changes the
-    size of the final feature map and of a flattening head), then PT when the backbone is initialised by the one of
-    another run, followed by FRZ when it is frozen and FBN when its normalization parameters are kept fixed (see
-    build_pretrained_tokens).
+    Builds the backbone section of the run name, shared by every task: the modules (SE, RES, RES2 for the
+    pre-activation shortcuts or RESP for the projection shortcuts, INC<starting block>), the feature map normalization
+    (BN, LN or NN), B<layers>x<filters> of every block in order, LMP when a max pooling follows the last block
+    ('last_max_pooling', which changes the size of the final feature map and of a flattening head), then PT when the
+    backbone is initialised by the one of another run, followed by FRZ when it is frozen and FBN when its
+    normalization parameters are kept fixed (see build_pretrained_tokens).
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration.
@@ -183,7 +183,12 @@ def build_backbone_tokens(model_configuration: Dict[str, Any]) -> List[str]:
     if backbone_modules["squeeze_and_excite"]:
         backbone_tokens.append("SE")
     if backbone_modules["residual_nets"]:
-        backbone_tokens.append("RES2" if backbone_modules["residual_nets_v2"] else "RES")
+        residual_token = "RES"
+        if backbone_modules["residual_nets_v2"]:
+            residual_token = "RES2"
+        elif backbone_modules["residual_projections"]:
+            residual_token = "RESP"
+        backbone_tokens.append(residual_token)
     if backbone_modules["inception"]:
         backbone_tokens.append(f"INC{INCEPTION_STARTING_BLOCK}")
     backbone_tokens.append(NORMALIZATION_CODES[

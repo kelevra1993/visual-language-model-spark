@@ -41,9 +41,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 | P1 | Performance | Critical | Confirmed (GB10) | `base_trainer.py:2986,2998-2999`, `metric_tracking.py:159,191` | Per-step `.item()` GPU-to-CPU sync stalls (`+8.55 ms` at `B=32`, `+10.11 ms` at `B=128`), plus duplicate `.item()` and per-step TensorBoard writes |
 | P2 | Performance | Critical | Confirmed (GB10) | `augmentations.py:764-795,830-841` | Per-sample Python loop is `3.1×` slower for `augment_batch` (`77.48 ms`) and `7.1–8.1×` slower for `create_views` (`388.03 ms` at `B=256`) |
 | P3 | Performance | High (revised) | Confirmed / Refuted (GB10) | `augmentations.py:1012,1129-1151,1364,1453` | `0 / 28` image-only ops (incl. `equalize`, `random_hue`) sync on PyTorch 2.14 GB10; all `3–5` syncs/sample come from box transforms/cleaning (`clean_bounding_boxes`) and `shuffle_frames` (`1.0`/seq) |
-| L1 | Learning | High | Confirmed (GB10) | `base_trainer.py:785-844` | Global `weight_decay` decays BN/LN/biases: `+10.54` early / `+0.66` final pts (`82.23 %` vs `81.57 %`, BN $\gamma$ `1.029` vs `0.775`) at high `lr*wd = 0.29`; `+2.25` pts 2-seed mean at `wd = 0.01` cosine |
-| L2 | Learning | High | Confirmed | `backbone.py:128`, `fully_connected_block.py:94-101`, heads | Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads (except HRNet) |
-| L3 | Learning | High | Confirmed (GB10) | `convolution_block.py:165,342-368`, `backbone.py:122` | Adding 1×1 Conv+BN projection shortcuts gained **`+4.17` points** (`85.54 % -> 89.71 %` @ `384 px`, `+1.29 %` params) |
 | L4 | Learning | High | Confirmed (GB10) | `augmentations.py:1196-1248`, `classification_dataset.py:149` | `random_crop` crops over `keep_ratio` black bars (`25.82–52.66 %` mean black pixels in SSL views at `16:9`–`3:1`) and crops after CPU downsampling |
 | L5 | Learning | High | Confirmed (GB10) | `preprocessing.py:117-159`, `input_contract.py:62,464` | `cv2.INTER_AREA` outperformed `cv2.INTER_LINEAR` by **`+0.83` points** (`85.54 %` vs `84.71 %`) at `512 -> 384 px` downsampling |
 | M1 | Metric / Eval | High | Confirmed | `loaders.py:51,157,359,423,508`, datasets | Test DataLoaders default to `shuffle=True`, causing non-deterministic `Errors/` dumps, permuted `predictions.csv`, and sequence padding blow-up |
@@ -61,28 +58,6 @@ Before reading the detailed breakdowns, use this summary table to triage the hig
 ## Learning Hindrances
 
 Whenever convergence is slower than expected or validation metrics plateau early across tasks, inspect these shared architectural, optimization, and preprocessing bottlenecks.
-
-### L1. Global `weight_decay` is applied to normalization layers, biases, and embeddings
-- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`384×384`, regime-dependent on cumulative `sum(lr) * wd`)
-- **Location:** `vision_training/trainers/base_trainer.py:785-844`
-- **Mechanism:** `build_optimizer` groups parameters only by pretrained LR multiplier and applies one `weight_decay` to every parameter in the group. Under `AdamW` or `SGD` with `weight_decay > 0`, BatchNorm/LayerNorm $\gamma$ and $\beta$, all convolution/linear biases, and embeddings decay toward zero, destabilizing feature scale and prior calibration.
-- **GB10 High-Resolution Ablations (`384×384` real 35-class `synthetic_shapes`, 3 000 steps, `B=64`):**
-  - **High cumulative decay (`const LR = 1e-3, wd = 0.1`, `sum(lr) * wd = 0.29`):** global WD shrank `mean|bn_gamma|` by **`-24.7 %`** (`0.7749` vs `1.0292`), and excluding norm/bias won at **every** checkpoint: step 500 **`21.23 %` vs `10.69 %` (`+10.54` points)**, step 1000 **`53.77 %` vs `46.46 %` (`+7.31` points)**, step 3000 **`82.23 %` (`val_ce 0.5012`) vs `81.57 %` (`val_ce 0.5218`, `+0.66` points)**.
-  - **Moderate cumulative decay (`cosine 1e-3 -> 1e-5, wd = 0.01`, `sum(lr) * wd = 0.015`, 2 seeds):** negligible BN shrinkage (`1.010` vs `1.024`); seed 42 `85.54 %` vs `87.23 %` (`-1.69` points, single-seed variance) and seed 101 **`84.00 %` vs `77.80 %` (`+6.20` points, `val_ce 0.5097` vs `0.6749`)** — 2-seed mean **`84.77 %` vs `82.52 %` (`+2.25` points, mean `val_ce 0.4745` vs `0.5348`)**. At `wd = 0.05` cosine (seed 42): `mean|bn_gamma|` shrank to `0.9518` vs `1.0262`, with better `val_ce` (`0.4194` vs `0.4355`, Top-1 `85.94 %` vs `86.20 %`).
-- **Fix:** Split each LR group into decayed (`parameter.ndim >= 2` and not norm/embedding) and non-decayed (`weight_decay=0.0`) sub-groups — low-risk standard practice that prevents severe BN shrinkage on long or high-WD runs.
-
-### L2. Redundant `bias=True` directly before BatchNorm across backbone, neck, and heads
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `backbone.py:128`, `fully_connected_block.py:94-101`, `feature_neck.py:44`, `detection_head.py:76`, `mask_head.py:72,159`, `segmentation_decoder.py:99` (contrast with `hrnet.py:27-40`, which already disables bias before normalization)
-- **Mechanism:** BatchNorm subtracts the channel mean, mathematically cancelling any preceding additive bias. Those biases receive only floating-point cancellation noise (plus weight decay), waste optimizer and EMA updates, and can block Conv+BN kernel fusion.
-- **Fix:** Set `bias = (normalization not in ("batch", "sequence"))` on post-activation Conv/Linear layers followed by normalization.
-
-### L3. No 1×1 projection shortcuts in `ConvolutionBlock`
-- **Severity:** High · **Status:** Confirmed statically and empirically on GB10 (`+4.17` points Top-1 at `384×384`; also contributed to `+2.90` points fg-mIoU in 36-class segmentation)
-- **Location:** `vision_training/models/components/convolution_block.py:165,342-368`; `vision_training/models/backbones/backbone.py:122`
-- **Mechanism:** Because `residual_parity = 1` whenever `input_channels != output_channels`, a 2-layer channel-changing block (such as blocks 2, 4, and 6 of `semantic_segmentation/configuration_example.yaml`) has **zero** residual shortcuts even with `residual_nets: True`. Every even-length channel-changing block (`[4, C]`, `[6, C]`, `[16, C]`, `[20, C]`) leaves both its first layer and its last layer outside any shortcut, forcing gradients across every stage transition through two consecutive un-shortcutted convolutions plus `MaxPool2d`.
-- **GB10 High-Resolution Ablation (`384×384`, 21-layer 6-block ResNet-v1, 3 000 cosine steps, seed 42):** Adding 1×1 `Conv2d + BatchNorm2d` projection shortcuts on channel-changing blocks 2, 4, and 6 (`+1.29 %` params: `870 531 -> 881 731`) jumped Top-1 from **`85.54 %` (`val_ce = 0.4392`) to `89.71 %` (`val_ce = 0.3323`) — `+4.17` points** (matching repo `residual_nets_v2: True` at `89.69 %`; stacking unnormalized pre-activation 1×1 projections on top of repo `res_v2` scored `88.77 %` and did not stack further).
-- **Fix:** Add an optional 1×1 `Conv2d + BatchNorm2d` projection shortcut on `layer_index == 0` when `input_channels != output_channels` in ResNet-v1 so every pair `(0, 1), (2, 3), ...` carries a residual path.
 
 ### L4. `random_crop` crops blindly across `keep_ratio` black letterbox bars and runs after CPU downsampling
 - **Severity:** High · **Status:** Confirmed empirically on GB10 (`25.82 %` / `32.19 %` / `52.66 %` mean black pixels in SSL views at `16:9` / `2:1` / `3:1`; `61.91 %` of `3:1` views `>50 %` black)
