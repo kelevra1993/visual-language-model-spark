@@ -330,6 +330,9 @@ def test_fused_gpu_matching_gives_the_eager_targets(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(target_assignment, "MAXIMUM_ANCHOR_OVERLAPS", len(batched_boxes) * anchors.shape[0] * 2)
     level_anchors = {3: anchors[:625], 4: anchors[625:1250], 5: anchors[1250:]}
     proposals = torch.rand(size=(3, 12, 2), generator=torch.Generator().manual_seed(1)) * 200.0
+
+    # Functions compiled by earlier tests of the process (the keypoint heatmap loss) left out of the count below
+    target_assignment.compile_for_gpu.cache_clear()
     outputs = {}
     for device in ["cpu", "cuda"]:
         device_boxes = [boxes.to(device=device) for boxes in batched_boxes]
