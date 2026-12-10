@@ -219,8 +219,8 @@ main()                                    entry point of every task, --configura
         │   │   │   ├── aggregate_detection_outputs() + _rearrange_predictions_by_batch()
         │   │   │   ├── assign_region_proposal_targets() + compute_region_proposal_losses()
         │   │   │   └── compute_detection_losses()
-        │   │   └── MetricTracker.accumulate() + log_to_tensorboard()
-        │   ├── backward / step_optimizer / save_model / validation pass / interval summary
+        │   ├── backward, then track_iteration_metrics() -> MetricTracker.accumulate() + log_to_tensorboard()
+        │   ├── step_optimizer / save_model / validation pass / interval summary
         │   └── run_test_evaluation() on the multiples of weight_saving_iterations   -> [STAGE 4]
         └── save_model() if steps remain unsaved, shutdown_loader_workers(), finish_experiment_tracking()
 

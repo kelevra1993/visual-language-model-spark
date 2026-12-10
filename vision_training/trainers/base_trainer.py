@@ -150,9 +150,10 @@ UNDECAYED_PARAMETER_NAMES = ("positional_embedding",)
 
 class NonFiniteLossError(RuntimeError):
     """
-    Error of a training or validation batch whose total loss is NaN or infinite (run_model_iteration), raised before
-    its metrics are tracked and before its backward pass, so that a diverging step or a corrupted batch never spreads
-    NaN into the weights, the optimizer state and the checkpoints. The training loop counts it with the failing
+    Error of a training or validation batch whose total loss is NaN or infinite (track_iteration_metrics), raised
+    before its metrics are tracked and, for a training batch, after its backward pass but before its optimizer step,
+    so that a diverging step or a corrupted batch never spreads NaN into the weights, the optimizer state and the
+    checkpoints, its gradients being cleared at the next step. The training loop counts it with the failing
     iterations (run_training_iterations): the batch is skipped, and too many in a row stop the training.
     """
 
@@ -2787,9 +2788,11 @@ class BaseTrainer(ABC):
                             dataloader_iterator=validation_dataloader_iterator, dataloader=self.validation_dataloader,
                             split_name="Validation")
                         # Forward pass for validation, its metrics added to the sums of the interval
-                        _, _ = self.run_model_iteration(batch=validation_batch, writer=self.validation_writer,
-                                                        apply_augmentation=False, iteration=training_iteration,
-                                                        tracker_dictionary=validation_trackers)
+                        _, _, validation_metrics = self.run_model_iteration(batch=validation_batch,
+                                                                            apply_augmentation=False)
+                        self.track_iteration_metrics(metric_dictionary=validation_metrics,
+                                                     writer=self.validation_writer, iteration=training_iteration,
+                                                     tracker_dictionary=validation_trackers)
 
                 # Console log dump, on the multiples of information_dump
                 if training_iteration % self.information_dump == 0:
@@ -3145,9 +3148,11 @@ class BaseTrainer(ABC):
         Runs one training step on a batch of the training loader, the same in the training loop
         (run_training_iterations) and in the speed benchmark (benchmark_speed), so that the benchmark times exactly what
         the training runs: the model in training mode with its gradients cleared, the forward pass of
-        run_model_iteration (batch moved to the device, augmented, bfloat16 losses tracked), the backward pass, then
-        the optimizer step with the learning rate of the iteration and the update of the moving average of the weights.
-        A batch whose total loss is not finite stops in run_model_iteration, before the backward pass and the step.
+        run_model_iteration (batch moved to the device, augmented, bfloat16 losses), the backward pass, the tracking
+        of its metrics (track_iteration_metrics), then the optimizer step with the learning rate of the iteration and
+        the update of the moving average of the weights. The metrics are read from the device once the backward pass
+        is queued, so that the GPU computes it while the host waits, instead of idling while the host queues it. A
+        batch whose total loss is not finite stops at its tracking, before the optimizer step.
 
         Args:
             batch (Dict[str, Any]): The batch yielded by the training loader.
@@ -3164,42 +3169,37 @@ class BaseTrainer(ABC):
         self.set_training_mode()
         self.zero_gradients()
 
-        # Forward pass of the augmented batch, its losses tracked and written to TensorBoard
-        training_loss, _ = self.run_model_iteration(batch=batch, writer=self.training_writer, apply_augmentation=True,
-                                                    iteration=iteration, tracker_dictionary=tracker_dictionary)
-
-        # Backward pass and optimizer step
+        # Forward pass of the augmented batch, then its backward pass queued before anything is read from the device
+        training_loss, _, metric_dictionary = self.run_model_iteration(batch=batch, apply_augmentation=True)
         training_loss.backward()
+
+        # Metrics read in one transfer, tracked and written to TensorBoard, a non-finite loss stopping the step here
+        self.track_iteration_metrics(metric_dictionary=metric_dictionary, writer=self.training_writer,
+                                     iteration=iteration, tracker_dictionary=tracker_dictionary)
+
+        # Optimizer step
         self.step_optimizer(iteration=iteration)
         return training_loss
 
-    def run_model_iteration(self, batch: Dict[str, Any], writer: Optional[SummaryWriter], iteration: int,
-                            tracker_dictionary: Optional[Dict[str, Any]],
-                            apply_augmentation: bool) -> Tuple[torch.Tensor, Dict[str, Any]]:
+    def run_model_iteration(self, batch: Dict[str, Any], apply_augmentation: bool) -> Tuple[
+                            torch.Tensor, Dict[str, Any], Dict[str, torch.Tensor]]:
         """
         Executes one forward pass of the model on a training or validation batch, the same for every task: the batch
         is prepared (and augmented for training, a batch of images without labels added first when a distillation
         gives some, see add_unlabelled_images), the model returns its losses, which are summed into the total loss,
-        each multiplied by its weight when the task weights its losses (get_loss_weights), and the tracked metrics are
-        accumulated and written to TensorBoard, the losses unweighted and the total loss weighted. A total loss that is
-        NaN or infinite raises before anything is tracked, so that the interval averages stay finite and the training
-        step never back-propagates it.
+        each multiplied by its weight when the task weights its losses (get_loss_weights), and the metrics to track
+        are gathered, the losses unweighted and the total loss weighted. Nothing is read from the device, so that the
+        training step queues its backward pass before the metrics are read (track_iteration_metrics).
 
         Args:
             batch (Dict[str, Any]): The batch dictionary yielded by a loader.
-            writer (Optional[SummaryWriter]): TensorBoard writer for logging. If None, logging is skipped.
-            iteration (int): The current training iteration step.
-            tracker_dictionary (Optional[Dict[str, Any]]): The trackers of the interval, summing the metrics and
-                counting the batches, or None to track nothing.
             apply_augmentation (bool): Whether to augment the batch, True for training batches only (validation and
                 test batches must be evaluated on the original images). Augmentation also requires
                 'Data.data_augmentation.activated'.
 
         Returns:
-            Tuple[torch.Tensor, Dict[str, Any]]: A tuple containing the total loss and the model outputs.
-
-        Raises:
-            NonFiniteLossError: If the total loss of the batch is NaN or infinite, with the value of every loss.
+            Tuple[torch.Tensor, Dict[str, Any], Dict[str, torch.Tensor]]: The total loss, the model outputs and the
+                scalar metrics of the batch to track, on the device.
         """
         # Images without labels of a distillation added to every training batch, labelled by the teacher in the forward
         # pass of the task
@@ -3224,25 +3224,53 @@ class BaseTrainer(ABC):
         total_loss = sum(loss_value if self.loss_weights is None else self.loss_weights[loss_key] * loss_value
                          for loss_key, loss_value in metric_dictionary.items())
 
-        # A NaN or infinite total loss (a diverging step, a corrupted batch) stops the batch before it is tracked or
-        # back-propagated, which would turn every weight into NaN; the tracked metrics synchronise with the device
-        # right after anyway, so the check costs no extra wait
-        if not torch.isfinite(total_loss).item():
-            loss_values = ", ".join(f"{loss_key} {loss_value.item():.4g}" for loss_key, loss_value in
-                                    [("total_loss", total_loss)] + list(metric_dictionary.items()))
-            raise NonFiniteLossError(f"The loss of the batch of iteration {iteration} is not finite ({loss_values}): "
-                                     f"the batch is skipped, without backward pass nor optimizer step, the weights "
-                                     f"staying those of the previous step.")
-
-        # Insert the total loss and the batch metrics of the task into the tracked metrics
-        metric_dictionary["total_loss"] = total_loss
+        # Insert the total loss, first, and the batch metrics of the task into the tracked metrics
+        metric_dictionary = {"total_loss": total_loss, **metric_dictionary}
         metric_dictionary.update(self.compute_batch_metrics(batch=batch, model_outputs=model_outputs))
+        return total_loss, model_outputs, metric_dictionary
 
-        # Add the metrics to the sums of the interval and log them to tensorboard (per-iteration)
-        self.metric_tracker.accumulate(tracker_dictionary=tracker_dictionary, metric_dictionary=metric_dictionary)
-        self.metric_tracker.log_to_tensorboard(writer=writer, iteration=iteration, metric_dictionary=metric_dictionary)
+    def track_iteration_metrics(self, metric_dictionary: Dict[str, torch.Tensor], writer: Optional[SummaryWriter],
+                                iteration: int, tracker_dictionary: Optional[Dict[str, Any]]) -> None:
+        """
+        Reads the scalar metrics of a training or validation batch from the device in a single transfer, the wait of
+        the host for the device the training step itself adds (the forward pass of a task may have its own), then adds
+        them to the sums of the interval and writes them to TensorBoard, one point per batch. A NaN or infinite total
+        loss (a diverging step, a corrupted batch) raises before anything is tracked, so that the interval averages
+        stay finite and the training step never applies its gradients.
 
-        return total_loss, model_outputs
+        Args:
+            metric_dictionary (Dict[str, torch.Tensor]): The scalar metrics of the batch (run_model_iteration), the
+                total loss among them.
+            writer (Optional[SummaryWriter]): TensorBoard writer for logging. If None, logging is skipped.
+            iteration (int): The current training iteration step.
+            tracker_dictionary (Optional[Dict[str, Any]]): The trackers of the interval, summing the metrics and
+                counting the batches, or None to track nothing.
+
+        Raises:
+            NonFiniteLossError: If the total loss of the batch is NaN or infinite, with the value of every loss.
+        """
+        # The metrics on the device read at once as float32 values, those a task computed on the host (the pixel
+        # accuracy of the segmentation) read directly, in the order of the batch metrics
+        device_metrics = {metric_key: metric_value for metric_key, metric_value in metric_dictionary.items()
+                          if metric_value.device.type != "cpu"}
+        device_values = dict(zip(device_metrics.keys(), torch.stack(tensors=[
+            metric_value.detach().to(dtype=torch.float32).reshape(()) for metric_value in device_metrics.values()
+        ]).tolist())) if device_metrics else {}
+        metric_values = {metric_key: device_values[metric_key] if metric_key in device_metrics else float(metric_value)
+                         for metric_key, metric_value in metric_dictionary.items()}
+
+        # A non-finite total loss stops the batch before it is tracked or its gradients are applied
+        if not math.isfinite(metric_values["total_loss"]):
+            loss_values = ", ".join(f"{metric_key} {metric_value:.4g}" for metric_key, metric_value in
+                                    metric_values.items() if metric_key == "total_loss" or
+                                    metric_key.endswith(LOSS_KEY_SUFFIX))
+            raise NonFiniteLossError(f"The loss of the batch of iteration {iteration} is not finite ({loss_values}): "
+                                     f"the batch is skipped, without optimizer step, the weights staying those of the "
+                                     f"previous step.")
+
+        # Add the metrics to the sums of the interval and log them to TensorBoard (one point per iteration)
+        self.metric_tracker.accumulate(tracker_dictionary=tracker_dictionary, metric_values=metric_values)
+        self.metric_tracker.log_to_tensorboard(writer=writer, iteration=iteration, metric_values=metric_values)
 
     def run_test_evaluation(self, iteration: int) -> Tuple[EvaluationResults, Optional[EvaluationResults]]:
         """

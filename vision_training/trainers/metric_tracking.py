@@ -12,7 +12,6 @@ MLflow keep every value between 0 and 1.
 """
 
 import time
-import torch
 
 from torch.utils.tensorboard import SummaryWriter
 from typing import Any, Dict, List, Optional, Tuple
@@ -148,7 +147,7 @@ class MetricTracker:
             tracker_dictionary[INTERVAL_FRAMES_KEY] += int(batch["sequence_mask"].sum())
 
     @staticmethod
-    def accumulate(tracker_dictionary: Optional[Dict[str, Any]], metric_dictionary: Dict[str, torch.Tensor]) -> None:
+    def accumulate(tracker_dictionary: Optional[Dict[str, Any]], metric_values: Dict[str, float]) -> None:
         """
         Adds the metrics of one training or validation batch to the sums of its interval and counts the batch, the
         number of batches of an interval being only known at its end (fewer than information_dump in the first
@@ -156,13 +155,14 @@ class MetricTracker:
 
         Args:
             tracker_dictionary (Optional[Dict[str, Any]]): The trackers of the interval, or None to track nothing.
-            metric_dictionary (Dict[str, torch.Tensor]): The scalar metrics of the batch.
+            metric_values (Dict[str, float]): The scalar metrics of the batch, read from the device
+                (BaseTrainer.track_iteration_metrics).
         """
         if tracker_dictionary is None:
             return
-        for metric_key, metric_value in metric_dictionary.items():
+        for metric_key, metric_value in metric_values.items():
             if metric_key in tracker_dictionary:
-                tracker_dictionary[metric_key] += metric_value.item()
+                tracker_dictionary[metric_key] += metric_value
         tracker_dictionary[INTERVAL_BATCHES_KEY] += 1
 
     def average_trackers(self, tracker_dictionary: Dict[str, Any]) -> None:
@@ -181,7 +181,7 @@ class MetricTracker:
             tracker_dictionary[metric_key] /= number_batches
 
     def log_to_tensorboard(self, writer: Optional[SummaryWriter], iteration: int,
-                           metric_dictionary: Dict[str, torch.Tensor]) -> None:
+                           metric_values: Dict[str, float]) -> None:
         """
         Writes the tracked metrics of one batch to TensorBoard, the losses in the 'Loss' section ('Loss/Total') and
         the other metrics under their display names ('Accuracy'), so that the training and validation curves of a
@@ -190,14 +190,14 @@ class MetricTracker:
         Args:
             writer (Optional[SummaryWriter]): The TensorBoard writer to use. If None, writing is skipped.
             iteration (int): The current iteration index.
-            metric_dictionary (Dict[str, torch.Tensor]): The scalar metrics of the batch.
+            metric_values (Dict[str, float]): The scalar metrics of the batch, read from the device
+                (BaseTrainer.track_iteration_metrics).
         """
         if writer is None:
             return
 
         for metric_key, tensorboard_tag in self.tensorboard_tags.items():
-            writer.add_scalar(tag=tensorboard_tag, scalar_value=metric_dictionary[metric_key].item(),
-                              global_step=iteration)
+            writer.add_scalar(tag=tensorboard_tag, scalar_value=metric_values[metric_key], global_step=iteration)
 
     @staticmethod
     def format_time_interval(duration_seconds: float) -> str:
