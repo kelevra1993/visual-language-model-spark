@@ -9,7 +9,7 @@ The table below gives the configuration behind each stage.
 | Stages | Configuration |
 |---|---|
 | 1 and 2 | `configurations/sequence_labelling/configuration_synthetic_sequences.yaml`: at most 50 frames fed whole, 512 pixel frames, batch size 16, a GRU |
-| 3, 4 and 5 | the same with 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (intermediate every 3), a summary every 4, a validation batch every 10, 2 workers, error images and MLflow on |
+| 3, 4 and 5 | the same with 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (intermediate every 3), a summary every 4, a validation batch every 10, 2 workers (every loader now has 1), error images and MLflow on |
 
 After 12 iterations the network predicts mostly `no_change` (first loss near ln 71 = 4.263), so the metrics are poor on purpose. The runs were recorded with `top_k: 2` (`Top-2 Accuracy`); the current code fixes k at 5 (`Top-5 Accuracy`). Console rates are shown as the current code writes them (`27.87 %`, `+14.70 %`); files, TensorBoard and MLflow keep values between 0 and 1.
 
@@ -43,7 +43,8 @@ test    frame metrics: Accuracy, Balanced Accuracy, Macro F1, Top-5 Accuracy
         sequence metrics: Sequence Exact Match, Edit Score, Segment F1@10, Segment F1@25, Segment F1@50
         ▼
 Evaluation/Iteration_<n>/   class_metrics.csv   class_thresholds.json   confusion_matrix.csv   predictions.csv
-                            confusion_matrix.png   roc_curves.png   precision_recall_curves.png   (per_class_report)
+                            confusion_matrix.png   roc_curves.png   precision_recall_curves.png
+                            precision_recall_thresholds.png   (per_class_report)
                             Samples/<sequence>.png   Errors/<TRUE>-TO-<PREDICTED>/<sequence>_frame<i>_<score>.png
 ```
 
@@ -107,7 +108,7 @@ Whenever a checkpoint of the labeller is evaluated, the run folder, TensorBoard 
 | Output | Content |
 |---|---|
 | `Results.txt` | one block per checkpoint (Step 4.13): frame metrics, sequence metrics, the segment note; with `per_class_report` the `Per Class Metrics` and `Per Class Recall` tables (column `Frames`, recall with its 95 % interval, worst first) |
-| `Evaluation/Iteration_<n>/` | `class_metrics.csv` (`samples` are labelled frames), `class_thresholds.json`, `confusion_matrix.csv` (above 1,000 classes `confusion_cells.csv`); with `per_class_report` `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`; with `save_predictions` `predictions.csv`, one row per labelled frame |
+| `Evaluation/Iteration_<n>/` | `class_metrics.csv` (`samples` are labelled frames), `class_thresholds.json`, `confusion_matrix.csv` (above 1,000 classes `confusion_cells.csv`); with `per_class_report` `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`, `precision_recall_thresholds.png`; with `save_predictions` `predictions.csv`, one row per labelled frame |
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, increasing, every scalar; the curves of `Accuracy`, redrawn after each evaluation (Step 4.13) |
 | `Samples/<sequence>.png` | frame grid of 8 fixed test sequences, 4 frames per row, every frame captioned `true/predicted`, `X` on the wrong ones |
 | `Errors/<TRUE>-TO-<PREDICTED>/<sequence>_frame<index>_<score>.png` | one image per wrong frame, with `error_dumps.activated` |
@@ -216,7 +217,7 @@ get_trainer_class(task="sequence_labelling") -> <class 'vision_training.trainers
 
 ## Stage 2 — Trainer Initialization
 
-> Real outputs of building the trainer on the redirected `configuration_synthetic_sequences.yaml` (512 pixel frames, at most 50 frames, batch size 16). The construction took 0.1 s on CPU.
+> Real outputs of building the trainer on the redirected `configuration_synthetic_sequences.yaml` (512 pixel frames, at most 50 frames, batch size 16). The construction took 6.2 s on CPU when built again on 2026-12-10, 5.9 s of them for the Export Sizes panel (Step 2.14).
 
 ### Step 2.1 — `SequenceLabellingTrainer.__init__()`
 No constructor of its own: the sequence classification trainer with `LABEL_TYPE = "frame"` and `CLASS_SUPPORT_COLUMN = "Frames"`. It overrides the batch metric, the evaluation accumulator, the error and sample images, the predictions file, the extra headline metrics and the recall intervals (`compute_recall_intervals()`, `RECALL_INTERVAL_DESCRIPTION`).
@@ -251,8 +252,9 @@ activated True   probability 0.4   independent_frames False   shuffle_frames {'a
 ### Step 2.6 — `setup_training_paths()`
 As for every task (`classification_workflow.md`, Step 2.6): a resumed run keeps the classes of its `label_dictionary.json` (`restore_run_label_dictionary()`), then the run folder gets the configuration copy and `label_dictionary.json`.
 ```text
-<run name>/   Tensorboard/   Weights/   label_dictionary.json (977 bytes)   training_configuration.yaml (30,689 bytes)
+<run name>/   Tensorboard/   Weights/   label_dictionary.json (977 bytes)   training_configuration.yaml (the launched file as it is)
 ```
+The copy keeps every byte of the launched file: 19,502 bytes for the shipped configuration of 2026-12-10, 30,689 for the older version of this record.
 
 ### Step 2.7 — `build_dataloaders()` → `get_sequence_dataloaders(label_type="frame")` + `save_data_record()`
 Every sequence is one sample. Loader rules are those of `classification_workflow.md`, Step 2.7 and `sequence_classification_workflow.md`, Step 2.8. `save_data_record()` writes `data.json`: the frames of every class per split, and per split the data folder, the SHA-256 of `labels.json` and the images.
@@ -296,7 +298,7 @@ model.classification_head      ClassificationHead          12,871 parameters    
 model.class_weights            buffer [71] torch.float32 [1.0, 1.0, 1.0, ...]
 total                                                     271,015 parameters
 ```
-The GRU reads the frames in order only, so a frame vector depends on the earlier frames. A bidirectional GRU would give 256 features per frame. The two dropout layers are built even at rate 0, so the weight names do not depend on it.
+The GRU reads the frames in order only, so a frame vector depends on the earlier frames. A bidirectional GRU would give 256 features per frame. The two dropout layers are built even at rate 0, so the weight names do not depend on it. `BaseTrainer` then draws the starting weights with `initialize_weights()` (`Optimization.weight_initialization`: `"pytorch"` here keeps the weights each layer drew when built, `"he"` redraws every convolution and linear layer from the He normal law), before any transferred component or checkpoint replaces them.
 
 ### Step 2.12 — `initialise_pretrained_components()` + `build_optimizer()` + `get_tracked_metrics()`
 ```text
@@ -306,7 +308,7 @@ MetricTracker: batch_size 16, validation_iteration_ratio 25, sample_name 'Sequen
 ```
 
 ### Step 2.13 — `print_experiment_information()` (→ `describe_split()` → `count_split_sequences()`)
-Every split line gives its sequences and frames, then the sequences kept and the maximum length.
+Every split line gives its sequences and frames, then the sequences kept and the maximum length. These lines are the last readers of the manifests read once by `main()`, so `release_shared_manifests()` frees them right after.
 ```text
 - Train Data Folder       : train (500 sequences, 3388 frames, 500 sequences of at most 50 frames)
 - Test Data Folder        : test (60 sequences, 427 frames, 60 sequences of at most 50 frames)
@@ -401,15 +403,15 @@ The share of labelled frames whose argmax is right.
 accuracy = 0.0          (0 of the 7 + 12 + 11 + 3 = 33 labelled frames right)
 ```
 
-### Step 3.12 — `MetricTracker.accumulate()` + `log_to_tensorboard()`
-The accuracy rises as the network learns to predict `no_change`, the most frequent class.
+### Step 3.12 — `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
+It runs once `training_loss.backward()` is queued (Step 3.13) and reads the metrics of the batch from the device in one transfer; a NaN or infinite total loss stops the step there, before the optimizer step. The accuracy rises as the network learns to predict `no_change`, the most frequent class.
 ```text
 Total Loss   1: 4.3000, 2: 4.2443, 3: 4.2126, 4: 4.1890, ..., 11: 4.0403, 12: 3.8194
 Accuracy     1: 0.0000, 2: 0.0000, 3: 0.0000, 4: 0.0385, 5: 0.1304, 6: 0.2424, 7: 0.3333, 8: 0.5000, ..., 12: 0.4545
 ```
 
 ### Step 3.13 — `training_loss.backward()` + `step_optimizer()` + validation pass
-The gradients are applied as they are; their norm was measured for this example.
+The backward pass is queued right after the forward pass, before the metrics of Step 3.12 are read. The gradients are applied as they are; their norm was measured for this example.
 ```text
 gradient norm: iteration 1: 0.9540   iteration 2: 0.9521   iteration 3: 0.7110        learning rate 0.001 (constant)
 Tensorboard/Validation at iteration 10: Total Loss 4.1790, Classification Loss 4.1790, Accuracy 0.0 (0 of 18 labelled frames)
@@ -495,7 +497,7 @@ metrics           = {'Accuracy': 0.2787, 'Balanced Accuracy': 0.0084, 'Macro F1'
                      'Segment F1@50': 0.0384}
 class_scalars     = 213 (71 classes x 3): Precision/no_change, Recall/no_change, F1/no_change, ...
 ```
-With the curves, a class needs test frames and frames of other classes for its `ROC AUC`. The deleted README run gave `'Macro ROC AUC': 0.5826, 'Macro Average Precision': 0.0194` and 366 Test scalars (11 global, 5 for each of the 71 classes). The current code writes neither macro value, nor the top-k accuracy, the per-class ROC AUC and the per-class average precision as scalars: 8 global and 3 per class, 221 for 71 classes.
+With the curves, a class needs test frames and frames of other classes for its `ROC AUC`. The deleted README run gave `'Macro ROC AUC': 0.5826, 'Macro Average Precision': 0.0194` and 366 Test scalars (11 global, 5 for each of the 71 classes). The current code computes no average precision for this task, and writes neither the macro ROC AUC, nor the top-k accuracy, nor the per-class ROC AUC as scalars: 8 global and 3 per class, 221 for 71 classes.
 
 ### Step 4.8 — the frame metrics: `compute_confusion_matrix()` + `compute_metrics_from_confusion_matrix()` + `compute_top_k_accuracy()`
 The metrics of the classification (`classification_workflow.md`, Steps 4.9 to 4.11), every labelled frame being one sample. Above 1,000 classes (`MAXIMUM_DENSE_CONFUSION_CLASSES`), only the non-zero cells are kept, as `confusion_cells.csv`.
@@ -522,7 +524,7 @@ The frames of a sequence share its content, so an exact interval over frames wou
 
 The bounds are written as `recall_lower` and `recall_upper` after `recall` (empty without test frames) and shown in `Per Class Recall`.
 
-In `class_metrics.csv` of iteration 12 (72 lines), `no_change` reads `0,no_change,206,0.387622,0.577670,0.463938,0.020103,0.009709`. In `class_thresholds.json` (`target_precision` 0.99), most classes are `null`. The current header adds `recall_lower`, `recall_upper`, `roc_auc` and `average_precision` (`build_class_metrics_rows()`).
+In `class_metrics.csv` of iteration 12 (72 lines), `no_change` reads `0,no_change,206,0.387622,0.577670,0.463938,0.020103,0.009709`. In `class_thresholds.json` (`target_precision` 0.99), most classes are `null`. The current header adds `recall_lower` and `recall_upper` after `recall`, and with `per_class_report` `roc_auc` after `f1` (`build_class_metrics_rows()`); this task has no `average_precision`.
 
 ### Step 4.10 — Sequence Exact Match
 The share of test sequences whose labelled frames are all right (the `exact_matches` of Step 4.4): the strictest metric of the task. A sequence of unmapped frames only is left out of this share and of `<S> Test Sequences`.
