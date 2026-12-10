@@ -812,7 +812,7 @@ final_detection_labels   [2, 100]           number_detections        [2] [100, 1
 
 ### Step 4.4 — `postprocess_detections()`
 These steps turn the head outputs into the final detections:
-1. the softmax of the class logits, background left out, gives one candidate per proposal and foreground class, its box clipped to the window of its image (`clamp_boxes_to_image_windows()`), so no box reaches the padding of the letterbox;
+1. the softmax of the class logits, background left out, gives one candidate per proposal and foreground class, its box clipped to the window of its image (`clamp_boxes_to_image_windows()`), so no box reaches the padding of the letterbox, a box clipped to no width or height (outside the window) being left out;
 2. one `batched_nms()` call suppresses, per image and class, boxes overlapping a better one by more than `Detector.nms_iou_threshold` (0.8 in the CPU run, 0.5 now);
 3. the survivors reaching the score threshold are kept, the `maximum_detections` (100) best per image returned, empty places padded with score 0, label 0 and an empty box. The threshold is one number in the evaluation, one per class in the `InferenceDetector` (`class_score_thresholds`, set by the export).
 

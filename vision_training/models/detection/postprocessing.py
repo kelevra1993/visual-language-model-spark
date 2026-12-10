@@ -356,7 +356,9 @@ def postprocess_detections(classification_scores: torch.Tensor, detection_boxes:
     the square input holding the resized image (data/preprocessing.py:compute_image_window), so that a letterboxed image
     gets no box reaching into its padding: the IoU of a clipped box with an object can only stay or rise, and a
     stretched or square image, whose window is the whole input, keeps the clamp to the input of earlier versions. The
-    NMS and the mask heads of the instance segmenter then work on the clipped boxes.
+    NMS and the mask heads of the instance segmenter then work on the clipped boxes, those left without width or height
+    by the clipping (outside the window, in the letterbox padding) never becoming detections: they would suppress
+    nothing and never be suppressed, and give empty masks.
 
     Every step is vectorised over the whole batch (a single batched NMS call grouped by image and class, then a fixed
     top-k). The eager training and evaluation give the NMS the pairs reaching the score threshold only, with the greedy
@@ -415,12 +417,14 @@ def postprocess_detections(classification_scores: torch.Tensor, detection_boxes:
     labels = labels.repeat(number_proposals).unsqueeze(dim=0).expand(batch_size, -1)
 
     # Candidates that can become detections: the pairs of valid proposals reaching the score threshold of their class,
-    # the threshold of every class broadcast over the [B, P, C - 1] pairs
+    # the threshold of every class broadcast over the [B, P, C - 1] pairs, whose clipped box keeps a positive width
+    # and height: a box outside the window collapses to a line, which no NMS suppresses (IoU 0, even with its copies)
     batch_indices = torch.arange(end=batch_size, device=classification_scores.device).unsqueeze(dim=1).expand_as(labels)
     group_indices = batch_indices * number_classes + labels
     valid_candidate_mask = valid_proposal_mask.unsqueeze(dim=-1).expand(-1, -1, number_classes - 1)
     threshold_mask = probabilities.reshape(batch_size, number_proposals, number_classes - 1) >= score_threshold
-    candidate_mask = (threshold_mask & valid_candidate_mask).reshape(batch_size, -1)
+    nonempty_box_mask = (boxes[..., 2] > boxes[..., 0]) & (boxes[..., 3] > boxes[..., 1])
+    candidate_mask = (threshold_mask & valid_candidate_mask).reshape(batch_size, -1) & nonempty_box_mask
 
     # Suppress overlapping boxes of the same class and image with a single NMS call over the whole batch. The eager
     # path only gives it the candidates: a box below the threshold never suppresses a higher scoring one, so the

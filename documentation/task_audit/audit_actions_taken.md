@@ -71,3 +71,12 @@ In case you look for a finding that left [object_detection.md](object_detection.
 | Finding | Status | Summary |
 |---|---|---|
 | B1 | Implemented | An image whose proposals are all left out by "per_level" keeps no valid proposal instead of reading slot -1. |
+| B4, zero-area detections | Implemented | A box clipped by the image window to no width or height never becomes a detection, in the eager and export paths. |
+
+## Instance Segmentation
+
+Should you look for a finding that left [instance_segmentation.md](instance_segmentation.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B4, zero-area letterbox boxes | Implemented | Fixed with B4 of the object detection: no zero-area detection reaches the mask heads. |

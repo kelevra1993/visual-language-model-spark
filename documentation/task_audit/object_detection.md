@@ -23,7 +23,7 @@ Before reading the detailed sections, use this summary to prioritize the highest
 | L2 | Learning | Critical | Confirmed (GB10) | `models/detection/target_assignment.py:320-364`, `configurations/object_detection/configuration_{small,medium,large}_model.yaml:270-292,345` | `background_iou_threshold.min: 0.1` starves Level 3 & 7 of negatives (`100.0 %` vs `0.0 %` pure-background FP rate in GB10 probe) |
 | P1 | Performance | Critical | Confirmed (GB10) | `two_stage_detector.py:518-538,613-623,719-721,948-951`, `detection_losses.py:198-210,242` | `torch.profiler` measured `52.0` `cudaStreamSynchronize` (`4.53 ms` = `9.2 %` of step time) & `34.0` `nonzero` per step + dead `_rearrange_predictions_by_batch` |
 | B3 | Bug | Low | Refuted (PyTorch 2.14) | `two_stage_detector.py:719-723,762-781`, `detection_head.py:74-83` | Empty `(0, C, 7, 7)` into `BatchNorm2d.train()` is a safe no-op on PyTorch 2.14.0+cu130 GB10 (`K_l == 1` BN running-stat noise still applies) |
-| B4 | Bug | High | Confirmed | `region_proposer.py:143-145`, `postprocessing.py:412-413,422-488` | `clamp_boxes_to_image_windows` collapses letterbox-bar boxes to zero area, which are never filtered and never suppressed by NMS |
+| B4 | Bug | Low | Confirmed | `region_proposer.py:143-145` | `RegionProposalFilter` clamps proposals to `[0, S]`, not to the image windows, so proposals inside the letterbox bars take proposal slots and Stage-2 compute |
 | B5 | Bug | High | Confirmed | `postprocessing.py:434-437,454-458`, `box_operations.py:28,119` | Eager vs export DIoU-NMS epsilon differs by $1024^2 \approx 10^6\times$ (pixel coords vs normalized coords with fixed `1e-7`) |
 | L3 | Learning | High | Confirmed / Hypothesis | `two_stage_detector.py:719-723`, `inference_detector.py:242-261` | Proposals always pool from their spawning RPN level instead of canonical FPN scale assignment after RPN regression |
 | L4 | Learning | High | Confirmed | `region_proposer.py:228-240`, `detection_head.py:96-102`, `configuration_{small,medium,large}_model.yaml:65,90,95,262` | 100× oversized box-regressor init (`std ~0.10`), no background prior bias, zero warmup, no grad clip, full backbone LR (`1.0`), and Large config still at `1e-3` |
@@ -57,11 +57,11 @@ To prevent unrecoverable CUDA crashes, export OOMs, and silent detection/export 
 - **Mechanism:** Verified on GB10 (PyTorch 2.14.0+cu130): passing `(0, 64, 7, 7)` into standalone `BatchNorm2d.train()` (FP32, BF16, FP16) AND full `roi_align -> Conv2d -> BatchNorm2d.train() -> ReLU -> Linear` + `backward()` succeeds cleanly with zero exceptions, zero NaNs, and untouched `running_mean`/`running_var`. However, with `Detector.shared: False` and `feature_map_normalization: "batch"` on Open Images, `K_l == 1` still updates BN running statistics (`momentum = 0.1`) from a single `7×7` RoI, destabilizing Level 6/7 eval statistics.
 - **Fix:** Guard `K_l == 0` (bypass BN or use `GroupNorm`/`LayerNorm` or `Detector.shared: True` so all batch RoIs share one stable BN batch).
 
-### B4. `postprocess_detections` keeps zero-area boxes collapsed on letterbox edges, and NMS never suppresses them
-- **Severity:** High · **Status:** Confirmed by static code proof
-- **Location:** `vision_training/models/detection/region_proposer.py:143-145`; `vision_training/models/detection/postprocessing.py:412-413,422-488`
-- **Mechanism:** Under `keep_ratio: True`, `RegionProposalFilter` clamps proposals to `[0, S]` (allowing proposals completely inside black letterbox bars into Stage 2). `postprocess_detections` then clamps boxes to `image_windows`, collapsing out-of-window boxes into zero-area lines (`x1 == x2` or `y1 == y2`) without filtering `(x2 > x1) & (y2 > y1)`. Because `IoU == 0` and `DIoU <= 0` for zero-area boxes, even exact duplicates survive NMS, consume `maximum_detections` slots, create Extra-Small false positives, and feed zero-area RoIs into `MaskHead` in `InstanceSegmenter`.
-- **Fix:** Add `(boxes[..., 2] > boxes[..., 0]) & (boxes[..., 3] > boxes[..., 1])` to `candidate_mask` at `postprocessing.py:423` (and clamp RPN proposals to `image_windows` when available).
+### B4. `RegionProposalFilter` clamps proposals to the input, not to the image windows
+- **Severity:** Low (the zero-area detections these proposals gave are left out by `postprocess_detections` since, see [audit_actions_taken.md](audit_actions_taken.md#object-detection)) · **Status:** Confirmed by static code proof
+- **Location:** `vision_training/models/detection/region_proposer.py:143-145`
+- **Mechanism:** Under `keep_ratio: True`, `RegionProposalFilter` clamps proposals to `[0, S]`, so proposals lying completely inside the black letterbox bars take `post_nms_proposals` slots and Stage-2 RoIAlign and head compute, before `postprocess_detections` clips them to a line in the window and leaves them out.
+- **Fix:** Clamp RPN proposals to `image_windows` when available.
 
 ### B5. Eager vs export DIoU-NMS epsilon differs by $1024^2 \approx 10^6\times$
 - **Severity:** High · **Status:** Confirmed by static code proof
