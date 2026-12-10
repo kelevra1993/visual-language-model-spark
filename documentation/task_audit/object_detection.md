@@ -31,7 +31,6 @@ Before reading the detailed sections, use this summary to prioritize the highest
 | M1 | Metric / Eval | Medium-High | Confirmed (GB10) | `configurations/object_detection/*.yaml:39-43`, `detection_trainer.py:179,621` | `thr=0.001` added `+0.24` pts @0.5 / `+0.13` pts @[0.5:0.95] on 35-class shapes (`Iteration_5000`); expected larger on 601-class hierarchical Open Images |
 | M2 | Metric / Eval | High | Confirmed | `detection_trainer.py:738-773,881-899`, `configuration_{example,small,medium,large}_model.yaml:14-20` | `class_thresholds.json` is calibrated and evaluated on the same test split (val folder equals test folder in shipped configs) |
 | P3 | Performance | Low | Revised (GB10) | `target_assignment.py:125-147,235-243`, `anchors.py:123-159` | `add_ground_truth_proposals` is already compiled (`compile_for_gpu`) and costs only `0.50 ms / 0.006 GiB` at `B=8, 327k` anchors |
-| P4 | Performance | High | Confirmed (GB10) | `target_assignment.py:463-471` | `sample_positive_and_negative_training_targets` takes `8.44 ms / 0.316 GiB` (`B=16 × 330k`) vs `0.41 ms / 0.064 GiB` random draw (`20.7×` faster) |
 | P5 | Performance | High | Confirmed | `detection_trainer.py:691-702,764-793`, `postprocessing.py:167-244`, `mean_average_precision.py:465-787`, `inference_detector.py:251-262` | 160–768 GPU syncs/batch in eval accumulation, per-iter `torch.equal` sync in DIoU-NMS, Python confusion loops, 36 060-iter mAP loop, and 5× redundant export head execution |
 
 ---
@@ -180,12 +179,6 @@ Because two-stage detection training and 4-hour test evaluations are bottlenecke
 - **Location:** `target_assignment.py:125-147,235-243`; `two_stage_detector.py:589-591,979-982`; `anchors.py:123-159`
 - **Mechanism:** Every step, `add_ground_truth_proposals` runs chunked IoU against all 330 240 anchors purely to pick each GT box's best level, and then `batch_assign_targets_to_anchors` scans all 330 240 anchors a second time. Yet `Anchors.compute_best_iou` already proves the exact best anchor lies at the single nearest grid cell (`75` comparisons instead of `330 240` — a `4 400×`–`22 000×` reduction).
 - **Fix:** Vectorize `Anchors.compute_best_iou` on GPU to assign `object_levels` in $O(G \cdot L \cdot A_{\text{cell}})$.
-
-### P4. `sample_positive_and_negative_training_targets` sorts 5.28M anchors (~168 MB) every step to pick 256 samples
-- **Severity:** High · **Status:** Confirmed empirically on GB10 (`8.44 ms / 0.316 GiB` current vs `0.41 ms / 0.064 GiB` random draw — `20.7×` faster, saving `8.03 ms/step`)
-- **Location:** `vision_training/models/detection/target_assignment.py:463-471`
-- **Mechanism:** Runs full $O(A \log A)$ `torch.argsort` + `scatter_` over `B × 330 240 = 5.28M` elements (~168 MB temps) every step just to select 256 anchors per image.
-- **Fix:** Replace with two `torch.topk(..., k=min(desired_total, A), dim=1)` calls on masked random keys, cutting temporary memory ~4× and producing compact `[B, 256]` index tensors directly.
 
 ### P5. Evaluation and export inference bottlenecks
 - **Severity:** High · **Status:** Confirmed by static code proof

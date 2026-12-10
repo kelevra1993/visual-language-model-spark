@@ -427,9 +427,11 @@ def sample_positive_and_negative_training_targets(labels: torch.Tensor, desired_
     overwhelmed by the massive number of background targets, this function constructs a balanced mini-batch
     for each image. It guarantees up to `desired_positives` foreground targets, and fills the remainder
     of the `desired_total` quota with background targets, more positives filling the slots of an image short of
-    negatives. Every image is sampled at once: a single sort of random keys gives every target a random rank among
-    the targets of its kind in its image, and the targets ranked below the count of their kind are kept, a uniform
-    draw without replacement like a random permutation of every kind.
+    negatives. Every image is sampled at once: every target draws a random key, and the targets of a kind with the
+    smallest keys in their image, as many as the count of their kind, are kept, a uniform draw without replacement
+    like a random permutation of every kind. A partial selection (torch.topk) of at most `desired_total` keys per kind
+    finds them, instead of a full sort of the B x N keys (5.28 million for the anchors of 16 images of the region
+    proposal network).
 
     Args:
         labels (torch.Tensor): A batched tensor of shape (B, N) containing target labels
@@ -458,17 +460,22 @@ def sample_positive_and_negative_training_targets(labels: torch.Tensor, desired_
     possible_positives = torch.minimum(input=number_positives,
                                        other=possible_positives + desired_negatives - possible_negatives)
 
-    # Random rank of every target among the targets of its kind in its image: the random keys offset by kind sort the
-    # positives first, then the negatives, then the ignored targets, each kind in a random order
-    kind_offsets = (~is_positive).to(dtype=torch.float32) + (~is_positive & ~is_negative).to(dtype=torch.float32)
-    random_order = torch.argsort(input=torch.rand(size=labels.shape, device=labels.device) + kind_offsets, dim=1)
-    positions = torch.arange(end=labels.shape[1], device=labels.device).expand_as(random_order)
-    ranks = torch.empty_like(input=random_order).scatter_(dim=1, index=random_order, src=positions)
+    # One random key per target, shared by both kinds, and the ranks of the selected keys, at most desired_total per
+    # kind since both counts are capped by it
+    random_keys = torch.rand(size=labels.shape, device=labels.device)
+    number_selected = min(desired_total, labels.shape[1])
+    selection_ranks = torch.arange(end=number_selected, device=labels.device).unsqueeze(dim=0)
 
-    # Keep the positives ranked below their count, and the negatives ranked below theirs after the positives
-    sampled_positive_mask = is_positive & (ranks < possible_positives.unsqueeze(dim=1))
-    sampled_negative_mask = is_negative & (ranks - number_positives.unsqueeze(dim=1)
-                                           < possible_negatives.unsqueeze(dim=1))
+    # For each kind, the smallest keys of its targets in every image, in increasing order (the other targets keyed
+    # above any of them), the first ones up to the count of the kind being kept
+    sampled_masks = []
+    for kind_mask, kind_count in [(is_positive, possible_positives), (is_negative, possible_negatives)]:
+        _, kind_indices = torch.topk(input=random_keys.masked_fill(mask=~kind_mask, value=float("inf")),
+                                     k=number_selected, dim=1, largest=False)
+        kept_selection = selection_ranks < kind_count.unsqueeze(dim=1)
+        sampled_masks.append(torch.zeros_like(input=kind_mask).scatter_(dim=1, index=kind_indices,
+                                                                        src=kept_selection))
+    sampled_positive_mask, sampled_negative_mask = sampled_masks
 
     return sampled_positive_mask, sampled_negative_mask
 

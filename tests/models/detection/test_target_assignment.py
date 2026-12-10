@@ -2,9 +2,10 @@
 Tests of the batched training target assignment of vision_training/models/detection/target_assignment.py: the
 foreground, background and ignored anchors of every image (an image without object included), the best anchor of
 every object made foreground with both fallback rules, the proposal targets of images with different object counts,
-the number, kind and uniformity of the sampled targets, the ground truth boxes added to the proposals of the
-detection heads giving a positive proposal per object, and the anchor matching of a crowded batch in chunks of objects
-giving the targets of a single pass, compiled on the GPU as eager on the CPU.
+the number, kind and uniformity of the sampled targets, those of the smallest keys of one draw found without a full
+sort, the ground truth boxes added to the proposals of the detection heads giving a positive proposal per object,
+and the anchor matching of a crowded batch in chunks of objects giving the targets of a single pass, compiled on the
+GPU as eager on the CPU.
 """
 
 import functools
@@ -101,6 +102,69 @@ def test_sampling_counts_kinds_and_uniformity() -> None:
         assert not bool((sampled_positives & sampled_negatives).any())
         positive_frequencies += sampled_positives[0, :10].float()
     assert torch.allclose(input=positive_frequencies / 2000, other=torch.full(size=(10,), fill_value=0.3), atol=0.05)
+
+
+def refuse_full_sort(*arguments: object, **keyword_arguments: object) -> None:
+    """
+    Stands in for torch.argsort and torch.sort in the sampling test, so that a full sort of the random keys of all the
+    targets, which the partial selection of the sampling replaces, fails the test.
+
+    Args:
+        *arguments (object): The positional arguments of the sort, unused.
+        **keyword_arguments (object): The keyword arguments of the sort, unused.
+
+    Raises:
+        AssertionError: Always.
+    """
+    raise AssertionError("The sampling of the training targets sorted all the random keys.")
+
+
+def test_sampling_keeps_the_smallest_random_keys_without_a_full_sort(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies on a batch of 20 000 targets per image that the sampling keeps, for every kind of every image, the targets
+    of the smallest keys of one uniform draw, as many as the count of the kind (an image short of negatives taking more
+    positives), without sorting all the keys: the sampled masks are those of the keys drawn with the same seed, the same
+    seed gives the same masks, and the negatives are drawn uniformly.
+    """
+    # Three images: 40 positives and 5000 negatives, 5 positives and 100 negatives, 300 positives and 20 negatives
+    labels = torch.full(size=(3, 20000), fill_value=-1.0)
+    for image_index, (number_positives, number_negatives) in enumerate([(40, 5000), (5, 100), (300, 20)]):
+        kind_positions = torch.randperm(n=20000, generator=torch.Generator().manual_seed(image_index))
+        labels[image_index, kind_positions[:number_positives]] = 1.0
+        labels[image_index, kind_positions[number_positives:number_positives + number_negatives]] = 0.0
+
+    # Sampled masks of seed 3, twice, with every full sort of the keys refused
+    sampled_masks = []
+    with monkeypatch.context() as sort_patch:
+        sort_patch.setattr(target=torch, name="argsort", value=refuse_full_sort)
+        sort_patch.setattr(target=torch, name="sort", value=refuse_full_sort)
+        for _ in range(2):
+            torch.manual_seed(seed=3)
+            sampled_masks.append(sample_positive_and_negative_training_targets(labels=labels, desired_positives=128,
+                                                                               desired_total=256))
+    (sampled_positives, sampled_negatives), (repeated_positives, repeated_negatives) = sampled_masks
+    assert torch.equal(input=repeated_positives, other=sampled_positives)
+    assert torch.equal(input=repeated_negatives, other=sampled_negatives)
+
+    # The targets of every kind with the smallest keys of the same draw, as many as the count of the kind
+    torch.manual_seed(seed=3)
+    random_keys = torch.rand(size=labels.shape)
+    expected_counts = {1.0: [40, 5, 236], 0.0: [216, 100, 20]}
+    for kind_label, sampled_mask in [(1.0, sampled_positives), (0.0, sampled_negatives)]:
+        for image_index, expected_count in enumerate(expected_counts[kind_label]):
+            kind_indices = torch.nonzero(input=labels[image_index] == kind_label).flatten()
+            smallest_indices = kind_indices[torch.argsort(input=random_keys[image_index, kind_indices])[:expected_count]]
+            assert torch.equal(input=torch.nonzero(input=sampled_mask[image_index]).flatten(),
+                               other=torch.sort(input=smallest_indices).values)
+
+    # Every one of 40 negatives sampled a quarter of the time, 10 of them being drawn
+    negative_labels = torch.cat(tensors=[torch.zeros(size=(1, 40)), torch.full(size=(1, 20), fill_value=-1.0)], dim=1)
+    negative_frequencies = torch.zeros(size=(40,))
+    for _ in range(2000):
+        _, sampled_negatives = sample_positive_and_negative_training_targets(labels=negative_labels,
+                                                                             desired_positives=5, desired_total=10)
+        negative_frequencies += sampled_negatives[0, :40].float()
+    assert torch.allclose(input=negative_frequencies / 2000, other=torch.full(size=(40,), fill_value=0.25), atol=0.05)
 
 
 def test_every_object_gives_a_positive_proposal_with_its_ground_truth_box() -> None:

@@ -74,6 +74,7 @@ In case you look for a finding that left [object_detection.md](object_detection.
 | B4, zero-area detections | Implemented | A box clipped by the image window to no width or height never becomes a detection, in the eager and export paths. |
 | P1, regrouping by image in training | Implemented | `_rearrange_predictions_by_batch` runs in the evaluation without ground truth only; the other syncs of P1 stay. |
 | P2 | Implemented | The heads decode no box in training, and the validation pass skips the final detections; same losses. |
+| P4 | Implemented | `torch.topk` on the random keys of every kind replaces the full sort, same draw: 31 to 12.7 ms and 0.28 to 0.07 GiB for 16 x 330 240 anchors (shared GPU). |
 
 ## Instance Segmentation
 
