@@ -64,3 +64,19 @@ If you are looking for a finding that left [classification.md](classification.md
 | B5, duplicate class names | Implemented | Two classes of one name stop the launch. |
 | B5, helper tensors on the wrong device | Implemented | The threshold and curve helpers follow the device of the scores. |
 | L3 | Not implemented | Squeeze and excitation stays on; it is turned off per training run when wanted. |
+
+## Semantic Segmentation
+
+If you are looking for a finding that left [semantic_segmentation.md](semantic_segmentation.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1 | Implemented | The class weight multiplies the whole smoothed loss of a pixel, normalised by the true class weights; the focal factor of every class multiplies its own term. |
+
+## Sequence Labelling
+
+If you are looking for a finding that left [sequence_labelling.md](sequence_labelling.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| B1, label smoothing with class weights | Implemented | The class weight multiplies the whole smoothed loss of a frame, so smoothing no longer pulls towards heavily weighted classes. |

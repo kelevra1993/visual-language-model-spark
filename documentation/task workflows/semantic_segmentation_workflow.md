@@ -494,7 +494,7 @@ Each `SegmentationLoss` loss with a non-zero weight is computed on the labelled 
 
 | Loss | Output key | What it measures |
 |---|---|---|
-| cross entropy | `segmentation_loss` | weighted by `class_weights`, with label smoothing and the focal factor `(1 - p)^gamma` (lower loss for well classified pixels), normalised by the labelled pixel weights |
+| cross entropy | `segmentation_loss` | the whole smoothed loss of a pixel weighted by the class weight of its true class, so the smoothed target stays its optimum; the focal factor `(1 - p)^gamma` lowers the loss of well classified pixels, every class term taking the factor of its own class with label smoothing (`compute_weighted_cross_entropy()`); normalised by the labelled pixel weights |
 | Dice | `dice_loss` | one minus the mean soft Dice (`2 × intersection / (predicted + true)`) of the classes in the batch, so small objects count as much as background |
 | Lovász-Softmax | `lovasz_loss` | a direct surrogate of the IoU of every class |
 | boundary | `boundary_loss` | errors weighted by their closeness to the true edges (`boundary_distance` pixels) |

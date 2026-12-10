@@ -8,6 +8,7 @@ during training.
 import torch
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
+from vision_training.losses.classification_losses import compute_weighted_cross_entropy
 
 
 def compute_sequence_labelling_loss(class_logits: torch.Tensor, labels: torch.Tensor, label_smoothing: float,
@@ -15,10 +16,12 @@ def compute_sequence_labelling_loss(class_logits: torch.Tensor, labels: torch.Te
     """
     Computes the loss of the sequence labelling task: the cross entropy of the softmax of every frame, averaged over
     the labelled frames only, the padding frames and the frames of unmapped categories (label -100) being ignored.
-    It supports label smoothing and per-class weights like the classification loss. The frame losses are summed and
-    divided by the class weights of the labelled frames, clamped above 0 like the segmentation losses, which gives
-    the weighted mean of the cross entropy, and 0 instead of NaN for a batch without any labelled frame, whose NaN
-    would otherwise reach the tracked loss of the interval.
+    It supports label smoothing and per-class weights like the multi-class classification loss
+    (compute_weighted_cross_entropy): the whole smoothed loss of a frame takes the weight of its true class, so that the
+    smoothed target stays the optimum of every frame whatever the class weights. The weighted frame losses are summed
+    and divided by the class weights of the labelled frames, clamped above 0 like the segmentation losses, which gives
+    the weighted mean of the cross entropy without label smoothing, and 0 instead of NaN for a batch without any
+    labelled frame, whose NaN would otherwise reach the tracked loss of the interval.
 
     Args:
         class_logits (torch.Tensor): The [B, T, K] class logits of every frame.
@@ -29,18 +32,12 @@ def compute_sequence_labelling_loss(class_logits: torch.Tensor, labels: torch.Te
     Returns:
         torch.Tensor: The scalar loss, 0 for a batch without labelled frame.
     """
-    flat_labels = labels.reshape(-1)
-
-    # Weighted and smoothed cross entropy of every frame, 0 on the frames without class
-    frame_losses = torch.nn.functional.cross_entropy(input=class_logits.reshape(-1, class_logits.shape[-1]),
-                                                     target=flat_labels, weight=class_weights,
-                                                     ignore_index=IGNORED_LABEL_INDEX, label_smoothing=label_smoothing,
-                                                     reduction="none")
-
-    # Weight of every labelled frame, the class weight of its class, normalising the loss like the weighted mean
-    labelled_frames = flat_labels != IGNORED_LABEL_INDEX
-    frame_weights = class_weights[flat_labels.clamp(min=0)] * labelled_frames
-    return frame_losses.sum() / frame_weights.sum().clamp(min=torch.finfo(torch.float32).tiny)
+    # Weighted and smoothed cross entropy of every frame and the weight of its true class, 0 on the frames without
+    # class, normalised by the weights of the labelled frames like the weighted mean
+    weighted_frame_losses, frame_weights = compute_weighted_cross_entropy(
+        class_logits=class_logits.reshape(-1, class_logits.shape[-1]), labels=labels.reshape(-1),
+        label_smoothing=label_smoothing, class_weights=class_weights, focal_gamma=0.0)
+    return weighted_frame_losses.sum() / frame_weights.sum().clamp(min=torch.finfo(torch.float32).tiny)
 
 
 def compute_frame_selection_loss(class_logits: torch.Tensor, labels: torch.Tensor,

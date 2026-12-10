@@ -1,7 +1,8 @@
 """
 Tests of vision_training/losses/sequence_losses.py: compute_sequence_labelling_loss, which only counts the labelled
-frames and gives 0 for a batch without any, and compute_frame_selection_loss, the softmax of every wanted class over
-the frames of its sequence.
+frames, weights the whole smoothed loss of a frame by its true class (the smoothed target kept as optimum whatever the
+class weights) and gives 0 for a batch without any, and compute_frame_selection_loss, the softmax of every wanted
+class over the frames of its sequence.
 """
 
 import pytest
@@ -13,20 +14,30 @@ from vision_training.losses.sequence_losses import compute_frame_selection_loss,
 
 def test_sequence_labelling_loss_only_counts_the_labelled_frames() -> None:
     """
-    Verifies that the sequence labelling loss is the weighted, smoothed cross entropy of the labelled frames only:
+    Verifies that the sequence labelling loss is the smoothed cross entropy of the labelled frames only, the whole loss
+    of a frame weighted by the class weight of its true class and averaged over the sum of those weights, and without
+    label smoothing exactly the weighted mean cross entropy of PyTorch, as before the smoothing was weighted per frame:
     the logits of the padding frames and of the frames of unmapped categories (label -100) change nothing.
     """
     class_logits = torch.randn(size=(2, 3, 4), generator=torch.Generator().manual_seed(0))
     labels = torch.tensor(data=[[0, 3, IGNORED_LABEL_INDEX], [2, IGNORED_LABEL_INDEX, IGNORED_LABEL_INDEX]])
     class_weights = torch.tensor(data=[1.0, 2.0, 0.5, 1.5])
+    labelled_frames = labels != IGNORED_LABEL_INDEX
 
+    # With label smoothing, the whole smoothed loss of each frame takes the weight of its true class
     loss = compute_sequence_labelling_loss(class_logits=class_logits, labels=labels, label_smoothing=0.1,
                                            class_weights=class_weights)
-    labelled_frames = labels != IGNORED_LABEL_INDEX
-    expected_loss = torch.nn.functional.cross_entropy(input=class_logits[labelled_frames],
-                                                      target=labels[labelled_frames], weight=class_weights,
-                                                      label_smoothing=0.1)
-    assert torch.allclose(input=loss, other=expected_loss)
+    frame_losses = torch.nn.functional.cross_entropy(input=class_logits[labelled_frames],
+                                                     target=labels[labelled_frames], label_smoothing=0.1,
+                                                     reduction="none")
+    frame_weights = class_weights[labels[labelled_frames]]
+    assert torch.allclose(input=loss, other=(frame_losses * frame_weights).sum() / frame_weights.sum())
+
+    # Without label smoothing, the weighted mean cross entropy of PyTorch
+    unsmoothed_loss = compute_sequence_labelling_loss(class_logits=class_logits, labels=labels, label_smoothing=0.0,
+                                                      class_weights=class_weights)
+    assert torch.allclose(input=unsmoothed_loss, other=torch.nn.functional.cross_entropy(
+        input=class_logits[labelled_frames], target=labels[labelled_frames], weight=class_weights))
 
     # Any logits on the ignored frames give the same loss
     changed_logits = class_logits.clone()
@@ -60,6 +71,26 @@ def test_sequence_labelling_loss_of_a_batch_without_labelled_frame_is_zero() -> 
                                            class_weights=class_weights)
     expected_loss = torch.nn.functional.cross_entropy(input=class_logits[1, 2:], target=labels[1, 2:])
     assert loss.item() == pytest.approx(expected=expected_loss.item(), rel=1e-6)
+
+
+def test_smoothed_sequence_labelling_loss_keeps_its_optimum_whatever_the_class_weights() -> None:
+    """
+    Verifies that label smoothing with class weights keeps the smoothed target as the optimum of a frame: the
+    probabilities of a class-0 frame trained alone with weights [1, 20, 1000] (a rare class, and a class absent from
+    training, weighted like a class of a single frame) and a smoothing of 0.1 converge to [0.933, 0.033, 0.033], where
+    the 'weight' argument of the PyTorch cross entropy sent them to the weight-1000 class.
+    """
+    logits = torch.zeros(size=(1, 1, 3), requires_grad=True)
+    optimizer = torch.optim.SGD(params=[logits], lr=0.5)
+    for _ in range(2000):
+        optimizer.zero_grad()
+        compute_sequence_labelling_loss(class_logits=logits, labels=torch.tensor(data=[[0]]), label_smoothing=0.1,
+                                        class_weights=torch.tensor(data=[1.0, 20.0, 1000.0])).backward()
+        optimizer.step()
+
+    smoothed_target = torch.tensor(data=[0.9 + 0.1 / 3, 0.1 / 3, 0.1 / 3])
+    assert torch.allclose(input=torch.softmax(input=logits.detach(), dim=-1).flatten(), other=smoothed_target,
+                          atol=1e-3)
 
 
 def test_frame_selection_loss_makes_the_frames_compete_for_every_wanted_class() -> None:
