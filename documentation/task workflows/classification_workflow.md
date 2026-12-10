@@ -57,11 +57,11 @@ If you are looking for the code of a step, this table lists the files of the tas
 | Role | File | Main functions or classes |
 |---|---|---|
 | Trainer | `vision_training/trainers/classification_trainer.py` | `ClassificationTrainer`: `build_dataloaders`, `build_model`, `compute_batch_metrics`, `accumulate_evaluation_batch`, `dump_errors`, `build_sample_image`, `compute_evaluation_results` |
-| Shared training loop | `vision_training/trainers/base_trainer.py` | `BaseTrainer`: `run_training_iterations`, `run_model_iteration`, `step_optimizer`, `save_model`, `run_test_evaluation`, `restore_last_model` |
-| Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/serialized_records.py`, `vision_training/data/loaders.py` | `ClassificationDataset`, `SerializedRecords` (`find_record`), `get_classification_dataloaders`, `build_native_loader` |
-| Model | `vision_training/models/classification/image_classifier.py`, `vision_training/models/backbones/backbone.py`, `vision_training/models/components/convolution_block.py` | `ImageClassifier`, `build_backbone`, `Backbone`, `ConvolutionBlock` |
+| Shared training loop | `vision_training/trainers/base_trainer.py` | `BaseTrainer`: `run_training_iterations`, `run_training_step`, `run_model_iteration`, `track_iteration_metrics`, `step_optimizer`, `save_model`, `run_test_evaluation`, `restore_last_model` |
+| Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/serialized_records.py`, `vision_training/data/loaders.py`, `vision_training/data/manifest_cache.py` | `ClassificationDataset`, `SerializedRecords` (`find_record`), `get_classification_dataloaders`, `build_native_loader`, `read_manifests_once`, `release_shared_manifests` |
+| Model | `vision_training/models/classification/image_classifier.py`, `vision_training/models/backbones/backbone.py`, `vision_training/models/components/convolution_block.py`, `vision_training/models/components/weight_initialization.py` | `ImageClassifier`, `build_backbone`, `Backbone`, `ConvolutionBlock`, `initialize_weights` |
 | Head | `vision_training/models/classification/classification_head.py`, `vision_training/models/components/fully_connected_block.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead`, `build_fully_connected_block` |
-| Loss | `vision_training/losses/classification_losses.py` | `compute_classification_loss`, `convert_logits_to_probabilities`, `compute_balanced_class_weights`, `compute_decorrelation_loss` |
+| Loss | `vision_training/losses/classification_losses.py` | `compute_classification_loss`, `compute_weighted_cross_entropy` (also used by the segmentation and sequence labelling losses), `convert_logits_to_probabilities`, `compute_balanced_class_weights`, `compute_decorrelation_loss` |
 | Metrics and evaluation | `vision_training/evaluation/classification/` | `compute_confusion_matrix`, `compute_metrics_from_confusion_matrix`, `compute_top_k_accuracy`, `find_class_thresholds`, `compute_class_score_curves`, `save_confusion_matrix_image`, `save_score_curve_images`, `build_class_metrics_table` |
 | Recall intervals | `vision_training/evaluation/recall_intervals.py` | `compute_clopper_pearson_intervals`, `build_recall_interval_table` |
 | Logit temperature | `vision_training/evaluation/classification/temperature_explorer.py`, `scripts/evaluation/serve_temperature_explorer.py`, `vision_training/deployment/explorer_export.py` | `save_temperature_explorer`, `save_class_logits`, `compute_temperature_thresholds`, `compute_score_ranges`, `serve_temperature_explorers`, `prepare_export_job`, `run_export_job` |
@@ -110,6 +110,7 @@ Before changing the synthetic configuration, this table shows the keys that chan
 | `ClassificationHead.class_weighting` | `"balanced"` | class weights N / (K x N_k) in the cross entropy (`CWB`); in `multi_label`, (N - N_k) / N_k on the positive targets of each class |
 | `ClassificationHead.label_smoothing` | `0.0` | above 0 gives `LS<rate>`; the smoothed target stays the optimum of every image whatever the class weights (Step 3.18) |
 | `ClassificationHead.decorrelation` | `activated: False` | adds the squared off-diagonal correlations of one hidden layer to the loss, no run name token; on, the training loader drops its last incomplete batch and batches of one image are refused |
+| `Optimization.weight_initialization` | `"pytorch"` | starting weights of the layers trained from scratch: `"pytorch"` keeps those each layer draws when built, `"he"` draws every convolution and linear layer from the He normal law with biases at 0; no run name token (Step 2.12) |
 | `Distillation.teacher_experiment_folder` | `null` | a trained CLS run teaches this one (`KD`): total loss = (1 − `weight`) × classification loss + `weight` × distillation loss at `temperature` (defaults 0.5 and 2.0); the teacher checkpoint is `teacher_iteration` (null: the last) with `teacher_averaged_weights` |
 | `Distillation.unlabelled_data_folder` | `null` | with a teacher: `unlabelled_batch_size` (32) images without labels of this folder added to every training batch, learnt from the teacher only |
 | `Distillation.unlabelled_images_only` | `False` | `True`: the teacher classifies the images without labels only (`KD-U`), which needs `unlabelled_data_folder`; `False`: every image of a training batch |
@@ -171,7 +172,7 @@ main()                                         entry point of every task: --conf
 │       ├── check_experiment_configuration()   task, suffix, loop settings, per-class report, samples, MLflow
 │       ├── check_data_configuration()         augmentations, label mapping mode, positive even image size
 │       ├── check_backbone_configuration()     blocks "1".."N", 3 input channels, size divisible by the poolings
-│       ├── check_optimization_configuration() optimizer, weight decay, schedule, moving average decay
+│       ├── check_optimization_configuration() optimizer, weight decay, schedule, weight initialization, moving average decay
 │       └── check_classification_configuration()  classes 0..K-1, head, decorrelation, evaluation settings
 │           └── check_distillation_configuration()  Distillation: teacher, temperature, weight, unlabelled images
 ├── get_trainer_class(task)                    TASK_TRAINER_CLASSES["classification"] -> ClassificationTrainer
@@ -223,7 +224,7 @@ main()                                         entry point of every task: --conf
         │   ├── MetricTracker.count_frames()   frames of the sequence tasks; nothing for images
         │   ├── run_training_step()            set_training_mode() to step_optimizer(), timed by benchmark_speed
         │   ├── set_training_mode()            model.train(), frozen components in eval
-        │   ├── run_model_iteration()          one training or validation batch, returns the total loss
+        │   ├── run_model_iteration()          forward pass of a training or validation batch, nothing read from the device
         │   │   ├── add_unlabelled_images() -> merge_unlabelled_batch()   training, unlabelled folder only
         │   │   ├── prepare_batch()            float32 images, int64 labels on the device
         │   │   ├── augment_batch() -> DataAugmenter.augment_batch()   training only
@@ -238,7 +239,7 @@ main()                                         entry point of every task: --conf
         │   ├── track_iteration_metrics()  metrics read once, NaN loss check -> MetricTracker.accumulate() + log_to_tensorboard()
         │   ├── step_optimizer() -> compute_learning_rate_factor()
         │   ├── save_model() -> save_checkpoint()          multiples of the saving frequencies
-        │   ├── validation pass: run_model_iteration() without augmentation
+        │   ├── validation pass: run_model_iteration() without augmentation + track_iteration_metrics()
         │   ├── average_trackers() + log_interval_metrics() + print_interval_summary() + report_dropped_batches()
         │   └── run_test_evaluation()  -> [STAGE 4]        multiples of weight_saving_iterations
         ├── save_model() of the steps taken since the last checkpoint, if any
@@ -358,8 +359,8 @@ This table lists what each check covers.
 |---|---|
 | `check_experiment_configuration()` | known task, run name suffix, loop settings, per-class report, number of sample images, MLflow tracking |
 | `check_data_configuration()` | augmentation types and probabilities, label mapping mode, image size a positive even integer |
-| `check_backbone_configuration()` | blocks numbered "1".."N", each [layers, channels], 3 input channels, image size a multiple of 2 ** poolings with every map entering a pooling even |
-| `check_optimization_configuration()` | optimizer, weight decay, warm-up / cosine schedule, moving average decay |
+| `check_backbone_configuration()` | blocks numbered "1".."N", each [layers, channels], 3 input channels, residual options (`residual_nets_v2` and `residual_projections` only with `residual_nets`, `residual_projections` not with `residual_nets_v2`), feature map normalization, image size a multiple of 2 ** poolings with every map entering a pooling even, inception blocks with channels divisible by 8 |
+| `check_optimization_configuration()` | optimizer, weight decay, warm-up / cosine schedule, weight initialization (`"pytorch"` or `"he"`), moving average decay |
 | `check_classification_configuration()` | at least 2 classes indexed 0..K-1 without gaps; no sequence normalization; head settings (pooling, hidden layers, dropout and label smoothing in [0, 1), output mode, weighting, pretrained, batches of at least 2 with batch normalized layers); decorrelation; `target_precision`, `save_predictions`, error images only in multi_class mode; the `Distillation` section (`check_distillation_configuration()`: teacher folder and iteration, temperature above 0, weight in [0, 1] and above 0 with a teacher, unlabelled folder only with a teacher and required with one, batch size of at least 1) |
 
 Every CLS file must hold the `Distillation` section, even without teacher. A file written before it stops with `Missing configuration key 'Distillation.teacher_experiment_folder'.` until `convert_fixed_settings.py` adds it (see Pitfalls). The teacher run itself is read only at Step 2.12.
@@ -438,7 +439,7 @@ self.start_iteration        = 1
 It returns CUDA if an NVIDIA GPU is visible, else MPS (Apple), else CPU. Model, batches and checkpoints go to this device. The trainer also keeps `dtype`: `MODEL_DTYPE`, `torch.float32` for every model, with mixed precision computing the forward passes in bfloat16 (Step 3.11).
 
 ### Step 2.4 — `get_run_name()` → `build_run_name()`
-The run folder is `experiment_folder / <run name>`, built from the settings that define the model: task, input, backbone, head, number of classes, optimizer. The same settings give the same folder, so a stopped run resumes; an architecture change starts a new folder. Batch size, learning rate and schedule, augmentation and dropout give no token, since they may change between resumptions.
+The run folder is `experiment_folder / <run name>`, built from the settings that define the model: task, input, backbone, head, number of classes, optimizer. The same settings give the same folder, so a stopped run resumes; an architecture change starts a new folder. Batch size, learning rate and schedule, augmentation, dropout and `Optimization.weight_initialization` give no token, since they may change between resumptions (the starting weights only matter before the first checkpoint).
 
 This table reads the run name of `configuration_example.yaml` token by token.
 
@@ -586,7 +587,7 @@ sample_image_identifiers  -> [1, 51, 101, 151, 201, 251, 301, 351, 401, 451, 501
 ```
 
 ### Step 2.12 — `build_model()`
-This hook creates an `ImageClassifier` through `TASK_MODEL_CLASSES["classification"]` (Step 2.13). With `class_weighting: "balanced"` it stores balanced weights in the model (Step 2.18). `BaseTrainer.__init__()` then draws its starting weights with `Optimization.weight_initialization` (`initialize_weights()`: `"pytorch"` keeps the default ones, `"he"` draws every convolution and linear layer from the He normal law with biases at 0) and moves it to the device and `dtype`. Weights are random; Steps 2.19 and 2.28 may replace them.
+This hook creates an `ImageClassifier` through `TASK_MODEL_CLASSES["classification"]` (Step 2.13). With `class_weighting: "balanced"` it stores balanced weights in the model (Step 2.18). `BaseTrainer.__init__()` then draws its starting weights with `Optimization.weight_initialization` (`initialize_weights()` of `vision_training/models/components/weight_initialization.py`, once for the whole model: `"pytorch"` keeps the default ones, `"he"` draws every convolution and linear layer from the He normal law with biases at 0) and moves it to the device and `dtype`. Weights are random; Steps 2.19 and 2.28 may replace them.
 
 Suppose `Distillation.teacher_experiment_folder` is set: `load_teacher_model()` then loads the teacher run right after the student (`load_distillation_teacher()` of `vision_training/models/model_loading.py`).
 - It rebuilds the teacher from its `training_configuration.yaml` and the checkpoint of `teacher_iteration` (null: the last, `get_checkpoint_path()`), its averaged weights with `teacher_averaged_weights`. The teacher is in `eval()` mode, frozen (`requires_grad_(False)`), on the device of the student.
@@ -774,7 +775,7 @@ Only with `diagnosis_modes.view_input_images: True`. It shows what the network r
 It always runs, since a run always resumes from its last checkpoint.
 - Without a checkpoint (Step 2.27 gives 0) it returns 1: random weights, or the components of Step 2.19, which it names.
 - Otherwise it loads the checkpoint (Step 2.28) and returns iteration + 1 as `start_iteration`. Training continues up to `number_iterations`, the run total: raise it to train further.
-- Then `release_freed_heap_memory()` (`malloc_trim`, Linux only) gives the freed heap back before the workers fork.
+- Right after it, the constructor calls `release_freed_heap_memory()` (`malloc_trim`, Linux only), which gives the heap freed since the manifests were released back before the workers fork.
 
 The output below shows a new run, then the Stage 3 run rebuilt after its 12 iterations.
 ```text
@@ -823,7 +824,7 @@ pretrained_backbone = None    pretrained_classification_head = None
 This is the training itself. `run_training_loop()` runs `run_training_iterations()` and closes the MLflow run with its status: `FINISHED`, `KILLED` (Ctrl+C) or `FAILED` (too many errors, a failed save or test evaluation, too many dropped batches, or an unexpected error, raised again once the run is closed).
 - The loop runs from `start_iteration` to `number_iterations`, the run total, so a resume trains only what is left. A run already at `number_iterations` trains nothing and prints in green `The Run Is Already Complete: Its Last Checkpoint Is At Iteration <n> And 'number_iterations' Is <N>, The Total Of The Run. Raise 'number_iterations' To Train It Further.`
 - Each iteration, in order: fetch a batch (3.8), one training step (3.10–3.22), checkpoint if due (3.6), validation batch if due (3.23), summary if due (3.24), test evaluation if due (3.7). The checkpoint of iteration N holds the weights after N steps; the evaluation runs last so a failure finds the rest done.
-- A failing iteration is printed in yellow (`report_iteration_error()`: full traceback the first time an error occurs, one line later) and the loop goes on; a NaN or infinite loss is skipped without step (3.11). More than 5 failures in a row end the loop (`FAILED`), Ctrl+C too (`KILLED`).
+- A failing iteration is printed in yellow (`report_iteration_error()`: full traceback the first time an error occurs, one line later) and the loop goes on; a NaN or infinite loss is skipped without optimizer step and printed in red on one line (3.11). More than 5 failures in a row end the loop (`FAILED`), Ctrl+C too (`KILLED`).
 - A failed save (3.6), failed evaluation (3.7) or too many dropped batches (3.8) end it at once (`FAILED`, `Critical Error At Iteration <n>, Exiting: <error>` in red).
 
 This table shows what happens at each iteration of the run (`weight_saving_iterations: 6`, `intermediate_weight_saving_iterations: 3`, `information_dump: 4`, `validation_iteration_ratio: 10`), rows in their order within the iteration.
@@ -962,9 +963,10 @@ One function runs a training or validation batch; only `apply_augmentation` diff
 - For a training batch of a distillation with an unlabelled folder, `add_unlabelled_images()` first takes the next unlabelled batch (`get_next_batch()`, split `Unlabelled`). `ClassificationTrainer.merge_unlabelled_batch()` appends its images after the labelled ones, with a boolean `labelled_mask`; the labels stay those of the labelled images.
 - Prepare (3.12), augment for training (3.13), forward in `bfloat16` autocast (3.14–3.18).
 - Every output whose key ends with `_loss` is summed into the total loss (classification, plus decorrelation when on). With a teacher, `get_loss_weights()` weighs them: classification 1 − `weight`, distillation `weight`, decorrelation 1. TensorBoard gets the losses unweighted and the total weighted.
-- Batch metrics (3.19), accumulate and log (3.20).
-- A NaN or infinite total loss raises `NonFiniteLossError` before tracking, giving every loss: the batch is skipped without backward or step, a failing iteration (3.1).
-- It returns the total loss (back-propagated for training) and the outputs.
+- Batch metrics (3.19) are added to the losses. Nothing is read from the device, so a training step queues its backward pass before the metrics are read.
+- It returns the total loss, the outputs and the metrics, still on the device.
+
+`run_training_step()` then calls `training_loss.backward()` (3.21) and `track_iteration_metrics()` (3.20), which reads the metrics, accumulates and logs them. A NaN or infinite total loss raises `NonFiniteLossError` there, giving every loss: the batch is not tracked and is skipped without optimizer step, a failing iteration printed in red (3.1). The validation pass calls the same two functions without backward (3.23).
 
 The first training batch gave:
 ```text
@@ -1032,7 +1034,7 @@ class_logits.argmax(dim=-1)        = [2, 2, 2, 2, 2, 0, 2, 8]     <- predicted c
 ```
 
 ### Step 3.18 — `compute_classification_loss()`
-- `multi_class`: cross entropy against the class indices, softened by `label_smoothing`; the whole smoothed loss of an image takes the class weight of its true class (2.18), averaged over the sum of those weights. Without smoothing this is the `weight` of `torch.nn.functional.cross_entropy`; with it, unlike that argument, which weights the smoothing term class by class, the smoothed target stays the optimum: weights [1, 20, 1000] and smoothing 0.1 give [0.933, 0.033, 0.033] for a class-0 image, where `weight=` gave [0.027, 0.019, 0.954].
+- `multi_class`: cross entropy against the class indices, softened by `label_smoothing`; the whole smoothed loss of an image takes the class weight of its true class (2.18), averaged over the sum of those weights. `compute_weighted_cross_entropy()` computes it; the semantic segmentation and sequence labelling losses call the same function per pixel and per frame. Without smoothing this is the `weight` of `torch.nn.functional.cross_entropy`; with it, unlike that argument, which weights the smoothing term class by class, the smoothed target stays the optimum: weights [1, 20, 1000] and smoothing 0.1 give [0.933, 0.033, 0.033] for a class-0 image, where `weight=` gave [0.027, 0.019, 0.954].
 - `multi_label`: binary cross entropy with logits against multi-hot labels smoothed towards 0.5, the positive targets of each class weighted by its class weight and its negative targets by 1 (the `pos_weight` of the binary cross entropy without smoothing).
 - A model giving every class the same probability scores ln K, the start of a training.
 - With a teacher, `compute_distillation_loss()` (`vision_training/losses/distillation_losses.py`) divides both logits by `Distillation.temperature` T, in float32. `multi_class`: T² × KL(softmax(teacher / T) ‖ softmax(student / T)), summed over the classes and averaged over the images. `multi_label`: T² × the binary KL of the sigmoids of every class, averaged over the classes and the images. The T² keeps the gradients at the scale of the classification loss whatever T. The loss is 0 when the student gives the teacher probabilities.
@@ -1093,7 +1095,7 @@ This table shows the factor of a cosine schedule (`warmup_iterations: 1000`, `de
 | Factor | 0.001 | 0.5 | 1.0 | 1.0 | 0.505 | 0.01 | 0.01 |
 
 ### Step 3.23 — validation pass: `run_model_iteration()` without augmentation
-Every `validation_iteration_ratio` iterations (10 here): `model.eval()`, no gradients, the next validation batch, `run_model_iteration()` with `apply_augmentation=False`. Metrics go to the validation trackers and `Tensorboard/Validation`. One batch only, so cheap; the whole-split evaluation is Stage 4. With a teacher, the validation batch also gets the distillation loss and the teacher agreement, the teacher classifying all its images since it never holds unlabelled ones: they measure how well the student follows the teacher on held-out images, without training it.
+Every `validation_iteration_ratio` iterations (10 here): `model.eval()`, no gradients, the next validation batch, `run_model_iteration()` with `apply_augmentation=False`. `track_iteration_metrics()` sends its metrics to the validation trackers and `Tensorboard/Validation`. One batch only, so cheap; the whole-split evaluation is Stage 4. With a teacher, the validation batch also gets the distillation loss and the teacher agreement, the teacher classifying all its images since it never holds unlabelled ones: they measure how well the student follows the teacher on held-out images, without training it.
 
 Iteration 10 of the run gave:
 ```text
