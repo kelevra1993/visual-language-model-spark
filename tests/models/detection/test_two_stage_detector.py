@@ -26,8 +26,8 @@ from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.models.detection.target_assignment import (batch_assign_targets_to_anchors,
                                                                 compute_best_anchor_overlaps)
 
-# Losses of the fixed batch in evaluation mode with ground truth (the validation pass), seed 5, recorded before the passes
-# with ground truth skipped the regrouping by image, the decoded boxes and the final detections they never read
+# Losses of the fixed batch in evaluation mode with ground truth (the validation pass), seed 5, recorded before the
+# passes with ground truth skipped the regrouping by image, the decoded boxes and the final detections they never read
 EXPECTED_VALIDATION_LOSSES = {"region_proposal_classification_loss": 0.6868340969085693,
                               "region_proposal_localisation_loss": 0.9107653112982489,
                               "detection_classification_loss": 1.7917532121115598,
@@ -280,8 +280,8 @@ def test_training_and_validation_passes_skip_the_unread_detections() -> None:
 
         # The head shared by the levels decodes no box in training either
         with torch.no_grad():
-            shared_stages = shared_model.forward_detection_stages(input_tensor=images, ground_truth_bounding_boxes=boxes,
-                                                                  ground_truth_labels=labels)
+            shared_stages = shared_model.forward_detection_stages(
+                input_tensor=images, ground_truth_bounding_boxes=boxes, ground_truth_labels=labels)
         assert shared_stages["aggregated_detections_dictionary"]["detection_boxes"] is None
         assert all(torch.isfinite(input=loss) for loss in shared_stages["model_output_dictionary"].values())
 

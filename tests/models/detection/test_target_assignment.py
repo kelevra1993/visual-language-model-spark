@@ -153,7 +153,8 @@ def test_sampling_keeps_the_smallest_random_keys_without_a_full_sort(monkeypatch
     for kind_label, sampled_mask in [(1.0, sampled_positives), (0.0, sampled_negatives)]:
         for image_index, expected_count in enumerate(expected_counts[kind_label]):
             kind_indices = torch.nonzero(input=labels[image_index] == kind_label).flatten()
-            smallest_indices = kind_indices[torch.argsort(input=random_keys[image_index, kind_indices])[:expected_count]]
+            key_order = torch.argsort(input=random_keys[image_index, kind_indices])
+            smallest_indices = kind_indices[key_order[:expected_count]]
             assert torch.equal(input=torch.nonzero(input=sampled_mask[image_index]).flatten(),
                                other=torch.sort(input=smallest_indices).values)
 
