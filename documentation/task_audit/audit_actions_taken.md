@@ -121,6 +121,7 @@ If you are looking for a finding that left [keypoint_detection.md](keypoint_dete
 |---|---|---|
 | P1 | Implemented | On the GPU the heatmap loss runs compiled (compile_for_gpu): 14 times less memory and time, same loss and gradients. |
 | P2 | Implemented | The forward pass with the ground truth computes no sigmoid heatmaps; the inference alone makes them. |
+| B7 | Not implemented | The official HigherHRNet feeds its higher-resolution branch the raw heatmaps and attached tags, as here; the detached heatmaps (one 2,000-step run) would break every keypoint checkpoint. |
 
 ## Self-Supervised
 
