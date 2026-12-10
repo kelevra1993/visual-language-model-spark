@@ -22,14 +22,13 @@ Before reading the detailed findings, use this table to triage the highest-impac
 | L2 | Learning | High (revised) | Nuanced / Fix Revised (GB10) | `losses/self_supervised_losses.py:124-130`, `configurations/self_supervised/*.yaml:20,258,272` | Unscaled `w=0.005` confirmed, **but shrinking `D: 2048 -> 256` HURT `-3.06` pts k-NN** (`25.50 %` vs `28.56 %`) on 8 000-step real shapes (`B=128`); keep wide `D` and scale `w` instead |
 | L3 | Learning | Critical | Confirmed / Hypothesis | `configuration_counted_shapes_{simclr,barlow_twins}.yaml:138-147,190,255,258` | Pairs `global_pooling: "flatten"` with flips/rotations (`75.00 %` flipped pairs), `random_black_out` (zeroing `35.00 %` of View 2 and corrupting shape counts), and a projector 40–115× larger than the backbone |
 | P1 | Performance | Critical | Confirmed (GB10) | `data/augmentations.py:826-841,292-319,452-462,601-639,1760-2129`, `self_supervised_trainer.py:364` | `create_views` takes `185.26 ms` (`B=128`) and `388.03 ms` (`B=256`) on GB10 — **`7.1–8.1×` slower** than batched GPU (`26.13 / 48.06 ms`) |
-| P2 | Performance | High (projector-dependent) | Confirmed (GB10) | `self_supervised_trainer.py:213-214,367-377,421,585-586`, `self_supervised_model.py:75-101` | Eval runs unused `projection_head`: `+0.59 %` on compact `[512, 128]` (`Iteration_20000`), scales sharply on 8.5M–12.6M `[2048, 2048, 2048]` Barlow Twins projectors |
 | B1 | Bug | High | Confirmed | `models/model_transfer.py:63,223-240,263-267` | `compare_backbone_architectures` refuses equal-depth SSL-to-downstream transfer when only parameter-free `last_max_pooling` differs (while allowing unequal-depth transfer) |
 | L4 | Learning | High | Confirmed | `configurations/self_supervised/configuration_example.yaml:200-207,255,258` | ImageNet-22k template squeezes 21 841 classes through a flat 64-channel (`F = 64`) backbone expanded 32× into a 21× larger `[2048, 2048, 2048]` projector |
 | L5 | Learning | High | Confirmed / Hypothesis | `configurations/self_supervised/*.yaml:74-93`, `base_trainer.py:806-843` | All 4 SSL configs use constant Adam with zero warmup, zero weight decay, and EMA off; enabling WD decays BN/LN/biases |
 | L6 | Learning | Medium (revised) | Output BN Refuted on `D=128` (GB10) | `projection_head.py:78-84`, `augmentations.py:82,173-183,1991-1994` | Adding SimCLR output `BN(affine=False)` **hurt `-2.06` pts k-NN / `-2.00` pts linear** (`34.33 %` vs `36.39 %`) at `D=128`; darkened BN skew and fixed `9×9, sigma=2.5` blur still apply |
 | L7 | Learning | High | Confirmed | `grouped_batch_sampler.py:66-73,101-134`, `self_supervised_checks.py:114-153`, `loaders.py:346,355` | `GroupedBatchSampler` is unchecked against Barlow Twins (breaks i.i.d. correlation), swings BN stats, allows same-block duplicates, sidelines small groups, and mismatches val vs train loss |
 | M1 | Metric / Eval | High | Confirmed | `configuration_example.yaml:42,45`, `representation_metrics.py:102-106` | Sets `number_neighbours: 20 > number_reference_images_per_class: 10`, forcing $\ge 50.00 \%$ of k-NN voters to be wrong classes even for a perfect encoder |
-| M2 | Metric / Eval | Medium (revised) | Nuanced (GB10) | `self_supervised_model.py:86-87`, `representation_metrics.py:90-91`, `inference_encoder.py:46` | Mean-centering gained **`+1.00` to `+1.89` pts** on all four 8 000-step runs, but was **`-0.06` to `-0.78` pts** on converged 20k-step `SE=True` `Iteration_20000`; offer as optional toggle |
+| M2 | Metric / Eval | Medium (revised) | Nuanced (GB10) | `self_supervised_model.py:86-87`, `representation_metrics.py:90-91`, `inference_encoder.py:52` | Mean-centering gained **`+1.00` to `+1.89` pts** on all four 8 000-step runs, but was **`-0.06` to `-0.78` pts** on converged 20k-step `SE=True` `Iteration_20000`; offer as optional toggle |
 | P3 | Performance | High | Confirmed / Hypothesis | `self_supervised_trainer.py:214,421,500-519`, `representation_metrics.py:90-107,129-133` | k-NN search over 218k references and float64 full `[N, F]` SVD (`Effective Rank`) both execute on CPU instead of GPU (with thin QR) |
 | P4 | Performance | High | Confirmed | `representation_metrics.py:48-59`, `grouped_batch_sampler.py:170-198`, `base_trainer.py:3016-3024` | `select_reference_samples` re-materializes all 14.1M dicts in RAM; `build_grouped_batch_sampler` unpickles 6×; EMA eval decodes 237k JPEGs twice |
 
@@ -37,7 +36,7 @@ Before reading the detailed findings, use this table to triage the highest-impac
 
 ## Bugs
 
-In order to unblock equal-depth SSL backbone transfer, eliminate dead parameters, and prevent silent sample loss or 115× TorchScript export bloat, fix these verified bugs first.
+In order to unblock equal-depth SSL backbone transfer, eliminate dead parameters, and prevent silent sample loss, fix these verified bugs first.
 
 ### B1. `model_transfer.py` refuses equal-depth backbone transfer when only `last_max_pooling` differs
 - **Severity:** High · **Status:** Confirmed by static code proof
@@ -53,7 +52,6 @@ In order to unblock equal-depth SSL backbone transfer, eliminate dead parameters
 
 ### B3. Medium and low-severity SSL bugs
 - **`ClassificationDataset` drops merged single-class multi-label samples in SSL mode (`classification_dataset.py:81-98`, Medium, Confirmed):** Line 87 builds `class_indices` without `set(...)` deduplication before checking `len(class_indices) != 1`, silently dropping samples whose two raw categories merge to one mapped class from k-NN reference/test evaluation.
-- **`InferenceEncoder` bundles the unused `projection_head` into TorchScript exports (`inference_encoder.py:31,46`, `export_formats.py:249-251,346`, Low-Medium, Confirmed):** Stores `self.model = model` instead of `self.backbone` + `self.global_pooling`, bloating TorchScript `.pt` files **22×–115×** (`51 MB` vs `0.44 MB` on Barlow Twins counted shapes).
 - **`random_noise` leaves pixels unclamped before downstream blur/haze (`augmentations.py:62-67,1876-1878`, Low, Confirmed):** Negative noise values (`-90` on black letterbox borders) bleed unclamped into `gray_scale_augment`, `random_blur`, `random_motion_blur`, and `random_haze`.
 
 ---
@@ -134,7 +132,7 @@ If k-NN accuracy under-reports representation quality or early validation looks 
 
 ### M2. Uncentered post-ReLU representations compress cosine similarity into `[0, 1]`
 - **Severity:** Medium (calibrated from High) · **Status:** Confirmed regime-dependent on GB10 (**`+1.00` to `+1.89` pts** on four 8 000-step non-SE runs, **`-0.06` to `-0.78` pts** on converged 20k-step `SE=True` `Iteration_20000`)
-- **Location:** `self_supervised_model.py:86-87`; `convolution_block.py:216,367,378`; `representation_metrics.py:90-91`; `inference_encoder.py:46`
+- **Location:** `self_supervised_model.py:86-87`; `convolution_block.py:216,367,378`; `representation_metrics.py:90-91`; `inference_encoder.py:52`
 - **Mechanism:** Because the backbone ends in ReLU, all pooled representations are non-negative (on `Iteration_20000`, mean pairwise cosine was `0.578`, min `0.144`, dropping to mean `0.004`, min `-0.631` after subtracting $\mu_{\text{ref}}$).
 - **GB10 Empirical Results:**
   - Across all 4 un-letterboxed 8 000-step non-SE runs (`128 px`, `k=20`), subtracting $\mu_{\text{ref}}$ consistently improved k-NN: `C3 +1.50` points (`36.39 % -> 37.89 %`), `C4 +1.89` points (`34.33 % -> 36.22 %`), `C1 +1.00` point (`28.56 % -> 29.56 %`), `C2 +1.33` points (`25.50 % -> 26.83 %`).
@@ -149,19 +147,13 @@ If k-NN accuracy under-reports representation quality or early validation looks 
 
 ## Performance, Throughput, And Memory Optimizations
 
-Vectorizing view generation and skipping the unused projection head at eval time offer dramatic wall-clock gains for SSL.
+Vectorizing view generation and moving the k-NN search to the GPU offer dramatic wall-clock gains for SSL.
 
 ### P1. `DataAugmenter.create_views` loops one-by-one over `2 * B` images on GPU (`185.26 ms/step` at `B=128`, `388.03 ms` at `B=256` — `7.1–8.1×` slower than batched GPU)
 - **Severity:** Critical · **Status:** Confirmed empirically on GB10 (`46.79 ms` at `B=32`, `185.26 ms` at `B=128`, `388.03 ms` at `B=256` vs `6.39 / 26.13 / 48.06 ms` batched) and repo measurements (`harder-views-grouped-batches.md`)
 - **Location:** `data/augmentations.py:826-841,292-319,452-462,601-639,1760-2129`; `self_supervised_trainer.py:364`
 - **Mechanism:** Launches 7 500–12 800 tiny `B = 1` CUDA kernels per step at `B = 256` (1 430 `filter2d` launches for plasma shadow, 256 CPU `8×8` `linalg.solve` calls for perspective, 410 `adjust_hue` + 2× `flip` copies, CPU bit-packing in `random_black_out`), formats 512 discarded report strings per step, and stacks `[B]` + `[B]` only for `SelfSupervisedModel.forward` to allocate a third `[2B]` copy via `torch.cat`.
 - **Fix:** Add a batched `[2B, 3, H, W]` `create_views(..., build_reports=False)` path (5–15× expected view-generation speedup).
-
-### P2. Evaluation runs the 8.5M–12.6M `projection_head` on up to 474 512 images/checkpoint and throws away `embeddings`
-- **Severity:** High (projector-dependent; Critical on wide Barlow Twins heads) · **Status:** Confirmed statically and measured on GB10 (`+0.59 %` on compact `[512, 128]` SimCLR `Iteration_20000`: `472.24 ms` vs `475.02 ms` over 10×128 images; scales steeply with 8.5M–12.6M `[2048, 2048, 2048]` projectors)
-- **Location:** `self_supervised_trainer.py:213-214,367-377,421,585-586`; `self_supervised_model.py:75-101`
-- **Mechanism:** `predict_batch` calls `self.model(images)` (running the entire `projection_head`, `95–99 %` of Barlow Twins parameters) even though `encode_reference_images`, `accumulate_evaluation_batch`, and `build_sample_image` only ever read `["representations"]`.
-- **Fix:** Return `{"representations": self.model.represent(images=batch["images"])}` in `predict_batch` (and call `represent` in `build_sample_image`) — a 2-line fix.
 
 ### P3. CPU k-NN search and CPU float64 full `[N, F]` SVD (`Effective Rank`)
 - **Severity:** High · **Status:** Confirmed by static code proof / Hypothesis on exact speedup

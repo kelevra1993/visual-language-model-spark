@@ -112,3 +112,21 @@ Should you look for a finding that left [instance_segmentation.md](instance_segm
 |---|---|---|
 | B4, zero-area letterbox boxes | Implemented | Fixed with B4 of the object detection: no zero-area detection reaches the mask heads. |
 | P5 | Implemented | The validation pass skips the final detections and their masks, which it never reads; same losses. |
+
+## Keypoint Detection
+
+If you are looking for a finding that left [keypoint_detection.md](keypoint_detection.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| P1 | Implemented | On the GPU the heatmap loss runs compiled (compile_for_gpu): 14 times less memory and time, same loss and gradients. |
+| P2 | Implemented | The forward pass with the ground truth computes no sigmoid heatmaps; the inference alone makes them. |
+
+## Self-Supervised
+
+If you are looking for a finding that left [self_supervised.md](self_supervised.md), it is here.
+
+| Finding | Status | Summary |
+|---|---|---|
+| P2 | Implemented | The evaluation encodes its images and sample views with represent(): the projection head no longer runs. |
+| B3, projection head in the TorchScript exports | Implemented | InferenceEncoder holds the backbone and the pooling only: 51.3 MB to 0.88 MB on Barlow Twins counted shapes, same outputs. |

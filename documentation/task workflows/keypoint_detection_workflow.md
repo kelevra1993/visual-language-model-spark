@@ -165,9 +165,9 @@ main()  --configuration_path to a keypoint_detection configuration
 └── run_training_loop()  [STAGE 3]
     ├── get_next_batch() -> CocoDetectionDataset.__getitem__() -> add_keypoints()
     ├── augment_batch() -> DataAugmenter.augment_batch(keypoints=...)          keypoints moved, never renamed
-    ├── KeypointDetector.forward()   stem -> HRNet -> heatmaps and tags at 1/4, heatmaps at 1/2
+    ├── KeypointDetector.forward()   stem -> HRNet -> heatmap logits and tags at 1/4, heatmap logits at 1/2
     │   ├── build_keypoint_targets() -> draw_gaussian_heatmaps()
-    │   ├── compute_heatmap_loss()                             focal loss, summed over the strides
+    │   ├── compute_heatmap_loss()                             focal loss, summed over the strides, compiled on GPU
     │   └── compute_tag_losses()                               pull and push
     ├── backward / step_optimizer() + moving average of the weights
     └── run_test_evaluation()  [STAGE 4]   trained weights, then use_averaged_weights() for EMA
@@ -434,11 +434,11 @@ image 7: objects 3 -> 3  labelled keypoints 20 -> 14   random_crop : 80 % of eac
 The crop of image 7 pushes 6 of its 20 labelled keypoints outside, but its 3 objects stay. Photometric types leave the keypoints in place.
 
 ### Step 3.5 — `forward_pass()` → `KeypointDetector.forward(input_tensor, ground_truth_keypoints, ground_truth_labels)`
-The images go through the stem (512 → 128), the HRNet (back to 1/4) and the prediction convolution, split into 243 heatmap logits and 243 tags. The higher resolution branch predicts 243 more heatmap logits at 1/2. Heatmaps are returned as sigmoids, tags as they are. With the ground truth, the model builds the targets (Step 3.6) and returns the focal heatmap loss summed over both strides (Step 3.7) and the two weighted tag losses (Step 3.8). Without it, it extracts the candidates (Step 3.10).
+The images go through the stem (512 → 128), the HRNet (back to 1/4) and the prediction convolution, split into 243 heatmap logits and 243 tags. The higher resolution branch predicts 243 more heatmap logits at 1/2. With the ground truth, the model builds the targets (Step 3.6) and returns the tags, the focal heatmap loss of the logits summed over both strides (Step 3.7) and the two weighted tag losses (Step 3.8); it computes no heatmap, since no loss reads one. Without it, it returns the heatmaps (the sigmoids of the logits) and the tags, and extracts the candidates (Step 3.10).
 
 **Example: the untrained model on the training batch** (7.0 s without gradients)
 ```text
-heatmaps (8, 243, 128, 128)   tags (8, 243, 128, 128)   higher_resolution_heatmaps (8, 243, 256, 256)
+tags (8, 243, 128, 128)
 heatmap_loss 10.188147   tag_pull_loss 6.3e-05   tag_push_loss 0.0
 ```
 The push loss is 0 because no image holds two objects of the same class (Step 3.8).
@@ -462,7 +462,7 @@ row 96 of channel 238, columns 68 to 76: [0.153, 0.355, 0.643, 0.907, 1.0, 0.852
 The 138 trained keypoints are the 144 labelled ones minus the 6 the crop removed. The roof apex lies at 71.875 cells, left of the centre of column 72, so its left neighbour (0.907) is higher than its right one (0.852): the decoding reads this (Step 3.10). About 23,000 of 31.8 million cells are not 0.
 
 ### Step 3.7 — `compute_heatmap_loss()`
-The penalty-reduced focal loss of CornerNet and CenterNet, in float32 from the logits, summed over the strides. With p the predicted probability and y the target, a cell at 1 gives −(1 − p)² log(p), any other −(1 − y)⁴ p² log(1 − p): cells near a keypoint and cells near 0 cost little. The sum is divided by the number of cells at 1 (at least 1). The heatmap bias starts at −4.595 (probability 0.01) so the empty cells do not swamp the first iterations.
+The penalty-reduced focal loss of CornerNet and CenterNet, in float32 from the logits, summed over the strides. With p the predicted probability and y the target, a cell at 1 gives −(1 − p)² log(p), any other −(1 − y)⁴ p² log(1 − p): cells near a keypoint and cells near 0 cost little. The sum is divided by the number of cells at 1 (at least 1). The heatmap bias starts at −4.595 (probability 0.01) so the empty cells do not swamp the first iterations. On the GPU, the detector runs it compiled (`compile_for_gpu`), its float32 intermediates fused: for 4 images of 243 channels at 256 x 256 cells, its forward and backward passes take 0.24 GiB and 28 ms instead of 3.4 GiB and 411 ms, the loss within float32 rounding of the eager one.
 
 **Example: a toy pair of 8x8 heatmaps, channel 0 with one keypoint cell at 1 and its right neighbour at 0.5**
 ```text

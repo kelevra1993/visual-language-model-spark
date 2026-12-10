@@ -221,7 +221,7 @@ scenes:
       - "The export wraps the trained model in the inference encoder, served by Triton as the image encoder: float32 BGR images of {{self_supervised.run.image_size}} pixels in, L2-normalized representations of {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#Backbone.convolutions.6[1]}} values out, so that a dot product is a cosine similarity."
       - "Next to the model, the export also writes the input contract of the run: how a photo is resized, padded and laid out before the encoder takes it."
       - "The projection head is not in the graph: the export serves the representation, for similarity searches and nearest neighbour classifications."
-      - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the ONNX file and the engines leave the head out, while the PyTorch weights and the TorchScript file still carry it."
+      - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the PyTorch weights, the TorchScript and ONNX files and the engines all leave the head out, only the checkpoint keeping it to resume."
       - "When the goal is to start another task from this backbone, give the run folder as the experiment folder of its backbone pre-trained settings; its modules and normalization must be those of this run, its blocks the same, the first of them, or them followed by new random blocks, and only the backbone is loaded."
       - "In a deeper backbone, freezing, the fixed normalization parameters and the learning rate multiplier cover only the blocks loaded from this run, the new blocks learning at the learning rate of the new run."
 

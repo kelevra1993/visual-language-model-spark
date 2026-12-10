@@ -5,7 +5,8 @@ report of the labelled test images, its per-class metrics file and the sample im
 mixing labelled and unlabelled images is trained on every image and evaluated on the labelled ones, the classes of
 the evaluation are named after the categories of the three manifests (the validation one read without its loader in
 a training without validation), the labelled test images are classified by the reference training images and not by
-each other, the k-NN metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and
+each other, the evaluation encodes its images and the views of its sample images without the projection head, the
+k-NN metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and
 equal those of the dense one, the reference images are the same for every trainer of a run and bounded per class, the
 k-NN rates of the report and the positive pair accuracy of the SimCLR console summary are written as percentages, and
 the input viewer of the grouped batches finds the groups of every image of a batch by its identifier.
@@ -19,10 +20,12 @@ import torch
 import yaml
 
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+from torch import nn
 from types import MethodType, SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
@@ -32,12 +35,14 @@ from vision_training.data.grouped_batch_sampler import build_grouped_batch_sampl
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
 from vision_training.evaluation.classification.classification_metrics import compute_confusion_matrix
 from vision_training.evaluation.report_formatting import build_report_renderables, render_report_text
+from vision_training.models.self_supervised.self_supervised_model import SelfSupervisedModel
 from vision_training.tracking.tensorboard_tags import build_training_tag
 from vision_training.trainers import self_supervised_trainer
 from vision_training.trainers.self_supervised_trainer import (METHOD_PERCENT_TRACKED_METRICS, METHOD_TRACKED_METRICS,
                                                               SelfSupervisedTrainer)
 from vision_training.utilities.visualization import CAPTION_BAR_HEIGHT
 from tests.data.classification.test_classification_dataset import write_split
+from tests.fixtures.configuration_fixtures import get_self_supervised_model_configuration
 from tests.fixtures.evaluation_checks import check_sample_images, read_results_blocks
 
 SYNTHETIC_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" / "self_supervised" /
@@ -325,6 +330,69 @@ def test_test_images_are_classified_by_the_reference_training_images(tmp_path: P
         self=trainer, representations=torch.tensor(data=[[1.0, 0.0], [0.95, 0.31]]), labels=torch.tensor(data=[0, 1]),
         evaluation_folder=tmp_path)
     assert global_metrics["k-NN Accuracy"] == 1.0
+
+
+def draw_mirrored_views(images: torch.Tensor, image_windows: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, List,
+                                                                                    List]:
+    """
+    Stand-in of DataAugmenter.create_views for the sample image of the evaluation test: the image itself and its
+    horizontal mirror as the two views, without reports.
+
+    Args:
+        images (torch.Tensor): The [B, 3, H, W] images.
+        image_windows (torch.Tensor): The [B, 4] windows of the images, unused.
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor, List, List]: The first and second views and their empty reports.
+    """
+    return images, images.flip(dims=[3]), [], []
+
+
+def record_module_call(module: nn.Module, inputs: Tuple[torch.Tensor, ...], output: torch.Tensor,
+                       calls: List[nn.Module]) -> None:
+    """
+    Forward hook recording every call of a module, so that the evaluation test sees whether the projection head runs.
+
+    Args:
+        module (nn.Module): The called module.
+        inputs (Tuple[torch.Tensor, ...]): The inputs of the call.
+        output (torch.Tensor): The output of the call.
+        calls (List[nn.Module]): The list receiving the called module.
+    """
+    calls.append(module)
+
+
+def test_evaluation_encodes_the_images_without_the_projection_head() -> None:
+    """
+    Verifies that the evaluation encodes the test and reference images (predict_batch) and the two views of a sample
+    image (build_sample_image) with the backbone and the pooling only: the projection head, which the evaluation never
+    reads, does not run, and the predictions are the representations of the model alone.
+    """
+    configuration, device, dtype = get_self_supervised_model_configuration(method="barlow_twins",
+                                                                           global_pooling="average")
+    torch.manual_seed(seed=0)
+    model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
+    projection_head_calls = []
+    model.projection_head.register_forward_hook(hook=partial(record_module_call, calls=projection_head_calls))
+    trainer = SimpleNamespace(model=model, dtype=dtype, device=device, class_names=["circle", "square"],
+                              data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
+    trainer.get_label_caption = MethodType(SelfSupervisedTrainer.get_label_caption, trainer)
+    batch = {"images": torch.rand(size=(2, 3, 64, 64)) * 255.0, "labels": torch.tensor(data=[0, 1]),
+             SAMPLE_IDENTIFIERS_KEY: torch.tensor(data=[3, 7]),
+             "image_windows": torch.tensor(data=[[0.0, 0.0, 64.0, 64.0]] * 2)}
+
+    # The predictions are the representations only, those of the model
+    with torch.no_grad():
+        predictions = SelfSupervisedTrainer.predict_batch(self=trainer, batch=batch)
+        sample_image = SelfSupervisedTrainer.build_sample_image(self=trainer, batch=batch, predictions=predictions,
+                                                                sample_index=0)
+        expected_representations = model.represent(images=batch["images"])
+    assert set(predictions) == {"representations"}
+    assert torch.equal(input=predictions["representations"], other=expected_representations)
+    assert sample_image.shape == (CAPTION_BAR_HEIGHT + 64, 3 * 64, 3)
+
+    # The projection head never ran
+    assert projection_head_calls == []
 
 
 def test_nearest_neighbour_metrics_above_the_dense_class_limit_match_the_dense_matrix(

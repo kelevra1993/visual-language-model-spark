@@ -2,7 +2,8 @@
 Tests of the model of the self-supervised task, SelfSupervisedModel of
 vision_training/models/self_supervised/self_supervised_model.py, and of InferenceEncoder, its exported version: the
 sizes of the flattened representations and of the embeddings, the loss and batch metrics of Barlow Twins with second
-views, and the L2 normalized representations of the encoder, which leave the projection head out.
+views, and the L2 normalized representations of the encoder, which holds the backbone and the pooling only, the
+projection head staying out of its exports.
 """
 
 import pytest
@@ -78,12 +79,19 @@ def test_model_computes_the_loss_of_its_method(method: str) -> None:
     assert all(parameter.grad is not None for parameter in model.parameters() if parameter.requires_grad)
 
 
-def test_inference_encoder_gives_the_normalized_representations() -> None:
+@pytest.mark.parametrize(argnames="global_pooling", argvalues=["average", "flatten"])
+def test_inference_encoder_gives_the_normalized_representations(global_pooling: str) -> None:
     """
-    Verifies that the exported encoder returns the L2 normalized representations of the model, the pooled final
-    feature map before the projection head, the vectors compared by the k-nearest neighbour evaluation.
+    Verifies that the exported encoder returns the L2 normalized representations of the model, the pooled (or
+    flattened) final feature map before the projection head, the vectors compared by the k-nearest neighbour
+    evaluation, and that it holds the weights of the backbone only, so that its exports leave out the projection head
+    used by the training loss.
+
+    Args:
+        global_pooling (str): The reduction of the final feature map, "average" or "flatten".
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="simclr", global_pooling="average")
+    configuration, device, dtype = get_self_supervised_model_configuration(method="simclr",
+                                                                           global_pooling=global_pooling)
     model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
     encoder = InferenceEncoder(model=model).eval()
     images = create_test_images(number_images=3)
@@ -91,6 +99,10 @@ def test_inference_encoder_gives_the_normalized_representations() -> None:
         encoded_images = encoder(images=images)
         expected_representations = torch_functional.normalize(input=model(input_tensor=images)["representations"],
                                                               dim=1)
-    assert encoder.representation_size == 32 and encoded_images.shape == (3, 32)
+    assert encoder.representation_size == model.representation_size
+    assert encoded_images.shape == (3, 32 if global_pooling == "average" else model.representation_size)
     assert torch.allclose(input=encoded_images, other=expected_representations)
     assert torch.allclose(input=encoded_images.norm(dim=1), other=torch.ones(size=(3,)))
+
+    # The weights of the encoder are those of the backbone, without the projection head
+    assert set(encoder.state_dict()) == {f"backbone.{tensor_name}" for tensor_name in model.backbone.state_dict()}

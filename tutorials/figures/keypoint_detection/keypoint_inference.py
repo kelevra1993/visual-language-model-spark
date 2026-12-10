@@ -240,14 +240,17 @@ def run_keypoint_inference(output_folder: Path, run_folder: Path, sample_record:
     handles.append(model.keypoint_head["higher_resolution_branch"].register_forward_hook(
         hook=logit_recorder.record_branch))
 
-    # One forward pass with the ground truth: heatmaps, tags and losses, then the candidates of the evaluation
+    # One forward pass with the ground truth: tags and losses, the heatmaps being the sigmoid of the recorded logits
+    # (the detector gives them without the ground truth only), then the candidates of the evaluation
     sample = sample_record["sample"]
     images = sample["images"][None].to(dtype=torch.float32)
     with torch.no_grad():
         outputs = model(input_tensor=images, ground_truth_keypoints=[sample["keypoints"]],
                         ground_truth_labels=[sample["labels"]])
-        candidates = extract_keypoint_candidates(heatmaps=outputs["heatmaps"], tags=outputs["tags"],
-                                                 higher_resolution_heatmaps=outputs["higher_resolution_heatmaps"],
+        heatmaps = torch.sigmoid(logit_recorder.head_logits[:, :model.number_channels])
+        higher_resolution_heatmaps = torch.sigmoid(logit_recorder.branch_logits)
+        candidates = extract_keypoint_candidates(heatmaps=heatmaps, tags=outputs["tags"],
+                                                 higher_resolution_heatmaps=higher_resolution_heatmaps,
                                                  maximum_candidates=model.maximum_candidates)
     for handle in handles:
         handle.remove()
@@ -278,8 +281,8 @@ def run_keypoint_inference(output_folder: Path, run_folder: Path, sample_record:
     shown_channels = sorted({channel for sample_object in objects for channel in sample_object["channels"]})
     arrays_path.parent.mkdir(parents=True, exist_ok=True)
     numpy.savez_compressed(file=arrays_path, channels=numpy.array(shown_channels),
-                           heatmaps=outputs["heatmaps"][0, shown_channels].numpy().astype(numpy.float16),
-                           higher_resolution_heatmaps=outputs["higher_resolution_heatmaps"][0, shown_channels].numpy()
+                           heatmaps=heatmaps[0, shown_channels].numpy().astype(numpy.float16),
+                           higher_resolution_heatmaps=higher_resolution_heatmaps[0, shown_channels].numpy()
                            .astype(numpy.float16),
                            candidate_positions=candidates["candidate_positions"][0].numpy(),
                            candidate_scores=candidates["candidate_scores"][0].numpy(),
@@ -308,7 +311,7 @@ class LogitRecorder:
     """
     Forward hooks keeping the heatmap logits of both heads of the detector, the quarter resolution prediction
     convolution (heatmap logits then tags) and the higher resolution branch, so that the heatmap loss of the image is
-    split from the logits the loss reads.
+    split from the logits the loss reads and the heatmaps drawn are their sigmoid.
 
     Attributes:
         head_logits (torch.Tensor): The [1, 2C, h, w] output of the prediction convolution.
