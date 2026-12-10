@@ -794,8 +794,8 @@ class DataAugmenter:
         return (torch.stack(tensors=augmented_images), output_boxes, output_labels, output_masks, output_instance_masks,
                 output_keypoints, augmentation_reports)
 
-    def create_views(self, images: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, List[AugmentationReport],
-                                                          List[AugmentationReport]]:
+    def create_views(self, images: torch.Tensor, image_windows: torch.Tensor) -> Tuple[
+                     torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]:
         """
         Draws the two random views of every image of a training or validation batch of the self-supervised task, which
         the self-supervised loss pulls together: every view of every image goes through every activated type with its
@@ -803,9 +803,14 @@ class DataAugmenter:
         content. The global 'probability' is ignored, every image getting its two views, and the types of
         SECOND_VIEW_ONLY_TYPES are drawn for the second view only. The views are computed in float32 even within the
         bfloat16 autocast of a mixed precision forward pass, so that the interpolations and blurs keep their precision.
+        The random resized crop of a view is drawn inside the window of its image, so that the views of a letterboxed
+        image never hold its black bars.
 
         Args:
             images (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
+            image_windows (torch.Tensor): The [B, 4] float32 window [left, top, right, bottom] of every image in the
+                network input ('image_windows' of the batches, compute_image_window), on the CPU so that reading it
+                never makes the host wait for the device.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]: The first and the
@@ -813,8 +818,8 @@ class DataAugmenter:
                 image for each of the two views.
 
         Raises:
-            ValueError: If the augmenter was not built for the self-supervised task, or the images are not a
-                [B, C, H, W] batch.
+            ValueError: If the augmenter was not built for the self-supervised task, the images are not a
+                [B, C, H, W] batch, or the windows are not one [left, top, right, bottom] window per image.
         """
         if not self.self_supervised:
             raise ValueError("create_views draws the views of the self-supervised task: build the DataAugmenter with "
@@ -822,6 +827,12 @@ class DataAugmenter:
         if images.dim() != 4:
             raise ValueError(f"The views are drawn for a [B, C, H, W] batch of images, got the shape "
                              f"{list(images.shape)}.")
+        if list(image_windows.shape) != [images.shape[0], 4]:
+            raise ValueError(f"The views need one [left, top, right, bottom] window per image, [{images.shape[0]}, 4], "
+                             f"got the shape {list(image_windows.shape)}.")
+
+        # Windows in whole pixels, read once on the host
+        pixel_windows = [tuple(window) for window in image_windows.round().to(dtype=torch.int64).tolist()]
 
         # Every view of the batch drawn image by image, all the first views first, without the global probability
         views, view_reports = [], []
@@ -829,11 +840,12 @@ class DataAugmenter:
             float_images = images.to(dtype=torch.float32)
             for view_index in range(NUMBER_VIEWS):
                 view_images, reports = [], []
-                for image in float_images:
+                for image, pixel_window in zip(float_images, pixel_windows):
                     view_image, report = image, create_empty_report()
                     if self.activated:
                         view_image, _, _, _, _, _, report = self.augment_sample(
-                            image=image, bounding_boxes=None, labels=None, mask=None, view_index=view_index)
+                            image=image, bounding_boxes=None, labels=None, mask=None, view_index=view_index,
+                            image_window=pixel_window)
                     view_images.append(view_image)
                     reports.append(report)
                 views.append(torch.stack(tensors=view_images))
@@ -843,7 +855,8 @@ class DataAugmenter:
     def augment_sample(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor],
                        labels: Optional[torch.Tensor], mask: Optional[torch.Tensor],
                        instance_masks: Optional[torch.Tensor] = None, keypoints: Optional[torch.Tensor] = None,
-                       view_index: Optional[int] = None) -> Tuple[
+                       view_index: Optional[int] = None,
+                       image_window: Optional[Tuple[int, int, int, int]] = None) -> Tuple[
                        torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
                        Optional[torch.Tensor], Optional[torch.Tensor], AugmentationReport]:
         """
@@ -868,6 +881,9 @@ class DataAugmenter:
             view_index (Optional[int]): The index of the drawn view of the self-supervised task (create_views), 0 for
                 the first view, which never draws the types of SECOND_VIEW_ONLY_TYPES, or None for a supervised task.
                 Defaults to None.
+            image_window (Optional[Tuple[int, int, int, int]]): The [left, top, right, bottom] pixels of the image in
+                the network input, inside which the random resized crop of a view is drawn (create_views), or None
+                for the whole input. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
@@ -898,9 +914,11 @@ class DataAugmenter:
         area_scale = 1.0
         for augmentation_type in GEOMETRIC_AUGMENTATION_TYPES:
             if self.should_apply(augmentation_type=augmentation_type, view_index=view_index):
+                # The crop also receives the window of the image, the other types only the image and its targets
                 augmentation_method = getattr(self, augmentation_type)
+                window_argument = {"image_window": image_window} if augmentation_type == "random_crop" else {}
                 image, bounding_boxes, mask, type_area_scale, drawn_values = augmentation_method(
-                    image=image, bounding_boxes=bounding_boxes, mask=mask)
+                    image=image, bounding_boxes=bounding_boxes, mask=mask, **window_argument)
                 report["geometric_augmentations"].append((augmentation_type, drawn_values))
                 area_scale *= type_area_scale
                 geometry_changed = True
@@ -1167,22 +1185,26 @@ class DataAugmenter:
         return tv_tensors.BoundingBoxes(data=bounding_boxes, format="XYXY",
                                         canvas_size=(image.shape[-2], image.shape[-1]), clamping_mode=None)
 
-    def random_crop(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor],
-                    mask: Optional[torch.Tensor]) -> Tuple[torch.Tensor, Optional[torch.Tensor],
-                                                           Optional[torch.Tensor], float, str]:
+    def random_crop(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor], mask: Optional[torch.Tensor],
+                    image_window: Optional[Tuple[int, int, int, int]] = None) -> Tuple[
+                    torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], float, str]:
         """
         Crops a random region and resizes it back to the original size, which zooms into the image. In the supervised
         tasks (crop_side_range) the region keeps the aspect ratio of the image and 75 to 100% of each side, a slight
         zoom; in the self-supervised task (crop_area_range) it covers 20 to 100% of the area with an aspect ratio of
         x1/2 to x2 (draw_area_crop), the random resized crop of SimCLR, its content being stretched when it is resized
-        back. Boxes are shifted and scaled accordingly; boxes leaving the crop, or keeping too small a share of their
-        area inside it, are removed afterwards by 'clean_bounding_boxes'. The mask is cropped and resized with the
-        nearest interpolation on the pixel centres, aligned with the image.
+        back, drawn inside the window of the image so that the views of a letterboxed image ('keep_ratio') never hold
+        its black bars. Boxes are shifted and scaled accordingly; boxes leaving the crop, or keeping too small a share
+        of their area inside it, are removed afterwards by 'clean_bounding_boxes'. The mask is cropped and resized with
+        the nearest interpolation on the pixel centres, aligned with the image.
 
         Args:
             image (torch.Tensor): The image [C, H, W] or sequence [T, C, H, W].
             bounding_boxes (Optional[torch.Tensor]): The [N, 4] boxes, or None.
             mask (Optional[torch.Tensor]): The [H, W] class mask or [N, H, W] instance masks, or None.
+            image_window (Optional[Tuple[int, int, int, int]]): The [left, top, right, bottom] pixels of the image in
+                the input, inside which the self-supervised crop is drawn, or None for the whole input, the other
+                geometric types sharing the arguments (image, boxes, mask) of the crop. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], float, str]: The cropped image, boxes
@@ -1191,11 +1213,17 @@ class DataAugmenter:
         """
         image_height, image_width = image.shape[-2], image.shape[-1]
 
-        # Draw a region of random area and aspect ratio (self-supervised task), or one crop fraction for both sides
-        # to keep the aspect ratio, and a random position for the crop
+        # Draw a region of random area and aspect ratio inside the window of the image, out of its letterbox bars
+        # (self-supervised task), or one crop fraction for both sides to keep the aspect ratio, and a random position
+        # for the crop
         if self.strengths["crop_area_range"] is not None:
-            top, left, crop_height, crop_width = self.draw_area_crop(image_height=image_height, image_width=image_width)
-            area_fraction = crop_height * crop_width / (image_height * image_width)
+            window_left, window_top, window_right, window_bottom = (
+                image_window if image_window is not None else (0, 0, image_width, image_height))
+            window_height, window_width = window_bottom - window_top, window_right - window_left
+            top, left, crop_height, crop_width = self.draw_area_crop(image_height=window_height,
+                                                                     image_width=window_width)
+            top, left = top + window_top, left + window_left
+            area_fraction = crop_height * crop_width / (window_height * window_width)
             drawn_values = (f"{crop_width}x{crop_height} pixels ({area_fraction * 100:.0f} % of the area), at top "
                             f"{top} and left {left} pixels")
         else:

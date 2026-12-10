@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Tuple
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.data.label_mapping import get_class_names
 from vision_training.data.manifest_cache import read_manifest
-from vision_training.data.preprocessing import preprocess_image, read_image
+from vision_training.data.preprocessing import compute_image_window, preprocess_image, read_image
 from vision_training.data.serialized_records import SerializedRecords
 
 
@@ -142,11 +142,15 @@ class ClassificationDataset(Dataset):
         Returns:
             Dict[str, Any]: The uint8 [3, image_size, image_size] BGR image, its label (an int64 class index,
                 IGNORED_LABEL_INDEX for a kept sample without mapped category, or a float32 multi-hot vector of the
-                classes in multi-label mode) and its sample identifier.
+                classes in multi-label mode), its sample identifier and the float32 [4] window [left, top, right,
+                bottom] of the image in the network input (compute_image_window), inside which the self-supervised
+                views crop.
         """
         sample = self.samples[sample_index]
         image = read_image(image_path=os.path.join(self.data_directory, sample["file_name"]))
         resized_image = preprocess_image(image=image, image_size=self.image_size, keep_ratio=self.keep_ratio)
+        image_window = compute_image_window(image_height=image.shape[0], image_width=image.shape[1],
+                                            image_size=self.image_size, keep_ratio=self.keep_ratio)
         image_tensor = torch.from_numpy(np.ascontiguousarray(a=resized_image)).permute(dims=(2, 0, 1))
 
         # One class index per sample (the ignored label without class), or a multi-hot vector of its classes
@@ -157,7 +161,8 @@ class ClassificationDataset(Dataset):
             class_index = sample["class_indices"][0] if sample["class_indices"] else IGNORED_LABEL_INDEX
             label = torch.tensor(data=class_index, dtype=torch.int64)
 
-        return {"images": image_tensor, "labels": label, "sample_identifiers": sample["identifier"]}
+        return {"images": image_tensor, "labels": label, "sample_identifiers": sample["identifier"],
+                "image_windows": torch.from_numpy(image_window)}
 
     def select_samples(self, samples: List[Dict[str, Any]]) -> "ClassificationDataset":
         """

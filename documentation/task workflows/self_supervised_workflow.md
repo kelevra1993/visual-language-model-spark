@@ -91,7 +91,7 @@ Before changing the synthetic configuration, this table lists the keys that chan
 | `ProjectionHead.fully_connected` | `[512, 128]` | hidden layers, then the embedding size (`PAVG.512.128`) |
 | `ProjectionHead.fully_connected_normalization` | `"batch"` | `PBN`; `"layer"` gives `PLN`; `"none"` when the list holds the embedding layer only |
 | `Data.data_augmentation.activated` | `True` | must be True; its global `probability` is ignored |
-| `Data.data_augmentation.types.random_crop` | `activated: True, probability: 1.0` | crop of 20 % to 100 % of the area, aspect ratio x1/2 to x2; probability must be 1.0 |
+| `Data.data_augmentation.types.random_crop` | `activated: True, probability: 1.0` | crop of 20 % to 100 % of the image area, aspect ratio x1/2 to x2, drawn inside the image window (never over the letterbox bars); probability must be 1.0 |
 | `ExperimentConfiguration.batch_size` | `128` | N: every view is compared with the 2N - 1 = 255 others; at least 2 |
 | `ExperimentConfiguration.evaluation.number_neighbours` | `20` | k of the k-NN |
 | `ExperimentConfiguration.evaluation.number_reference_images_per_class` | `50` | reference training images per class, the same at every evaluation |

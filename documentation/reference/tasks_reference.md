@@ -477,7 +477,7 @@ The evaluated and exported representation is the pooled feature map before the p
 `GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) rebuilds batches at every pass. The `N mod batch_size` images left out of a pass are drawn over the whole split, so images of groups smaller than a block are used as often as the others. A split with none of the keys keeps random batches with a warning; one where only some samples hold them stops the launch. The test split is not grouped.
 
 **Views.** Both views are drawn by `Data.data_augmentation`, which must be on, at `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` ([Data Augmentation](training_reference.md#data-augmentation)).
-- `random_crop` is the random resized crop of SimCLR, at probability 1.0. The counted shapes configurations turn it off, a crop changing the count.
+- `random_crop` is the random resized crop of SimCLR, at probability 1.0. It is drawn inside the image window of the batch (`image_windows`), so the views never hold the letterbox bars of a `keep_ratio` image. The counted shapes configurations turn it off, a crop changing the count.
 - `random_solarize` and `random_black_out` apply to the second view only (`SECOND_VIEW_ONLY_TYPES`), as in BYOL and Barlow Twins.
 - A cue shared by both views, such as colour or position, lets the backbone match them without learning the content.
 
