@@ -8,9 +8,10 @@ import pytest
 import torch
 
 from vision_training.models.backbones.backbone import Backbone
-from vision_training.models.components.convolution_block import ConvolutionBlock
+from vision_training.models.components.convolution_block import ChannelLayerNormalizer, ConvolutionBlock
 from vision_training.models.components.inception import InceptionConvolution
 from vision_training.models.components.input_normalization import InputNormalizer
+from vision_training.models.components.sequence_normalization import SequenceBatchNormalization
 from vision_training.models.components.squeeze_and_excitation import SqueezeAndExcitation
 
 DEVICE = torch.device(device="cpu")
@@ -39,18 +40,55 @@ def test_squeeze_and_excitation_rescales_channels() -> None:
     assert torch.all(channel_scales > 0.0) and torch.all(channel_scales < 1.0)
 
 
+def inception_module_normalization_builder(channels: int, device: torch.device,
+                                           dtype: torch.dtype) -> torch.nn.BatchNorm2d:
+    """
+    Builds the batch normalization of an Inception module built outside a convolution block, by the test of its
+    channel validation.
+
+    Args:
+        channels (int): The normalized channels.
+        device (torch.device): The device of the parameters.
+        dtype (torch.dtype): The data type of the parameters.
+
+    Returns:
+        torch.nn.BatchNorm2d: The batch normalization layer.
+    """
+    return torch.nn.BatchNorm2d(num_features=channels, device=device, dtype=dtype)
+
+
+def build_inception_test_block(feature_map_normalization: str) -> ConvolutionBlock:
+    """
+    Builds a one-layer convolution block whose layer is an Inception module, from 3 to 32 channels, compared across
+    feature map normalizations by the Inception tests.
+
+    Args:
+        feature_map_normalization (str): The normalization of the block ("batch", "layer", "sequence" or "none").
+
+    Returns:
+        ConvolutionBlock: The block, its Inception module being its first layer.
+    """
+    return ConvolutionBlock(input_channels=3, output_channels=32, bias=True, number_layers=1, kernel_size=3, stride=1,
+                            padding=1, feature_map_normalization=feature_map_normalization,
+                            batch_normalization_momentum=0.1, activation=True, dropout_rate=0.0, add_pooling=False,
+                            device=DEVICE, dtype=DTYPE, squeeze_and_excite=False, residual=False,
+                            pre_activation=False, projection_shortcut=False, inception=True)
+
+
 def test_inception_output_channels_and_validation() -> None:
     """
     Verifies that the Inception module preserves the spatial size, outputs the requested number of channels,
     and rejects channel counts that cannot be split across its four branches.
     """
-    inception_module = InceptionConvolution(input_channels=3, output_channels=32, bias=True, device=DEVICE, dtype=DTYPE)
+    inception_module = build_inception_test_block(feature_map_normalization="batch").block[0]
     output_tensor = inception_module(input_tensor=torch.rand(size=(2, 3, 16, 16)))
     assert list(output_tensor.shape) == [2, 32, 16, 16]
 
     # Output channels must be multiples of 8
     with pytest.raises(expected_exception=ValueError):
-        InceptionConvolution(input_channels=3, output_channels=12, bias=True, device=DEVICE, dtype=DTYPE)
+        InceptionConvolution(input_channels=3, output_channels=12, bias=True,
+                             build_normalization_layer=inception_module_normalization_builder, device=DEVICE,
+                             dtype=DTYPE)
 
 
 def test_input_normalization_strategies() -> None:
@@ -352,3 +390,71 @@ def test_backbone_projection_shortcuts_on_the_blocks_changing_their_channels() -
     assert projection_convolution.kernel_size == (1, 1) and projection_convolution.bias is None
     assert isinstance(backbone.convolution_blocks[1].projection_normalization, torch.nn.BatchNorm2d)
     assert [block.count_residual_additions() for block in backbone.convolution_blocks] == [0, 1, 1]
+
+
+def apply_inner_normalization(tensor: torch.Tensor, normalization_layer: torch.nn.Module) -> torch.Tensor:
+    """
+    Applies an inner normalization layer of an Inception module by hand in its test, a sequence normalization
+    without grouping (the whole batch as one sequence), and nothing for a block without normalization.
+
+    Args:
+        tensor (torch.Tensor): The output of an inner convolution of a branch.
+        normalization_layer (torch.nn.Module): The normalization layer, or None.
+
+    Returns:
+        torch.Tensor: The normalized tensor.
+    """
+    if normalization_layer is None:
+        return tensor
+    if isinstance(normalization_layer, SequenceBatchNormalization):
+        return normalization_layer(input_tensor=tensor)
+    return normalization_layer(tensor)
+
+
+@pytest.mark.parametrize(argnames=("feature_map_normalization", "normalization_class"),
+                         argvalues=[("batch", torch.nn.BatchNorm2d), ("layer", ChannelLayerNormalizer),
+                                    ("sequence", SequenceBatchNormalization), ("none", type(None))])
+def test_inception_branches_follow_bn_inception(feature_map_normalization: str, normalization_class: type) -> None:
+    """
+    Verifies the branches of the Inception module of BN-Inception: a 1x1 projection after the pooling, two 3x3
+    convolutions in place of the 5x5 one, and the normalization of the block, of the same type, after the two channel
+    reductions and the first 3x3 of the double branch, none without normalization. The module computes the formula
+    written by hand from its layers, the sequence normalization receiving the sequence of every frame.
+
+    Args:
+        feature_map_normalization (str): The normalization of the block.
+        normalization_class (type): The expected class of the inner normalization layers.
+    """
+    torch.manual_seed(seed=0)
+    inception_block = build_inception_test_block(feature_map_normalization=feature_map_normalization).eval()
+    inception_module = inception_block.block[0]
+    assert inception_module.branch_pooling_projection.kernel_size == (1, 1)
+    assert inception_module.branch_double_3x3_first.kernel_size == (3, 3)
+    assert inception_module.branch_double_3x3_second.kernel_size == (3, 3)
+    assert not any(module.kernel_size == (5, 5) for module in inception_module.modules()
+                   if isinstance(module, torch.nn.Conv2d))
+    inner_normalizations = [inception_module.branch_3x3_reduction_normalization,
+                            inception_module.branch_double_3x3_reduction_normalization,
+                            inception_module.branch_double_3x3_first_normalization]
+    assert all(type(normalization_layer) is normalization_class for normalization_layer in inner_normalizations)
+
+    # The output is the concatenation of the four branches computed by hand, the inner normalizations of a batch of
+    # one sequence (no grouping) applied as plain layers
+    input_tensor = torch.rand(size=(2, 3, 16, 16))
+    with torch.no_grad():
+        expected_tensor = torch.cat(tensors=[
+            inception_module.branch_1x1(input_tensor),
+            inception_module.branch_3x3(torch.relu(input=apply_inner_normalization(
+                tensor=inception_module.branch_3x3_reduction(input_tensor),
+                normalization_layer=inner_normalizations[0]))),
+            inception_module.branch_double_3x3_second(torch.relu(input=apply_inner_normalization(
+                tensor=inception_module.branch_double_3x3_first(torch.relu(input=apply_inner_normalization(
+                    tensor=inception_module.branch_double_3x3_reduction(input_tensor),
+                    normalization_layer=inner_normalizations[1]))),
+                normalization_layer=inner_normalizations[2]))),
+            inception_module.branch_pooling_projection(inception_module.branch_pooling(input_tensor))], dim=1)
+        output_tensor = inception_module(input_tensor=input_tensor)
+    assert torch.allclose(input=output_tensor, other=expected_tensor, atol=1e-6)
+
+    # The block runs the module, the sequence normalization receiving no grouping
+    assert list(inception_block(input_tensor=input_tensor).shape) == [2, 32, 16, 16]
