@@ -158,7 +158,7 @@ def test_classification_training_saves_evaluates_and_resumes(tmp_path: Path, cap
     assert "Per Class Thresholds" in results_blocks[0]["text"] and "@ P10 %" in results_blocks[0]["text"]
 
     # Every headline metric is a rate written as a percentage in Results.txt, its value staying between 0 and 1, every
-    # rate of the class decisions written in the console as a badge coloured by its value
+    # rate of the class decisions written in the console in the colour of its value
     assert results["percent_metrics"] == list(results["metrics"])
     assert results["graded_metrics"] == ["Accuracy", "Balanced Accuracy", "Macro F1", "Top-5 Accuracy"]
     assert f"{100.0 * results['metrics']['Accuracy']:.2f} %" in results_blocks[0]["text"].splitlines()[0]

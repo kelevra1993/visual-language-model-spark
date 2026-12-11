@@ -765,15 +765,15 @@ test_000077,test_000077/000000.png,test_000077/000001.png,moving_down,moving_dow
 
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the block of the 128 pixel README run evaluated again with main fa41856, rendered by the current report code (`build_report_renderables()`) from the metrics of that evaluation: three double rules open the block, the notes are an empty line apart and every table has its legend. In the console, `Accuracy`, `Balanced Accuracy`, `Macro F1` and `Top-5 Accuracy` are badges coloured from red to green, and so are the rates of the tables; `Results.txt` stays plain text.
+The report block and the file links (`classification_workflow.md`, Steps 4.18 and 4.19); the same text without links is appended to `Results.txt`. Then `update_evaluation_curves()` (added on 2026-11-18) writes the row of the iteration into `Evaluation/evaluation_summary.csv`, draws `evaluation_curves.png` again (accuracy per iteration, best ringed) and prints its link. The example below is the block of the 128 pixel README run evaluated again with main fa41856, rendered by the current report code (`build_report_renderables()`) from the metrics of that evaluation: three double rules open the block, the notes are an empty line apart and every table has its legend. In the console, `Accuracy`, `Balanced Accuracy`, `Macro F1`, `Top-5 Accuracy` and the rates of the tables are written in colours going from red to green, without background; `Results.txt` stays plain text.
 
 **Example output: the block of iteration 500** (shortened)
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 Iteration 500 · 200 Test Sequences · 2026-11-12 20:53 ══════════════════════════════════════════════════════════════════
-  Accuracy    99.50 %    Balanced Accuracy    99.49 %
-  Macro F1    99.47 %    Top-5 Accuracy       100.00 %
+  Accuracy   99.50 %   Balanced Accuracy   99.49 %
+  Macro F1   99.47 %   Top-5 Accuracy      100.00 %
   Error Images : 1 in 1 class pairs, at most 2 per pair
 
   Sample Images : 8 fixed test sequences
