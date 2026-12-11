@@ -656,8 +656,8 @@ The report block and the links of the written files (`classification_workflow.md
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ══════════════════════════════════════════════════════════════════════
-  Accuracy   88.50 %   Balanced Accuracy   88.41 %
-  Macro F1   88.45 %   Top-5 Accuracy      100.00 %
+  Accuracy    88.50 %    Balanced Accuracy    88.41 %
+  Macro F1    88.45 %    Top-5 Accuracy       100.00 %
   Sample Images : 8 fixed test pairs
 
   Per Class Metrics
@@ -680,7 +680,7 @@ Iteration 500 · 200 Test Pairs · 2026-11-19 21:34 ═════════�
   — : no samples of the class.
 ```
 
-In the console, the four global rates and the rates of the tables are written in colours going from red to green, without background; `Results.txt` stays plain text. The evaluation writes 9 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 6 per class as `Test <metric>/<class>`, the top-k accuracy and the per-class ROC AUC staying in the block) and 9 images (8 samples as `Test Samples/<pair>`, then `Test Images/Confusion Matrix`), the three curve images staying in the evaluation folder. MLflow gets the `test/` metrics (with `test/best_Accuracy`), 6 `test_class/` scalars and the three curve images.
+In the console, the four global rates are badges coloured from red to green, and so are the rates of the tables; `Results.txt` stays plain text. The evaluation writes 9 scalars to `Tensorboard/Test` (3 global as `Test/<name>` + 6 per class as `Test <metric>/<class>`, the top-k accuracy and the per-class ROC AUC staying in the block) and 9 images (8 samples as `Test Samples/<pair>`, then `Test Images/Confusion Matrix`), the three curve images staying in the evaluation folder. MLflow gets the `test/` metrics (with `test/best_Accuracy`), 6 `test_class/` scalars and the three curve images.
 
 After the tracking, `update_evaluation_curves()` writes the row of the iteration into `Evaluation/evaluation_summary.csv` and draws `evaluation_curves.png` again (best iteration ringed). It prints `  - Evaluation Curves : file:///.../evaluation_curves.png` under the block and, with tracking on, sends both files to the root of the MLflow run.
 
