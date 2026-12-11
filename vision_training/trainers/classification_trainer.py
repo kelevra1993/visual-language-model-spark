@@ -840,7 +840,7 @@ class ClassificationTrainer(BaseTrainer):
             positive_masks = labels >= 0.5
             support_column = "Positives"
 
-        # Rates of the class decisions written in the console in the colour of their value, before the extra
+        # Rates of the class decisions written in the console as badges coloured by their value, before the extra
         # metrics of the task (e.g. the sequence exact match) are added to the headline metrics
         graded_metrics = list(headline_metrics)
 

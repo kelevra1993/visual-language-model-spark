@@ -110,8 +110,8 @@ class EvaluationResults(TypedDict):
     tasks, the OKS mAP of the keypoint detection), the metrics and scalars themselves staying between 0 and 1; the
     other global metrics (ranks, effective rank, standard deviations, pixel errors) keep 4 decimals. The graded
     metrics, optional, are the key rates of the task (the accuracy, balanced accuracy, macro F1 and top-k accuracy of
-    the classification), written in the console in bold text of the red to green colour of their rate, the other
-    metrics of the grid then left plain, so that they are found and judged at a glance.
+    the classification), written in the console as badges on the red to green colour of their rate, the other metrics
+    of the grid then left plain, so that they are found and judged at a glance.
     """
     evaluated_samples: str
     metrics: Dict[str, float]

@@ -4,7 +4,7 @@ percentages of the texts read by a person ("94.03 %", "99 %", "+0.52 points"), a
 plain text for Results.txt (header, metrics, notes, the per-class table worst first with its legend, width, class
 names kept as text, the rates listed by the task written as percentages and the other values with 4 decimals, the
 headline metric outside the grid allowed among the percent metrics), the rates of the graded columns coloured from
-red to green in the console only, the graded metrics of the grid in the colour of their rate without background, the
+red to green in the console only, the graded metrics of the grid as badges on the colour of their rate, the
 highlighted rows and the colour of the confusion matrix note, the empty lines of the section breaks and the spaces
 of the column spacing, and the colours of the console report kept when its output goes through a pipe ('| tee').
 """
@@ -17,7 +17,7 @@ from rich.table import Table
 from typing import List
 
 from vision_training.core.contracts import EvaluationResults, EvaluationTable
-from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, GRADED_METRIC_VALUE_STYLE,
+from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, GRADED_METRIC_BADGE_STYLE,
                                                           HIGHLIGHTED_ROW_STYLE, METRIC_NAME_STYLE,
                                                           METRIC_VALUE_STYLE, NOTE_STYLE, NOTE_STYLES_BY_TITLE,
                                                           REPORT_WIDTH, build_metrics_grid,
@@ -257,14 +257,14 @@ def test_graded_columns_colour_their_rates_from_red_to_green() -> None:
         build_table_renderable(table={**table, "graded_columns": ["Count"]})
 
 
-def test_graded_metrics_are_written_in_the_colour_of_their_rate() -> None:
+def test_graded_metrics_are_badges_on_the_colour_of_their_rate() -> None:
     """
     Verifies that the graded metrics of the grid (the key rates of the classification) have bold names and their values
-    written in bold text of the colour of their rate, without background and without added spaces, a missing value
-    staying bold without colour, that the other metrics of their grid are plain, that a grid without graded metrics
-    keeps its bold names and bold green values, that the graded metrics of the results reach the grid of the report
-    while Results.txt carries no colour code, and that a graded metric must be one of the metrics written as
-    percentages.
+    written as badges, bold black text on the colour of their rate with a space on each side, a missing value staying
+    bold without colour, that the other metrics of their grid are plain with the same spaces so that the values stay
+    aligned, that a grid without graded metrics keeps its bold names and bold green values without spaces, that the
+    graded metrics of the results reach the grid of the report while Results.txt carries no colour code, and that a
+    graded metric must be one of the metrics written as percentages.
     """
     metrics = {"Accuracy": 1.0, "Balanced Accuracy": 0.0, "Macro F1": float("nan"), "Effective Rank": 12.5}
     grid = build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy", "Balanced Accuracy", "Macro F1"],
@@ -275,10 +275,9 @@ def test_graded_metrics_are_written_in_the_colour_of_their_rate() -> None:
     value_styles = [str(cell.style) for column_index in [1, 3] for cell in grid.columns[column_index].cells]
     assert names == ["Accuracy", "Macro F1", "Balanced Accuracy", "Effective Rank"]
     assert name_styles == ["bold", "bold", "bold", ""]
-    assert values == ["100.00 %", "—", "0.00 %", "12.5000"]
-    assert value_styles == [f"{GRADED_METRIC_VALUE_STYLE} rgb(45,160,70)", "bold",
-                            f"{GRADED_METRIC_VALUE_STYLE} rgb(215,58,50)", ""]
-    assert not any(" on " in style for style in value_styles)
+    assert values == [" 100.00 % ", " — ", " 0.00 % ", " 12.5000 "]
+    assert value_styles == [f"{GRADED_METRIC_BADGE_STYLE} rgb(45,160,70)", "bold",
+                            f"{GRADED_METRIC_BADGE_STYLE} rgb(215,58,50)", ""]
 
     # Without graded metrics, every name bold and every value bold green, as for the tasks other than classification
     plain_grid = build_metrics_grid(metrics=metrics, percent_metrics=["Accuracy"], headline_metric="Accuracy")
@@ -293,10 +292,9 @@ def test_graded_metrics_are_written_in_the_colour_of_their_rate() -> None:
                                            per_class_report=True)
     report_grid = next(part.renderable for part in renderables
                        if isinstance(part, Padding) and isinstance(part.renderable, Table))
-    accuracy_style = f"{GRADED_METRIC_VALUE_STYLE} {grade_rate_style(rate=0.8333333)}"
-    assert str(list(report_grid.columns[1].cells)[0].style) == accuracy_style
+    assert str(list(report_grid.columns[1].cells)[0].style).startswith(GRADED_METRIC_BADGE_STYLE)
     lines = render_block(results=results)
-    assert "Accuracy   83.33 %" in lines[4] and not any("\x1b" in line for line in lines)
+    assert " 83.33 % " in lines[4] and not any("\x1b" in line for line in lines)
 
     # A graded metric must be a rate of the grid written as a percentage
     for graded_metrics in [["Effective Rank"], ["Top-5 Accuracy"]]:
@@ -309,9 +307,9 @@ def test_console_report_keeps_its_colours_through_a_pipe(capsys: pytest.CaptureF
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Verifies that the report printed in the console keeps its colours when its output is not a terminal, as with the
-    trainings launched with '| tee -i -a <log>' (the captured output of pytest being a pipe too): the text of the
-    accuracy in the colour of its rate without background, in true colour under COLORTERM=truecolor, and that NO_COLOR
-    still turns the colours off.
+    trainings launched with '| tee -i -a <log>' (the captured output of pytest being a pipe too): the badge of the
+    accuracy on the green of its rate, in true colour under COLORTERM=truecolor, and that NO_COLOR still turns the
+    colours off.
 
     Args:
         capsys (pytest.CaptureFixture): The pytest fixture capturing the printed report.
@@ -322,18 +320,18 @@ def test_console_report_keeps_its_colours_through_a_pipe(capsys: pytest.CaptureF
     renderables = build_report_renderables(results=results, iteration=4, timestamp="2026-10-04 14:32",
                                            per_class_report=True)
 
-    # Colours through the pipe, the text of the accuracy (83.33 %) in its grade colour, no colour drawn as a background
+    # Colours through the pipe, the badge of the accuracy (83.33 %) on the background of its grade colour
     monkeypatch.delenv(name="NO_COLOR", raising=False)
     monkeypatch.setenv(name="COLORTERM", value="truecolor")
     print_report(renderables=renderables)
     coloured_output = capsys.readouterr().out
-    grade_colour = grade_rate_style(rate=0.8333333).removeprefix("rgb(").removesuffix(")").replace(",", ";")
-    assert f"38;2;{grade_colour}m83.33 %" in coloured_output and "48;2;" not in coloured_output
+    badge_colour = grade_rate_style(rate=0.8333333).removeprefix("rgb(").removesuffix(")").replace(",", ";")
+    assert f"48;2;{badge_colour}m" in coloured_output and " 83.33 % " in coloured_output
 
     # No colour with NO_COLOR
     monkeypatch.setenv(name="NO_COLOR", value="1")
     print_report(renderables=renderables)
-    assert "38;2;" not in capsys.readouterr().out
+    assert "48;2;" not in capsys.readouterr().out
 
 
 def test_highlighted_rows_and_confusion_matrix_note_stand_apart() -> None:
