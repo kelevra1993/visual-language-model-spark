@@ -1,6 +1,7 @@
 # Sequence labelling, chapter 3: the evaluation of the run of the series (pre-trained backbone, balanced class weights,
 # averaged weights), evaluated again by scripts/evaluation/evaluate_checkpoint.py with the per-class report, read file
-# by file (Results.txt and its Per Class Recall table, a sample image, predictions.csv, class_thresholds.json); every
+# by file (Results.txt and its Per Class Recall table, a sample image, predictions.csv with the macro ROC AUC computed
+# from it by the figure script, the report no longer writing one, class_thresholds.json); every
 # metric against its value for a model predicting no_change on every frame (a degenerate solution); the run against
 # the benchmark launches trained from scratch (documentation/architecture_benchmarking/sequence_labelling_results.csv);
 # the segment metrics on the example of documentation/reference/tasks_reference.md and on the run; the settings the
@@ -53,13 +54,17 @@ scenes:
           - {match: "^  Macro F1", sentences: [2]}
           - {match: "{{sequence_labelling.evaluation.results_listing_pattern}}", sentences: [3]}
           - {match: "^   no_change ", sentences: [4]}
+          # The rows of the older report that the current evaluation no longer writes: this highlight stops the
+          # reference check once the run is evaluated again, so that the sentence describing them is rewritten
+          - {match: "Macro ROC AUC|Average", sentences: [6]}
     narration:
       - "The training of this run wrote no per-class table, so the evaluation script evaluated its last checkpoint again with it: iteration {{sequence_labelling.evaluation.iteration}}, the moving average of the weights, on the {{sequence_labelling.evaluation.test_sequences:,}} sequences of the test {{sequence_labelling.subset.sequence_count:words}} subset, {{sequence_labelling.predictions.frame_count:,}} labeled frames."
       - "The accuracy counts the frames right, {{sequence_labelling.evaluation.accuracy:percent}}; the balanced accuracy averages the recall of the {{sequence_labelling.dataset.class_count}} classes, every change counting as much as no change, {{sequence_labelling.evaluation.balanced_accuracy:percent}}."
-      - "The macro F1 is {{sequence_labelling.evaluation.macro_f1:percent}}, and the true class is among the {{sequence_labelling.evaluation.top_k:words}} most probable ones on {{sequence_labelling.evaluation.top_k_accuracy:percent}} of the frames."
+      - "The macro F1 is {{sequence_labelling.evaluation.macro_f1:percent}}, and the true class is among the {{sequence_labelling.evaluation.top_k:words}} classes of highest logit on {{sequence_labelling.evaluation.top_k_accuracy:percent}} of the frames."
       - "The per-class table lists the worst F1 first, starting with classes found on almost none of their frames."
       - "No change ends the excerpt, with a precision of {{sequence_labelling.evaluation.no_change_precision:percent}} but a recall of {{sequence_labelling.evaluation.no_change_recall:percent}}: the next scenes find the frames it loses."
       - "A new evaluation also opens every block with {{constant:vision_training/evaluation/report_formatting.py#BLOCK_RULE_COUNT:words}} rule lines, double for the trained weights and dashed for the averaged ones; this older report has its header line only."
+      - "It also no longer writes the macro ROC AUC, the macro average precision and the average precision column of this older report; the ROC AUC of every class stays in the table."
 
   - kind: html
     page: diagram
@@ -126,16 +131,17 @@ scenes:
         value_width: 130
         maximum: 1.0
         values: ["{{sequence_labelling.predictions.macro_roc_auc_all_frames}}", "{{sequence_labelling.predictions.macro_roc_auc_later_frames}}"]
-        labels: ["all frames (report)", "later frames only"]
+        labels: ["all frames", "later frames only"]
         value_labels: ["{{sequence_labelling.predictions.macro_roc_auc_all_frames:percent}}", "{{sequence_labelling.predictions.macro_roc_auc_later_frames:percent}}"]
         colours: [blue, aqua]
-        highlight: [1]
-      - {type: box, box: [1080, 100, 1720, 300], text: "A change class is never the first frame:\na model ranking by position alone\nwould only rank above chance\nthanks to the first frames", font: diagram_small, outline: aqua, appear: 1}
-      - {type: text, position: [40, 380], text: "class_thresholds.json, target precision {{sequence_labelling.thresholds.target_precision:percent_label}}", font: diagram_bold, appear: 2}
-      - {type: box, box: [40, 430, 840, 560], text: "{{sequence_labelling.thresholds.reached_classes}} classes reach it\n{{sequence_labelling.thresholds.null_classes}} get a null threshold", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [900, 430, 1720, 560], text: "no_change from p ≥ {{sequence_labelling.thresholds.no_change_threshold:.4f}}\nrecall {{sequence_labelling.thresholds.no_change_recall:percent}}", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+        highlight: [2]
+      - {type: box, box: [1080, 100, 1720, 300], text: "A change class is never the first frame:\na model ranking by position alone\nwould only rank above chance\nthanks to the first frames", font: diagram_small, outline: aqua, appear: 2}
+      - {type: text, position: [40, 380], text: "class_thresholds.json, target precision {{sequence_labelling.thresholds.target_precision:percent_label}}", font: diagram_bold, appear: 3}
+      - {type: box, box: [40, 430, 840, 560], text: "{{sequence_labelling.thresholds.reached_classes}} classes reach it\n{{sequence_labelling.thresholds.null_classes}} get a null threshold", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 430, 1720, 560], text: "no_change from p ≥ {{sequence_labelling.thresholds.no_change_threshold:.4f}}\nrecall {{sequence_labelling.thresholds.no_change_recall:percent}}", font: diagram_small, outline: blue, appear: 4, highlight: [4]}
     narration:
-      - "The macro ROC AUC ranks the frames by the probability of each class: {{sequence_labelling.predictions.macro_roc_auc_all_frames:percent}} over all the frames, and {{sequence_labelling.predictions.macro_roc_auc_later_frames:percent}} on the later frames only."
+      - "The ROC AUC of a class is the chance that a frame of the class gets a higher probability of it than a frame of another class; the per-class table of the report gives it for every class."
+      - "Their mean, the macro ROC AUC, computed here from the predictions file, is {{sequence_labelling.predictions.macro_roc_auc_all_frames:percent}} over all the frames, and {{sequence_labelling.predictions.macro_roc_auc_later_frames:percent}} on the later frames only."
       - "Since a change class is never the first frame, a model ranking by position alone would only look good over all the frames; on the later frames, this one keeps its score."
       - "The thresholds file gives every class the probability threshold keeping the highest recall at a precision of {{sequence_labelling.thresholds.target_precision:percent_label}}: {{sequence_labelling.thresholds.reached_classes}} classes reach it, and {{sequence_labelling.thresholds.null_classes}} never do."
       - "No change reaches it from a probability of {{sequence_labelling.thresholds.no_change_threshold:.2f}}, with a recall of {{sequence_labelling.thresholds.no_change_recall:percent}}: the threshold makes up for the probabilities the weights shrank."
@@ -260,9 +266,9 @@ scenes:
     # The learning rate is read with all its decimals, the value a launch copies
     exact_facts: ["config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.learning_rate"]
     narration:
-      - "The configuration example of the task holds the settings the experiment plan kept, one setting at a time, every score recorded in the plan: the settings of the run of this series."
+      - "The configuration example of the task holds the settings the experiment plan kept, one setting at a time, every score recorded in the plan; its learning rate, class weights, temporal module and frame pooling are those of the run of this series."
       - "Its launches were compared on the test macro F1, which weighs every change as much as the frequent no change frames."
-      - "Its class weighting stage kept balanced weights, the launches without them barely leaving the score of predicting no change."
+      - "Its stage of the class weights kept balanced weights, the launches without them barely leaving the score of predicting no change."
       - "Suppose you start on sequences of your own: take its {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ClassificationHead.class_weighting}} class weights, a learning rate of {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ExperimentConfiguration.learning_rate}}, a bidirectional LSTM of {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#TemporalModel.number_layers:words}} layers and {{config:vision_training/configurations/sequence_labelling/configuration_example.yaml#ClassificationHead.global_pooling}} pooling."
       - "And point the experiment folder of its backbone at a classifier trained on images like your frames, as this run does with a multi-label classifier of the shapes."
       - "It may also name a shared model of the pre-trained models folder, which a new run downloads when it is missing."
@@ -301,7 +307,7 @@ scenes:
     narration:
       - "The export writes sequence labeler in Torch Script and ONNX: images of B by T by {{sequence_labelling.run.input_channels:words}} by S by S in, the class probabilities of B by T by K out, the input normalization inside the model."
       - "It has no sequence mask, so every sequence of one request has the same number of frames, from one to the maximum sequence length."
-      - "Before serving the ONNX file, know that the dynamo export fixes its output to the frames of the trace, so the export gives that axis the frames of the input again, which Triton needs to load it."
+      - "The dynamo export fixes the output of the ONNX file to the frames of the trace, so the export gives that axis the frames of the input again, which Triton needs to load the model."
       - "Its TensorRT engine misses the tolerances of the export check, in FP32 as in FP16: these precisions move the uncertain probabilities of this model, in the eager model too."
       - "So the check accepts the engine within {{constant:vision_training/deployment/tensorrt_check.py#REDUCED_PRECISION_DIFFERENCE_FACTOR:words}} times the difference that precision makes in the eager model on the same batch, while an engine far off it still fails."
       - "The export also writes the color order, resize, size, padding, layout and value range of the run in the preprocessing file next to the model and in the ONNX metadata, for a server to build the frames as the training did."

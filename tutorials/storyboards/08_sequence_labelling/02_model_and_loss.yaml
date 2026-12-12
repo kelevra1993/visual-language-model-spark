@@ -1,10 +1,12 @@
 # Sequence labelling, chapter 2: a batch through the sequence labeller with the shapes, head layers and parameter
 # counts of the trained run of the series (rebuilt on the CPU by the figure script), the frame encoder and the packed
-# bidirectional LSTM, the backbone pre-trained by a multi-label shape classifier and its transfer, the model settings of the run
-# (tutorials/run_configurations/sequence_labelling_pretrained_tutorial.yaml), the loss of the labelled frames and its
-# balanced class weights, the run name, and the training curves read against the uniform guess and the position prior
-# weighted by those weights. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at
-# its top left corner); the figures named figures:sequence_labelling/... are made by tutorials/figures/sequence_labelling.
+# bidirectional LSTM, the backbone pre-trained by a multi-label shape classifier and its transfer, the model settings of
+# the run (tutorials/run_configurations/sequence_labelling_pretrained_tutorial.yaml), the loss of the labelled frames
+# and its balanced class weights on the whole smoothed loss of a frame (compute_weighted_cross_entropy of
+# vision_training/losses/classification_losses.py), the run name, and the training curves read against the uniform
+# guess and the position prior weighted by those weights. Coordinates of the html scenes are in pixels of the content
+# area (1760 x 740, origin at its top left corner); the figures named figures:sequence_labelling/... are made by
+# tutorials/figures/sequence_labelling.
 series: sequence_labelling
 series_title: "Sequence Labelling (M2M)"
 chapter: 2
@@ -19,6 +21,7 @@ references:
   - "vision_training/models/classification/classification_head.py · ClassificationHead"
   - "vision_training/models/model_transfer.py · compare_backbone_architectures"
   - "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
+  - "vision_training/losses/classification_losses.py · compute_weighted_cross_entropy"
   - "vision_training/configuration_processing/run_name.py · build_temporal_tokens"
   - "tutorials/run_configurations/sequence_labelling_pretrained_tutorial.yaml"
 scenes:
@@ -163,15 +166,17 @@ scenes:
       file: vision_training/losses/sequence_losses.py
       function: compute_sequence_labelling_loss
     highlights:
-      - {match: "reshape|ignore_index", sentences: [0]}
-      - {match: "weight=class_weights", sentences: [1]}
-      - {match: "label_smoothing=label_smoothing", sentences: [2]}
-      - {match: "frame_weights = |frame_losses.sum", sentences: [3]}
+      - {match: "reshape", sentences: [0]}
+      - {match: "compute_weighted_cross_entropy\\(|class_weights=class_weights", sentences: [1, 2]}
+      - {match: "label_smoothing=label_smoothing", sentences: [3, 4]}
+      - {match: "frame_weights.sum|clamp", sentences: [5]}
     narration:
-      - "The loss is the cross entropy of every frame, the logits flattened to one row per frame, with the ignore index {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}: padding and unmapped frames drop out of the mean."
+      - "The loss is the cross entropy of every frame, the logits flattened to one row per frame; a padding or unmapped frame, labeled {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}, gets no loss and no weight, so it drops out."
       - "Balanced class weights, those of the run of this series, give every class the frames over the number of classes times its frames: {{sequence_labelling.dataset.balanced_weight_no_change:.2f}} for no change against {{sequence_labelling.dataset.balanced_weight_change_minimum:.2f}} to {{sequence_labelling.dataset.balanced_weight_change_maximum:.2f}} for a change class on this training split."
-      - "Suppose you add label smoothing on top: those weights also enter the smoothing term and pull every frame towards the rarest classes."
-      - "Take a batch without any labeled frame: its frame losses are divided by a weight kept above the smallest float, so its loss vanishes instead of becoming not a number."
+      - "The loss of a frame is computed by compute weighted cross entropy, the function shared with the image classifier, which multiplies the whole loss of the frame by the weight of its true class."
+      - "Suppose you add label smoothing: the smoothed loss of a frame, the term of its true class and the share spread over every class, takes that one weight as a whole."
+      - "The weight argument of the PyTorch cross entropy would instead weigh the spread share class by class and pull every frame towards the rarest classes; one weight on the whole loss keeps the smoothed target the best answer for every frame."
+      - "The weighted frame losses are summed and divided by the weights of the labeled frames, kept above the smallest float, so a batch without any labeled frame gives no loss instead of not a number."
 
   - kind: html
     page: diagram
@@ -187,7 +192,7 @@ scenes:
       - "The run name of the run of this series starts like every run name: the task, the input normalized and resized to {{sequence_labelling.dataset.image_size}} pixels with its aspect ratio kept, then the backbone and its blocks, PT marking it as pre-trained."
       - "Then T {{sequence_labelling.run.maximum_sequence_length:words}}, the maximum sequence length, and LSTM {{sequence_labelling.run.temporal_layers:words}} by {{sequence_labelling.run.temporal_hidden_size}}, {{sequence_labelling.run.temporal_layers:words}} layers of {{sequence_labelling.run.temporal_hidden_size}} units, BI for bidirectional; a causal transformer or temporal convolution gets CAU."
       - "Then the head, flatten pooling and its hidden layers, HLN for their layer normalization, CWB for the balanced class weights, and {{sequence_labelling.dataset.class_count}} classes; label smoothing would add LS with its rate."
-      - "Say you relaunch with another learning rate: the batch size, the learning rate, the dropout, the augmentation and the test split leave no token, so it resumes in the same folder."
+      - "If, for instance, you relaunch with another learning rate, the run resumes in the same folder: the batch size, the learning rate, the dropout, the augmentation and the test split leave no token."
 
   - kind: image
     title: "The training curves"
@@ -214,12 +219,12 @@ scenes:
       - {text: "Bidirectional {{sequence_labelling.run.temporal_type_upper}}: one vector per frame from both directions", sentences: [2]}
       - {text: "Head of the image classifier on every frame vector", sentences: [3]}
       - {text: "Cross entropy of the labelled frames, ignore_index {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}", sentences: [4]}
-      - {text: "Balanced weights: {{sequence_labelling.dataset.balanced_weight_no_change:.2f}} for no_change, about {{sequence_labelling.dataset.balanced_weight_change_minimum:.1f}} for a change", sentences: [5]}
+      - {text: "Balanced weights on the whole loss of a frame: {{sequence_labelling.dataset.balanced_weight_no_change:.2f}} for no_change, about {{sequence_labelling.dataset.balanced_weight_change_minimum:.1f}} for a change", sentences: [5]}
     narration:
       - "To recap: the backbone starts from a multi-label classifier of the shapes, and only the real frames run through it, so the padding never enters its batch normalization statistics."
       - "Flatten pooling keeps the whole last map, {{sequence_labelling.model.flatten_features:,}} values per frame at {{sequence_labelling.dataset.image_size}} pixels, where average pooling would keep the channels alone at any image size."
       - "The bidirectional LSTM packs the real frames of every sequence and returns one vector per frame, joining a pass over the frames before it and a pass over the frames after it."
       - "The head of the image classifier then runs on every frame vector, giving the logits of every class for that frame."
       - "The loss is the cross entropy of every frame, the ignore index {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}} dropping the padding and the unmapped frames out of the mean."
-      - "Balanced weights give a no change frame {{sequence_labelling.dataset.balanced_weight_no_change:.2f}} against {{sequence_labelling.dataset.balanced_weight_change_minimum:.2f}} to {{sequence_labelling.dataset.balanced_weight_change_maximum:.2f}} for a change frame; add no label smoothing on top, since the weights enter its term too."
+      - "Balanced weights give a no change frame {{sequence_labelling.dataset.balanced_weight_no_change:.2f}} against {{sequence_labelling.dataset.balanced_weight_change_minimum:.2f}} to {{sequence_labelling.dataset.balanced_weight_change_maximum:.2f}} for a change frame, on its whole loss, so label smoothing keeps its target whatever the weights."
       - "The next chapter reads the evaluation of this run and shows how a degenerate solution would look next to it."
