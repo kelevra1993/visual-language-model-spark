@@ -24,6 +24,7 @@ references:
   - "vision_training/configuration_processing/distillation_checks.py · check_distillation_configuration"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.add_unlabelled_images"
   - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.forward_pass"
+  - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.merge_unlabelled_batch"
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "documentation/task workflows/classification_workflow.md"
   - "documentation/architecture_benchmarking/experiment_plan.md"
@@ -55,7 +56,7 @@ scenes:
       - {type: box, box: [1185, 380, 1740, 540], text: "multi_label · one sigmoid per class\nany number of classes per image\nbinary cross entropy · ML<classes>", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: text, position: [880, 640], text: "objects to locate: DET, INS · a class per pixel: SEG · points: KPT · several frames: M2O, M2M, CMP, SEL", font: diagram_small, colour: dim, anchor: mm, appear: 2, highlight: [2]}
     narration:
-      - "The image classifier is the shared backbone, then a global pooling or a flattening of its last feature map, then a fully connected head with one logit per class."
+      - "The image classifier is the backbone, one backbone design for every task, then a global pooling or a flattening of its last feature map, then a fully connected head with one logit per class."
       - "The multi class output reads the logits with a softmax, one class per image; the multi label output gives every class its own sigmoid, for images holding several classes, listed as category identifiers in the manifest."
       - "Should you need to locate objects, choose detection or instance masks; segmentation for a class per pixel, key points for points, and the sequence tasks when the decision needs several frames, which reuse this head and its loss."
 
@@ -234,23 +235,29 @@ scenes:
     title: "The loss"
     code_reference: "vision_training/losses/classification_losses.py · compute_classification_loss"
     elements:
+      # The whole loss function, the multi-class branch calling compute_weighted_cross_entropy (the cross entropy of
+      # every image weighted by its true class, shared with the segmentation and sequence labelling losses)
       - type: listing
-        box: [20, 20, 1740, 300]
+        box: [20, 8, 1740, 408]
         font: diagram_monospace_tiny
         source: {file: vision_training/losses/classification_losses.py, function: compute_classification_loss}
         highlights:
-          - {match: "\\bcross_entropy\\(", sentences: [0]}
-          - {match: "sample_weights = class_weights", sentences: [1]}
-          - {match: "smoothed_targets|binary_cross_entropy_with_logits", sentences: [2]}
-          - {match: "label_smoothing=label_smoothing", sentences: [3]}
-      - {type: box, box: [20, 340, 560, 520], text: "this star: −ln {{classification.star_image.probabilities.star:.3f}} = {{classification.star_image.cross_entropy:.3f}}\nuntrained: ln {{classification.head.number_classes}} ≈ {{classification.head.untrained_cross_entropy:.3f}}", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
-      - {type: text, position: [640, 330], text: "balanced weights N / (K · N_k) of the training split · {{classification.class_weights.first_class}} to {{classification.class_weights.last_class}}, row by row", font: diagram_small, colour: dim, appear: 1}
-      - {type: grid, box: [640, 378, 1740, 548], values: "{{classification.class_weights.weight_rows}}", show_values: true, decimals: 3, minimum: 0.95, maximum: 1.05, font: diagram_monospace_small, appear: 1, highlight: [1]}
-      - {type: box, box: [20, 560, 1740, 700], text: "label_smoothing with class_weighting balanced: the weight of the true class multiplies the whole smoothed loss,\nthe smoothing term is not weighted class by class · no pull towards the rare classes", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+          - {match: "= compute_weighted_cross_entropy\\(", sentences: [0]}
+          - {match: "return weighted_losses.sum\\(\\) / sample_weights.sum\\(\\)", sentences: [1]}
+          - {match: "smoothed_targets = |binary_cross_entropy_with_logits", sentences: [3]}
+          - {match: "target_weights = torch.where", sentences: [4]}
+          - {match: "label_smoothing=label_smoothing", sentences: [5]}
+      - {type: box, box: [20, 422, 560, 552], text: "this star: −ln {{classification.star_image.probabilities.star:.3f}} = {{classification.star_image.cross_entropy:.3f}}\nuntrained: ln {{classification.head.number_classes}} ≈ {{classification.head.untrained_cross_entropy:.3f}}", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
+      - {type: text, position: [640, 422], text: "balanced weights N / (K · N_k) of the training split · {{classification.class_weights.first_class}} to {{classification.class_weights.last_class}}, row by row", font: diagram_small, colour: dim, appear: 1}
+      - {type: grid, box: [640, 458, 1740, 598], values: "{{classification.class_weights.weight_rows}}", show_values: true, decimals: 3, minimum: 0.95, maximum: 1.05, font: diagram_monospace_small, appear: 1, highlight: [2]}
+      - {type: box, box: [20, 572, 560, 726], text: "multi_label, balanced:\nweight of the positive targets\n(N − N_k) / N_k, negatives unweighted", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
+      - {type: box, box: [640, 616, 1740, 726], text: "label_smoothing with class_weighting balanced: the weight of the true class\nmultiplies the whole smoothed loss · no pull towards the rare classes", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
     narration:
-      - "In the multi class mode, the loss is the PyTorch cross entropy against the class index: minus the log of the probability of the true class, {{classification.star_image.cross_entropy:.2f}} for this star, and the log of {{classification.head.number_classes:words}}, about {{classification.head.untrained_cross_entropy:.1f}}, for an untrained network."
-      - "Balanced class weighting multiplies the loss of every image by the weight of its class, the training images over the number of classes times the images of that class; these classes are nearly balanced, so the weights stay between {{classification.class_weights.minimum:.2f}} and {{classification.class_weights.maximum:.2f}}."
+      - "In the multi class mode, compute weighted cross entropy gives every image the PyTorch cross entropy of its class index: minus the log of the probability of the true class, {{classification.star_image.cross_entropy:.2f}} for this star, and the log of {{classification.head.number_classes:words}}, about {{classification.head.untrained_cross_entropy:.1f}}, for an untrained network."
+      - "Balanced class weighting multiplies the loss of every image by the weight of its class, the training images over the number of classes times the images of that class, and averages over the weights."
+      - "These classes are nearly balanced, so their weights, shown row by row, stay between {{classification.class_weights.minimum:.2f}} and {{classification.class_weights.maximum:.2f}}."
       - "In the multi label mode, the loss is a binary cross entropy per class, its targets smoothed towards one half."
+      - "There, a balanced weight multiplies only the positive targets of a class, the images without it over the images with it, so that the few images holding a rare class weigh as much as the many without it."
       - "Label smoothing and balanced weights can be combined: the weight of the true class multiplies the whole smoothed loss of an image, so the smoothing term is not weighted class by class and never pulls the images towards the rare classes."
 
   - kind: html
@@ -273,12 +280,13 @@ scenes:
           - {key: ClassificationHead.decorrelation.weight, sentences: [0]}
           - {key: ClassificationHead.decorrelation.hidden_layer, sentences: [0]}
       - {type: box, box: [840, 230, 1740, 360], text: "{{classification.hidden_features.image_count}} validation images, {{classification.hidden_features.unit_count}} units: mean |correlation| {{classification.hidden_features.mean_absolute_correlation:.2f}}\nloss {{classification.hidden_features.decorrelation_loss:.2f}} at the weight {{classification.hidden_features.decorrelation_weight}}", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [840, 390, 1740, 520], text: "a batch of {{classification.hidden_features.batch_size}}: sampling noise alone ≈ {{classification.hidden_features.batch_noise_floor:.0f}}\nunits × (units − 1) / (N − 1), never 0", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [840, 550, 1740, 680], text: "no run name token:\nturned on when a run resumes", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [840, 390, 1740, 520], text: "a batch of {{classification.hidden_features.batch_size}}: sampling noise alone ≈ {{classification.hidden_features.batch_noise_floor:.0f}}\nunits × (units − 1) / (N − 1), never 0\nlast incomplete training batch dropped", font: diagram_small, outline: yellow, appear: 2, highlight: [2, 3]}
+      - {type: box, box: [840, 550, 1740, 680], text: "no run name token:\nturned on when a run resumes", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
     narration:
       - "When activated, the decorrelation adds a second loss so that the units of one hidden layer carry different information: the squared correlations of every pair of units over the batch, summed and multiplied by the weight."
       - "Over {{classification.hidden_features.image_count}} validation images, the {{classification.hidden_features.unit_count}} units of this trained head have a mean absolute correlation of {{classification.hidden_features.mean_absolute_correlation:.2f}}, which would add {{classification.hidden_features.decorrelation_loss:.2f}} to the loss at the weight of the configuration."
       - "Over a training batch of {{classification.hidden_features.batch_size}} images, sampling noise alone gives a sum of about {{classification.hidden_features.batch_noise_floor:.0f}}, so the term never reaches zero: pick the weight so that the term is about a tenth of the classification loss."
+      - "That floor grows as the batch shrinks, so with the decorrelation on, the training loader drops the last incomplete batch of every pass, and the checks refuse a batch size of one image."
       - "Assuming you want it on a trained run: it gives no run name token, so it can be turned on when the run resumes, after a warm-up of the classification loss."
 
   - kind: html
@@ -300,27 +308,29 @@ scenes:
       - {type: box, box: [960, 40, 1740, 180], text: "teacher: a trained run, null for none\nthe student learns its probabilities\nas well as the labels", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
       - {type: box, box: [960, 210, 1740, 350], text: "frozen, in evaluation mode\nthe same augmented images as the student\nresized to its own input size", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [960, 380, 1740, 520], text: "the same task and classes, in the same order\nthe same keep_ratio · any architecture\nany image size · refused otherwise", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [960, 550, 1740, 690], text: "run name: the KD section · settings: no token\nteacher folder read at every launch\nolder files: convert_fixed_settings.py", font: diagram_small, outline: violet, appear: 3, highlight: [3, 4]}
+      - {type: box, box: [960, 550, 1740, 690], text: "run name: the KD section · other settings: no token\nteacher folder read at every launch\nolder files: convert_fixed_settings.py", font: diagram_small, outline: violet, appear: 3, highlight: [3, 4]}
     narration:
       - "Suppose a small classifier must work nearly as well as a large trained run: the Distillation section names that run as the teacher, and the student learns the probabilities it gives as well as the labels."
       - "The teacher runs frozen, in evaluation mode, on the same augmented images as the student, resized to its own input size, so its architecture and image size may differ."
       - "It must predict the same classes at the same indices, read from the data json of both runs, and resize its images the same way, with the same keep ratio; the launch refuses any other teacher."
-      - "The run name gets the KD section, while the teacher, the temperature, the weight and the unlabelled images give no token, so they can change when a run resumes; the teacher folder is read at every launch, so keep it."
+      - "The run name gets the KD section, while the teacher, the temperature, the weight and the unlabelled folder give no token, so they can change when a run resumes; the teacher folder is read at every launch, so keep it."
       - "Every classification file must hold this section, null without teacher, and the convert fixed settings script adds it to the files written before it."
 
-  - kind: code
+  # The excerpt as a listing of a diagram: its 27 lines are more than a code card holds at its smallest font
+  - kind: html
+    page: diagram
     title: "The distillation loss"
     code_reference: "vision_training/losses/distillation_losses.py · compute_distillation_loss"
-    source:
-      file: vision_training/losses/distillation_losses.py
-      function: compute_distillation_loss
-      start: "with torch\\.autocast"
-      end: "return divergence\\.mean"
-    highlights:
-      - {match: "_scaled_logits = .* / temperature", sentences: [0]}
-      - {match: "log_softmax|\\(teacher_log_probabilities - student_log_probabilities\\)", sentences: [1]}
-      - {match: "logsigmoid\\(input=teacher_scaled_logits\\) -|divergence = \\(positive_terms", sentences: [2]}
-      - {match: "temperature \\*\\* 2", sentences: [3]}
+    elements:
+      - type: listing
+        box: [20, 6, 1740, 736]
+        font: diagram_monospace_small
+        source: {file: vision_training/losses/distillation_losses.py, function: compute_distillation_loss, start: "with torch\\.autocast", end: "return divergence\\.mean"}
+        highlights:
+          - {match: "_scaled_logits = .* / temperature", sentences: [0]}
+          - {match: "log_softmax|\\(teacher_log_probabilities - student_log_probabilities\\)", sentences: [1]}
+          - {match: "logsigmoid\\(input=teacher_scaled_logits\\) -|divergence = \\(positive_terms", sentences: [2]}
+          - {match: "temperature \\*\\* 2", sentences: [3]}
     narration:
       - "Both logits are divided by the temperature T, {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.temperature}} in this file: a higher T spreads the probabilities, so the student also learns which wrong classes the teacher finds close."
       - "In the multi class mode, the loss is the Kullback-Leibler divergence from the teacher softmax to the student softmax, summed over the classes and averaged over the images."
@@ -330,14 +340,14 @@ scenes:
   - kind: html
     page: diagram
     title: "The total loss and images without labels"
-    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.merge_unlabelled_batch"
+    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.select_distilled_images"
     # The one of the weight of the classification loss, one minus the distillation weight (get_loss_weights of
     # classification_trainer.py)
     literal_numbers: ["1"]
     elements:
-      - {type: box, box: [20, 20, 1740, 120], text: "total = (1 − weight) × classification loss of the labelled images + weight × distillation loss of every image\nweight {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.weight}} in this file", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
+      - {type: box, box: [20, 20, 1740, 120], text: "total = (1 − weight) × classification loss of the labelled images + weight × distillation loss\nweight {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.weight}} in this file", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
       - {type: box, box: [20, 170, 380, 290], text: "labelled batch\nimages and labels", font: diagram_small}
-      - {type: box, box: [20, 330, 380, 450], text: "unlabelled_data_folder\n{{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size}} images per batch", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: box, box: [20, 330, 380, 450], text: "unlabelled_data_folder, optional\n{{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size}} images per batch", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
       - {type: arrow, points: [[388, 230], [458, 290]], appear: 1}
       - {type: arrow, points: [[388, 390], [458, 330]], appear: 1}
       - {type: box, box: [466, 240, 846, 380], text: "one batch, labelled first\nlabelled_mask\naugmented together", font: diagram_small, outline: aqua, appear: 1, highlight: [1, 2]}
@@ -347,15 +357,17 @@ scenes:
       - {type: box, box: [932, 330, 1252, 450], text: "teacher, frozen", font: diagram_bold, outline: violet, appear: 1}
       - {type: arrow, points: [[1260, 230], [1330, 230]], appear: 2}
       - {type: box, box: [1338, 170, 1740, 290], text: "classification loss\nand batch accuracy:\nlabelled images only", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[1260, 390], [1330, 390]], appear: 2}
-      - {type: box, box: [1338, 330, 1740, 450], text: "distillation loss:\nevery image", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [20, 500, 1740, 600], text: "TensorBoard: Distillation Loss · Teacher Agreement, the images whose most probable class is the one of the teacher\nvalidation and test batches: labelled images only", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
-      - {type: box, box: [20, 630, 1740, 710], text: "the defaults are usual starting points, not values tuned on this repository", font: diagram_small, outline: red, appear: 4, highlight: [4]}
+      - {type: arrow, points: [[1260, 390], [1330, 390]], appear: 3}
+      - {type: box, box: [1338, 330, 1740, 450], text: "distillation loss: every image\nunlabelled_images_only:\nthe images without labels", font: diagram_small, outline: yellow, appear: 3, highlight: [3, 4]}
+      - {type: box, box: [20, 500, 1740, 600], text: "TensorBoard: Loss/Distillation · Teacher Agreement, the images whose most probable class is the one of the teacher\nvalidation and test batches: labelled images only", font: diagram_small, outline: violet, appear: 5, highlight: [5]}
+      - {type: box, box: [20, 630, 1740, 710], text: "the defaults are usual starting points, not values tuned on this repository", font: diagram_small, outline: red, appear: 6, highlight: [6]}
     narration:
       - "The weight splits the total loss: one minus the weight times the classification loss of the labelled images, plus the weight times the distillation loss, at {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.weight}} in this file."
-      - "With an unlabelled data folder, every training batch gets {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size:words}} images without labels, added before the augmentation, so that the teacher labels them as the student sees them."
-      - "A labelled mask tells them apart: they only get the distillation loss, and the classification loss and the batch accuracy count the labelled images alone."
-      - "TensorBoard tracks the distillation loss and the teacher agreement, the share of images whose most probable class is the one of the teacher, and the validation and test batches never hold unlabelled images."
+      - "With an unlabelled data folder, which is optional, every training batch gets {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size:words}} images without labels, added before the augmentation, so that the teacher labels them as the student sees them."
+      - "A labelled mask tells them apart: the classification loss and the batch accuracy count the labelled images alone."
+      - "By default, the teacher classifies every image of a training batch, labelled or not, so a run without unlabelled folder still learns from it."
+      - "With unlabelled images only set to true, the teacher classifies the images without labels alone, which needs the folder, the labelled images learning from their labels only, and the run name section becomes KD-U."
+      - "TensorBoard tracks the distillation loss in its Loss section and the teacher agreement, the share of images whose most probable class is the one of the teacher; the validation batches never hold unlabelled images."
       - "No tutorial run measures this feature: its defaults are usual starting points, not values tuned on this repository."
 
   - kind: image
@@ -387,15 +399,15 @@ scenes:
       - {text: "multi_class: softmax, cross entropy · multi_label: sigmoids, binary cross entropy", sentences: [1]}
       - {text: "Head tokens: {{classification.run_name.head_tokens[0]}}-{{classification.run_name.head_tokens[1]}}-{{classification.run_name.head_tokens[2]}}_{{classification.run_name.classes_token}}", monospace: true, sentences: [2]}
       - {text: "flatten: {{classification.head.input_features:,}} features, {{classification.head.first_linear_share:percent}} of the parameters, tied to the image size", sentences: [3]}
-      - {text: "Balanced weights N / (K · N_k), on the whole smoothed loss", sentences: [4]}
+      - {text: "Balanced weights N / (K · N_k) on the whole smoothed loss; multi_label: positive targets", sentences: [4]}
       - {text: "Decorrelation: no token, mind the noise floor of the batch", sentences: [5]}
-      - {text: "Distillation: a frozen teacher, logits / T, (1 − weight) × labels + weight × teacher, KD", sentences: [6]}
+      - {text: "Distillation: a frozen teacher, logits / T, (1 − weight) × labels + weight × teacher, KD or KD-U", sentences: [6]}
     narration:
       - "To recap: the labels json manifest gives every image its category, and the label mapping turns each category into a class index, without gaps up to K minus one."
       - "Multi class reads the logits with a softmax and a cross entropy, one class per image; multi label gives every class its own sigmoid and a binary cross entropy."
       - "The head writes the last tokens of the run name: the flatten and its hidden layer, the layer normalization, the balanced weights, then MC and the number of classes."
       - "Flatten keeps all {{classification.head.input_features:,}} values of the last map, so the first layer holds {{classification.head.first_linear_share:percent}} of the parameters, and the head only transfers to a run of the same image size."
-      - "Balanced weights scale the whole smoothed loss of every image by the inverse frequency of its true class, so they combine with label smoothing."
+      - "Balanced weights scale the whole smoothed loss of every image by the inverse frequency of its true class, so they combine with label smoothing; in the multi label mode they weigh the positive targets."
       - "Decorrelation gives no run name token, so it can be turned on when a run resumes; batch noise alone never lets the term vanish, so aim its weight at about a tenth of the classification loss."
-      - "Distillation lets a frozen teacher run of the same classes teach a smaller student, through its probabilities softened by the temperature, the weight splitting the loss between the labels and the teacher."
+      - "Distillation lets a frozen teacher run of the same classes teach a smaller student, through its probabilities softened by the temperature, on every image or on the images without labels only, the weight splitting the loss."
       - "The next chapter judges this classifier: its evaluation files, its confusions, its thresholds, the measured effects of the head settings, its pitfalls and its export."

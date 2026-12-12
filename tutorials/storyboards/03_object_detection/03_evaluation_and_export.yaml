@@ -42,10 +42,12 @@ scenes:
     highlights:
       - {match: "torch.softmax|labels = torch.arange", sentences: [0]}
       - {match: "clamp_boxes_to_image_windows", sentences: [1]}
-      - {match: "\\bcandidate_mask = ", sentences: [2, 3, 4, 5]}
+      - {match: "nonempty_box_mask = ", sentences: [2]}
+      - {match: "\\bcandidate_mask = ", sentences: [2, 3, 4, 5, 6]}
     narration:
       - "In evaluation the detector runs without ground truth: the filter keeps {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.inference.post_nms_proposals}} proposals, every head scores those of its level, and the post-processing takes the softmax without the background, so that every foreground class of every proposal is a candidate."
       - "Every candidate box is clipped to the window of its image, the region of the resized photo in the input, so that no detection reaches the padding of the letterbox."
+      - "A box lying wholly in that padding is clipped to a line without width or height, which no suppression would remove, so the candidates keep only the boxes left with an area."
       - "The candidates reaching the score threshold go through one batched NMS at {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_iou_threshold}} per image and class, and the {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections:words}} best remain, padded with zeros."
       - "The Detector NMS criterion can run it on the distance IoU, the IoU minus a term of the distance between the centers, which spares overlapping boxes whose centers lie apart."
       - "The run shown here uses it, as the shipped configuration does, its distance term raised to the power {{object_detection.run.nms_distance_exponent}}."
@@ -190,7 +192,7 @@ scenes:
       - {type: arrow, points: [[330, 535], [395, 535]], appear: 2}
       - {type: box, box: [400, 60, 1150, 620], fill: null, outline: violet, highlight: [5, 7, 8]}
       - {type: text, position: [775, 90], text: "object_detector · TorchScript and ONNX", font: diagram_bold, anchor: ma}
-      - {type: text, position: [440, 160], text: "input normalization, backbone\nevery region proposal head\ntop-k and NMS, per level or joint\nvalid mask instead of padding copies\nevery detection head on all {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.inference.post_nms_proposals}} proposals,\n  each proposal keeping its level (torch.where)\npost-processing: boxes clipped to the windows,\n  a score threshold per class,\n  {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_criterion}} NMS {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_iou_threshold}}, top {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections}}", font: diagram_text, appear: 5}
+      - {type: text, position: [440, 160], text: "input normalization, backbone\nevery region proposal head\ntop-k and NMS, per level or joint\nvalid mask instead of padding copies\nevery detection head on all {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.inference.post_nms_proposals}} proposals,\n  each proposal keeping its level (torch.where)\npost-processing: boxes clipped to the windows,\n  empty ones out, a score threshold per class,\n  {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_criterion}} NMS {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_iou_threshold}}, top {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections}}", font: diagram_text, appear: 5}
       # The form of both suppressions in the ONNX file (suppress_stacked_groups, postprocess_detections), shown with the
       # sentences on half precision
       - {type: text, position: [440, 520], text: "in ONNX: one NonMaxSuppression, a batch per group\nDIoU-NMS on boxes in fractions of the image", font: diagram_small, colour: accent, appear: 7}
