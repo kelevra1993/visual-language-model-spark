@@ -84,16 +84,17 @@ scenes:
         # per-class table, the worst F1 first
         source: {file: "runs:readme_screenshots/CLS_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128-PT_HFLAT.128-HLN-CWB_MC35/Checkpoint_Evaluation/Results.txt", start: "^Iteration {{classification.checkpoint_evaluation.iteration}} ", count: 22}
         highlights:
-          - {match: "^  Accuracy|^  Macro F1", sentences: [0]}
+          - {match: "^  Accuracy|^  Macro F1", sentences: [0, 2]}
           - {match: "Top-", sentences: [1]}
-          - {match: "^  Macro ROC AUC|^   ({{classification.class_metrics.worst_1.report_name}}|{{classification.class_metrics.worst_2.report_name}}|{{classification.class_metrics.worst_3.report_name}}) ", sentences: [2]}
-          - {match: "Threshold|@ P99 %|^   {{classification.class_metrics.first_never_reaching.report_name}} ", sentences: [3]}
-      - {type: text, position: [880, 660], text: "Checkpoint_Evaluation/Results.txt: one block per evaluated checkpoint, as in the Results.txt of the training · the console prints it with the links of the files", font: diagram_small, colour: dim, anchor: mm}
-      - {type: text, position: [880, 705], text: "rates in percent · next in the block: a Per Class Recall table with every {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval (Clopper-Pearson)", font: diagram_small, colour: dim, anchor: mm, appear: 4, highlight: [4]}
+          - {match: "^   ({{classification.class_metrics.worst_1.report_name}}|{{classification.class_metrics.worst_2.report_name}}|{{classification.class_metrics.worst_3.report_name}}) ", sentences: [3]}
+          - {match: "Threshold|@ P99 %|^   {{classification.class_metrics.first_never_reaching.report_name}} ", sentences: [4]}
+      - {type: text, position: [880, 660], text: "Checkpoint_Evaluation/Results.txt: one block per evaluated checkpoint · in the console, the same block with the headline rates as badges, red to green", font: diagram_small, colour: dim, anchor: mm, highlight: [2]}
+      - {type: text, position: [880, 705], text: "rates in percent · next in the block: a Per Class Recall table with every {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval (Clopper-Pearson)", font: diagram_small, colour: dim, anchor: mm, appear: 5, highlight: [5]}
     narration:
       - "Evaluated again by the evaluate checkpoint script, iteration {{classification.checkpoint_evaluation.iteration}} gives an accuracy of {{classification.checkpoint_evaluation.accuracy:percent}}, with the balanced accuracy and macro F1, which do not depend on the class counts."
-      - "The top {{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES:words}} accuracy reaches {{classification.checkpoint_evaluation.top_k_accuracy:percent}}: only {{classification.checkpoint_evaluation.top_k_missed_images:,}} test images miss the right class among their {{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES:words}} most probable."
-      - "With the per class report, the macro ROC AUC and average precision join them, and every class gets its row, the worst F1 first: {{classification.class_metrics.worst_1.class_name}}, {{classification.class_metrics.worst_2.class_name}} and {{classification.class_metrics.worst_3.class_name}}."
+      - "The top {{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES:words}} accuracy reaches {{classification.checkpoint_evaluation.top_k_accuracy:percent}}: only {{classification.checkpoint_evaluation.top_k_missed_images:,}} test images miss the right class among their {{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES:words}} highest logits, ranked on the logits, since the float32 softmax rounds the far classes to tied zeros."
+      - "In the console, these headline rates are badges, bold black text on a background going from red for a low rate to green for a high one, so that a weak checkpoint stands out at a glance."
+      - "With the per class report, every class gets its row, its precision, recall, F1 and ROC AUC written in the colour of their rate, the worst F1 first: {{classification.class_metrics.worst_1.class_name}}, {{classification.class_metrics.worst_2.class_name}} and {{classification.class_metrics.worst_3.class_name}}."
       - "The last two columns give the threshold reaching a precision of {{classification.class_metrics.target_precision:percent_label}} and the recall it keeps, a dash when that precision is never reached, as for {{classification.class_metrics.first_never_reaching.class_name}}."
       - "Every rate is written as a percentage, and a per class recall table follows in the block, the worst recall first, with the exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} confidence interval of every recall over the test images of its class."
 
@@ -187,8 +188,9 @@ scenes:
       - {box: [90, 645, 325, 920], sentences: [1]}
     narration:
       - "The precision recall curve of every class sweeps that threshold; the dotted line is the target precision, and every dot the threshold reaching it."
-      - "The curves of the quadrilaterals stay low whatever the threshold, {{classification.class_metrics.worst_1.class_name}} at an average precision of {{classification.class_metrics.worst_1.average_precision:percent}}, since the other quadrilaterals get high probabilities of its class; the ROC curves, saved next to it, read the same way."
-      - "The axes, the target precision and the average precisions are written as percentages, and precision recall thresholds png, saved next to these curves, zooms on these dots and writes every threshold in the colour of its curve."
+      - "The curves of the quadrilaterals, {{classification.class_metrics.worst_1.class_name}} among them, stay low whatever the threshold, since the other quadrilaterals get high probabilities of their class; the ROC curves, saved next to them, read the same way."
+      - "The axes and the target precision are written as percentages, and precision recall thresholds png, saved next to these curves, zooms on these dots and writes every threshold in the colour of its curve."
+      - "These curve images stay in the evaluation folder, out of TensorBoard, whose sections they would crowd."
 
   - kind: image
     title: "Probabilities of right and wrong predictions"
@@ -318,12 +320,13 @@ scenes:
           - ""
           - "RES: no shortcut in blocks {{classification.backbone.blocks_without_shortcut_text}}"
           - "  two layers changing the channels"
+          - "  residual_projections, RESP: adds them"
     narration:
       - "Here are the pitfalls specific to this task, or that bite it first, and one console marker fixed since."
       - "A flattened head only works at the image size and last max pooling it was trained with."
       - "With the decorrelation on, older logs printed a rising hidden feature correlation in green with best, as if it were an accuracy; it is now marked best when it falls, like a loss."
       - "A class that never reaches the target precision gets a null threshold in class thresholds json, {{classification.class_metrics.never_reaching_count:words}} classes in this run, so a server applying the thresholds must decide what to do for them; and the iterations per epoch and the sample counts sent to MLflow also count the images of unmapped categories."
-      - "And the residual token does not put a shortcut in every block: blocks {{classification.backbone.blocks_without_shortcut_text}} change the channels with two layers and add none."
+      - "And the residual token does not put a shortcut in every block: blocks {{classification.backbone.blocks_without_shortcut_text}} change the channels with two layers and add none, unless the residual projections setting, token RESP, gives them a one by one convolution on the shortcut."
 
   - kind: html
     page: diagram
@@ -355,7 +358,7 @@ scenes:
   - kind: summary
     title: "Recap"
     items:
-      - {text: "Results.txt: headline metrics, then every class, worst F1 first", sentences: [0]}
+      - {text: "Results.txt: headline metrics (console badges), then every class, worst F1 first", sentences: [0]}
       - {text: "Confusion matrices over the evaluations: which pairs remain", sentences: [1]}
       - {text: "class_thresholds.json: thresholds at precision {{classification.class_metrics.target_precision:percent_label}}, the temperature", sentences: [2]}
       - {text: "predictions.csv: every probability, no model run needed", sentences: [3]}
@@ -363,7 +366,7 @@ scenes:
       - {text: "serve_temperature_explorer: save a temperature, export from the page", sentences: [5]}
       - {text: "Export: {{constant:vision_training/deployment/export_specifications.py#TASK_MODEL_NAMES.classification}}, class probabilities [B, {{classification.head.number_classes}}]", sentences: [6]}
     narration:
-      - "To recap: the results file writes one block per evaluated checkpoint, the headline metrics first, then a row for every class, the worst F1 at the top."
+      - "To recap: the results file writes one block per evaluated checkpoint, the headline metrics first, badges from red to green in the console, then a row for every class, the worst F1 at the top."
       - "Comparing the confusion matrices of successive evaluations shows which pairs of classes the training separates and which remain, here the close quadrilaterals."
       - "Class thresholds json gives every class the threshold reaching the target precision, with the temperature it was found at; a class never reaching it gets null, which a server must handle."
       - "Predictions csv keeps the probability of every class for every test image, so the errors and the thresholds can be studied again without running the model."
