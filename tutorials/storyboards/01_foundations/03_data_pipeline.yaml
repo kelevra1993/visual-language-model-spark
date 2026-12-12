@@ -16,6 +16,7 @@ voice: {name: af_heart, language: en-us}
 figures: [foundations]
 references:
   - "vision_training/data/loaders.py · build_native_loader"
+  - "vision_training/data/manifest_cache.py · release_shared_manifests"
   - "vision_training/data/preprocessing.py · preprocess_image"
   - "vision_training/models/components/input_normalization.py · InputNormalizer"
   - "vision_training/data/augmentations.py · DataAugmenter.augment_batch"
@@ -57,7 +58,7 @@ scenes:
       - {type: text, position: [575, 565], text: "fixed in the code: NUMBER_LOADER_WORKERS = {{constant:vision_training/data/loaders.py#NUMBER_LOADER_WORKERS}}, PREFETCH_BATCHES = {{constant:vision_training/data/loaders.py#PREFETCH_BATCHES}}", font: diagram_small, colour: dim, anchor: md, appear: 4, highlight: [4]}
     narration:
       - "A loader worker reads the images listed in the labels file and resizes them to the input size, decoding with a single OpenCV thread."
-      - "Every labels file is parsed once per launch, then each dataset packs its records into one read-only buffer, which the forked workers read without copying it."
+      - "Every labels file is parsed once per launch and freed after the launch summary, each data set keeping its records packed in one read-only buffer, which the forked workers read without copying it."
       - "Every worker keeps {{constant:vision_training/data/loaders.py#PREFETCH_BATCHES:words}} batches ready in advance, and each loader has workers of its own, alive for the whole run; a run without validation builds no validation loader."
       - "The batches go through pinned memory only for a discrete GPU; on the GPU, a training batch is augmented, then normalized by the first layer of the model, and only then reaches the backbone."
       - "The number of workers and the batches each one keeps in advance are fixed in the code, the same for every task, so no configuration file sets them."

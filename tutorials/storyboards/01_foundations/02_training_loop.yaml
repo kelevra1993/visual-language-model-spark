@@ -13,6 +13,8 @@ figures: [foundations]
 references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_iterations"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.track_iteration_metrics"
+  - "vision_training/tracking/tensorboard_tags.py"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
   - "vision_training/trainers/metric_tracking.py"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.benchmark_speed"
@@ -31,7 +33,7 @@ scenes:
   - kind: html
     page: diagram
     title: "One iteration"
-    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_training_step"
     elements:
       - {type: box, box: [20, 70, 270, 170], text: "batch\nprefetched", outline: blue, highlight: [0]}
       - {type: arrow, points: [[275, 120], [315, 120]]}
@@ -60,6 +62,7 @@ scenes:
       - {type: box, box: [1220, 410, 1740, 510], text: "metric tracker\nTensorBoard every iteration,\nconsole averages per interval", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
       - {type: arrow, points: [[1170, 140], [1260, 405]], colour: violet, appear: 3}
       - {type: arrow, points: [[1175, 460], [1215, 460]], colour: violet, appear: 3}
+      - {type: text, position: [1480, 530], text: "read from the GPU in one transfer,\nonce the backward pass is queued", font: diagram_tiny, colour: dim, anchor: ma, align: center, appear: 4, highlight: [4]}
     # The validation ratio that turns the validation off (BaseTrainer.builds_validation_loader, base_trainer.py)
     literal_numbers: [zero]
     narration:
@@ -67,6 +70,7 @@ scenes:
       - "The task trainer returns its losses and batch metrics, the backward pass follows, then one optimizer step: the learning rate of the schedule, and the moving average of the weights when it is on."
       - "Every validation ratio iterations, one validation batch goes through the model without augmentation and without any update, for the validation curves; a ratio of zero builds no validation loader at all."
       - "Every value goes to the metric tracker, which writes it to TensorBoard at every iteration and averages it over the interval for the console."
+      - "The values stay on the GPU until the backward pass is queued, then are read in one transfer, so that the GPU computes the backward pass while the host waits for them."
 
   - kind: html
     page: 01_foundations/iteration_timeline
@@ -153,6 +157,7 @@ scenes:
       - {role: command, text: "uv run mlflow ui --backend-store-uri sqlite:///<experiment_folder>/mlflow.db"}
     narration:
       - "TensorBoard reads the Train, Validation and Test folders of the run: the batch values at the iteration they were measured, the test scalars and sample images at every evaluation."
+      - "Every loss sits in one Loss section, the total loss with the losses of the task, and the test curves and images in sections whose names start with Test, listed after those of the training."
       - "With tracking on, every run is also an MLflow run in a database of the experiment folder, to compare runs by any setting or metric."
 
   - kind: yaml
@@ -189,7 +194,7 @@ scenes:
       - "Launched again, the run always restarts from its last checkpoint with its optimizer state, and prints every setting changed since the previous start."
       - "Let's consider a run stopped at five thousand and resumed with eight thousand iterations: the number of iterations being the total of the run, it trains the last three thousand."
       - "A failed iteration is skipped with a yellow message, the traceback of its error printed the first time that error occurs, and more than five failures in a row stop the training, which still saves a last checkpoint."
-      - "A loss that is not a number counts as such a failure, its batch skipped before the backward pass, while a failed save or evaluation, or a split dropping too many batches, stops the training at once."
+      - "A loss that is not a number counts as such a failure, its batch skipped before the optimizer step, while a failed save or evaluation, or a split dropping too many batches, stops the training at once."
 
   - kind: html
     page: diagram
@@ -203,7 +208,7 @@ scenes:
       - {type: text, position: [60, 110], text: "batch size\nlearning rate, warm-up and schedule\naugmentation\nlearning rate multipliers of pre-trained parts\nmoving average of the weights\ndropout rates, decorrelation"}
       - {type: box, box: [900, 20, 1740, 410], outline: magenta, fill: null, appear: 1, highlight: [1]}
       - {type: text, position: [1320, 55], text: "Gives another run name: a new run folder", font: diagram_bold, anchor: mm, appear: 1}
-      - {type: text, position: [940, 110], text: "task, image size, aspect ratio\nbackbone blocks, modules, normalization\nhead pooling, hidden layers, normalization\nclasses, output mode, label smoothing\nclass weighting\noptimizer and weight decay\npre-trained or frozen components", appear: 1}
+      - {type: text, position: [940, 110], text: "task, image size, aspect ratio\nbackbone blocks, modules, normalization\nhead pooling, hidden layers, normalization\nclasses, output mode, label smoothing\nclass weighting\noptimizer and weight decay\npre-trained or frozen parts, a teacher run", appear: 1}
       - {type: box, box: [20, 450, 570, 700], text: "run_name_suffix: \"v1\"\n\na new run of the same\nsettings, <run name>_v1", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
       - {type: box, box: [605, 450, 1155, 700], text: "launched again, no suffix\n\nalways resumes its folder;\nmove it away to start over", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [1190, 450, 1740, 700], text: "a labels.json that changed\n\nthe resume stops, unless\nallow_data_change_on_resume", font: diagram_small, outline: red, appear: 3, highlight: [3]}
@@ -220,7 +225,7 @@ scenes:
       - {text: "Validation every validation_iteration_ratio iterations, without update", monospace: false, sentences: [1]}
       - {text: "Summaries, checkpoints and evaluations scheduled in iterations", sentences: [2]}
       - {text: "benchmark_speed times the training and the inference, then exits", sentences: [3]}
-      - {text: "TensorBoard every iteration, MLflow per run", sentences: [4]}
+      - {text: "TensorBoard every iteration, its test sections last; MLflow per run", sentences: [4]}
       - {text: "Ctrl+C saves; a relaunch restarts from the last checkpoint", sentences: [5]}
       - {text: "Settings without a run name token can change on resume", sentences: [6]}
     narration:
@@ -228,7 +233,7 @@ scenes:
       - "Every validation ratio iterations, one validation batch goes through the model without augmentation nor update, a noisy estimate whose smoothed trend is the one to read."
       - "Console summaries, checkpoints and test evaluations are all scheduled in iterations, in a fixed order within one iteration, and a model is judged by its test evaluations."
       - "Before a long run, the benchmark speed diagnosis mode times the training step and every served format on the GPU, then exits, so that the shortest training time and the serving speed are known in advance."
-      - "TensorBoard receives every value at every iteration, and with tracking on, every run is also an MLflow run, logged from a background thread that never slows the training."
+      - "TensorBoard receives every value at every iteration, the losses in one section and the test curves last, and with tracking on, every run is also an MLflow run, logged from a background thread."
       - "Control C saves a checkpoint, and a relaunch always resumes from the last one with its optimizer state, the number of iterations staying the total of the run."
       - "Settings without a run name token, like the learning rate or the augmentation, can change on resume, while a setting with a token starts a new run folder."
       - "The next chapter opens the data pipeline: the loaders, the image size, the normalization and the augmentation."
