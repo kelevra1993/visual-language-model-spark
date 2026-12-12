@@ -1,9 +1,10 @@
 # Sequence classification, chapter 3: the README run of the synthetic configuration against the average pooling and
-# flatten runs at 512 pixels: the console summary, the training loss, Results.txt and its Per Class Recall table, the
-# confusion matrices and ROC curves, the probabilities of the predictions file, the sample sequences, the accuracy per
-# number of frames, the export with its input settings and the Export Sizes panel of the launch, and the pitfalls of the
-# task. The figures are made by
-# tutorials/figures/sequence_classification, the evaluations read from the Checkpoint_Evaluation folder of the runs.
+# flatten runs at 512 pixels: the console summary, the training loss, Results.txt (evaluated before the macro ROC AUC
+# and the average precision left the classification reports, which the narration says) and its Per Class Recall
+# table, the confusion matrices and ROC curves, the probabilities of the predictions file, the sample sequences, the
+# accuracy per number of frames, the export with its input settings and the Export Sizes panel of the launch, and the
+# pitfalls of the task. The figures are made by tutorials/figures/sequence_classification, the evaluations read from
+# the Checkpoint_Evaluation folder of the runs.
 series: sequence_classification
 series_title: "Sequence Classification (M2O)"
 chapter: 3
@@ -18,6 +19,8 @@ references:
   - "vision_training/trainers/sequence_classification_trainer.py · SequenceClassificationTrainer"
   - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.compute_evaluation_results"
   - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.write_predictions_file"
+  - "vision_training/evaluation/report_formatting.py · build_metrics_grid"
+  - "vision_training/evaluation/classification/class_metrics_report.py · build_class_metrics_table"
   - "vision_training/deployment/export_model.py"
   - "vision_training/deployment/export_specifications.py"
   - "vision_training/deployment/input_contract.py · build_input_contract"
@@ -77,18 +80,23 @@ scenes:
       start: "^Iteration "
       count: 16
     highlights:
-      - {match: "Accuracy  |Macro F1|Macro ROC AUC", sentences: [0]}
+      - {match: "Accuracy  |Macro F1", sentences: [0]}
       - {match: "^Iteration ", sentences: [1, 6]}
       - {match: "^   {{sequence_classification.evaluation.flatten_256.first.wrong.true_class}} ", sentences: [2]}
       - {match: "Threshold|@ P99 %|Worst F1 first", sentences: [4]}
+      - {match: "^  Accuracy|^  Macro F1", sentences: [5]}
+      # The rows of the older report that the current evaluation no longer writes: this highlight stops the
+      # reference check once the run is evaluated again, so that the sentence describing them is rewritten
+      - {match: "Macro ROC AUC|Average", sentences: [7]}
     narration:
-      - "The results file gets one block per evaluated checkpoint: the accuracy, the headline metric, then the balanced accuracy, the macro F1, the top-k accuracy, the macro ROC AUC and the macro average precision."
+      - "The results file gets one block per evaluated checkpoint: the accuracy, the headline metric, then the balanced accuracy, the macro F1 and the top-{{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES}} accuracy, always at its maximum with {{sequence_classification.run.number_classes:words}} classes."
       - "Its first block, iteration {{sequence_classification.evaluation.flatten_256.first_iteration}}, gives an accuracy of {{sequence_classification.evaluation.flatten_256.first.accuracy:percent}}, {{sequence_classification.evaluation.flatten_256.first.wrong_count}} of the {{sequence_classification.probabilities.flatten_256.sequences}} test sequences being wrong."
       - "The most confident mistake is sequence {{sequence_classification.evaluation.flatten_256.first.wrong.number}}, a {{sequence_classification.evaluation.flatten_256.first.wrong.true_class}} shape given {{sequence_classification.evaluation.flatten_256.first.wrong.predicted_class}} at {{sequence_classification.evaluation.flatten_256.first.wrong.probability:.2f}}."
       - "At iteration {{sequence_classification.evaluation.flatten_256.last_iteration}}, the last evaluated checkpoint, the accuracy reaches {{sequence_classification.evaluation.flatten_256.last.accuracy:percent}}, with {{sequence_classification.evaluation.flatten_256.last.wrong_count}} sequences wrong."
       - "The per-class table is sorted by F1, worst first, with the threshold keeping the highest recall at a precision of {{sequence_classification.run.target_precision:percent_label}}, and that recall."
-      - "Every rate of the report is written as a percentage."
+      - "Every rate of the report is written as a percentage; in the console, the accuracies and the macro F1 are badges coloured from red to green, and the rates of the tables are coloured the same way, while the results file stays plain text."
       - "A new evaluation also opens every block with {{constant:vision_training/evaluation/report_formatting.py#BLOCK_RULE_COUNT:words}} rule lines, double for the trained weights and dashed for the averaged ones; this older report has its header line only."
+      - "It also no longer writes the macro ROC AUC, the macro average precision and the average precision column of this older report; the ROC AUC of every class stays in the table."
 
   - kind: code
     title: "Per Class Recall"
@@ -114,9 +122,10 @@ scenes:
       - {box: "{{sequence_classification.evaluation.composite.row_1_box}}", from_sentence: 2}
     narration:
       - "The evaluation folder holds the files of the image classification without its temperature explorer: the confusion matrix, the class metrics and thresholds, the ROC and precision-recall curves, the predictions, and the sample sequences."
-      - "At iteration {{sequence_classification.evaluation.flatten_256.last_iteration}}, the flatten run leaves {{sequence_classification.evaluation.flatten_256.last.wrong_count}} test sequences off the diagonal of its confusion matrix, with a macro ROC AUC of {{sequence_classification.evaluation.flatten_256.last.macro_roc_auc:percent}}."
-      - "The average pooling run predicts {{sequence_classification.probabilities.average_512.predicted_class}} for all {{sequence_classification.probabilities.average_512.sequences}} test sequences: an accuracy of {{sequence_classification.evaluation.average_512.accuracy.iteration_2000:percent}}, the share of that class, a balanced accuracy of {{sequence_classification.evaluation.average_512.balanced_accuracy.iteration_2000:percent}}, and ROC curves along the diagonal, a macro ROC AUC of {{sequence_classification.evaluation.average_512.macro_roc_auc.iteration_2000:percent}}."
-      - "Like the report, these images write the accuracies, the areas under the curves and their axes as percentages."
+      - "At iteration {{sequence_classification.evaluation.flatten_256.last_iteration}}, the flatten run leaves {{sequence_classification.evaluation.flatten_256.last.wrong_count}} test sequences off the diagonal of its confusion matrix, and the ROC curve of every class hugs the top left corner."
+      - "The average pooling run predicts {{sequence_classification.probabilities.average_512.predicted_class}} for all {{sequence_classification.probabilities.average_512.sequences}} test sequences: an accuracy of {{sequence_classification.evaluation.average_512.accuracy.iteration_2000:percent}}, the share of that class, a balanced accuracy of {{sequence_classification.evaluation.average_512.balanced_accuracy.iteration_2000:percent}}, and ROC curves along the diagonal: its probabilities rank the sequences no better than chance."
+      - "Like the report, these images write the accuracies, the ROC AUC of every class in the legend, and their axes as percentages."
+      - "The macro ROC AUC in the titles of these older images is no longer drawn by the current evaluation."
 
   - kind: image
     title: "The probability of the true class"
