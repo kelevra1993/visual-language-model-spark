@@ -134,7 +134,7 @@ scenes:
           - {match: "^ Area|^  All Objects", sentences: [1, 2]}
       - {type: box, box: [1080, 60, 1740, 200], text: "headline: Mask mAP@0.5/area\nthresholds, confusion matrix and\nprecision by score on the masks", font: diagram_small, outline: magenta, highlight: [3]}
       - {type: box, box: [1080, 300, 1740, 430], text: "moving average of the weights:\nmask mAP@0.5 {{instance_segmentation.report.averaged.mask_methods.area.0:percent}}", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: text, position: [30, 540], text: "{{instance_segmentation.run.test_scalar_count}} scalars per evaluation in Tensorboard/Test · class_metrics.csv: the box columns, then the mask_ ones", font: diagram_small, colour: dim, appear: 2}
+      - {type: text, position: [30, 540], text: "TensorBoard: the scalars of every evaluation in the Test sections · class_metrics.csv: the box columns, then the mask_ ones", font: diagram_small, colour: dim, appear: 2}
     narration:
       - "The report starts with the mask tables: at {{instance_segmentation.run.checkpoint_iteration:words}}, a mask mAP of {{instance_segmentation.report.trained.mask_methods.area.0:percent}} at 0.5, {{instance_segmentation.report.trained.mask_methods.area.1:percent}} at 0.75 and {{instance_segmentation.report.trained.mask_methods.area.3:percent}} from 0.5 to 0.95; the first compares the checkpoints."
       - "The boxes of the same detections reach {{instance_segmentation.report.trained.box_methods.area.0:percent}} at 0.5, and the moving average of the weights reaches a mask mAP of {{instance_segmentation.report.averaged.mask_methods.area.0:percent}} at 0.5."
@@ -238,9 +238,9 @@ scenes:
       - {type: box, box: [20, 60, 350, 220], text: "preprocessing.json\nand ONNX metadata:\nthe letterbox of\nthe evaluation", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
       - {type: arrow, points: [[300, 330], [365, 330]]}
       # The second input: the window of the resized photo in the input, four coordinates per image
-      - {type: box, box: [20, 430, 300, 560], text: "image_windows\n[B, 4]", font: diagram_small, outline: blue, appear: 5, highlight: [5]}
-      - {type: arrow, points: [[300, 495], [365, 495]], appear: 5}
-      - {type: box, box: [370, 60, 1130, 560], fill: null, outline: violet, highlight: [1]}
+      - {type: box, box: [20, 430, 300, 560], text: "image_windows\n[B, 4]", font: diagram_small, outline: blue, appear: 6, highlight: [6]}
+      - {type: arrow, points: [[300, 495], [365, 495]], appear: 6}
+      - {type: box, box: [370, 60, 1130, 560], fill: null, outline: violet, highlight: [1, 5]}
       - {type: text, position: [750, 90], text: "instance_segmenter", font: diagram_bold, anchor: ma}
       - {type: text, position: [410, 160], text: "the exported detector, its boxes\nclipped to the windows, then\nevery level's mask head on all {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections}} detections,\neach detection keeping its own level,\nor the shared mask head once\nthe class channel picked by a gather\nthe sigmoid", font: diagram_text, appear: 1}
       - {type: arrow, points: [[1130, 220], [1195, 150]]}
@@ -254,6 +254,7 @@ scenes:
       - "So that the client letterboxes its images as the evaluation did, the export also writes the colour order, resize, size, interpolation, padding, layout and value range of the run in the preprocessing file next to the model and in the ONNX metadata."
       - "The client pastes the masks itself with paste instance masks, at the boxes brought back to the original image, and keeps the pixels from the mask threshold, which the export does not apply."
       - "Take an object at the border of a letterboxed photo: the model clips its box to the photo before the mask head, so its mask fills the clipped box, and the client pastes it at that box restored."
+      - "A box lying wholly in the padding is clipped to no width or height: it never becomes a detection, so no empty box takes a slot or reaches the mask heads."
       - "With every image the client sends its window, the region of the resized photo in the input, and the segmenter keeps the detections of every class from the threshold its evaluation found on the masks."
       - "With a null target precision, no class gets a threshold, and every class keeps the deployment score of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.inference.score_threshold}}."
 

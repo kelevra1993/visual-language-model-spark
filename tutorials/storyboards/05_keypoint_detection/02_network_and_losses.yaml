@@ -1,7 +1,7 @@
 # Keypoint detection, chapter 2: the network of the keypoint detector (the stem block by block, the three keys of the
-# high resolution network and the inside of one module, the stem of the shared backbone, the high
-# resolution network and its exchanges, the prediction head and the higher resolution branch, with the shapes of the
-# trained network on the test image), the focal heatmap loss and its split on the test image, the tag losses with the
+# high resolution network and the inside of one module, the stem cut from the backbone design of the other tasks, the
+# high resolution network and its exchanges, the prediction head and the higher resolution branch, with the shapes of
+# the trained network on the test image), the focal heatmap loss and its split on the test image, the tag losses with the
 # tags of the trained network, and the training curves of the synthetic keypoint run. Coordinates of the html scenes are
 # in pixels of the content area (1760 x 740); the figures and facts are made by tutorials/figures/keypoint_detection.
 series: keypoint_detection
@@ -30,7 +30,7 @@ scenes:
     # The two heads and the three losses (focal, pull, push) of the detector
     literal_numbers: ["2", two, three]
     narration:
-      - "This chapter follows a batch through the key point detector: the stem of the shared backbone, the high resolution network, the two heads, then the three losses."
+      - "This chapter follows a batch through the key point detector: the stem cut from the backbone design of the other tasks, the high resolution network, the two heads, then the three losses."
       - "Every shape is the one the trained network of the synthetic run gave on the test image of the first chapter."
 
   - kind: yaml
@@ -48,7 +48,7 @@ scenes:
       - {match: "base_width|modules_per_stage|blocks_per_branch", sentences: [2, 3]}
       - {match: "heatmap_sigma|tag_pull_weight|tag_push_weight", sentences: [4]}
     narration:
-      - "The stem is the backbone of the other tasks cut at a quarter of the image: {{keypoint_detection.stem_blocks_without_last_pooling:words}} blocks without the last max pooling, or {{keypoint_detection.stem_blocks_with_last_pooling:words}} with it, which the checks enforce."
+      - "The stem is the backbone design of the other tasks, cut at a quarter of the image: {{keypoint_detection.stem_blocks_without_last_pooling:words}} blocks without the last max pooling, or {{keypoint_detection.stem_blocks_with_last_pooling:words}} with it, which the checks enforce."
       - "If one wishes to start the stem from a deeper backbone trained by another task, its first blocks are loaded when they match the stem, and its deeper blocks are left out."
       - "The high resolution network has a base width of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.base_width}}, {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[0]:words}}, {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[1]:words}} and {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[2]:words}} exchange modules in its {{keypoint_detection.network_stage_count:words}} stages, and {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.blocks_per_branch:words}} residual pairs per branch."
       - "With {{keypoint_detection.network_stage_count:words}} stages its lowest branch has a stride of {{keypoint_detection.network_lowest_stride}}, so the image size must be a multiple of {{keypoint_detection.network_lowest_stride}}."
@@ -88,7 +88,7 @@ scenes:
       - {type: box, box: [920, 300, 1740, 600], text: "one entry per block: [3x3 convolutions, output channels]\na 3x3 convolution of stride one keeps the side\nonly the max pooling after a block halves it\nlast_max_pooling False: none after the last block", font: diagram_small, outline: yellow}
       - {type: text, position: [880, 670], text: "convolutions and max pooling only, no strided convolution", font: diagram_bold, anchor: ma, appear: 3, highlight: [3]}
     narration:
-      - "Suppose you read the backbone convolutions of the configuration: every entry is one block of the stem, written as its number of three by three convolutions, then the channels they give."
+      - "In the backbone convolutions of the configuration, every entry is one block of the stem, written as its number of three by three convolutions, then the channels they give."
       - "A three by three convolution of stride one keeps the side of the map, so only the max pooling after a block halves it: the {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixel image becomes {{keypoint_detection.stem_block_1_pooled_side}} cells a side, then {{keypoint_detection.stem_block_2_pooled_side}}."
       - "Since last max pooling is false, no pooling follows the last block, so the stem ends with {{keypoint_detection.stem_output_channels}} channels on {{keypoint_detection.stem_output_side}} by {{keypoint_detection.stem_output_side}} cells, a quarter of the image."
       - "There is no strided convolution: the poolings alone bring the image to a quarter, and the checks refuse a stem that ends elsewhere."
@@ -144,7 +144,7 @@ scenes:
       - {type: box, box: [1460, 232, 1740, 292], text: "to the heads", font: diagram_small, outline: blue, appear: 2}
       - {type: text, position: [880, 680], text: "list length → branches  ·  each number → modules of its stage", font: diagram_bold, anchor: ma, appear: 4, highlight: [4]}
     narration:
-      - "Should you need to read the HRNet section, three keys build the network: base width, modules per stage, and blocks per branch, which the next scene opens."
+      - "Three keys of the HRNet section build the network: base width, modules per stage, and blocks per branch, which the next scene opens."
       - "Base width is the channel count of the first branch, the one at a quarter of the image: {{keypoint_detection.branch_1_channels}} channels on {{keypoint_detection.branch_1_side}} by {{keypoint_detection.branch_1_side}} cells; every branch below has half the side and twice the channels, down to {{keypoint_detection.branch_4_channels}} channels on {{keypoint_detection.branch_4_side}} by {{keypoint_detection.branch_4_side}} cells."
       - "Modules per stage holds one number per stage, and every stage adds one branch below the others, so its {{keypoint_detection.network_stage_count:words}} numbers give {{keypoint_detection.network_branch_count:words}} branches."
       - "Each number is how many times its stage repeats its exchange module: {{keypoint_detection.stage_1_modules:words}}, then {{keypoint_detection.stage_2_modules:words}}, then {{keypoint_detection.stage_3_modules:words}}, {{keypoint_detection.network_total_modules:words}} modules in all."
@@ -230,20 +230,22 @@ scenes:
       # Higher resolution branch
       - {type: arrow, points: [[735, 270], [735, 520], [800, 520]], colour: aqua, appear: 3}
       - {type: arrow, points: [[1245, 270], [1245, 420], [880, 420], [880, 470]], colour: aqua, appear: 3}
-      - {type: box, box: [810, 480, 1080, 600], text: "concatenate\n{{keypoint_detection.network_branch_input_shape}}\n{{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE}}x{{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE}} transposed, stride {{constant:vision_training/models/keypoints/hrnet.py#BRANCH_SCALE_FACTOR}}", font: diagram_small, outline: aqua, appear: 3}
+      - {type: box, box: [810, 480, 1080, 600], text: "concatenate\n{{keypoint_detection.network_branch_input_shape}}\n{{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE}}x{{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE}} transposed, stride {{constant:vision_training/models/keypoints/hrnet.py#BRANCH_SCALE_FACTOR}}", font: diagram_small, outline: aqua, appear: 3, highlight: [4]}
       - {type: arrow, points: [[1080, 540], [1130, 540]], colour: aqua, appear: 3}
       - {type: box, box: [1140, 480, 1400, 600], text: "{{keypoint_detection.network_branch_upsampled_shape}}\n{{keypoint_detection.branch_refinement_layers}} refinement layers\n3x3 then 1x1", font: diagram_small, outline: aqua, appear: 3}
       - {type: arrow, points: [[1400, 540], [1450, 540]], colour: aqua, appear: 3}
       - {type: cuboid, box: [1460, 500, 1540, 580], depth: 48, fill: aqua, label: "{{keypoint_detection.network_branch_heatmaps_shape}}", appear: 3}
       - {type: text, position: [1520, 648], text: "{{keypoint_detection.channels_total}} heat maps at {{keypoint_detection.branch_fraction}}", font: diagram_small, anchor: ma, appear: 3}
       # Initialisation of the last layers
-      - {type: text, position: [30, 640], text: "last layers: weights of standard deviation {{constant:vision_training/models/keypoints/keypoint_detector.py#HEAD_INITIALISATION_STANDARD_DEVIATION}}, heat map bias logit({{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}}) = {{keypoint_detection.loss_prior_logit:.3f}}", font: diagram_small, colour: dim, appear: 4, highlight: [4]}
+      - {type: text, position: [30, 640], text: "last layers: weights of standard deviation {{constant:vision_training/models/keypoints/keypoint_detector.py#HEAD_INITIALISATION_STANDARD_DEVIATION}}, heat map bias logit({{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}}) = {{keypoint_detection.loss_prior_logit:.3f}}", font: diagram_small, colour: dim, appear: 5, highlight: [5, 6]}
     narration:
       - "The stem brings the {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixel image to {{keypoint_detection.network_stem_channels}} channels at a quarter of its size, with a receptive field of only {{keypoint_detection.stem_receptive_field}} pixels: the context comes from the lower branches of the high resolution network."
       - "The network returns its quarter resolution branch of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.base_width}} channels, and a three by three convolution of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.hidden_width}} channels feeds a one by one convolution of {{keypoint_detection.network_prediction_channels}} channels: {{keypoint_detection.channels_total}} heat map logits, then {{keypoint_detection.channels_total}} tags."
       - "Think of the head without the hidden layer: a one by one convolution would have to raise {{keypoint_detection.channels_total}} heat maps, each on its own key points, from the same {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.base_width}} channels."
       - "The higher resolution branch concatenates the features with these predictions, {{keypoint_detection.network_branch_input_channels}} channels, doubles their resolution with a {{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE:words}} by {{constant:vision_training/models/keypoints/hrnet.py#HIGHER_RESOLUTION_KERNEL_SIZE:words}} transposed convolution, refines them and predicts {{keypoint_detection.channels_total}} more heat maps at half the image."
+      - "As in the official Higher HR Net, these predictions are the raw heat map logits and the tags, not detached, so the loss of the branch also trains the head below it."
       - "Both last layers start with weights of standard deviation {{constant:vision_training/models/keypoints/keypoint_detector.py#HEAD_INITIALISATION_STANDARD_DEVIATION}} and a heat map bias at the logit of {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}}, so that every cell starts at a probability of {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}}."
+      - "The He normal start of the weight initialization setting draws the other convolutions again but leaves these two layers alone, so the prior holds whatever that setting."
 
   - kind: html
     page: 05_keypoint_detection/high_resolution_network
@@ -273,10 +275,11 @@ scenes:
         label_width: 330
         value_width: 140
       - {type: text, position: [80, 450], text: "{{keypoint_detection.parameters_total:,}} parameters in all", font: diagram_bold}
-      - {type: box, box: [80, 530, 1680, 680], text: "no shortcut in the stem: its {{keypoint_detection.stem_block_count}} blocks change their channel count, which moves their residual pairs past\ntheir last layer; every branch of the network adds {{keypoint_detection.branch_shortcuts}} shortcuts per module, the refinement too", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [80, 530, 1680, 680], text: "no shortcut in the stem: its {{keypoint_detection.stem_block_count}} blocks change their channel count, which moves their residual pairs past\ntheir last layer; every branch of the network adds {{keypoint_detection.branch_shortcuts}} shortcuts per module, the refinement too", font: diagram_small, outline: yellow, appear: 1, highlight: [1, 2]}
     narration:
       - "Of the {{keypoint_detection.parameters_total:,}} parameters, {{keypoint_detection.parameters_high_resolution_network:,}} are in the high resolution network: the heads are small and the stem tiny."
       - "Residual nets add no shortcut to the stem, whose {{keypoint_detection.stem_block_count:words}} blocks all change their channel count: only the branches of the network and the refinement of the branch have shortcuts."
+      - "Turning on the residual projections of the backbone modules, off here, would give every stem block of several layers a shortcut, its input brought to the new width by a one by one convolution."
 
   - kind: code
     title: "The focal heat map loss"
@@ -295,6 +298,7 @@ scenes:
       - "A positive cell costs one minus p, to the power {{constant:vision_training/losses/keypoint_losses.py#FOCAL_EXPONENT:words}}, times minus log p; any other cell is weighted by one minus its target to the power {{constant:vision_training/losses/keypoint_losses.py#PENALTY_REDUCTION_EXPONENT:words}} and by p to the power {{constant:vision_training/losses/keypoint_losses.py#FOCAL_EXPONENT:words}}, so the cells near a key point and those already near zero count for little."
       - "The sum over all the cells and channels is divided by the number of positive cells, so that neither the {{keypoint_detection.channels_total}} channels nor the size of the maps dilute the key points."
       - "With ignore unlabelled objects, the cells mostly covered by the objects without labels are left out, except the key point cells."
+      - "Computed eagerly, its float32 terms of the size of the heat maps would take most of the memory of a training step, so on the GPU the detector runs it compiled, fused into a few kernels."
 
   - kind: html
     page: diagram
@@ -349,11 +353,11 @@ scenes:
     image: "figures:keypoint_detection/network/training_curves_axes.png"
     overlay: "figures:keypoint_detection/network/training_curves.png"
     reveals:
-      - {region: "{{keypoint_detection.curves_loss_reveal_region}}", sentence: 1}
-      - {region: "{{keypoint_detection.curves_tag_reveal_region}}", sentence: 2}
+      - {region: "{{keypoint_detection.curves_loss_reveal_region}}", sentence: 2}
+      - {region: "{{keypoint_detection.curves_tag_reveal_region}}", sentence: 3}
     highlights:
-      - {box: "{{keypoint_detection.curves_loss_panel_box}}", sentences: [1]}
-      - {box: "{{keypoint_detection.curves_tag_panel_box}}", sentences: [2]}
+      - {box: "{{keypoint_detection.curves_loss_panel_box}}", sentences: [2]}
+      - {box: "{{keypoint_detection.curves_tag_panel_box}}", sentences: [3]}
     # Tag losses of a few thousandths, which two decimals would read as zero or one hundredth
     exact_facts: [keypoint_detection.curves_tag_pull_loss_first_window_mean,
                   keypoint_detection.curves_tag_pull_loss_last_window_mean,
@@ -361,9 +365,10 @@ scenes:
                   keypoint_detection.curves_tag_push_loss_last_window_mean]
     narration:
       - "The run trained {{keypoint_detection.run_iterations}} iterations of {{keypoint_detection.run_batch_size}} images on a GPU shared with other trainings, at about {{keypoint_detection.training_throughput:.0f}} images per second, with a cosine decay after {{keypoint_detection.run_warmup_iterations}} warm-up iterations."
+      - "That speed was measured before the heat map loss was compiled on the GPU, so a run trained with the current code goes faster."
       - "The total loss starts at {{keypoint_detection.curves_total_loss_first:.1f}} and ends near {{keypoint_detection.curves_total_loss_last_smoothed:.2f}}, almost all of it heat map loss."
       - "Over the first and the last {{keypoint_detection.curves_window_iterations}} iterations, the weighted pull loss averages {{keypoint_detection.curves_tag_pull_loss_first_window_mean:.4f}} then {{keypoint_detection.curves_tag_pull_loss_last_window_mean:.4f}}, but the push loss {{keypoint_detection.curves_tag_push_loss_first_window_mean:.4f}} then {{keypoint_detection.curves_tag_push_loss_last_window_mean:.4f}}: it barely falls."
-      - "Take a run like this one, with a validation iteration ratio of {{keypoint_detection.run_validation_iteration_ratio:words}}: it logs no validation curve, and the test evaluations every {{keypoint_detection.run_evaluation_interval}} iterations take its place."
+      - "With a validation iteration ratio of {{keypoint_detection.run_validation_iteration_ratio:words}}, as in this run, no validation curve is logged, and the test evaluations every {{keypoint_detection.run_evaluation_interval}} iterations take its place."
 
   - kind: summary
     title: "Recap"
