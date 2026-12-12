@@ -19,6 +19,7 @@ references:
   - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_evaluation_results"
   - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_nearest_neighbour_results"
   - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_sample_image"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.predict_batch"
   - "vision_training/deployment/export_specifications.py · TASK_MODEL_NAMES"
   - "vision_training/deployment/export_size_estimates.py · estimate_export_sizes"
   - "vision_training/models/model_transfer.py · load_pretrained_component"
@@ -42,12 +43,13 @@ scenes:
       function: compute_nearest_neighbour_predictions
       start: "normalized_queries = "
     highlights:
-      - {match: "normalize\\(", sentences: [1]}
-      - {match: "^\\s*similarities = ", sentences: [1]}
-      - {match: "topk|torch.exp", sentences: [2]}
-      - {match: "scatter_add_|argmax", sentences: [3]}
+      - {match: "normalize\\(", sentences: [2]}
+      - {match: "^\\s*similarities = ", sentences: [2]}
+      - {match: "topk|torch.exp", sentences: [3]}
+      - {match: "scatter_add_|argmax", sentences: [4]}
     narration:
-      - "Every test image is encoded without views, as in deployment, and the representations of the whole split are kept on the CPU until the end: {{self_supervised.results.test_images:,}} here."
+      - "Every test image is encoded without views, as in deployment, into its representation only: the projection head never runs in the evaluation."
+      - "The representations of the whole split are kept on the CPU until the end: {{self_supervised.results.test_images:,}} here."
       - "Every labelled test image is then compared by cosine similarity with the reference images, at most {{self_supervised.run.number_reference_images_per_class}} labelled training images per class, the same at every evaluation and encoded by the same weights, never with the other test images."
       - "Its {{self_supervised.run.number_neighbours}} nearest training images vote for their class, each weighing the exponential of its similarity over {{self_supervised.knn.temperature}}."
       - "The class with the most weight is the prediction, scored like a classifier with the accuracy, the balanced accuracy, the macro F1 and the metrics of every class; no classifier is ever trained."
@@ -218,7 +220,7 @@ scenes:
           - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [5]}
       - {type: box, box: [1060, 450, 1720, 700], text: "same modules and normalization,\nthe same, fewer or more blocks,\nonly the backbone is loaded,\nthe projection head is dropped", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
     narration:
-      - "The export wraps the trained model in the inference encoder, served by Triton as the image encoder: float32 BGR images of {{self_supervised.run.image_size}} pixels in, L2-normalized representations of {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#Backbone.convolutions.6[1]}} values out, so that a dot product is a cosine similarity."
+      - "The export keeps the backbone and the pooling of the trained model in the inference encoder, served by Triton as the image encoder: float32 BGR images of {{self_supervised.run.image_size}} pixels in, L2-normalized representations of {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#Backbone.convolutions.6[1]}} values out, so that a dot product is a cosine similarity."
       - "Next to the model, the export also writes the input contract of the run: how a photo is resized, padded and laid out before the encoder takes it."
       - "The projection head is not in the graph: the export serves the representation, for similarity searches and nearest neighbour classifications."
       - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the PyTorch weights, the TorchScript and ONNX files and the engines all leave the head out, only the checkpoint keeping it to resume."
@@ -229,8 +231,10 @@ scenes:
     title: "Pitfalls"
     font_size: 34
     # The residual shortcuts of the six blocks of the run backbone: only blocks 3 and 5 get one, blocks 2, 4 and 6
-    # changing the channels in 2 layers (ConvolutionBlock.residual_parity), derived by hand from Backbone.convolutions
-    literal_numbers: ["three", "five", "3", "5", "2"]
+    # changing the channels in their first layer of 2 (ConvolutionBlock.residual_parity), derived by hand from
+    # Backbone.convolutions; Backbone.modules.residual_projections (RESP token) gives them a shortcut through a 1x1
+    # convolution
+    literal_numbers: ["three", "five", "3", "5", "two"]
     columns:
       - heading: "symptom"
         lines:
@@ -243,11 +247,12 @@ scenes:
           - "batch norm running statistics: wait"
           - "a cue both views share: more colour types"
           - "no run name token: run_name_suffix"
-          - "channel changes in 2 layers only"
+          - "channel changes: residual_projections"
     narration:
       - "To sum up the pitfalls: early checkpoints look collapsed because of the running statistics, and a positive pair accuracy far ahead of the nearest neighbour accuracy means the views share a cue."
       - "Stronger views or larger batches resume the previous run folder unless a suffix is set."
-      - "And in this backbone layout, only blocks three and five get residual shortcuts, which a transferred backbone keeps."
+      - "And in this backbone layout, only blocks three and five get residual shortcuts, which a transferred backbone keeps: the others change their channels, so their input cannot be added to their output."
+      - "Should you want a shortcut in the other blocks of two layers too, the residual projections setting of the backbone modules brings their input to the new channels through a one by one convolution, in a new run since it changes the run name."
 
   - kind: summary
     title: "Recap"

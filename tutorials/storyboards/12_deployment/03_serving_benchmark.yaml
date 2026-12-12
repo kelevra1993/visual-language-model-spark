@@ -25,6 +25,7 @@ references:
   - "vision_training/models/detection/postprocessing.py · suppress_groups_apart"
   - "vision_training/models/detection/postprocessing.py · suppress_stacked_groups"
   - "vision_training/models/detection/postprocessing.py · suppress_every_pair_by_distance"
+  - "vision_training/deployment/export_parity.py · run_test_split_parity"
   - "documentation/architecture_benchmarking/serving_benchmark_results.csv"
   - "documentation/architecture_benchmarking/serving_benchmark_test_metrics.csv"
   - "README.md"
@@ -110,6 +111,8 @@ scenes:
       - "The detector read {{deployment.metric.DET.tensorrt_fp16_gap:points}} of mAP in FP16, and {{deployment.metric.DET.tensorrt_fp32_gap:points}} even in FP32, while TorchScript and plain ONNX Runtime matched the eager model."
       - "Its recall barely moved, {{deployment.metric.DET.recall.tensorrt_fp16_gap:points}}: the engine found the same objects but returned extra detections, a loss of precision."
       - "Exported again with its NMS fixed, the detector reads {{deployment.metric.DET_fixed.tensorrt_fp16_gap:points}} in FP16 and {{deployment.metric.DET_fixed.tensorrt_fp32_gap:points}} in FP32: both engines now match the eager model."
+      - "Should you want this comparison for one export of your own, the test split parity option of export model serves every exported format from a temporary Triton and scores it on the whole test split next to the eager model."
+      - "It writes a report into the export parity folder of the run, and never decides the installation, which the checks of the first chapter alone decide."
 
   - kind: html
     page: diagram

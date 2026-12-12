@@ -4,7 +4,9 @@
 # the wrong picks going through), the deployment as a network with its
 # input settings, a decoder and an ensemble with the settings of the decoder, and the pitfalls of the task. Coordinates
 # of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the figures named
-# figures:frame_selection/... are made by tutorials/figures/frame_selection.
+# figures:frame_selection/... are made by tutorials/figures/frame_selection. The standalone evaluation the figures read
+# (2026-11-20) predates the greedy completion by decreasing probability (2026-12-10), so its greedy numbers are to
+# evaluate again with evaluate_checkpoint.py.
 series: frame_selection
 series_title: "Frame Selection (SEL)"
 chapter: 3
@@ -196,5 +198,5 @@ scenes:
       - "The threshold of a class is the probability from which its picks reach the target precision; the picks below it are flagged low confidence, but a confident wrong pick goes through."
       - "With save predictions on, the selections file gives one row per sequence and wanted class, with the true frames, their probabilities and ranks, and the picks of both decodings."
       - "The export writes the network, a Python decoder run on the CPU with a copy of the decoding file, and the ensemble chaining them, the model the clients query, all installed together or not at all."
-      - "The decoder reads the thresholds of the evaluation of the exported iteration; without one, every threshold is zero and no pick is ever flagged, so evaluate before exporting."
+      - "The decoder reads the thresholds of the evaluation of the exported iteration and weights; without one, every threshold is zero and no pick is ever flagged, so evaluate before exporting."
       - "The next series, self-supervised learning, trains the backbone without labels from two views of every image: SimCLR and Barlow Twins, the projection head, and the nearest neighbor evaluation."

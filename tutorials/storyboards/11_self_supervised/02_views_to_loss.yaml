@@ -15,6 +15,8 @@ figures: [self_supervised]
 references:
   - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.forward_pass"
   - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.encode"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.represent"
+  - "vision_training/models/self_supervised/inference_encoder.py · InferenceEncoder"
   - "vision_training/models/self_supervised/projection_head.py · ProjectionHead"
   - "vision_training/losses/self_supervised_losses.py · compute_feature_cross_correlation"
   - "vision_training/trainers/self_supervised_trainer.py · METHOD_TRACKED_METRICS"
@@ -80,7 +82,7 @@ scenes:
       - {match: "torch\\.cat\\(|first_embeddings = |second_embeddings = ", sentences: [1]}
       - {match: "compute_method_loss|compute_embedding_standard_deviation", sentences: [2]}
     narration:
-      - "Without second views, the forward pass of the model only encodes the images, as the evaluation and the export do."
+      - "Without second views, the forward pass of the model only encodes the images into representations and embeddings; the evaluation calls represent instead, and the export keeps the backbone and its pooling, both stopping before the projection head."
       - "With them, it concatenates both views, encodes them in one pass and splits the embeddings at N."
       - "Then it computes the loss of the method, and adds the standard deviation of the first embeddings, which watches the collapse."
 

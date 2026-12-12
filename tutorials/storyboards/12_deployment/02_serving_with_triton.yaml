@@ -31,6 +31,8 @@ references:
   - "vision_training/deployment/triton_server.py · load_served_model"
   - "scripts/deployment/benchmark_serving_formats.py · time_first_requests"
   - "documentation/architecture_benchmarking/serving_benchmark_plan.md"
+  - "documentation/reference/control_panel_reference.md"
+  - "vision_training/control_panel/inference_worker.py"
   - "README.md"
 scenes:
   - kind: title_card
@@ -63,6 +65,7 @@ scenes:
       - "The served models folder next to the file, where the export installs its models by default, is mounted as the model repository."
       - "IPC host shares the shared memory of the machine, so that a client can write its images there instead of copying them into every request."
       - "The command starts Triton without a model control mode: every model of the repository is loaded at start, and a new export is served at the next start of the server."
+      - "If you would rather watch the server from a browser, the serving page of the control panel shows this container, its health and the statistics of its models, and starts, stops or restarts it after a confirmation."
 
   - kind: html
     page: diagram
@@ -135,6 +138,7 @@ scenes:
       - "Use shared memory switches its requests from gRPC to the shared memory region, which the third chapter shows is decisive for large images."
       - "It sends {{deployment.run_inference.timed_requests:,}} timed requests, one at a time from one client, after {{deployment.run_inference.warmup_requests:words}} untimed ones: with one request in flight, the dynamic batcher never forms a batch larger than one."
       - "Those warm-up requests absorb the TensorRT engine build of batches of one image only, and its in-process reference is the eager PyTorch model on the GPU, not the TorchScript file."
+      - "To see predictions rather than a throughput, the inference page of the control panel loads a checkpoint, or its averaged weights, in a worker process and draws its outputs on images sent from the browser, a folder or the test split."
 
   - kind: html
     page: diagram

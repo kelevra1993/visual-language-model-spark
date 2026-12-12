@@ -1,6 +1,7 @@
 # Export and deployment, chapter 1: the export and its checks: the settings of export_model.py, the steps of
-# export_experiment (inference model, input contract, reference outputs, staging folder, every format checked against
-# the eager model, install_staged_models), the batches the exports are traced and checked on, the comparison tolerances
+# export_experiment (the checkpoint and its iteration read once, inference model, input contract, reference outputs,
+# staging folder, every format checked against the eager model, install_staged_models), the batches the exports are
+# traced and checked on, the comparison tolerances
 # of every task and the TensorRT engine check (FP16 overflow scan, engine run by a temporary Triton unless
 # --skip_tensorrt_check, engines accepted within the TF32 or FP16 roundings of the eager model), the config.pbtxt the
 # export writes, the input contract
@@ -37,6 +38,7 @@ references:
   - "vision_training/deployment/tensorrt_check.py · derive_precision_tolerances"
   - "vision_training/deployment/tensorrt_check.py · check_tensorrt_engine"
   - "vision_training/evaluation/checkpoint_evaluation.py · find_evaluation_file"
+  - "vision_training/trainers/checkpointing.py · get_checkpoint_iteration"
   - "vision_training/deployment/frame_selection_deployment.py · build_decoding_settings"
   - "vision_training/deployment/frame_selection_decoder_backend.py"
   - "vision_training/models/classification/inference_classifier.py · InferenceClassifier.set_logit_temperature"
@@ -78,26 +80,27 @@ scenes:
     title: "What export_experiment does"
     code_reference: "vision_training/deployment/export_model.py · export_experiment"
     elements:
-      - {type: box, box: [20, 10, 420, 170], text: "checkpoint\nWeights/Iteration_<n>/\ntrained or EMA weights", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [20, 10, 420, 170], text: "checkpoint\nWeights/Iteration_<n>/\ntrained or EMA weights", font: diagram_small, outline: blue, highlight: [0, 1]}
       - {type: arrow, points: [[428, 90], [452, 90]]}
       - {type: box, box: [460, 10, 860, 170], text: "inference model\nbuild_inference_model\nnormalization inside", font: diagram_small, outline: blue, highlight: [0]}
       - {type: arrow, points: [[868, 90], [892, 90]]}
-      - {type: box, box: [900, 10, 1300, 170], text: "input contract\nbuild_input_contract\nstops before any file", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1308, 90], [1332, 90]], appear: 2}
-      - {type: box, box: [1340, 10, 1740, 170], text: "reference outputs\ncheck batch, TF32 off\nthe eager model on CUDA", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [20, 215, 1740, 525], fill: null, outline: border, appear: 3}
-      - {type: text, position: [40, 245], text: "staging folder {{constant:vision_training/deployment/export_model.py#STAGING_FOLDER_PREFIX}}<random>/, next to the model repository", font: diagram_small, colour: dim, anchor: lm, appear: 3}
-      - {type: box, box: [40, 280, 560, 390], text: "TorchScript: torch.jit.trace\nmodel.pt, or model_fp16.pt", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
-      - {type: box, box: [40, 405, 560, 515], text: "ONNX: dynamo export\nmodel.onnx + model.onnx.data\ndebugging metadata removed", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
-      - {type: arrow, points: [[568, 335], [612, 335]], appear: 3}
-      - {type: arrow, points: [[568, 460], [612, 460]], appear: 3}
-      - {type: box, box: [620, 280, 1140, 390], text: "torch.jit.load on CUDA", font: diagram_small, outline: aqua, appear: 3}
-      - {type: box, box: [620, 405, 1140, 515], text: "ONNX Runtime on the CPU", font: diagram_small, outline: aqua, appear: 3}
-      - {type: box, box: [1180, 280, 1720, 515], text: "config.pbtxt, preprocessing.json\nthe files of the task: class or\nscore thresholds, keypoint channels\n\ncompared with the reference\nwithin the tolerances of the task", font: diagram_small, outline: yellow, appear: 3, highlight: [4, 5, 6]}
-      - {type: box, box: [20, 570, 860, 730], text: "every format matches: install_staged_models\n<model>_<format>/<version>/ replaced whole\nother versions kept", font: diagram_small, outline: aqua, appear: 7, highlight: [7]}
-      - {type: box, box: [900, 570, 1740, 730], text: "one format differs: RuntimeError\nthe served models left as they were\nthe staging folder removed", font: diagram_small, outline: red, appear: 7, highlight: [7]}
+      - {type: box, box: [900, 10, 1300, 170], text: "input contract\nbuild_input_contract\nstops before any file", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1308, 90], [1332, 90]], appear: 3}
+      - {type: box, box: [1340, 10, 1740, 170], text: "reference outputs\ncheck batch, TF32 off\nthe eager model on CUDA", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 215, 1740, 525], fill: null, outline: border, appear: 4}
+      - {type: text, position: [40, 245], text: "staging folder {{constant:vision_training/deployment/export_model.py#STAGING_FOLDER_PREFIX}}<random>/, next to the model repository", font: diagram_small, colour: dim, anchor: lm, appear: 4}
+      - {type: box, box: [40, 280, 560, 390], text: "TorchScript: torch.jit.trace\nmodel.pt, or model_fp16.pt", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+      - {type: box, box: [40, 405, 560, 515], text: "ONNX: dynamo export\nmodel.onnx + model.onnx.data\ndebugging metadata removed", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+      - {type: arrow, points: [[568, 335], [612, 335]], appear: 4}
+      - {type: arrow, points: [[568, 460], [612, 460]], appear: 4}
+      - {type: box, box: [620, 280, 1140, 390], text: "torch.jit.load on CUDA", font: diagram_small, outline: aqua, appear: 4}
+      - {type: box, box: [620, 405, 1140, 515], text: "ONNX Runtime on the CPU", font: diagram_small, outline: aqua, appear: 4}
+      - {type: box, box: [1180, 280, 1720, 515], text: "config.pbtxt, preprocessing.json\nthe files of the task: class or\nscore thresholds, keypoint channels\n\ncompared with the reference\nwithin the tolerances of the task", font: diagram_small, outline: yellow, appear: 4, highlight: [5, 6, 7]}
+      - {type: box, box: [20, 570, 860, 730], text: "every format matches: install_staged_models\n<model>_<format>/<version>/ replaced whole\nother versions kept", font: diagram_small, outline: aqua, appear: 8, highlight: [8]}
+      - {type: box, box: [900, 570, 1740, 730], text: "one format differs: RuntimeError\nthe served models left as they were\nthe staging folder removed", font: diagram_small, outline: red, appear: 8, highlight: [8]}
     narration:
       - "Export experiment loads the checkpoint, trained or averaged weights, and wraps it in the inference model of its task, which keeps the input normalization inside the graph."
+      - "Given no iteration, it takes the last saved checkpoint once, at the start, and every later step uses that iteration, so that a run still training can save newer ones while it is exported."
       - "Before any file is written, it builds the input contract of the run, so that a run whose preprocessing the contract cannot describe stops right there."
       - "It then switches TF32 off, since PyTorch would otherwise run the reference convolutions at about three significant digits, and computes the eager outputs of a random check batch."
       - "Every format is exported into a staging folder next to the repository, outside the folder Triton reads: the TorchScript trace is run again by torch jit load on the GPU, the ONNX graph by ONNX Runtime on the CPU."
@@ -254,14 +257,15 @@ scenes:
         source: {file: "figures:deployment/listings/decoder_outputs.txt"}
         highlights:
           - {match: "selected_frames|low_confidence", sentences: [4]}
-      - {type: text, position: [880, 640], text: "both tasks: the files of the evaluation of the exported checkpoint, from Checkpoint_Evaluation/ when Evaluation/ holds one too", font: diagram_small, colour: dim, anchor: mm, appear: 5, highlight: [5]}
+      - {type: text, position: [880, 625], text: "both tasks: the files of the evaluation of the exported checkpoint and weights (EMA/ for the averaged ones),\nfrom Checkpoint_Evaluation/ when Evaluation/ holds one too", font: diagram_small, colour: dim, anchor: mm, align: center, appear: 5, highlight: [5, 6]}
     narration:
       - "A classifier exported with use saved temperature divides its logits by the temperature saved on the explorer page of the exported checkpoint, so the softmax is inside the served model."
       - "The thresholds found at that temperature are copied next to the model as class thresholds json; without the setting, the temperature is one and no thresholds are deployed."
       - "Suppose you deploy a frame selector: its network returns probabilities per frame, so the export adds a decoder run by the Python backend of Triton, with the decoding settings of the run."
       - "One ensemble per format chains the network and the decoder, and it is the ensemble that clients query."
       - "They receive the selected frames, their probabilities, a low confidence flag from the thresholds of the evaluation, and the candidate frames."
-      - "Both extras read the files of the evaluation of the exported iteration; when the training and the checkpoint evaluation script both wrote one, the export takes that of the script and names both in a yellow line."
+      - "Both extras read the files of the evaluation of the exported iteration and weights, those of the averaged weights in their EMA folder."
+      - "When the training and the checkpoint evaluation script both wrote one, the export takes that of the script and names both in a yellow line."
 
   - kind: html
     page: diagram

@@ -15,6 +15,7 @@ voice: {name: af_heart, language: en-us}
 figures: [frame_selection]
 references:
   - "vision_training/trainers/frame_selection_trainer.py · FrameSelectionTrainer"
+  - "vision_training/trainers/frame_selection_trainer.py · FrameSelectionTrainer.load_model"
   - "vision_training/data/synthetic/create_synthetic_dataset.py · generate_selection_sequence"
   - "vision_training/models/sequence/frame_selector.py · FrameSelector"
   - "vision_training/configuration_processing/sequence_checks.py · check_selection_configuration"
@@ -154,9 +155,9 @@ scenes:
       - {type: box, box: [740, 300, 1740, 410], text: "ClassificationHead on every frame\nDropout · Linear({{frame_selection.model.temporal_feature_size}}, {{frame_selection.run.head_hidden_units}}) · ReLU · Dropout · Linear({{frame_selection.run.head_hidden_units}}, {{frame_selection.dataset.class_count}})", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: arrow, points: [[740, 355], [685, 355]], appear: 2}
       - {type: box, box: [360, 300, 680, 410], text: "class_logits\n[{{frame_selection.run.batch_size}}, T, {{frame_selection.dataset.class_count}}]", font: diagram_small, outline: violet, appear: 2}
-      - {type: box, box: [20, 300, 300, 410], text: "wanted_class_mask\n{{frame_selection.model.wanted_class_mask}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [20, 300, 300, 410], text: "wanted_class_mask\n{{frame_selection.model.wanted_class_mask}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3, 4]}
       # Parameters of the trained model
-      - {type: text, position: [20, 470], text: "Parameters of the trained model", font: diagram_bold, appear: 4}
+      - {type: text, position: [20, 470], text: "Parameters of the trained model", font: diagram_bold, appear: 5}
       - type: bars
         box: [20, 520, 1180, 700]
         orientation: horizontal
@@ -166,13 +167,14 @@ scenes:
         labels: ["Backbone", "GRU", "Head"]
         value_labels: ["{{frame_selection.model.backbone_parameters:,}}", "{{frame_selection.model.temporal_parameters:,}}", "{{frame_selection.model.head_parameters:,}}"]
         colours: [blue, aqua, violet]
-        appear: 4
-      - {type: box, box: [1260, 540, 1740, 680], text: "{{frame_selection.model.total_parameters:,}} parameters\n{{frame_selection.model.total_megabytes:.2f}} MB", font: diagram_bold, outline: yellow, appear: 4}
+        appear: 5
+      - {type: box, box: [1260, 540, 1740, 680], text: "{{frame_selection.model.total_parameters:,}} parameters\n{{frame_selection.model.total_megabytes:.2f}} MB", font: diagram_bold, outline: yellow, appear: 5}
     narration:
       - "A batch of {{frame_selection.run.batch_size}} sequences of {{frame_selection.dataset.image_size}} pixel frames goes through the encoder of the frames of the sequence labeler: the backbone gives {{frame_selection.model.backbone_channels}} channels of {{frame_selection.model.backbone_map_size}} by {{frame_selection.model.backbone_map_size}}, averaged into {{frame_selection.model.frame_feature_size}} values per frame."
       - "The bidirectional GRU of {{frame_selection.run.temporal_hidden_size}} units per direction gives {{frame_selection.model.temporal_feature_size}} values per frame, every frame seen with the whole sequence."
       - "The head maps them to {{frame_selection.dataset.class_count:words}} logits per frame: unselected, circle, triangle and star."
       - "The frame selector adds the wanted class mask, a buffer of ones with zero on the unselected class, set by the trainer and saved with the weights, so that an exported model knows its unselected class without any labels file."
+      - "Since the unselected category leaves no run name token, the trainer checks every checkpoint it loads, to resume or to evaluate, and stops when its mask marks another unselected class than the configuration."
       - "That is {{frame_selection.model.backbone_parameters:,}} parameters in the backbone, {{frame_selection.model.temporal_parameters:,}} in the GRU and {{frame_selection.model.head_parameters:,}} in the head: {{frame_selection.model.total_parameters:,}} in all."
 
   - kind: html
@@ -218,12 +220,12 @@ scenes:
       - {text: "Unmapped categories become unselected frames", sentences: [2]}
       - {text: "A sequence with another count stops the launch", sentences: [3]}
       - {text: "The network of M2M, with a bidirectional GRU", sentences: [4]}
-      - {text: "wanted_class_mask saved with the weights", sentences: [5]}
+      - {text: "wanted_class_mask saved with the weights, checked at every load", sentences: [5]}
     narration:
       - "To recap: frame selection picks exactly frames per class frames for every wanted class, for when that count is known and the right frame depends on the rest of its sequence."
       - "Every class of the mapping is wanted except the category named by Selection unselected category, which is never chosen."
       - "A category left out of the label mapping turns its frames into unselected ones, so a wanted class missing from the mapping drops out of the selection."
       - "Every sequence must hold exactly that count of frames of every wanted class, since the decoding always picks that many; any other count stops the launch."
       - "The model is the network of the sequence labeling, its GRU kept bidirectional so that every frame is also compared with the frames after it."
-      - "The wanted class mask is saved with the weights, so that an exported model knows its unselected class without any labels file."
+      - "The wanted class mask is saved with the weights, so that an exported model knows its unselected class without any labels file, and a checkpoint marking another one than the configuration stops when loaded."
       - "The next chapter covers the two losses that train it and the two decodings that read it, on the real probabilities of the README run."
