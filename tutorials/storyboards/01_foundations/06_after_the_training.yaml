@@ -198,7 +198,7 @@ scenes:
       - {type: text, position: [40, 100], text: "├── vision_training/", font: diagram_monospace, anchor: ls, highlight: [0]}
       - {type: text, position: [40, 150], text: "│   ├── main.py · configurations/ · configuration_processing/ · core/", font: diagram_monospace, anchor: ls, highlight: [0]}
       - {type: text, position: [40, 200], text: "│   ├── data/ · models/ · losses/ · trainers/", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [40, 250], text: "│   └── evaluation/ · tracking/ · deployment/ · utilities/", font: diagram_monospace, anchor: ls, highlight: [0]}
+      - {type: text, position: [40, 250], text: "│   └── evaluation/ · tracking/ · deployment/ · control_panel/ · utilities/", font: diagram_monospace, anchor: ls, highlight: [0]}
       - {type: text, position: [40, 300], text: "├── pretrained_models/", font: diagram_monospace, anchor: ls, highlight: [1]}
       - {type: text, position: [40, 350], text: "├── scripts/", font: diagram_monospace, anchor: ls, highlight: [2]}
       - {type: text, position: [40, 400], text: "│   └── evaluation/ · embedding/ · deployment/ · data/ · models/ · configuration_processing/", font: diagram_monospace, anchor: ls, highlight: [2]}
@@ -208,8 +208,8 @@ scenes:
       - {type: text, position: [40, 600], text: "├── tutorials/", font: diagram_monospace, anchor: ls, highlight: [3]}
       - {type: text, position: [40, 650], text: "└── README.md · pyproject.toml · uv.lock", font: diagram_monospace, anchor: ls}
     narration:
-      - "To find your way, the training framework holds the entry point, the configurations, the data, the models and losses, the trainers, the evaluation, the tracking and the deployment."
-      - "The pre-trained models folder holds the list of the shared models, and receives each one when a training downloads it."
+      - "To find your way, the training framework holds the entry point, the configurations, the data, the models and losses, the trainers, the evaluation, the tracking, the deployment and the control panel."
+      - "The pre-trained models folder holds the list of the models shared on a Google Drive folder, and receives each one when a training downloads it."
       - "Next to them, the scripts folder holds the evaluation, comparison, clustering and serving benchmark scripts, the tests mirror the framework, and the documentation keeps the reference documents, the benchmark and one run of every task followed function by function."
       - "And the tutorials folder rebuilds these videos from the repository alone, small copies of their runs included, so that they follow the code."
 
@@ -219,7 +219,7 @@ scenes:
       - {text: "One configuration file per run, its name and folder written by the run", sentences: [0]}
       - {text: "One training loop, scheduled in iterations", sentences: [1]}
       - {text: "One data pipeline and one augmentation code", sentences: [2]}
-      - {text: "One backbone with its modules, shared by the {{foundations.repository.task_count}} tasks", sentences: [3]}
+      - {text: "One backbone design with its modules, for the {{foundations.repository.task_count}} tasks", sentences: [3]}
       - {text: "One optimization step, its schedule and averaged weights", sentences: [4]}
       - {text: "Evaluation, comparison, clustering and export scripts", sentences: [5]}
     narration:

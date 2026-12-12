@@ -1,10 +1,11 @@
-# Foundations, chapter 4: the backbone shared by every task: its configuration section, the layers of a convolution
-# block, what the trained blocks compute, the modules (squeeze and excitation, residual shortcuts and their pairs,
-# inception), the receptive field, where the parameters are, the transfer of a trained backbone (into a deeper backbone
-# too), and what the benchmark measured. The model is the one of the classification run of tutorial_sources.yaml, read by
-# tutorials/figures/foundations (listings.py for its blocks and summaries, backbone_activations.py for its feature maps
-# and gates, backbone_transfer.py for the launch of a deeper backbone started from it, benchmark.py for the benchmark
-# charts); the block drawn layer by layer is its third block (listings.example_block).
+# Foundations, chapter 4: the backbone design of every task: its configuration section, the layers of a convolution
+# block, what the trained blocks compute, the modules (squeeze and excitation, residual shortcuts, their pairs and
+# projections, BN-Inception), the receptive field, where the parameters are, the transfer of a trained backbone (into a
+# deeper backbone too), and what the benchmark measured. The model is the one of the classification run of
+# tutorial_sources.yaml, read by tutorials/figures/foundations (listings.py for its blocks and summaries,
+# backbone_activations.py for its feature maps and gates, backbone_transfer.py for the launch of a deeper backbone
+# started from it, benchmark.py for the benchmark charts); the block drawn layer by layer is its third block
+# (listings.example_block).
 series: foundations
 series_title: "Foundations"
 chapter: 4
@@ -51,13 +52,14 @@ scenes:
       - {key: Backbone.normalization.feature_map_normalization, sentences: [2]}
       - {key: Backbone.modules.residual_nets, sentences: [3]}
       - {key: Backbone.modules.residual_nets_v2, sentences: [3]}
+      - {key: Backbone.modules.residual_projections, sentences: [3]}
       - {key: Backbone.modules.inception, sentences: [3]}
       - {key: Backbone.modules.squeeze_and_excite, sentences: [3]}
     narration:
       - "The convolutions list the blocks in order: every entry gives the number of convolution layers of a block, then the filters of each of its layers."
       - "Every block ends with a {{foundations.listings.pooling_size:words}} by {{foundations.listings.pooling_size:words}} max pooling, but the last one while last max pooling is false, which gives this backbone a stride of {{foundations.listings.final_stride}}."
       - "The input normalization maps the pixels to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}}, and the feature map normalization follows every convolution: batch, layer or none, the batch statistics following the training batches at a fixed momentum of {{constant:vision_training/models/components/convolution_block.py#BATCH_NORMALIZATION_MOMENTUM}}."
-      - "The modules switch on the residual shortcuts, their pre-activation placement, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, and squeeze and excitation; every one of them enters the run name."
+      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, and squeeze and excitation; every one of them enters the run name."
 
   - kind: html
     page: diagram
@@ -217,7 +219,8 @@ scenes:
     page: 01_foundations/residual_pairs
     title: "The shortcuts of this run"
     code_reference: "vision_training/models/components/convolution_block.py · ConvolutionBlock.count_residual_additions"
-    # The two maps a shortcut adds, the two layers of the blocks without a pair, and the example block of three layers
+    # The two maps a shortcut adds, the two layers of the blocks without a pair, and the example block of three layers;
+    # the last two sentences, about Backbone.modules.residual_projections, are spoken with every block undimmed again
     literal_numbers: [two, three]
     data:
       blocks: "{{foundations.listings.block_table}}"
@@ -242,13 +245,15 @@ scenes:
       - "The first block never has one, and blocks {{foundations.listings.non_residual_blocks}} change the channels with only two layers, so only blocks {{foundations.listings.residual_blocks}} add a shortcut in this run."
       - "A block of three layers that changes the channels keeps one pair, over its last two layers."
       - "Should you need to know which blocks of a run add a shortcut, read the backbone summary printed at launch, which names them block by block."
+      - "To put every layer in a pair, residual projections pass the block input through a one by one convolution and a normalization, which bring it to the new channels."
+      - "The first pair then starts from the block input, so the blocks of two layers changing the channels add a shortcut too; the projections need the original placement, and the run name says RESP instead of RES."
 
   - kind: html
     page: diagram
     title: "Inception modules"
     code_reference: "vision_training/models/components/inception.py · InceptionConvolution"
-    # The four branches of Inception with their kernels and shares of the filters (inception.py), on an example layer
-    # of 64 filters
+    # The four branches of the BN-Inception module with their kernels and shares of the filters, and the five by five
+    # extent of the double three by three branch (InceptionConvolution of inception.py), on an example layer of 64 filters
     literal_numbers: [four, three, five, eight, "64", "16", "32", "8", "1×1", "3×3", "5×5"]
     elements:
       - {type: text, position: [20, 44], text: "inception: True · a layer of 64 filters", font: diagram_bold, anchor: ls}
@@ -258,12 +263,12 @@ scenes:
       - {type: arrow, points: [[208, 370], [290, 370], [290, 455], [372, 455]], appear: 0}
       - {type: arrow, points: [[208, 370], [290, 370], [290, 625], [372, 625]], appear: 0}
       - {type: box, box: [380, 70, 640, 160], text: "1×1 conv\n16 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
-      - {type: box, box: [380, 240, 640, 330], text: "1×1 conv\nreduction", font: diagram_small, outline: blue, appear: 0}
+      - {type: box, box: [380, 240, 640, 330], text: "1×1 reduction\nnorm · ReLU", font: diagram_small, outline: blue, appear: 0, highlight: [3]}
       - {type: arrow, points: [[648, 285], [712, 285]], appear: 0}
       - {type: box, box: [720, 240, 980, 330], text: "3×3 conv\n32 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
-      - {type: box, box: [380, 410, 640, 500], text: "1×1 conv\nreduction", font: diagram_small, outline: blue, appear: 0}
+      - {type: box, box: [380, 410, 640, 500], text: "1×1 reduction\nnorm · ReLU", font: diagram_small, outline: blue, appear: 0, highlight: [3]}
       - {type: arrow, points: [[648, 455], [712, 455]], appear: 0}
-      - {type: box, box: [720, 410, 980, 500], text: "two 3×3 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
+      - {type: box, box: [720, 410, 980, 500], text: "double 3×3 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1, 3, 4]}
       - {type: box, box: [380, 580, 640, 670], text: "3×3 max\npooling", font: diagram_small, appear: 0}
       - {type: arrow, points: [[648, 625], [712, 625]], appear: 0}
       - {type: box, box: [720, 580, 980, 670], text: "1×1 conv\n8 filters", font: diagram_small, outline: blue, appear: 0, highlight: [1]}
@@ -276,10 +281,11 @@ scenes:
       - {type: box, box: [1620, 320, 1750, 420], text: "layer\noutput", font: diagram_small, appear: 1}
       - {type: text, position: [1180, 690], text: "INCEPTION_STARTING_BLOCK = {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", font: diagram_monospace, anchor: lm, appear: 2, highlight: [2]}
     narration:
-      - "With inception on, every layer replaces its convolution with four branches side by side: a one by one convolution, a three by three convolution and two stacked three by three convolutions after a one by one reduction, and a max pooling followed by a one by one convolution."
+      - "With inception on, every layer replaces its convolution with four branches side by side: a one by one convolution, a three by three and a double three by three convolution, each after a one by one reduction, and a max pooling followed by a one by one convolution."
       - "The branches share the filters of the layer, a quarter, a half, an eighth and an eighth, and their outputs are concatenated, so the number of filters must be a multiple of eight."
       - "Inception always starts at block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}, the blocks before it keeping their plain convolutions, and it adds the token INC{{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}} to the run name."
-      - "As in the batch normalized version of inception, the reductions and the first of the two stacked convolutions are normalized like the block, and the two stacked convolutions cover the same five by five pixels as a single five by five convolution, with fewer weights."
+      - "As in the batch normalized version of inception, the reductions and the first convolution of the double branch are followed by the normalization of the block and a ReLU, while the last convolution of every branch is not, the block normalizing and activating the concatenated output."
+      - "The double three by three branch sees the same five by five pixels as the single five by five convolution of the original inception, with fewer weights."
 
   - kind: html
     page: 01_foundations/receptive_field
@@ -332,7 +338,7 @@ scenes:
       - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [3]}
     narration:
       - "Say you want to reuse another run: the backbone, like most other components, can start from its weights, the experiment folder naming that run folder, and the iteration the checkpoint, null taking the last one."
-      - "It can also name a model shared by the repository, in its pre-trained models folder: a new training downloads it when it is missing or older than the published one."
+      - "It can also name a model shared by the repository, in its pre-trained models folder: a new training downloads it from the shared Google Drive folder when it is missing or older than the published one."
       - "The backbone needs the same blocks, modules and normalization as its source, or the first blocks of a deeper one, like the stem of the keypoint detector; the image size and the task may differ."
       - "Freeze keeps the loaded weights and batch statistics fixed, freeze normalization parameters fixes only the scale and shift of their normalization layers, and the learning rate multiplier lets them learn at another speed than the new layers."
       - "The transfer adds PT to the run name, with FRZ when frozen and FBN for the fixed normalization; the multiplier gives no token, so it can change when the run resumes."
@@ -417,15 +423,15 @@ scenes:
     items:
       - {text: "The backbone section lists the blocks: layers and filters, a max pooling after every block", sentences: [0]}
       - {text: "A layer: convolution, normalization, ReLU, then squeeze and excitation", sentences: [1]}
-      - {text: "Shortcuts add the input of a pair of layers, shifted when the channels change", sentences: [2]}
+      - {text: "Shortcuts add the input of a pair of layers, shifted or projected when the channels change", sentences: [2]}
       - {text: "Inception splits every layer into four branches from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", sentences: [3]}
       - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [4]}
-      - {text: "A trained or shared backbone starts another run, a deeper one keeping its extra blocks random", sentences: [5]}
+      - {text: "A trained run or a published model starts the backbone, a deeper one keeping its extra blocks random", sentences: [5]}
     narration:
       - "To recap: the convolutions of the backbone section list the blocks with their layers and filters, and a max pooling ends every block but the last while last max pooling is false."
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
-      - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels; the backbone summary of every launch names the blocks with a shortcut."
+      - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels, unless residual projections bring the block input to the new channels."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
       - "{{foundations.listings.last_block_parameter_share:percent}} of the parameters of this backbone sit in its last block, and compute receptive field in the diagnosis modes prints what every block sees."
-      - "A trained or shared backbone can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
+      - "The backbone of a trained run or of a model published by the repository can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."

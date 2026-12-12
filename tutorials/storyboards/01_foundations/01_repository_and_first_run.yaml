@@ -21,6 +21,9 @@ references:
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "scripts/evaluation/evaluate_checkpoint.py"
   - "documentation/task workflows/classification_workflow.md"
+  - "vision_training/control_panel/serve_control_panel.py"
+  - "documentation/reference/control_panel_reference.md"
+  - "pretrained_models/manifest.json"
 scenes:
   - kind: title_card
     heading: "The repository and a first run"
@@ -34,20 +37,20 @@ scenes:
 
   - kind: html
     page: diagram
-    title: "{{foundations.repository.task_count}} tasks on one backbone"
+    title: "{{foundations.repository.task_count}} tasks on one backbone design"
     code_reference: "vision_training/models/backbones/backbone.py · Backbone"
     elements:
       # Inputs on the left, the image from the start, the sequences and pairs with the sequence tasks
       - {type: box, box: [40, 90, 330, 200], text: "Image", font: diagram_bold, outline: blue}
       - {type: box, box: [40, 320, 330, 430], text: "Sequence\nof frames", font: diagram_bold, outline: aqua, appear: 2}
       - {type: box, box: [40, 550, 330, 660], text: "Pair\nbefore, after", font: diagram_bold, outline: aqua, appear: 2}
-      # Shared backbone: blocks halving the resolution while the channels grow
+      # One backbone design: blocks halving the resolution while the channels grow
       - {type: cuboid, box: [430, 255, 520, 495], depth: 12, fill: blue}
       - {type: cuboid, box: [565, 285, 635, 465], depth: 22, fill: blue}
       - {type: cuboid, box: [680, 310, 730, 440], depth: 32, fill: blue}
       - {type: cuboid, box: [770, 330, 805, 420], depth: 42, fill: blue}
       - {type: cuboid, box: [845, 345, 870, 405], depth: 52, fill: blue}
-      - {type: text, position: [665, 530], text: "Shared backbone", font: diagram_bold, anchor: ma}
+      - {type: text, position: [665, 530], text: "One backbone design", font: diagram_bold, anchor: ma}
       - {type: text, position: [665, 572], text: "convolution blocks with optional\nsqueeze-and-excitation, residual\nand inception modules", font: diagram_small, colour: dim, anchor: ma, align: center}
       - {type: arrow, points: [[330, 145], [420, 320]], colour: blue}
       - {type: arrow, points: [[330, 375], [420, 375]], colour: aqua, appear: 2}
@@ -71,7 +74,7 @@ scenes:
       - {type: box, box: [1050, 630, 1730, 700], text: "SSL · self-supervised: the backbone without labels", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
       - {type: arrow, points: [[1050, 665], [880, 665], [880, 425]], colour: violet, appear: 3, highlight: [3], label: "pre-trained\nweights", label_position: [965, 610]}
     narration:
-      - "Every task of the repository shares one convolutional backbone, one training loop, one configuration format, one evaluation report and one export to Triton."
+      - "Every task of the repository builds on one convolutional backbone design, each run training its own weights, and shares one training loop, one configuration format, one evaluation report and one export to Triton."
       - "The image tasks put a head on that backbone: pooling and a fully connected head for classification, region proposals and ROI Align for detection and instance masks, a high resolution network for keypoints, and a U-Net decoder for segmentation."
       - "The sequence tasks run the backbone on every frame, then a temporal module: one class per sequence, per frame, per pair of sequences, or the frames to select."
       - "And the self-supervised task trains the backbone without any label, so that every other task can start from its weights."
@@ -90,6 +93,7 @@ scenes:
           - "trainers/                 base trainer, one per task"
           - "evaluation/               metrics and reports"
           - "deployment/               export, Triton"
+          - "control_panel/            all of it from a browser"
       - heading: "around it"
         lines:
           - "scripts/        evaluation and tools"
@@ -101,9 +105,10 @@ scenes:
           - "tutorials/      these videos"
           - "README.md       commands of every task"
     narration:
-      - "The training framework is one package: its main module is the entry point of every training, and every task adds its trainer, dataset, model, loss and metrics to the matching folders."
+      - "The training framework is one package: its main module is the entry point of every training, and every task adds its trainer, data set, model, loss and metrics to the matching folders."
+      - "Its control panel serves one page to work from a browser rather than from terminals: it writes and launches the configurations, follows the runs, and evaluates, exports and serves them."
       - "Around it, the scripts evaluate and compare runs and hold the other tools, the tests mirror the package, and the documentation holds the benchmark results, the suggested improvements not made yet, and one workflow document per task that follows a real run function by function."
-      - "The pre-trained models folder receives the models shared with the users of the repository, which a training downloads when its configuration names one."
+      - "The pre-trained models folder receives the models shared with the users of the repository, which a training downloads from a shared Google Drive folder when its configuration names one."
       - "The README keeps the commands, from the synthetic data of every task to the export, and the reference documents of the documentation folder give the details: the keys, the outputs, the metrics and the tools."
 
   - kind: terminal
@@ -112,7 +117,7 @@ scenes:
     lines:
       - {role: comment, text: "# The environment pinned by uv.lock"}
       - {role: command, text: "uv sync"}
-      - {role: comment, text: "# A synthetic dataset: its task and its folder given as arguments"}
+      - {role: comment, text: "# A synthetic data set: its task and its folder given as arguments"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification --output_folder=~/Data/classifier_data/synthetic_shapes"}
       - {role: comment, text: "# A training: its only argument is the path of its configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_shapes.yaml\""}
@@ -255,7 +260,7 @@ scenes:
       - "At launch, the trainer prints the run name, then its folders and files as clickable links, and the pre-trained backbone the run starts from."
       - "Then every split with its images and categories, and the length of one epoch in iterations, the only place where epochs appear."
       - "Then the training settings: the batch size, the iterations, how often checkpoints are saved and evaluated, the learning rate and the optimizer."
-      - "Below this panel come the architecture of the model, the parameters of each of its parts, and the Export Sizes panel: the size of every file the model is turned into, from its exports to its checkpoints, estimated at launch, before any export."
+      - "Below this panel come the architecture of the model, then the Export Sizes panel: the parameters of the model and the size of every file it is turned into, from its exports to its checkpoints, estimated before any export."
 
   - kind: html
     page: diagram
@@ -312,7 +317,7 @@ scenes:
   - kind: summary
     title: "Recap"
     items:
-      - {text: "{{foundations.repository.task_count}} tasks: one backbone, one loop, one configuration format, one report", sentences: [0]}
+      - {text: "{{foundations.repository.task_count}} tasks: one backbone design, one loop, one configuration format, one report", sentences: [0]}
       - {text: "uv sync, then every script as a module from the repository root", sentences: [1]}
       - {text: "One YAML file per run, checked at launch or by check_configuration", sentences: [2]}
       - {text: "Iterations, not epochs", sentences: [3]}
