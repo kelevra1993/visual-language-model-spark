@@ -41,9 +41,11 @@ scenes:
     code_reference: "vision_training/losses/sequence_losses.py · compute_frame_selection_loss"
     # A weight of zero leaves the selection loss out
     literal_numbers: ["zero"]
+    # The excerpt starts at the log-odds, so that it fits the card
     source:
       file: vision_training/losses/sequence_losses.py
       function: compute_frame_selection_loss
+      start: "# Log-odds of every class against the unselected class"
     highlights:
       - {match: "log_softmax", sentences: [1, 3]}
       - {match: "unselected_logits = |log_odds = ", sentences: [2, 5]}

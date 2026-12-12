@@ -155,6 +155,8 @@ scenes:
       function: build_decoding_settings
       start: "thresholds_path = find_evaluation_file"
       end: "class_names = \\[str\\(class_index\\)"
+    # Smaller font, so that the excerpt with both branches of the thresholds fits the card
+    font_size: 16
     highlights:
       - {match: "find_evaluation_file\\(", sentences: [0, 1]}
       - {match: "use_averaged_weights=use_averaged_weights", sentences: [3]}

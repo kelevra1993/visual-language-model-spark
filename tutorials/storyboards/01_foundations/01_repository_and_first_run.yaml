@@ -148,7 +148,7 @@ scenes:
       file: vision_training/configurations/classification/configuration_synthetic_shapes.yaml
       keys: [ExperimentConfiguration.task, ExperimentConfiguration.weight_saving_iterations,
              ExperimentConfiguration.number_iterations, ExperimentConfiguration.validation_iteration_ratio, Optimization.optimizer,
-             Distillation.teacher_experiment_folder, Data.image_settings, Backbone.input_channels, ClassificationHead.output_mode]
+             Distillation.teacher_experiment_folder, Data.image_settings.size, Backbone.input_channels, ClassificationHead.output_mode]
       comments: false
     highlights:
       - {match: "^(ExperimentConfiguration|Optimization|Distillation|Data|Backbone|ClassificationHead):", sentences: [0]}
