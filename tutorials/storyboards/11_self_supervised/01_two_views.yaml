@@ -31,7 +31,7 @@ scenes:
     # The two views of the methods, and the number of the chapter in the footnote
     literal_numbers: ["two", "1"]
     narration:
-      - "The self-supervised task, SSL, trains the shared backbone without a single label, from two random views of every image."
+      - "The self-supervised task, SSL, trains the backbone without a single label, from two random views of every image."
       - "This chapter covers what it is for, how a run is launched, the keys of its views and of its projection head, the checks at launch and its run name."
 
   - kind: html
@@ -149,15 +149,17 @@ scenes:
     source:
       file: vision_training/data/augmentations.py
       function: DataAugmenter.create_views
-      start: "# Every view of the batch drawn"
+      start: "# Windows in whole pixels"
     highlights:
       - {match: "return views", sentences: [0]}
-      - {match: "for view_index in|for image in", sentences: [1]}
+      - {match: "for view_index in", sentences: [1]}
       - {match: "view_index=view_index", sentences: [1]}
-      - {match: "with torch.autocast", sentences: [2]}
+      - {match: "pixel_windows = |image_window=pixel_window", sentences: [2]}
+      - {match: "with torch.autocast", sentences: [3]}
     narration:
       - "The trainer calls create views in its forward pass, for the training and the validation batches alike, so that the validation loss is measured on views too."
       - "It loops over the two views and over the images, and passes the index of the view down to the draw, where the first view never draws the second view types: the two views of an image never share them."
+      - "It also passes the window of every image, the part of the input left once the black bars of a keep ratio resize are set aside, and the random crop is drawn inside it, so that a view never holds those bars."
       - "The views are computed in float32 with the autocast off, so that the crops, blurs and interpolations keep their precision under the bfloat16 mixed precision of the run."
 
   - kind: html
@@ -245,7 +247,7 @@ scenes:
       - {text: "Labels only serve the k-NN evaluation; unmapped images get {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}", sentences: [1]}
       - {text: "ProjectionHead: pooling to the representation, layers to the embedding", sentences: [2]}
       - {text: "simclr (temperature) or barlow_twins (off-diagonal weight)", sentences: [3]}
-      - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}}", sentences: [4]}
+      - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}} in the image window", sentences: [4]}
       - {text: "Solarize and black-out on the second view only", sentences: [5]}
       - {text: "No token for the views, batch or learning rate: set run_name_suffix", sentences: [6]}
     narration:
@@ -253,7 +255,7 @@ scenes:
       - "The labels only serve the nearest neighbour evaluation; an image without a mapped category gets the ignored label and is trained on like the others."
       - "The projection head pools the last map into the representation, the vector that is evaluated and transferred, and its layers map it to the embedding the loss compares."
       - "The method key switches between SimCLR, set by its temperature, and Barlow Twins, set by its off-diagonal weight, both settings being checked whatever the method."
-      - "The data augmentation section draws the views and must be on, and the random crop, when activated, stays at a probability of one: it is the main difference between the views."
+      - "The data augmentation section draws the views and must be on, and the random crop, when activated, stays at a probability of one, drawn inside the window of the image: it is the main difference between the views."
       - "Solarization and black-out are drawn for the second view only, as in the asymmetric views of Barlow Twins."
       - "The views, the batch size and the learning rate leave no run name token, so a relaunch with stronger views resumes the previous folder unless a run name suffix is set."
       - "The next chapter follows the views through the network to the InfoNCE and Barlow Twins losses, and reads the training curves of the run."

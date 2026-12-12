@@ -287,19 +287,21 @@ def stack_selection_images(selection_images: List[numpy.ndarray], headings: List
     return boxes
 
 
-def compute_column_softmax(logits: numpy.ndarray) -> numpy.ndarray:
+def compute_column_softmax(log_odds: numpy.ndarray) -> numpy.ndarray:
     """
-    Normalises every class column of the logits of a sequence over its frames, the distribution the selection loss
-    trains towards the true frames of the class.
+    Normalises every class column of the log-odds of a sequence over its frames, the distribution the selection loss
+    (compute_frame_selection_loss of vision_training/losses/sequence_losses.py) trains towards the true frames of the
+    class, drawn by the matrix animation of the selection loss.
 
     Args:
-        logits (numpy.ndarray): The [T, K] class logits of the frames of the sequence.
+        log_odds (numpy.ndarray): The [T, K] log-odds of every class against the unselected class in every frame of
+            the sequence, z(f, c) - z(f, unselected).
 
     Returns:
         numpy.ndarray: The [T, K] probabilities of every frame for every class, each column summing to 1.
     """
-    shifted_logits = logits - logits.max(axis=0, keepdims=True)
-    exponentials = numpy.exp(shifted_logits)
+    shifted_log_odds = log_odds - log_odds.max(axis=0, keepdims=True)
+    exponentials = numpy.exp(shifted_log_odds)
     return exponentials / exponentials.sum(axis=0, keepdims=True)
 
 
@@ -307,8 +309,9 @@ def build_matrix_data(probabilities: numpy.ndarray, logits: numpy.ndarray, frame
                       class_names: List[str], unselected_class_index: int) -> Dict[str, Any]:
     """
     Gathers the matrices of one real sequence for the animations of the decoding and of the selection loss: the
-    per-frame probabilities, the selection distributions of the wanted classes over the frames, the Hungarian gains,
-    the frames chosen by both decodings of the repository and the true frames.
+    per-frame probabilities, the selection distributions of the wanted classes over the frames (the softmax of their
+    log-odds against the unselected class, as the selection loss takes it), the Hungarian gains, the frames chosen by
+    both decodings of the repository and the true frames.
 
     Args:
         probabilities (numpy.ndarray): The [T, K] class probabilities.
@@ -324,7 +327,10 @@ def build_matrix_data(probabilities: numpy.ndarray, logits: numpy.ndarray, frame
                                                     unselected_class_index=unselected_class_index)
     log_probabilities = numpy.log(numpy.clip(a=probabilities, a_min=1e-12, a_max=None))
     gains = log_probabilities - log_probabilities[:, [unselected_class_index]]
-    column_softmax = compute_column_softmax(logits=logits)
+
+    # Selection distribution of every class column: the softmax over the frames of its log-odds against the unselected
+    # class, as the selection loss takes it
+    column_softmax = compute_column_softmax(log_odds=logits - logits[:, [unselected_class_index]])
     picks = {}
     for decoding in ["hungarian", "greedy"]:
         selected_frames = decode_frame_selection(probabilities=probabilities,
