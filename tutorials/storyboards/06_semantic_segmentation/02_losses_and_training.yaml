@@ -13,6 +13,7 @@ voice: {name: af_heart, language: en-us}
 figures: [semantic_segmentation]
 references:
   - "vision_training/models/segmentation/semantic_segmenter.py · SemanticSegmenter.compute_mask_losses"
+  - "vision_training/losses/segmentation_losses.py · compute_segmentation_cross_entropy"
   - "vision_training/losses/segmentation_losses.py · compute_lovasz_softmax_loss"
   - "vision_training/losses/segmentation_losses.py · compute_boundary_loss"
   - "vision_training/trainers/segmentation_trainer.py · SegmentationTrainer.compute_class_weights"
@@ -56,21 +57,31 @@ scenes:
       - "The focal gamma and the label smoothing apply to the cross entropy, here at {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.focal_gamma:.2g}} and {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.label_smoothing:.2g}}."
       - "Take a run whose losses change midway: none of these settings gives a token to the run name, so it resumes the same run folder, the loading of the checkpoint setting the class weights of the new configuration again."
 
+  # compute_segmentation_cross_entropy gives every pixel the loss of compute_weighted_cross_entropy, shown from its
+  # branch without focal gamma (the branch of the synthetic configuration), the focal branch left out as "..."
   - kind: code
     title: "The pixel cross entropy"
-    code_reference: "vision_training/losses/segmentation_losses.py · compute_segmentation_cross_entropy"
+    code_reference: "vision_training/losses/classification_losses.py · compute_weighted_cross_entropy"
     source:
-      file: vision_training/losses/segmentation_losses.py
-      function: compute_segmentation_cross_entropy
+      file: vision_training/losses/classification_losses.py
+      function: compute_weighted_cross_entropy
+      start: "^\\s+else:"
     highlights:
-      - {match: "ignore_index=IGNORED_LABEL_INDEX", sentences: [0]}
-      - {match: "pixel_weights = |^\\s+return ", sentences: [0]}
-      - {match: "if focal_gamma|target_probabilities = ", sentences: [1]}
-    # A focal gamma of zero, the power that turns the focal loss back into the cross entropy
-    literal_numbers: [zero]
+      - {match: "functional\\.cross_entropy\\(|ignore_index=IGNORED_LABEL_INDEX|reduction=\"none\"", sentences: [0]}
+      - {match: "sample_weights = ", sentences: [1, 3]}
+      - {match: "^\\s+return ", sentences: [4]}
+      - {match: "^\\s+\\.\\.\\.$", sentences: [5]}
+    # The class weights and the label smoothing of a worked case, those of
+    # test_smoothed_cross_entropy_keeps_its_optimum_whatever_the_class_weights (tests/losses/test_segmentation_losses.py),
+    # and a focal gamma of zero, the power that turns the focal loss back into the cross entropy
+    literal_numbers: ["1", "20", "1000", "0.1", three, zero]
     narration:
-      - "The cross entropy ignores the pixels at {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}, weighs every pixel by its class, and is divided by the weights of the labelled pixels, so a focal gamma of zero gives the weighted cross entropy."
-      - "The focal factor, one minus the probability of the true class to the power gamma, would lower the loss of the pixels already right."
+      - "The pixel loss is the one of the classification, compute weighted cross entropy: without a focal gamma, as here, every pixel gets the smoothed cross entropy of PyTorch, zero on the pixels at {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}."
+      - "The weight of the true class of the pixel then multiplies its whole loss, the smoothing terms included."
+      - "Say three classes weigh 1, 20 and 1000, with a label smoothing of 0.1: the weight argument of PyTorch would weigh every smoothing term by its own class, and train a pixel of the first class towards the third."
+      - "Weighted as a whole by its true class, the pixel keeps the smoothed target as its best answer whatever the weights; without label smoothing, both ways give the same loss."
+      - "The weights are returned too: compute segmentation cross entropy divides the sum of the losses by the weights of the labelled pixels, so that without smoothing nor focal gamma it is exactly the weighted mean cross entropy."
+      - "With a focal gamma, the branch left out multiplies every term of the smoothed target by the focal factor of its own class, one minus its probability to the power gamma, lowering the loss of the pixels already right."
       - "At the first iteration the untrained network gives {{semantic_segmentation.curves_cross_entropy_loss_first:.2f}}, next to the {{semantic_segmentation.shares_uniform_cross_entropy:.2f}} of a uniform guess over {{semantic_segmentation.run_number_classes:words}} classes."
 
   - kind: html
@@ -128,19 +139,22 @@ scenes:
       - "Like the cross entropy, it leaves the ignored pixels out."
       - "Should you need to push the mean IOU further in the last part of a training, the IOU surrogate is often added then: it sorts the errors of every class and weighs them by the gradient of a convex extension of one minus IOU."
 
+  # The branch of one class per sample, the segmentation's; the branch of several classes per sample (multi-label
+  # classification) left out as "..."
   - kind: code
     title: "Balanced class weights"
     code_reference: "vision_training/losses/classification_losses.py · compute_balanced_class_weights"
     source:
       file: vision_training/losses/classification_losses.py
       function: compute_balanced_class_weights
-      docstring: true
+      start: "counts = torch.tensor"
+      end: "return \\(clamped_counts"
     highlights:
-      - {match: "^\\s+counts = ", sentences: [0]}
+      - {match: "^\\s+counts = |clamped_counts = ", sentences: [0]}
       - {match: "^\\s+return ", sentences: [0, 1]}
     narration:
       - "Balanced weights divide the total pixel count by the number of classes times the count of the class, a class without pixels taking the weight of a class with one."
-      - "They average one over the training pixels, so the loss keeps its scale, and the same function weighs the images of the classifiers."
+      - "They average one over the training pixels, so the loss keeps its scale; the same function weighs the images of the classifiers, its part left out serving those with several classes per image."
       - "The synthetic configuration sets the class weighting to {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.class_weighting}}; with none, every weight stays at one and the Dice loss alone balances the classes."
 
   - kind: code
@@ -197,14 +211,16 @@ scenes:
     items:
       - {text: "Cross entropy + soft Dice at weights {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.cross_entropy_weight:g}} and {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.dice_weight:g}}; IoU surrogate and boundary at {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.lovasz_weight:g}} and {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.boundary_weight:g}}", sentences: [0]}
       - {text: "Pixels at {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}} left out of every loss and metric", sentences: [1]}
-      - {text: "class_weighting balanced: pixel counts cached in class_pixel_counts.json", sentences: [2]}
-      - {text: "No run name token for the losses: a change resumes the run", sentences: [3]}
-      - {text: "Batch mean IoU: classes of the batch, averaged over batches", sentences: [4]}
-      - {text: "Watch the mean IoU, not the pixel accuracy", sentences: [5]}
+      - {text: "The true class weighs the whole smoothed loss of a pixel", sentences: [2]}
+      - {text: "class_weighting balanced: pixel counts cached in class_pixel_counts.json", sentences: [3]}
+      - {text: "No run name token for the losses: a change resumes the run", sentences: [4]}
+      - {text: "Batch mean IoU: classes of the batch, averaged over batches", sentences: [5]}
+      - {text: "Watch the mean IoU, not the pixel accuracy", sentences: [6]}
     narration:
       - "To recap: the cross entropy, which trains every pixel, and the soft Dice loss, which gives the small classes their weight, have weights {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.cross_entropy_weight:.2g}} and {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.dice_weight:.2g}}, the IOU surrogate and the boundary loss {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.lovasz_weight:.2g}} and {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.boundary_weight:.2g}}."
       - "The pixels at {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}, the padding and the unlabelled ones, give no loss and are left out of every metric, the confusion matrix and the boundary counts included."
-      - "Balanced class weighting counts the pixels of every class once over the training masks and caches them in the run folder; the synthetic configuration keeps it at {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.class_weighting}}."
+      - "The weight of its true class multiplies the whole smoothed loss of a pixel, so that label smoothing keeps its target whatever the class weights."
+      - "Balanced class weights come from the pixels of every class, counted once over the training masks and cached in the run folder; the synthetic configuration keeps the class weighting at {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.class_weighting}}."
       - "None of the loss settings gives a token to the run name, so changing them resumes the same run folder, with the class weights of the new configuration."
       - "The mean IOU of a batch averages the classes of that batch, and the summaries average the batches, so it follows the training but is not the IOU of a test evaluation."
       - "The background makes the pixel accuracy high early, {{semantic_segmentation.headline_pixel_accuracy_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}}, so compare the checkpoints on the mean IOU of the test evaluations."

@@ -32,6 +32,7 @@ scenes:
     narration:
       - "This series covers key point detection: one whole image in, every object of every class out, each with its named key points."
       - "This first chapter follows one test image from its COCO labels to the channels of the network and to the heat map targets it is trained on."
+      - "The second chapter follows the network and its losses, and the third turns its heat maps into objects, scores them and exports the network."
 
   - kind: html
     page: diagram

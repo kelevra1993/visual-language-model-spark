@@ -29,6 +29,7 @@ scenes:
     narration:
       - "Instance segmentation finds every object like the detector, with its box, class and score, and adds the pixel mask of every detection: choose it when the pixels of each object matter, for touching objects, areas or outlines."
       - "Choose detection when boxes are enough or the masks are not annotated, and semantic segmentation when the class of every pixel is enough; this series builds on the object detection series and covers only what the masks add."
+      - "This first chapter covers the masks of the annotations and their loading, the mask head, its targets and its loss; the second scores the masks, against the boxes too, and exports the segmenter."
 
   - kind: image
     title: "What the instance segmenter returns"
@@ -72,7 +73,7 @@ scenes:
     narration:
       - "The segmenter is the detector of the object detection series, plus one mask head per detection level, in the style of Mask R-CNN; the run shown puts a feature pyramid neck on its levels."
       - "In training, every level runs its mask head on its own positive sampled proposals, which gives the mask loss."
-      - "In evaluation, the mask heads run on the final boxes refined by the detection heads, each at the level of its proposal, which gives {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections:words}} masks of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} by {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} per image."
+      - "In the test evaluation, the mask heads run on the final boxes refined by the detection heads, each at the level of its proposal, which gives {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections:words}} masks of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} by {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} per image; the validation batches stop at the losses."
       - "A head predicts one mask per class, and only the channel of the ground truth class, or of the detected class, is used."
       - "Its configurations keep their own neck, proposal selection and final suppression criterion, written here next to those of the detection configurations, which ship the winners of the detection benchmark; the run shown took those winners."
 
@@ -226,9 +227,11 @@ scenes:
           - "full-size ground truth masks, no mini masks"
           - "ground truth boxes added to the proposals"
           - "unscaled box targets, smooth L1 beta {{instance_segmentation.geometry.box_loss_beta}}"
+          - "or plain L1: Detector.box_loss"
     narration:
       - "The mask branch is the design of that reference: ROI Align of 14, small convolutions, a transposed convolution to 28, one sigmoid mask per class, the loss on the ground truth class, and masks on the refined boxes."
       - "What feeds it differs: the feature pyramid of the run shown gives the masks strides of {{instance_segmentation.geometry.strides_text}}, coarser than the 4 to 32 of the reference, with one head per level by default, full-size ground truth masks, and the box choices of the detector."
+      - "Among them, the detection heads train their boxes with the smooth L1 by default, the plain L1 being an option of the box loss setting of the Detector section."
 
   - kind: image
     title: "The mask loss of the run"
@@ -247,14 +250,14 @@ scenes:
     title: "Generate, train, evaluate"
     code_reference: "vision_training/data/synthetic/create_synthetic_dataset.py · create_synthetic_dataset"
     lines:
-      - {role: comment, text: "# The same data set as the detection, its task given as an argument"}
+      - {role: comment, text: "# The data set the detection series reads too, its task given as an argument"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation --output_folder=~/Data/instance_segmentation_data/synthetic_shapes"}
       - {role: comment, text: "# {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations}} iterations as shipped; run shown: mask heads {{instance_segmentation.geometry.convolutions_text}}, anchors {{instance_segmentation.run.smallest_anchor}} to {{instance_segmentation.run.largest_anchor}}"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml\""}
       - {role: comment, text: "# A checkpoint evaluated again: the run folder and the iteration as arguments"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
-      - "The task trains on the data set of the detection, whose generator writes the visible part of every object as a compressed run length encoding."
+      - "The task trains on its own synthetic data set, which the detection series reads too: given the instance segmentation task, the generator writes the visible part of every object as a compressed run length encoding."
       - "Its synthetic configuration trains {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations:words}} iterations; the run shown took the winners of the detection benchmark and mask heads of {{instance_segmentation.geometry.convolution_layers:words}} convolutions of {{instance_segmentation.geometry.convolution_channels}} channels, with anchors from {{instance_segmentation.run.smallest_anchor}} to {{instance_segmentation.run.largest_anchor}} pixels."
       - "Planned for {{instance_segmentation.run.planned_iterations:words}} iterations, it was stopped after its evaluation at {{instance_segmentation.run.checkpoint_iteration:words}}, and the evaluation script evaluates any checkpoint again."
 

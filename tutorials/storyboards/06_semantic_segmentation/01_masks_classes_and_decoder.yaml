@@ -29,6 +29,7 @@ scenes:
     narration:
       - "This series covers semantic segmentation: one image in, one class for every pixel out."
       - "This first chapter follows a test image from its mask file to the class indices of the loader, then through the encoder and the decoder of the model."
+      - "The second chapter trains the model with its losses, and the third evaluates its checkpoints and exports the segmenter."
 
   - kind: html
     page: diagram
@@ -48,7 +49,7 @@ scenes:
     # The 1x1 kernel of the head, and the two touching squares of a made-up example
     literal_numbers: ["1x1", two]
     narration:
-      - "The model is a U-shaped network: the shared backbone is the encoder, its block outputs before pooling are the skip connections, and a decoder brings the last feature map back to the input resolution, level by level."
+      - "The model is a U-shaped network: the backbone design of the other tasks is the encoder, its block outputs before pooling are the skip connections, and a decoder brings the last feature map back to the input resolution, level by level."
       - "A one by one head gives {{semantic_segmentation.run_number_classes:words}} logits per pixel, the background being class {{semantic_segmentation.mask_background_class:words}} and the {{semantic_segmentation.manifest_categories:words}} shapes classes one to {{semantic_segmentation.manifest_categories:words}}."
       - "When the goal is to give every pixel a class without telling the objects apart, choose it: two touching squares form one region, while instance segmentation gives every object its own mask."
 
@@ -168,7 +169,7 @@ scenes:
     # The 1x1 kernel of the head
     literal_numbers: ["1x1"]
     narration:
-      - "The backbone of the other tasks is the encoder: its {{semantic_segmentation.model_backbone_blocks:words}} blocks halve the resolution {{semantic_segmentation.model_resolution_halvings:words}} times, from {{semantic_segmentation.run_image_size}} to {{semantic_segmentation.model_bottleneck_resolution}} pixels, and the output of every block before its pooling is kept as a skip connection."
+      - "The backbone design of the other tasks is the encoder: its {{semantic_segmentation.model_backbone_blocks:words}} blocks halve the resolution {{semantic_segmentation.model_resolution_halvings:words}} times, from {{semantic_segmentation.run_image_size}} to {{semantic_segmentation.model_bottleneck_resolution}} pixels, and the output of every block before its pooling is kept as a skip connection."
       - "The decoder has one level per skip, keyed by the block it reads: a {{semantic_segmentation.model_upsampling_kernel_size:words}} by {{semantic_segmentation.model_upsampling_kernel_size:words}} transposed convolution doubles the resolution, the skip is concatenated before the upsampled features, and a convolution block refines them."
       - "The last level is back at {{semantic_segmentation.run_image_size}} pixels with {{semantic_segmentation.model_level_1_channels}} channels, and a one by one head behind a dropout at {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationDecoder.dropout_rate:.2g}} gives the {{semantic_segmentation.run_number_classes:words}} class logits of every pixel."
       - "The model has {{semantic_segmentation.model_parameters_total:,}} parameters, {{semantic_segmentation.model_parameters_decoder:,}} of them in the decoder and {{semantic_segmentation.model_parameters_head}} in the head, and its encoder sees {{semantic_segmentation.model_receptive_field}} pixels."
@@ -237,7 +238,7 @@ scenes:
       - "To recap: a mask is a single-channel byte image holding the category of every pixel, zero for the background and {{constant:vision_training/data/segmentation/segmentation_dataset.py#IGNORED_MASK_VALUE}} for the pixels left out of the losses and the metrics."
       - "The lookup table converts a whole mask at once, {{constant:vision_training/data/segmentation/segmentation_dataset.py#IGNORED_MASK_VALUE}} becoming {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}, the ignored index, while a category missing from the mapping becomes background, not ignored."
       - "Masks are resized and moved with the exact nearest interpolation, so every pixel keeps a category; the perspective and the jigsaw, which move the image only, are refused."
-      - "The backbone of the other tasks is the encoder, the output of every block before its pooling is a skip, and the decoder has one level per skip, from the deepest."
+      - "The backbone design of the other tasks is the encoder, the output of every block before its pooling is a skip, and the decoder has one level per skip, from the deepest."
       - "A one by one head on the last level gives a logit per class and pixel, the background being class {{semantic_segmentation.mask_background_class:words}}, and stays outside the decoder, so a transferred decoder can serve other classes."
       - "Residual nets close the first shortcut of a decoder level only at its third layer, since the level reads the skip plus the upsampled channels, so they add {{semantic_segmentation.configuration_decoder_shortcuts:words}} shortcuts to the decoder of the synthetic configuration."
       - "The next chapter trains it: the cross entropy and Dice losses, the class weighting, the batch metrics and the curves of the run."

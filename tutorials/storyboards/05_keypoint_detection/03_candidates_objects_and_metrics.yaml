@@ -41,7 +41,7 @@ scenes:
       - {box: "{{keypoint_detection.heatmaps_pair_average_box}}", sentences: [2, 3]}
       - {box: "{{keypoint_detection.heatmaps_single_average_box}}", sentences: [2, 3]}
     narration:
-      - "At inference the heat maps of a quarter of the image are upsampled by {{constant:vision_training/models/keypoints/hrnet.py#BRANCH_SCALE_FACTOR:words}} and averaged with those of the higher resolution branch, and the tags are upsampled with them."
+      - "At inference only, a sigmoid turns the logits into heat maps; those of a quarter of the image are upsampled by {{constant:vision_training/models/keypoints/hrnet.py#BRANCH_SCALE_FACTOR:words}} and averaged with those of the higher resolution branch, the tags upsampled with them."
       - "For the {{keypoint_detection.single_class_label}} the peaks reach {{keypoint_detection.heatmaps_single_peak_stride_2:.2f}} at stride {{keypoint_detection.branch_stride:words}}, and the average on the right is the map the candidates are taken on."
       - "Of the {{keypoint_detection.heatmaps_candidate_count:,}} candidates of the image, {{keypoint_detection.heatmaps_candidates_above_threshold}} pass the key point threshold of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.inference.keypoint_threshold}}, and {{keypoint_detection.heatmaps_candidates_on_keypoints}} of them lie less than {{keypoint_detection.heatmaps_error_bound:.1f}} pixels from a labelled key point of their channel."
       - "The {{keypoint_detection.heatmaps_other_candidates}} others score at most {{keypoint_detection.heatmaps_other_best_score:.2f}}, below every candidate on a key point."
@@ -247,4 +247,4 @@ scenes:
       - "The OKS mAP at 0.5 compares the checkpoints, and Matched Objects counts a ground truth only from an OKS of {{constant:vision_training/evaluation/keypoints/object_keypoint_similarity.py#MINIMUM_MATCH_SIMILARITY}}, the mean error coming from these matches only."
       - "The exported network stops at the candidates, served by TensorRT in FP32 or FP16, and the client groups them with the same function and the channel table written next to the model."
       - "The evaluation script saves no error images for this task, so it skips their limit with a warning."
-      - "The next series, semantic segmentation, keeps the shared backbone and puts a decoder on it to give a class to every pixel."
+      - "The next series, semantic segmentation, keeps the same backbone design and puts a decoder on it to give a class to every pixel."

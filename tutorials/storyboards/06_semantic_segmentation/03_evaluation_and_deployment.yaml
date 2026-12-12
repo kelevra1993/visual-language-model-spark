@@ -104,6 +104,10 @@ scenes:
       - "The square has an IOU of {{semantic_segmentation.class_square_iou:percent}} but a boundary IOU of {{semantic_segmentation.class_square_boundary_iou:percent}}; over the classes, the means are {{semantic_segmentation.headline_mean_iou_2000:percent}} and {{semantic_segmentation.headline_mean_boundary_iou_2000:percent}}."
       - "The {{semantic_segmentation.class_worst}} is the worst on both, at {{semantic_segmentation.class_hexagon_iou:percent}} and {{semantic_segmentation.class_hexagon_boundary_iou:percent}}."
 
+  # The report gives the ROC AUC and average precision per class only (Macro ROC AUC and Macro Average Precision left
+  # the segmentation report in the TensorBoard cleanup); the facts headline_macro_* of the run, logged by its older
+  # evaluations, are the means of these per-class values over the classes, which the narration says. The curve images
+  # of the run, drawn by those evaluations, still carry the mean in their title until the run is evaluated again
   - kind: html
     page: diagram
     title: "Curves of the pixel probabilities"
@@ -112,9 +116,9 @@ scenes:
       - {type: image, path: "runs:readme_screenshots/SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32.2x32.1x16_MC9/Checkpoint_Evaluation/Iteration_1000/precision_recall_curves.png", box: [40, 20, 860, 660], caption: "iteration {{semantic_segmentation.run_first_evaluated_iteration}}"}
       - {type: image, path: "runs:readme_screenshots/SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32.2x32.1x16_MC9/Checkpoint_Evaluation/Iteration_2000/precision_recall_curves.png", box: [900, 20, 1720, 660], caption: "iteration {{semantic_segmentation.run_checkpoint_iteration}}", appear: 2}
     narration:
-      - "With the per-class report, the histograms give the ROC and precision-recall curves of every class, one against the rest, exact at the edges of the {{constant:vision_training/evaluation/segmentation/segmentation_metrics.py#SCORE_HISTOGRAM_BINS:words}} bins."
-      - "The macro ROC AUC is already {{semantic_segmentation.headline_macro_roc_auc_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}}, when the mean IOU is {{semantic_segmentation.headline_mean_iou_1000:percent}}: the millions of negative pixels flatter it."
-      - "The macro average precision tells more, {{semantic_segmentation.headline_macro_average_precision_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}} and {{semantic_segmentation.headline_macro_average_precision_2000:percent}} at {{semantic_segmentation.run_checkpoint_iteration}}."
+      - "With the per-class report, the histograms give the ROC and precision-recall curves of every class, one against the rest, exact at the edges of the {{constant:vision_training/evaluation/segmentation/segmentation_metrics.py#SCORE_HISTOGRAM_BINS:words}} bins; the class table adds the ROC AUC and the average precision of every class."
+      - "Averaged over the classes, the ROC AUC is already {{semantic_segmentation.headline_macro_roc_auc_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}}, when the mean IOU is {{semantic_segmentation.headline_mean_iou_1000:percent}}: the millions of negative pixels flatter it."
+      - "The average precision tells more, written for every class in the legend: averaged over the classes, {{semantic_segmentation.headline_macro_average_precision_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}} and {{semantic_segmentation.headline_macro_average_precision_2000:percent}} at {{semantic_segmentation.run_checkpoint_iteration}}."
 
   - kind: image
     title: "The sample images"
@@ -142,11 +146,11 @@ scenes:
           - {match: "class_metrics|confusion_matrix", sentences: [0]}
           - {match: "curves|Samples", sentences: [0]}
           - {match: "class_metrics", sentences: [2]}
-      - {type: box, box: [40, 450, 1100, 670], text: "Results.txt: one block per checkpoint,\nthe classes sorted by IoU, worst first,\nand a recall table with {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} intervals\nTensorBoard Test: {{semantic_segmentation.evaluation_test_scalars}} scalars and {{semantic_segmentation.evaluation_test_images}} images per evaluation", font: diagram_text, outline: violet, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 450, 1100, 670], text: "Results.txt: one block per checkpoint,\nthe classes sorted by IoU, worst first,\nand a recall table with {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} intervals\nTensorBoard: scalars and images in the Test sections", font: diagram_text, outline: violet, appear: 1, highlight: [1, 2]}
       - {type: box, box: [1160, 40, 1720, 670], text: "save_predicted_masks:\none class index PNG\nper test image\n\noriginal_resolution:\nscored against\nthe original masks", font: diagram_text, outline: aqua, appear: 3, highlight: [3]}
     narration:
       - "Every evaluation folder, here the one the standalone evaluation wrote for iteration {{semantic_segmentation.run_checkpoint_iteration}}, holds the class metrics, the confusion matrix as counts and as an image, the ROC and precision-recall curves and the sample images."
-      - "The report goes to the results file, its classes sorted by IOU, worst first, and to TensorBoard with {{semantic_segmentation.evaluation_test_scalars}} scalars per evaluation, the per-class ones included."
+      - "The report goes to the results file, its classes sorted by IOU, worst first, and to the TensorBoard sections whose names start with Test, the scalars of every class included."
       - "In the report, a second table gives the recall of every class with its {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval, worst first, and the class metrics file keeps the bounds next to every recall."
       - "If, for instance, you need the masks, save predicted masks writes one class index image per test image, and original resolution scores the predictions against the original masks, as a deployment uses them."
 
@@ -198,7 +202,7 @@ scenes:
       - {text: "Counts on the device: confusion [{{semantic_segmentation.run_number_classes}}, {{semantic_segmentation.run_number_classes}}], boundary [{{semantic_segmentation.run_number_classes}}, {{semantic_segmentation.evaluation_boundary_counts}}], histograms [{{semantic_segmentation.run_number_classes}}, 2, {{constant:vision_training/evaluation/segmentation/segmentation_metrics.py#SCORE_HISTOGRAM_BINS}}]", sentences: [0]}
       - {text: "Mean IoU over the classes present or predicted: a hallucinated class counts as 0", sentences: [1]}
       - {text: "Boundary IoU and F1 score the contours within {{semantic_segmentation.run_boundary_tolerance}} pixels", sentences: [2]}
-      - {text: "Macro ROC AUC is flattered by the negatives; read the macro AP", sentences: [3]}
+      - {text: "ROC AUC flattered by the negative pixels; read the average precision", sentences: [3]}
       - {text: "Export: outputs at the network resolution, input settings in preprocessing.json", sentences: [4]}
       - {text: "evaluate_checkpoint: an error image limit skipped with a warning", sentences: [5]}
     # The two histograms of a class (its pixels and the others), and the IoU of a class without true pixels, zero by
@@ -208,7 +212,7 @@ scenes:
       - "To recap: an evaluation keeps no pixel, only counts summed on the device, the confusion matrix, the boundary counts and the probability histograms of every class, and every metric comes from them."
       - "The mean IOU averages every class present or predicted, so a class predicted but absent from the true masks counts with an IOU of zero and lowers it, as in mmseg."
       - "The boundary IOU and F score only look at the contours, within {{semantic_segmentation.run_boundary_tolerance:words}} pixels, where the region metrics hardly see an error."
-      - "The millions of negative pixels flatter the macro ROC AUC, already {{semantic_segmentation.headline_macro_roc_auc_1000:percent}} at iteration {{semantic_segmentation.run_first_evaluated_iteration}}, so read the macro average precision instead."
+      - "The millions of negative pixels flatter the ROC AUC of every class, {{semantic_segmentation.headline_macro_roc_auc_1000:percent}} on average already at iteration {{semantic_segmentation.run_first_evaluated_iteration}}, so read the average precision instead."
       - "The exported segmenter gives its outputs at the network resolution and writes its input settings in the preprocessing file, the client cutting the letterbox and resizing back."
       - "The standalone evaluation script skips its default limit of error images with a warning, since this task draws no error images."
       - "The next series, sequence classification, runs the backbone on every frame of a sequence and gives one class per sequence."
