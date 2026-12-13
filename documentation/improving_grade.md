@@ -1,6 +1,6 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the three areas that matter here: native ConvNeXt blocks inside the existing backbone, stricter export and TensorRT serving parity, and simple two-node distributed training across two DGX Sparks. Plain ViT, `timm`, and testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the four areas that matter here: native ConvNeXt blocks inside the existing backbone, stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, and decoupling local machine paths for fast onboarding. Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
@@ -19,6 +19,14 @@ In order to raise the repository from a single-workstation vision workbench to a
   - [Distributed Files And Changes](#distributed-files-and-changes)
   - [Two-Spark Launch Commands](#two-spark-launch-commands)
   - [Distributed Verification](#distributed-verification)
+- [4. Decoupling Local Machine For Faster Onboarding](#4-decoupling-local-machine-for-faster-onboarding)
+  - [Environment File Scoped Strictly To Tracked Configurations](#environment-file-scoped-strictly-to-tracked-configurations)
+  - [Synthetic Dataset Defaults And One-Command Generation](#synthetic-dataset-defaults-and-one-command-generation)
+  - [Leaner Environment Setup And Preflight Doctor](#leaner-environment-setup-and-preflight-doctor)
+  - [Control Panel Discovery And Repository Hygiene](#control-panel-discovery-and-repository-hygiene)
+  - [Fresh-Machine CI And End-To-End Smoke Script](#fresh-machine-ci-and-end-to-end-smoke-script)
+  - [Onboarding Files And Changes](#onboarding-files-and-changes)
+  - [Onboarding Verification](#onboarding-verification)
 - [Recommended Implementation Order](#recommended-implementation-order)
 
 ---
@@ -246,13 +254,163 @@ Before trusting multi-node training on a multi-day run, verify correctness step 
 
 ---
 
+## 4. Decoupling Local Machine For Faster Onboarding
+
+When a new engineer clones the repository onto a fresh workstation or a second DGX Spark, they should be able to install dependencies, generate synthetic shapes, train, inspect results in the control panel, and export a model in minutes without hand-editing machine paths. Every change below is small, self-contained, and avoids magic fallbacks.
+
+### Environment File Scoped Strictly To Tracked Configurations
+
+In order to run the tracked synthetic and example configurations without editing paths by hand, introduce a root `.env.example` (committed) and `.env` (git-ignored) read explicitly by the configuration loader.
+
+- **Strict scope**: Only the 29 tracked YAMLs under `vision_training/configurations/` (13 synthetic configs, 10 task `configuration_example.yaml` files, and 6 ImageNet / Open Images `configuration_{small,medium,large}_model.yaml` files) use `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`. Personal and company launch configs keep literal absolute paths and never require `.env`.
+- **No automatic `/tmp` fallbacks or hidden overrides**: Read variables explicitly from `<repository_root>/.env` only, with no fallback directory. When a YAML value contains `${VAR}` and `.env` is missing or `VAR` is unset or empty, raise a `ConfigurationError` telling the user to run `cp .env.example .env` and set `VAR`.
+- **Zero extra dependencies**: Parse `.env` with ~40 lines of standard-library Python (`KEY=VALUE`, ignoring blank lines and `#` comments, stripping optional matching quotes) in a dedicated module `vision_training/configuration_processing/environment_paths.py`.
+- **Backward compatibility**: Literal absolute paths without `${...}` pass through untouched, so existing local configs and older run folders keep loading identically.
+
+Tracked `.env.example` at the repository root:
+
+```env
+# Root folder holding datasets (e.g. /home/your-user/Data)
+DATA_ROOT=
+
+# Root folder where training runs, TensorBoard logs and checkpoints are written
+EXPERIMENTS_ROOT=
+
+# Optional: shared MLflow tracking URI (leave commented to use the local backend inside EXPERIMENTS_ROOT)
+# MLFLOW_TRACKING_URI=
+```
+
+Single integration point in `vision_training/configuration_processing/configuration_loader.py` (`prepare_experiment_configuration`, right after `check_configuration_keys`), expanding `${VAR}` across all 9 path keys listed in `vision_training/configuration_processing/configuration_keys.py`:
+
+| Section | Keys Expanded | Notes |
+|---|---|---|
+| `ExperimentConfiguration` | `experiment_folder`, `train_data_folder`, `validation_data_folder`, `test_data_folder`, `tracking.tracking_uri` (when string) | Runs before `Path(...)` conversion and before `tracking_root` is copied from `experiment_folder`. |
+| `Data.label_mapping` | `mapping_file_path` | Runs before `build_label_dictionary` opens the JSON file. |
+| `Distillation` | `teacher_experiment_folder`, `unlabelled_data_folder` | Ignored when `null`. |
+| `<Component>.pretrained` | `experiment_folder` (for every section in `PRETRAINED_COMPONENT_NAMES`) | Runs before `resolve_pretrained_path`, keeping `pretrained_models/<name>` resolution intact. |
+
+Path mapping across all 29 tracked configurations:
+
+| Tracked Configurations | Count | Current Literal Prefix | Replacement |
+|---|---|---|---|
+| Synthetic & task `configuration_example.yaml` (`experiment_folder`) | 21 | `/home/robert_kelevra/Projects/visual-language-model-spark/experiments` | `${EXPERIMENTS_ROOT}` |
+| SSL counted shapes (`configuration_counted_shapes_{barlow_twins,simclr}.yaml`) | 2 | `/home/robert_kelevra/Projects/visual-language-model-spark/ssl-experiments-counted-shapes` | `${EXPERIMENTS_ROOT}/ssl_counted_shapes` |
+| ImageNet pretraining (`classification/configuration_{small,medium,large}_model.yaml`) | 3 | `/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/<size>` | `${EXPERIMENTS_ROOT}/imagenet/<size>` |
+| Open Images pretraining (`object_detection/configuration_{small,medium,large}_model.yaml`) | 3 | `/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/<size>` | `${EXPERIMENTS_ROOT}/open_images/<size>` |
+| All `*_data_folder` and `mapping_file_path` keys | 29 | `/home/robert_kelevra/Data/...` | `${DATA_ROOT}/...` |
+
+Two real codebase interactions to handle at the same time:
+1. **Saved `training_configuration.yaml`**: `base_trainer.py:1215` copies the raw YAML via `copyfile`, so saved configs from tracked runs stay portable across machines (for example between Spark 0 and Spark 1) while old saved configs with literal paths keep loading as before.
+2. **Fresh-machine tests**: `tests/scripts/evaluation/test_evaluate_checkpoint.py` (`lines 37, 75, 97, 156, 174, 185, 213, 228`) currently passes tracked YAMLs straight to `load_experiment_configuration`, which fails on any machine lacking local mapping files or `.env`. Switch those tests to write temporary `tmp_path` configs (the pattern already used by `write_task_configuration` in `tests/configuration_processing/test_configuration_checker.py:923`).
+
+### Synthetic Dataset Defaults And One-Command Generation
+
+To avoid typing matching `--output_folder` paths across ten separate commands in `README.md`, make `vision_training/data/synthetic/create_synthetic_dataset.py` share one source of truth with the 13 synthetic configurations:
+
+- **Canonical `TASK_DEFAULT_SUBFOLDERS` mapping**: Store the exact subfolder of every synthetic dataset under `${DATA_ROOT}`:
+
+| `--task` | Relative Subfolder Under `${DATA_ROOT}` | Synthetic Configurations Reading It |
+|---|---|---|
+| `classification` | `classifier_data/synthetic_shapes` | `classification/configuration_synthetic_shapes.yaml`, `self_supervised/configuration_synthetic_shapes.yaml` |
+| `multi_label_classification` | `classifier_data/synthetic_counted_shapes` | `classification/configuration_synthetic_counted_shapes.yaml` |
+| `instance_segmentation` | `instance_segmentation_data/synthetic_shapes` | `object_detection/configuration_synthetic_shapes.yaml`, `instance_segmentation/configuration_synthetic_shapes.yaml` |
+| `keypoint_detection` | `keypoint_data/synthetic_shapes` | `keypoint_detection/configuration_synthetic_shapes.yaml` |
+| `semantic_segmentation` | `segmentation_data/synthetic_shapes` | `semantic_segmentation/configuration_synthetic_shapes.yaml` |
+| `sequence_classification` | `sequence_data/synthetic_moving_shapes` | `sequence_classification/configuration_synthetic_sequences.yaml` |
+| `sequence_labelling` | `sequence_data/synthetic_changing_shapes` | `sequence_labelling/configuration_synthetic_sequences.yaml` |
+| `sequence_comparison` | `sequence_data/synthetic_object_loss_pairs` | `sequence_comparison/configuration_synthetic_pairs.yaml` |
+| `frame_selection` | `sequence_data/synthetic_selected_shapes` | `frame_selection/configuration_synthetic_sequences.yaml` |
+| `self_supervised` | `self_supervised_data/synthetic_counted_shapes` | `self_supervised/configuration_counted_shapes_{simclr,barlow_twins}.yaml` |
+
+- **Optional `--output_folder`**: When `--output_folder` is omitted, resolve `${DATA_ROOT}/<subfolder>` from `.env` (failing loudly if neither `--output_folder` nor `.env` `DATA_ROOT` is set). Passing `--output_folder` explicitly keeps working identically.
+- **Batch and fast presets**: Add `--task=all` (iterating every entry of `TASK_DEFAULT_SUBFOLDERS`) and `--quick` (small onboarding split sizes such as `train=200 validation=40 test=40`, overridable by `--split_sizes`).
+
+Day-1 quick start drops to three commands:
+
+```bash
+# Copy the template once and fill DATA_ROOT and EXPERIMENTS_ROOT
+cp .env.example .env
+
+# Generate the synthetic classification dataset in its standard DATA_ROOT subfolder
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
+
+# Train immediately with zero YAML edits
+uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/configuration_synthetic_shapes.yaml"
+```
+
+### Leaner Environment Setup And Preflight Doctor
+
+Before a newcomer hits a slow install, an OpenCV conflict, or a deep CUDA/Docker traceback, simplify `uv sync` and add a two-second environment check:
+
+- **Opt-in `fiftyone` group (`pyproject.toml:43`)**: Change `default-groups = ["dev", "datasets"]` to `default-groups = ["dev"]`. `vision_training/data/data_retriever.py:61-62` already lazy-imports `fiftyone` via `importlib` and `tests/data/test_data_retriever.py:138` already tests running without it. Engineers who download FiftyOne datasets run `uv sync --group datasets`; everyone else gets a faster install with no MongoDB or duplicate OpenCV build.
+- **Preflight CLI (`vision_training/doctor.py`)**: Run `uv run python -m vision_training.doctor` to print a compact `rich` pass/warn/fail table checking:
+  1. Python version matching `.python-version`, `torch` version, CUDA availability, and GPU name (`GB10` / discrete).
+  2. `<repository_root>/.env` presence, non-empty `DATA_ROOT` and `EXPERIMENTS_ROOT`, writability of `EXPERIMENTS_ROOT`, and free disk space on both volumes.
+  3. Which synthetic datasets from `TASK_DEFAULT_SUBFOLDERS` already exist under `DATA_ROOT` (with the exact one-line generation command for missing ones).
+  4. Docker + NVIDIA Container Runtime + Triton image (`nvcr.io/nvidia/tritonserver:26.01-py3`), reusing `check_triton_available()` from `vision_training/deployment/triton_server.py`.
+  5. Published pretrained models status (`is_model_up_to_date` from `vision_training/models/pretrained_models.py`), and an optional `--check_configs` flag delegating to `vision_training/check_configuration.py` across the tracked YAMLs.
+  - Exit `0` when required checks pass, `1` on hard failures, printing the exact fix for every failed row.
+
+### Control Panel Discovery And Repository Hygiene
+
+So that the browser control panel works with zero flags on a fresh machine and `git status` stays clean during day-to-day work:
+
+- **Control panel `.env` discovery (`vision_training/control_panel/run_discovery.py` & `serve_control_panel.py`)**:
+  - `find_default_experiments_roots()` (`run_discovery.py:66-86`) currently regex-scrapes `experiment_folder:` from raw YAML text (`EXPERIMENT_FOLDER_PATTERN`). Update it to expand `${...}` via `environment_paths.py` (ignoring unresolved placeholders quietly if `.env` is absent) and directly include `EXPERIMENTS_ROOT` from `.env` when set and existing.
+  - In `serve_control_panel.py:90`, add `DATA_ROOT` from `.env` to default `readable_roots` when it lies outside `Path.home()`, so dataset browsing works immediately with zero flags (`uv run python -m vision_training.control_panel.serve_control_panel`).
+- **Keep company and local scratch configs cleanly separated**:
+  - Keep `vision_training/configurations/` strictly to tracked example, synthetic, and pretraining templates. Add `vision_training/configurations/ficha_configuration_files/`, `vision_training/configurations/**/previous_configurations/`, and `vision_training/configurations/**/run-*.yaml` to `.gitignore` so local experiments stay out of `git status`.
+  - In `scripts/models/publish_pretrained_model.py`, stop writing local `/home/<user>/...` `source_experiment_folder` paths into `pretrained_models/manifest.json` (the run name alone is enough; downloads only read `drive_file_id`).
+
+### Fresh-Machine CI And End-To-End Smoke Script
+
+Whenever a commit lands on `main` or a teammate runs the full pipeline for the first time, two small additions guarantee the fresh-machine workflow stays unbroken:
+
+- **Lightweight CPU CI workflow (`.github/workflows/ci.yml`)**:
+  - Trigger on push and pull requests to `main` using `ubuntu-latest`.
+  - Install with `uv sync --group dev` (no `fiftyone`, proving the lean default install works cleanly).
+  - Run `pytest` on the CPU-safe unit and configuration test suite with **no `.env` file present** (proving zero hidden local-machine assumptions).
+  - Write a temporary `.env` inside the runner workspace and run `vision_training/check_configuration.py` against all 29 tracked YAMLs (without `--check_paths`, verifying every tracked YAML stays syntactically and structurally valid).
+- **One-command end-to-end smoke script (`scripts/onboarding/run_smoke_pipeline.py`)**:
+  - Takes `--output_folder` (required or under `EXPERIMENTS_ROOT/onboarding_smoke` from `.env`) and optional `--skip_tensorrt_check`.
+  - Runs the complete repository lifecycle in ~2 minutes on synthetic classification: generates a tiny synthetic split (`train=64 validation=16 test=16`), checks the config with `check_configuration`, trains for 20 iterations, runs `evaluate_checkpoint`, exports TorchScript + ONNX via `export_model`, and runs an ONNX Runtime inference check.
+  - Prints a concise summary table of the created run folder, test accuracy, and exported files so a newcomer sees every stage succeed end to end on Day 1.
+
+### Onboarding Files And Changes
+
+Should you implement these onboarding improvements step by step, modify these files in order:
+
+1. **`.env.example` (new) & `.gitignore`**: Add the `.env.example` template; ignore `.env`, `ficha_configuration_files/`, `previous_configurations/`, and `run-*.yaml` under `vision_training/configurations/`.
+2. **`vision_training/configuration_processing/environment_paths.py` (new)**: Stdlib `.env` reader (`load_repository_environment`) and strict `${VAR}` expander (`expand_path_variables`) with loud `ConfigurationError` messages and zero `/tmp` fallback.
+3. **`vision_training/configuration_processing/configuration_loader.py`**: Call `expand_path_variables` in `prepare_experiment_configuration` on all 9 path keys before `Path(...)` conversion, `build_label_dictionary`, and `resolve_pretrained_path`.
+4. **29 tracked YAMLs in `vision_training/configurations/`**: Replace `/home/robert_kelevra/...` prefixes with `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`.
+5. **`tests/scripts/evaluation/test_evaluate_checkpoint.py`**: Rewrite direct tracked-YAML loads to temporary `tmp_path` copies so `pytest` passes on a fresh clone with no `.env` or local data.
+6. **`vision_training/data/synthetic/create_synthetic_dataset.py`**: Add `TASK_DEFAULT_SUBFOLDERS`, make `--output_folder` default to `${DATA_ROOT}/<subfolder>`, and add `--task=all` and `--quick`.
+7. **`pyproject.toml`**: Change `default-groups = ["dev", "datasets"]` to `default-groups = ["dev"]`.
+8. **`vision_training/doctor.py` (new)**: Implement the fast environment, `.env`, dataset, Docker/Triton, and pretrained-model preflight check.
+9. **`vision_training/control_panel/run_discovery.py` & `serve_control_panel.py`**: Expand `${EXPERIMENTS_ROOT}` inside `find_default_experiments_roots` and include `EXPERIMENTS_ROOT` / `DATA_ROOT` from `.env` by default.
+10. **`scripts/models/publish_pretrained_model.py` & `pretrained_models/manifest.json`**: Omit machine-local `source_experiment_folder` paths on future publications.
+11. **`.github/workflows/ci.yml` (new) & `scripts/onboarding/run_smoke_pipeline.py` (new)**: Add fresh-machine CPU CI and the 2-minute end-to-end onboarding smoke script.
+12. **`README.md`**: Update Prerequisites and Quick Start to the 3-command `.env` + synthetic workflow, document `vision_training.doctor`, `uv sync --group datasets`, and `run_smoke_pipeline.py`.
+
+### Onboarding Verification
+
+After applying the changes, verify the fresh-machine path from a clean environment before merging:
+
+- **Zero hardcoded paths in tracked YAMLs**: Run `git ls-files vision_training/configurations/ | xargs grep "/home/robert_kelevra"` and confirm 0 matches.
+- **Loud failure without `.env`**: Temporarily rename `.env` and run `check_configuration.py` on `configuration_synthetic_shapes.yaml`; confirm it exits `1` with a clear message naming `.env.example` and `DATA_ROOT` / `EXPERIMENTS_ROOT`.
+- **Unit tests without `.env`**: Add `tests/configuration_processing/test_environment_paths.py` (parsing, missing-var error, literal-path pass-through, `pretrained_models/<name>` preserved) and run `pytest` on `tests/configuration_processing/` and `tests/scripts/evaluation/test_evaluate_checkpoint.py` with no `.env` present.
+- **Full Day-1 dry run**: Restore `.env`, run `uv run python -m vision_training.doctor`, generate synthetic classification with `--task=classification --quick` (no `--output_folder`), run `scripts/onboarding/run_smoke_pipeline.py`, and launch `serve_control_panel.py` with zero flags to confirm the run appears automatically.
+
+---
+
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the three tracks in this sequence:
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 1 ConvNeXt blocks already implemented on 2026-12-13):
 
-| Order | Track | Deliverable | Why First |
+| Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
-| **1** | Export & Parity (Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Smallest diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
-| **2** | ConvNeXt Block | Native `ConvNeXt` block inside `Backbone` + tests + export check + synthetic ablation | Directly improves model quality across all 10 tasks before launching any new large pretraining. |
-| **3** | 2-Spark `torchrun` + DDP | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run the new ConvNeXt ImageNet / Open Images pretrainings at ~2× speed across both Sparks. |
-| **4** | Export & Parity (Stage 3–4) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS | Unlocks GB10 BF16 serving and maximum Triton throughput once new models are ready. |
+| **1** | Onboarding & `.env` (Section 4, Steps 1–9) | `.env` + `.env.example`, loader expansion, synthetic defaults, leaner `uv sync`, `doctor.py`, control panel discovery | Smallest diff; immediately decouples all 29 tracked configs so both DGX Sparks and new teammates share one zero-edit workflow. |
+| **2** | Export & Parity (Section 2, Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Small diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
+| **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ConvNeXt ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
+| **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
