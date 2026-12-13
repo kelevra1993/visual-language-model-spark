@@ -12,8 +12,10 @@ the object placed before them by an IoU from 0.5 to that cap, with its class and
 placement is refused where it would have no effect. The shapes stay inside their square, every hollow shape is its
 filled shape with one hole cut inside it, and the regular polygons keep the size at which their sides stay apart. The
 console describes every split in a panel with its class counts and generation time, and closes with a panel of the
-whole dataset. The command line takes the task and the folder, and optionally the split sizes, the workers and the
-overlap settings, the other settings coming from the constants of the task, and prints its help without arguments.
+whole dataset. The command line takes the task (or every task of the synthetic configurations), the folder (by default
+the one the synthetic configurations read under the DATA_ROOT of .env), and optionally the split sizes (small ones with
+--quick), the workers and the overlap settings, the other settings coming from the constants of the task, and prints its
+help without arguments.
 """
 
 import copy
@@ -27,11 +29,13 @@ import pytest
 import re
 import subprocess
 import sys
+import yaml
 
 from pathlib import Path
 from rich.console import Console
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from vision_training.configuration_processing import environment_paths
 from vision_training.data.classification.classification_dataset import ClassificationDataset
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
 from vision_training.data.detection.coco_masks import decode_run_length_encoding
@@ -39,22 +43,23 @@ from vision_training.data.segmentation.segmentation_dataset import SegmentationD
 from vision_training.data.sequence.sequence_dataset import SequenceDataset
 from vision_training.data.synthetic import create_synthetic_dataset as synthetic_dataset_module
 from vision_training.data.synthetic.create_synthetic_dataset import (
-    CHANGE_CATEGORIES, DEFAULT_NUMBER_WORKERS, DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY, HOLLOW_CLASS_NAMES,
+    ALL_TASKS, CHANGE_CATEGORIES, DEFAULT_NUMBER_WORKERS, DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY, HOLLOW_CLASS_NAMES,
     HOLLOW_DISTRACTOR_SHAPE_NAMES, HOLLOW_INNER_KEYPOINT_SHAPE_NAMES, HOLLOW_MINIMUM_SIZE, KEYPOINT_DRAWING_FUNCTIONS,
     KEYPOINT_MINIMUM_OBJECTS, KEYPOINT_NAMES, KEYPOINT_OBJECT_MINIMUM_SIZE, LABELLING_MINIMUM_OBJECTS,
     LOW_CONTRAST_DIFFERENCE_RANGE, MAXIMUM_OBJECT_INTERSECTION_OVER_UNION, MINIMUM_COLOUR_DIFFERENCE,
     MINIMUM_OBJECTS_PER_IMAGE, MINIMUM_VISIBLE_OBJECT_PIXELS, MOVEMENT_CATEGORIES, MOVEMENT_DIRECTIONS,
     OBJECT_MAXIMUM_SIZE_FRACTION, OBJECT_MINIMUM_SIZE, OBJECT_MINIMUM_VISIBLE_FRACTION, PAIR_CATEGORIES,
-    PAIR_MINIMUM_OBJECTS, SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION, SAME_CLASS_NEIGHBOUR_SIZE_RATIO_RANGE,
-    SELECTION_CATEGORIES, SELECTION_LARGEST_MINIMUM_SIZE, SELECTION_SMALLER_AREA_RATIO, SELECTION_SMALLER_SIZE_RATIO,
-    SELECTION_WANTED_SHAPES, SHAPE_CATEGORIES, SHAPE_COLOUR_MINIMUM_DIFFERENCE, SHAPE_COUNT_CATEGORIES,
-    SHAPE_DRAWING_FUNCTIONS, SHAPE_MINIMUM_SIZES, SHAPE_MINIMUM_VISIBLE_FRACTION, SPLIT_NAMES, SUMMARY_PANEL_WIDTH,
-    TASK_IMAGE_SIZES, TASK_MAXIMUM_FRAMES, TASK_MAXIMUM_OBJECTS, TASK_MINIMUM_FRAMES, TASK_SAMPLE_NAMES,
-    TASK_SPLIT_SIZES, TEXTURE_AMPLITUDE, build_class_count_table, create_synthetic_dataset, draw_background,
-    draw_shape_descriptor, draw_shape_descriptors, find_neighbour_centre_distance, format_generation_rate,
-    generate_counted_shapes_image, generate_image, generate_moving_shape_sequence, generate_object_loss_pair,
-    generate_selection_sequence, generate_shape_change_sequence, get_canvas_windows, get_intersection_over_union,
-    get_mask_bounding_box, keep_visible_objects, parse_synthetic_dataset_arguments)
+    PAIR_MINIMUM_OBJECTS, QUICK_SPLIT_SIZES, SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION,
+    SAME_CLASS_NEIGHBOUR_SIZE_RATIO_RANGE, SELECTION_CATEGORIES, SELECTION_LARGEST_MINIMUM_SIZE,
+    SELECTION_SMALLER_AREA_RATIO, SELECTION_SMALLER_SIZE_RATIO, SELECTION_WANTED_SHAPES, SHAPE_CATEGORIES,
+    SHAPE_COLOUR_MINIMUM_DIFFERENCE, SHAPE_COUNT_CATEGORIES, SHAPE_DRAWING_FUNCTIONS, SHAPE_MINIMUM_SIZES,
+    SHAPE_MINIMUM_VISIBLE_FRACTION, SPLIT_NAMES, SUMMARY_PANEL_WIDTH, TASK_DEFAULT_SUBFOLDERS, TASK_IMAGE_SIZES,
+    TASK_MAXIMUM_FRAMES, TASK_MAXIMUM_OBJECTS, TASK_MINIMUM_FRAMES, TASK_SAMPLE_NAMES, TASK_SPLIT_SIZES,
+    TEXTURE_AMPLITUDE, build_class_count_table, create_synthetic_dataset, draw_background, draw_shape_descriptor,
+    draw_shape_descriptors, find_neighbour_centre_distance, format_generation_rate, generate_counted_shapes_image,
+    generate_image, generate_moving_shape_sequence, generate_object_loss_pair, generate_selection_sequence,
+    generate_shape_change_sequence, get_canvas_windows, get_intersection_over_union, get_mask_bounding_box,
+    keep_visible_objects, parse_synthetic_dataset_arguments)
 from vision_training.utilities.os_utilities import INVISIBLE_SEQUENCE_PATTERN
 
 IMAGE_SIZE = 256
@@ -63,7 +68,7 @@ IMAGE_SIZE = 256
 REPOSITORY_FOLDER = Path(__file__).absolute().parents[3]
 
 # Arguments of the command line of the generator, every one described by its help
-GENERATOR_SCRIPT_ARGUMENTS = ["--task", "--output_folder", "--split_sizes", "--number_workers",
+GENERATOR_SCRIPT_ARGUMENTS = ["--task", "--output_folder", "--split_sizes", "--quick", "--number_workers",
                               "--maximum_object_intersection_over_union", "--same_class_neighbour_probability"]
 
 # Parameters of create_synthetic_dataset given by the constants of the task rather than by the command line
@@ -814,14 +819,14 @@ def test_created_dataset_prints_a_panel_per_split_and_the_generation_times(tmp_p
                          [(["--output_folder", "dataset"], "the following arguments are required: --task"),
                           (["--task", "classifier", "--output_folder", "dataset"],
                            "argument --task: invalid choice: 'classifier'"),
-                          (["--task", "classification"], "the following arguments are required: --output_folder")])
+                          (["--task", "object_detection"], "the object_detection dataset has no default folder")])
 def test_generator_takes_its_task_and_folder_from_the_command_line(tmp_path: Path, arguments: List[str],
                                                                    expected_message: str) -> None:
     """
-    Verifies the command line of the generator, which takes the task of the dataset as a required argument instead of
-    a variable edited in the file: a missing task, a task that is not one of the generator and a missing folder stop it
-    before anything is written, its help lists every task of the generator, and launched without any argument it
-    prints that help and stops without writing anything.
+    Verifies the command line of the generator, which takes the task of the dataset as a required argument instead of a
+    variable edited in the file: a missing task, a task that is not one of the generator and a missing folder that the
+    task has no default for stop it before anything is written, its help lists every task of the generator, and launched
+    without any argument it prints that help and stops without writing anything.
 
     Args:
         tmp_path (Path): The pytest temporary directory, the folder the refused commands run from.
@@ -867,22 +872,24 @@ def test_generator_without_arguments_prints_its_help(capsys: pytest.CaptureFixtu
 def test_generator_arguments_default_to_the_task_constants() -> None:
     """
     Verifies that the generator given only the task and the folder writes the splits of the task in TASK_SPLIT_SIZES
-    with DEFAULT_NUMBER_WORKERS and the overlap defaults of create_synthetic_dataset, that every parsed argument is a
+    with DEFAULT_NUMBER_WORKERS and the overlap defaults of create_synthetic_dataset, that every parsed setting is a
     parameter of create_synthetic_dataset, the other parameters coming from the constants of the task that every task
     has an entry in, so that the main block passes them all.
     """
     parsed_arguments = parse_synthetic_dataset_arguments(arguments=["--task=keypoint_detection",
                                                                     "--output_folder=dataset"])
     assert vars(parsed_arguments) == {
-        "task": "keypoint_detection", "output_folder": Path("dataset"),
-        "split_sizes": TASK_SPLIT_SIZES["keypoint_detection"], "number_workers": DEFAULT_NUMBER_WORKERS,
+        "datasets": [{"task": "keypoint_detection", "output_folder": Path("dataset"),
+                      "split_sizes": TASK_SPLIT_SIZES["keypoint_detection"]}],
+        "number_workers": DEFAULT_NUMBER_WORKERS,
         "maximum_object_intersection_over_union": MAXIMUM_OBJECT_INTERSECTION_OVER_UNION,
         "same_class_neighbour_probability": DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY}
 
     # Command line and task constants together give every parameter of the generator, with its defaults
     generator_parameters = inspect.signature(create_synthetic_dataset).parameters
-    assert set(vars(parsed_arguments)) | set(TASK_CONSTANT_PARAMETERS) == set(generator_parameters)
-    assert not set(vars(parsed_arguments)) & set(TASK_CONSTANT_PARAMETERS)
+    parsed_settings = (set(vars(parsed_arguments)) - {"datasets"}) | set(parsed_arguments.datasets[0])
+    assert parsed_settings | set(TASK_CONSTANT_PARAMETERS) == set(generator_parameters)
+    assert not parsed_settings & set(TASK_CONSTANT_PARAMETERS)
     for parameter_name in ["maximum_object_intersection_over_union", "same_class_neighbour_probability"]:
         assert getattr(parsed_arguments, parameter_name) == generator_parameters[parameter_name].default
     for task_constants in [TASK_SPLIT_SIZES, *TASK_CONSTANT_PARAMETERS.values()]:
@@ -906,21 +913,92 @@ def test_generator_arguments_reach_every_setting(tmp_path: Path, monkeypatch: py
         "--task", "object_detection", "--output_folder=~/occlusion", "--split_sizes", "test=5000",
         "--number_workers", "2", "--maximum_object_intersection_over_union", "0.6",
         "--same_class_neighbour_probability", "0.5"])
-    assert vars(parsed_arguments) == {"task": "object_detection", "output_folder": tmp_path / "occlusion",
-                                      "split_sizes": {"test": 5000}, "number_workers": 2,
-                                      "maximum_object_intersection_over_union": 0.6,
+    assert vars(parsed_arguments) == {"datasets": [{"task": "object_detection", "output_folder": tmp_path / "occlusion",
+                                                    "split_sizes": {"test": 5000}}],
+                                      "number_workers": 2, "maximum_object_intersection_over_union": 0.6,
                                       "same_class_neighbour_probability": 0.5}
 
     # Every split given, in another order than the one they are generated in
     parsed_arguments = parse_synthetic_dataset_arguments(arguments=[
         "--task", "classification", "--output_folder", "dataset", "--split_sizes", "test=30", "train=300",
         "validation=30"])
-    assert list(parsed_arguments.split_sizes.items()) == [("train", 300), ("validation", 30), ("test", 30)]
+    assert list(parsed_arguments.datasets[0]["split_sizes"].items()) == [("train", 300), ("validation", 30),
+                                                                          ("test", 30)]
+
+
+def test_generator_folders_default_to_the_data_root_of_the_environment_file(tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that without --output_folder the dataset goes to its folder of TASK_DEFAULT_SUBFOLDERS under the
+    DATA_ROOT of .env, that --task all gives the dataset of every task of TASK_DEFAULT_SUBFOLDERS in its folder, that
+    --quick writes the small splits of QUICK_SPLIT_SIZES unless --split_sizes is given, and that a missing .env, an
+    unset or relative DATA_ROOT, or a task without default folder stop the generator.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the .env files of the test.
+        monkeypatch (pytest.MonkeyPatch): Points the generator at the .env files of the test.
+    """
+    environment_file_path = tmp_path / ".env"
+    environment_file_path.write_text(data=f"DATA_ROOT={tmp_path / 'data'}\n", encoding="utf-8")
+    monkeypatch.setattr(target=environment_paths, name="ENVIRONMENT_FILE_PATH", value=environment_file_path)
+
+    # One task, its folder under DATA_ROOT and the sizes of its recipe
+    parsed_arguments = parse_synthetic_dataset_arguments(arguments=["--task", "keypoint_detection"])
+    assert parsed_arguments.datasets == [{"task": "keypoint_detection",
+                                          "output_folder": tmp_path / "data" / "keypoint_data" / "synthetic_shapes",
+                                          "split_sizes": TASK_SPLIT_SIZES["keypoint_detection"]}]
+
+    # Every task with the small splits, then with the splits given
+    parsed_arguments = parse_synthetic_dataset_arguments(arguments=["--task", ALL_TASKS, "--quick"])
+    assert parsed_arguments.datasets == [{"task": task, "output_folder": tmp_path / "data" / subfolder,
+                                          "split_sizes": QUICK_SPLIT_SIZES}
+                                         for task, subfolder in TASK_DEFAULT_SUBFOLDERS.items()]
+    parsed_arguments = parse_synthetic_dataset_arguments(arguments=["--task", ALL_TASKS, "--quick", "--split_sizes",
+                                                                    "test=5"])
+    assert [dataset["split_sizes"] for dataset in parsed_arguments.datasets] == [{"test": 5}] * len(
+        TASK_DEFAULT_SUBFOLDERS)
+
+    # A relative DATA_ROOT, an unset one and a missing .env are refused, and so is a task without default folder
+    for environment_text in ["DATA_ROOT=data\n", "EXPERIMENTS_ROOT=/runs\n", None]:
+        if environment_text is None:
+            environment_file_path.unlink()
+        else:
+            environment_file_path.write_text(data=environment_text, encoding="utf-8")
+        with pytest.raises(expected_exception=SystemExit) as exit_information:
+            parse_synthetic_dataset_arguments(arguments=["--task", "classification"])
+        assert exit_information.value.code == 2
+    with pytest.raises(expected_exception=SystemExit):
+        parse_synthetic_dataset_arguments(arguments=["--task", "object_detection"])
+
+
+def test_default_folders_are_those_of_the_synthetic_configurations() -> None:
+    """
+    Verifies that the default folder of every task is the one its synthetic configurations read, '${DATA_ROOT}/<its
+    subfolder>/<split>' and the mapping file in it, and that every synthetic configuration reads one of them, so that
+    a dataset generated without --output_folder trains with its configuration unedited.
+    """
+    configurations_folder = REPOSITORY_FOLDER / "vision_training" / "configurations"
+    read_subfolders = set()
+    for configuration_path in sorted(configurations_folder.glob(pattern="*/configuration_*.yaml")):
+        if "synthetic" not in configuration_path.name and "counted_shapes" not in configuration_path.name:
+            continue
+        configuration = yaml.safe_load(stream=configuration_path.read_text(encoding="utf-8"))
+        train_folder = configuration["ExperimentConfiguration"]["train_data_folder"]
+        subfolder = train_folder.removeprefix("${DATA_ROOT}/").removesuffix("/train")
+        assert subfolder in TASK_DEFAULT_SUBFOLDERS.values(), configuration_path
+        for split_name in SPLIT_NAMES:
+            assert configuration["ExperimentConfiguration"][f"{split_name}_data_folder"] == \
+                f"${{DATA_ROOT}}/{subfolder}/{split_name}", configuration_path
+        assert configuration["Data"]["label_mapping"]["mapping_file_path"] == \
+            f"${{DATA_ROOT}}/{subfolder}/label_mapping.json", configuration_path
+        read_subfolders.add(subfolder)
+    assert read_subfolders == set(TASK_DEFAULT_SUBFOLDERS.values())
 
 
 @pytest.mark.parametrize(argnames="arguments", argvalues=[
     ["--output_folder", "dataset"],
-    ["--task", "classification"],
+    ["--task", "object_detection"],
+    ["--task", ALL_TASKS, "--output_folder", "dataset"],
     ["--task", "classification", "--output_folder", "dataset", "--split_sizes", "evaluation=30"],
     ["--task", "classification", "--output_folder", "dataset", "--split_sizes", "train:300"],
     ["--task", "classification", "--output_folder", "dataset", "--split_sizes", "train=many"],
@@ -931,9 +1009,10 @@ def test_generator_arguments_reach_every_setting(tmp_path: Path, monkeypatch: py
     ["--task", "classification", "--output_folder", "dataset", "--same_class_neighbour_probability", "half"]])
 def test_generator_refuses_missing_or_malformed_arguments(arguments: List[str], capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies that the generator stops with its usage and the error, before anything is drawn, when the task or the
-    folder is missing, a split pair names an unknown split, has no '=', a count that is not a whole number of at least
-    one sample or a split given twice, --split_sizes has no pair, or a number is not a number.
+    Verifies that the generator stops with its usage and the error, before anything is drawn, when the task is missing,
+    the folder is missing for a task without default folder or given with every task, a split pair names an unknown
+    split, has no '=', a count that is not a whole number of at least one sample or a split given twice, --split_sizes
+    has no pair, or a number is not a number.
 
     Args:
         arguments (List[str]): The command line arguments.

@@ -80,6 +80,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.configuration_processing.configuration_loader import (load_configuration,
                                                                            load_experiment_configuration)
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.core.contracts import EvaluationTable
 from vision_training.data.data_record import list_manifest_images
 from vision_training.data.loaders import build_native_loader
@@ -492,6 +493,8 @@ def resolve_data_sources(data_sources: List[str | Path],
     Raises:
         ValueError: If no data source is given, or two folders get the same name.
         FileNotFoundError: If a configuration file or a folder does not exist.
+        ConfigurationError: If a split folder of a configuration file is a '${NAME}' placeholder that the '.env' of the
+            repository does not give.
     """
     if not data_sources:
         raise ValueError("No data source given: data_sources must list 'run', configuration files or folders.")
@@ -501,8 +504,10 @@ def resolve_data_sources(data_sources: List[str | Path],
         if data_source == RUN_DATA_SOURCE:
             split_folders = {role: Path(embedder_experiment_configuration[key]) for key, role in SPLIT_ROLES.items()}
         elif Path(data_source).suffix in [".yaml", ".yml"]:
-            source_configuration = load_configuration(configuration_path=data_source)["ExperimentConfiguration"]
-            split_folders = {role: Path(source_configuration[key]) for key, role in SPLIT_ROLES.items()}
+            source_configuration = load_configuration(configuration_path=data_source)
+            expand_configuration_paths(configuration=source_configuration, strict=True)
+            split_folders = {role: Path(source_configuration["ExperimentConfiguration"][key])
+                             for key, role in SPLIT_ROLES.items()}
         else:
             split_folders = {"folder": Path(data_source)}
 

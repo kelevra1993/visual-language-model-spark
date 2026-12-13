@@ -143,6 +143,13 @@ def write_test_experiment(experiment_folder: Path, task: str,
     # Small inputs, the resize and tiling asked for, short sequences and the written label mapping
     configuration = yaml.safe_load(stream=(CONFIGURATIONS_FOLDER / TASK_CONFIGURATION_FILES[task]).read_text())
     configuration["Data"]["image_settings"]["size"] = TEST_IMAGE_SIZE
+
+    # Literal folders in place of the placeholders of the tracked file, so that the worker processes loading the run,
+    # which read the .env of the repository rather than the one of the tests, never need it
+    experiment_configuration = configuration["ExperimentConfiguration"]
+    experiment_configuration["experiment_folder"] = str(experiment_folder.parent)
+    for split_name in ["train", "validation", "test"]:
+        experiment_configuration[f"{split_name}_data_folder"] = str(experiment_folder / split_name)
     if keep_ratio is not None:
         configuration["Data"]["image_settings"]["keep_ratio"] = keep_ratio
     if tiling_configuration is not None:

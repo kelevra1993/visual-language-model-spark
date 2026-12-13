@@ -50,13 +50,16 @@ def test_build_combinations_refusals(settings: dict, mode: str) -> None:
         build_combinations(settings=settings, mode=mode)
 
 
-def test_write_sweep_files_gives_a_run_name_suffix_when_runs_would_collide(tmp_path: Path) -> None:
+def test_write_sweep_files_gives_a_run_name_suffix_when_runs_would_collide(tmp_path: Path,
+                                                                           synthetic_data_root: Path) -> None:
     """
     Learning rates give no run name token: the files of the sweep get the suffixes '<sweep>-01' and '<sweep>-02', so
     that both launches train runs of their own, and each holds its learning rate.
 
     Args:
         tmp_path (Path): Folder of the sweep files.
+        synthetic_data_root (Path): The label mapping files of the synthetic datasets, read by the
+            synthetic configurations.
     """
     combinations = build_combinations(settings={"ExperimentConfiguration.learning_rate": ["1e-3", "3e-4"]},
                                       mode="grid")

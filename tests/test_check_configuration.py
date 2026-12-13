@@ -514,15 +514,21 @@ def test_command_line_exit_code(tmp_path: Path) -> None:
     """
     Verifies the command a pipeline runs from the repository root, python -m vision_training.check_configuration, on a
     valid and an invalid file: both are reported and the process exits with 1, the exit codes of main being checked by
-    the other tests.
+    the other tests. Both copies write their folders literally, the process reading the .env of the repository rather
+    than the one of the tests.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
+    literal_folder_settings = {"ExperimentConfiguration.experiment_folder": str(tmp_path / "experiments"),
+                               **{f"ExperimentConfiguration.{split_name}_data_folder": str(tmp_path / split_name)
+                                  for split_name in ["train", "validation", "test"]}}
+    valid_path = write_configuration(source_path=DETECTION_CONFIGURATION_PATH, output_path=tmp_path / "valid.yaml",
+                                     settings=literal_folder_settings)
     invalid_path = write_configuration(source_path=DETECTION_CONFIGURATION_PATH, output_path=tmp_path / "invalid.yaml",
-                                       settings=INVALID_IMAGE_SIZE_SETTINGS)
-    command = [sys.executable, "-m", "vision_training.check_configuration",
-               f"--configuration_path={DETECTION_CONFIGURATION_PATH}", f"--configuration_path={invalid_path}"]
+                                       settings={**literal_folder_settings, **INVALID_IMAGE_SIZE_SETTINGS})
+    command = [sys.executable, "-m", "vision_training.check_configuration", f"--configuration_path={valid_path}",
+               f"--configuration_path={invalid_path}"]
 
     completed_process = subprocess.run(args=command, cwd=REPOSITORY_FOLDER, capture_output=True, text=True)
     assert completed_process.returncode == 1

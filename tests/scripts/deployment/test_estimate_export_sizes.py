@@ -17,7 +17,7 @@ CLASSIFICATION_CONFIGURATION_PATH = CONFIGURATIONS_FOLDER / "classification" / "
 DETECTION_CONFIGURATION_PATH = CONFIGURATIONS_FOLDER / "object_detection" / "configuration_synthetic_shapes.yaml"
 
 
-def test_estimates_are_written_for_every_configuration(tmp_path: Path) -> None:
+def test_estimates_are_written_for_every_configuration(tmp_path: Path, synthetic_data_root: Path) -> None:
     """
     The classifier and the detector get the size of every format, their checkpoint larger than their FP32 weights and
     their FP16 weights about half of them; a configuration with an unknown optimizer gets its problem instead of sizes;
@@ -25,6 +25,8 @@ def test_estimates_are_written_for_every_configuration(tmp_path: Path) -> None:
 
     Args:
         tmp_path (Path): Folder of the JSON file and of the invalid configuration.
+        synthetic_data_root (Path): The label mapping files of the synthetic datasets, read by the
+            synthetic configurations.
     """
     invalid_path = tmp_path / "invalid.yaml"
     invalid_path.write_text(CLASSIFICATION_CONFIGURATION_PATH.read_text().replace('optimizer: "adam"',

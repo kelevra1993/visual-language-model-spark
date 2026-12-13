@@ -94,9 +94,9 @@ The DET configuration reads the instance segmentation dataset (boxes of the visi
 
 ```bash
 # Generate the dataset (the root folder is required)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation --output_folder="$HOME/Data/instance_segmentation_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation
 
-# Train (first set the three data folders, Data.label_mapping.mapping_file_path and experiment_folder as absolute paths)
+# Train (the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env)
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml"
 
 # Evaluate the last checkpoint again (arguments below, Stage 5; run it without any for its help)

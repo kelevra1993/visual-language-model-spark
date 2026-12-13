@@ -142,6 +142,9 @@ snapshots:
   # Dataset root written in the saved configurations of the runs: under the snapshot folder, the figure scripts read
   # the dataset files of a path starting with it from datasets/ of the snapshot folder instead
   recorded_data_root: /home/robert_kelevra/Data
+  # EXPERIMENTS_ROOT of the machine of the runs, its DATA_ROOT being recorded_data_root: the figure scripts replace the
+  # ${EXPERIMENTS_ROOT} and ${DATA_ROOT} placeholders of the tracked configurations by them, never reading a .env
+  recorded_experiments_root: /home/robert_kelevra/Projects/visual-language-model-spark
   # Largest file of a snapshot, and the total the snapshot folder should stay under, in megabytes (git-friendly sizes)
   maximum_file_megabytes: 5
   maximum_total_megabytes: 200

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from scripts.evaluation.collect_experiment_results import TEST_FOLDERS, read_setting
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.data.data_record import (CLASS_NAMES_RECORD_KEY, CLASSES_RECORD_KEY, DATA_RECORD_FILE_NAME,
                                               build_class_records)
 from vision_training.data.label_mapping import build_label_dictionary
@@ -312,14 +313,18 @@ def build_run_row(run_folder: Path, best_evaluation: Dict[str, Any], columns: Li
 
     Raises:
         ValueError: If a curve column is missing from the best evaluation.
+        ConfigurationError: If a class column needs the label mapping file and the configuration of the run writes it
+            with a '${NAME}' placeholder that the '.env' of the repository does not give.
     """
     configuration_path = run_folder / "training_configuration.yaml"
     configuration = yaml.safe_load(stream=configuration_path.read_text(encoding="utf-8"))
 
-    # Record of the data and classes of the run, read only when a column needs them
+    # Record of the data and classes of the run, read only when a column needs them, with the label mapping file of the
+    # configuration once its placeholders are replaced by the values of .env
     data_record, class_records = {}, []
     if any(CLASS_PLACEHOLDER in column or COUNT_COLUMN_PATTERN.fullmatch(string=column) is not None
            for column in columns):
+        expand_configuration_paths(configuration=configuration, strict=True)
         data_record_path = run_folder / DATA_RECORD_FILE_NAME
         data_record = read_json(path=str(data_record_path))
         class_records = read_class_records(data_record=data_record, data_record_path=data_record_path,

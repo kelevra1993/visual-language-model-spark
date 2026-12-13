@@ -1,12 +1,13 @@
 """
-Tests of scripts/models/publish_pretrained_model.py, the publication of the pretrained models by the owner of the
-shared Google Drive folder, rclone being replaced by a copy into a local folder served over HTTP: a run and a name are
-uploaded under '<task>/<name>/iteration_<n>/', the folder shared, the model downloaded back by its Drive file
-identifiers, installed and recorded in the manifest and the README, a model already published from the last checkpoint
-of its run is left alone and the script launched without arguments publishes again every model whose run holds a newer
-checkpoint. Without a Drive folder the models are installed on this machine only, a dry run builds nothing that stays,
-and the free space guard and a refused confirmation upload nothing. The command line requires a run and a name
-together, and refuses a name that is not lowercase words joined by dashes before anything is built.
+Tests of scripts/models/publish_pretrained_model.py, the publication of the pretrained models by the owner of the shared
+Google Drive folder, rclone being replaced by a copy into a local folder served over HTTP: a run and a name are uploaded
+under '<task>/<name>/iteration_<n>/', the folder shared, the model downloaded back by its Drive file identifiers,
+installed and recorded in the manifest and the README, a model already published from the last checkpoint of its run is
+left alone and the script launched without arguments publishes again every model whose run holds a newer checkpoint, the
+manifest recording the run folder under a root of .env when it lies in one. Without a Drive folder the models are
+installed on this machine only, a dry run builds nothing that stays, and the free space guard and a refused confirmation
+upload nothing. The command line requires a run and a name together, and refuses a name that is not lowercase words
+joined by dashes before anything is built.
 """
 
 import io
@@ -18,7 +19,9 @@ from pathlib import Path
 from typing import List
 
 from scripts.models import publish_pretrained_model
-from scripts.models.publish_pretrained_model import parse_publication_arguments, publish_pretrained_models
+from scripts.models.publish_pretrained_model import (parse_publication_arguments, publish_pretrained_models,
+                                                     record_source_folder, resolve_source_folder)
+from vision_training.configuration_processing import environment_paths
 from vision_training.models.pretrained_models import (DRIVE_FILE_IDENTIFIER_KEY, PUBLICATION_RECORD_NAME,
                                                       ensure_pretrained_model, get_model_storage_path, read_manifest)
 from vision_training.trainers.checkpointing import get_checkpoint_path
@@ -267,3 +270,35 @@ def test_command_line_requires_a_run_and_a_name_together(capsys: pytest.CaptureF
                                                               "--dry_run"])
     assert parsed_arguments.experiment_folder == Path.home() / "run" and parsed_arguments.dry_run
     assert parse_publication_arguments(arguments=[]).experiment_folder is None
+
+
+def test_source_folder_is_recorded_under_the_roots_of_the_environment_file(tmp_path: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the manifest records the run folder of a model under the EXPERIMENTS_ROOT of .env, else under its
+    DATA_ROOT, else as the absolute folder, so that the tracked manifest holds no machine path, and that the recorded
+    folder is found again on a machine whose .env gives its root, and not on one without .env.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the .env and the roots of the test.
+        monkeypatch (pytest.MonkeyPatch): Points the script at the .env of the test.
+    """
+    environment_file_path = tmp_path / ".env"
+    environment_file_path.write_text(data=f"EXPERIMENTS_ROOT={tmp_path / 'runs'}\nDATA_ROOT={tmp_path / 'data'}\n",
+                                     encoding="utf-8")
+    monkeypatch.setattr(target=environment_paths, name="ENVIRONMENT_FILE_PATH", value=environment_file_path)
+
+    # Under each root, then outside both
+    experiments_run = tmp_path / "runs" / "imagenet_experiments" / "large" / "CLS_run"
+    assert record_source_folder(experiment_folder=experiments_run) == \
+        "${EXPERIMENTS_ROOT}/imagenet_experiments/large/CLS_run"
+    assert record_source_folder(experiment_folder=tmp_path / "data" / "tutorial_runs" / "run") == \
+        "${DATA_ROOT}/tutorial_runs/run"
+    assert record_source_folder(experiment_folder=tmp_path / "elsewhere" / "run") == str(tmp_path / "elsewhere" / "run")
+
+    # Found again with the .env, not without it
+    assert resolve_source_folder(recorded_folder="${EXPERIMENTS_ROOT}/imagenet_experiments/large/CLS_run") == \
+        experiments_run
+    assert resolve_source_folder(recorded_folder=str(tmp_path / "elsewhere" / "run")) == tmp_path / "elsewhere" / "run"
+    environment_file_path.unlink()
+    assert resolve_source_folder(recorded_folder="${EXPERIMENTS_ROOT}/imagenet_experiments/large/CLS_run") is None

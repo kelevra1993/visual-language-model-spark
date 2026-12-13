@@ -37,6 +37,7 @@ from vision_training.configuration_processing.configuration_changes import (Conf
                                                                             format_setting_value)
 from vision_training.configuration_processing.configuration_loader import (inject_keypoint_categories,
                                                                            load_configuration)
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.configuration_processing.run_name import build_run_name
 from vision_training.core.contracts import LOSS_KEY_SUFFIX, SAMPLE_IDENTIFIERS_KEY, EvaluationResults
 from vision_training.data.augmentations import DataAugmenter
@@ -1229,7 +1230,8 @@ class BaseTrainer(ABC):
         dropout, augmentation...), which keep the run name, are printed at launch and stay traceable. When they differ,
         the saved file is kept as 'training_configuration_until_iteration_<n>.yaml', the configuration that trained the
         run up to the checkpoint of iteration n it resumes from. A file of that name is never replaced: a run resumed
-        twice from the same checkpoint keeps the configuration that really trained it.
+        twice from the same checkpoint keeps the configuration that really trained it. The path settings are compared
+        once their '${NAME}' placeholders are replaced by the values of '.env' (expand_configuration_paths).
 
         Args:
             initial_configuration_path (Path): The configuration file the run is launched with.
@@ -1244,10 +1246,16 @@ class BaseTrainer(ABC):
         if not resumed_iteration or not saved_configuration_path.is_file():
             return None
 
+        # Path placeholders of both files replaced by the values of .env, a folder written literally in one file and as
+        # a placeholder in the other being no change; a placeholder .env does not give stays as written
+        previous_configuration = load_configuration(configuration_path=saved_configuration_path)
+        current_configuration = load_configuration(configuration_path=initial_configuration_path)
+        for configuration in [previous_configuration, current_configuration]:
+            expand_configuration_paths(configuration=configuration, strict=False)
+
         # Every setting whose value changed, was added or was removed since the previous start
-        changed_settings = find_changed_settings(
-            previous_configuration=load_configuration(configuration_path=saved_configuration_path),
-            current_configuration=load_configuration(configuration_path=initial_configuration_path))
+        changed_settings = find_changed_settings(previous_configuration=previous_configuration,
+                                                 current_configuration=current_configuration)
         if not changed_settings:
             return ConfigurationChanges(resumed_iteration=resumed_iteration, changed_settings=[],
                                         archived_configuration_path=None)

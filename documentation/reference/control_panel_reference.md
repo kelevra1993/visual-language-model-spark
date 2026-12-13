@@ -34,8 +34,8 @@ uv run python -m vision_training.control_panel.serve_control_panel --port 8096 -
 |---|---|
 | `--port` | the local port, `8095` by default |
 | `--host` | the address listened on, `127.0.0.1` by default, so that only this machine and its SSH tunnels reach it |
-| `--experiments_roots` | the folders searched for runs; by default the folders of the repository root whose name holds `experiments` and the experiment folders of the launch files |
-| `--readable_roots` | the folders whose files the pages may show besides the repository and the experiments folders, the home folder by default |
+| `--experiments_roots` | the folders searched for runs; by default the folders of the repository root and of the `EXPERIMENTS_ROOT` of `.env` whose name holds `experiments`, and the experiment folders of the launch files, their placeholders replaced with the values of `.env` |
+| `--readable_roots` | the folders whose files the pages may show besides the repository and the experiments folders; by default the home folder, and the `DATA_ROOT` of `.env` when it lies outside it |
 | `--state_folder` | the folder of the jobs, the queue and the settings, `~/.cache/vision_training_control_panel` by default |
 
 Should you open the panel from another computer, forward its port through SSH, then open `http://localhost:8095/` there. The **TensorBoard And MLflow** page prints the tunnel command with the ports of every running viewer.

@@ -82,9 +82,9 @@ In order to train and evaluate the synthetic shapes classifier from scratch, run
 
 ```bash
 # Synthetic dataset (500,000 / 50,000 / 50,000 images of 512 pixels by default, other sizes with --split_sizes)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification --output_folder="$HOME/Data/classifier_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
 
-# Training: set experiment_folder, the three data folders and Data.label_mapping.mapping_file_path first
+# Training: the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/configuration_synthetic_shapes.yaml"
 
 # Evaluation of every checkpoint into <run>/Checkpoint_Evaluation/ (other arguments in Step 5.1)
@@ -328,7 +328,7 @@ This table shows three values before and after conversion.
 | Key | Raw YAML value | After conversion |
 |---|---|---|
 | `number_iterations` | `'1e10'` (string) | `10000000000` (int) |
-| `train_data_folder` | `'/home/.../imagenet-1k/manifests/train'` (string) | `PosixPath('/home/.../imagenet-1k/manifests/train')` |
+| `train_data_folder` | `'${DATA_ROOT}/classifier_data/imagenet-22k/manifests/train'` (string) | `PosixPath('/home/<user>/Data/classifier_data/imagenet-22k/manifests/train')`, `${DATA_ROOT}` replaced by its value in `.env` |
 | `learning_rate` | `0.0002` (`2.0e-4` has a dot, so YAML reads a float) | `0.0002` (float) |
 
 ### Step 1.3 — `load_configuration()`

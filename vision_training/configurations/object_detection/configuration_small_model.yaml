@@ -6,18 +6,18 @@ ExperimentConfiguration:
   task: "object_detection"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # batch size, learning rate, schedule can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/small"
+  experiment_folder: "${EXPERIMENTS_ROOT}/open_images_experiments/small"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training images and labels.json annotations: 1,872,515 images, the boxed Open Images train images and the boxed
   # validation and test images outside validation_test_20000.
-  train_data_folder: "/home/robert_kelevra/Data/object_detection_data/open-images-v7/coco_format/train"
+  train_data_folder: "${DATA_ROOT}/object_detection_data/open-images-v7/coco_format/train"
   # Validation images and labels.json annotations: the images of the test split, read again.
-  validation_data_folder: "/home/robert_kelevra/Data/object_detection_data/open-images-v7/coco_format/validation_test_20000"
+  validation_data_folder: "${DATA_ROOT}/object_detection_data/open-images-v7/coco_format/validation_test_20000"
   # Test images and labels.json annotations: 20,000 Open Images validation and test images without rotation nor group-of
   # box, at least 20 per class when available.
-  test_data_folder: "/home/robert_kelevra/Data/object_detection_data/open-images-v7/coco_format/validation_test_20000"
+  test_data_folder: "${DATA_ROOT}/object_detection_data/open-images-v7/coco_format/validation_test_20000"
   # Images per forward/backward pass, the same for Small, Medium and Large.
   batch_size: 16
   # Metric logging interval, in iterations.
@@ -160,7 +160,7 @@ Data:
     # "binary" maps every foreground object to 1; "multi_class" uses the mapping file.
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs: the 601 Open Images classes, 1 to 601.
-    mapping_file_path: "/home/robert_kelevra/Data/object_detection_data/open-images-v7/coco_format/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/object_detection_data/open-images-v7/coco_format/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True

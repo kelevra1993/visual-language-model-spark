@@ -258,6 +258,14 @@ Before trusting multi-node training on a multi-day run, verify correctness step 
 
 When a new engineer clones the repository onto a fresh workstation or a second DGX Spark, they should be able to install dependencies, generate synthetic shapes, train, inspect results in the control panel, and export a model in minutes without hand-editing machine paths. Every change below is small, self-contained, and avoids magic fallbacks.
 
+**Status (2026-12-13): implemented**, CI workflow aside. The tracked configurations write `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`, replaced from `.env` by `expand_configuration_paths` of `vision_training/configuration_processing/environment_paths.py`; `vision_training/doctor.py` and `scripts/onboarding/run_smoke_pipeline.py` exist. Differences from the plan below:
+- `EXPERIMENTS_ROOT` is the folder holding the experiment folders (the repository root on the Spark): the configurations write `${EXPERIMENTS_ROOT}/experiments`, `/imagenet_experiments/<size>`, `/open_images_experiments/<size>` and `/ssl-experiments-counted-shapes`, so that the existing runs keep resuming in place, rather than the `imagenet/<size>`, `open_images/<size>` and `ssl_counted_shapes` folders of the table.
+- The tests are not rewritten to temporary configurations: `tests/conftest.py` points the loader at a `.env` of the test session, and its `synthetic_data_root` fixture gives the tests loading a synthetic configuration the label mapping files of the synthetic datasets.
+- The manifest keeps `source_experiment_folder`, written as `${EXPERIMENTS_ROOT}/...` (or `${DATA_ROOT}/...`), since a republication compares it with the runs; the download check leaves it out.
+- The control panel searches the subfolders of `EXPERIMENTS_ROOT` whose name holds `experiments`, not `EXPERIMENTS_ROOT` itself, the repository root here.
+- No `.github/workflows/ci.yml`: the repository is private (Actions minutes billed on every push), the suite has never run on an x86 `ubuntu-latest` runner, and a workflow cannot be checked before it is pushed. The doctor and the smoke run check a fresh machine locally.
+- The smoke run skips its export and ONNX Runtime steps without a CUDA GPU, `export_model.py` building its reference on `cuda`.
+
 ### Environment File Scoped Strictly To Tracked Configurations
 
 In order to run the tracked synthetic and example configurations without editing paths by hand, introduce a root `.env.example` (committed) and `.env` (git-ignored) read explicitly by the configuration loader.
@@ -406,7 +414,7 @@ After applying the changes, verify the fresh-machine path from a clean environme
 
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 1 ConvNeXt blocks already implemented on 2026-12-13):
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 1 ConvNeXt blocks and Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13):
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|

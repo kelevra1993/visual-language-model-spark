@@ -20,6 +20,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.control_panel.panel_server import PanelError, PanelRequest
 from vision_training.control_panel.run_details import check_run_subfolder
 from vision_training.control_panel.run_discovery import RUN_CONFIGURATION_FILE_NAME, check_run_folder
@@ -111,7 +112,8 @@ def find_test_data_folder(run_folder: Path, iteration_folder: Path) -> Optional[
 
 def read_experiment_configuration(run_folder: Path) -> Dict[str, Any]:
     """
-    Reads the 'ExperimentConfiguration' section of the saved configuration of a run, for its task and its test split.
+    Reads the 'ExperimentConfiguration' section of the saved configuration of a run, for its task and its test split,
+    the placeholders of its folders replaced by the values of '.env' when it gives them (kept as written otherwise).
 
     Args:
         run_folder (Path): The run folder.
@@ -122,7 +124,9 @@ def read_experiment_configuration(run_folder: Path) -> Dict[str, Any]:
     configuration_path = run_folder / RUN_CONFIGURATION_FILE_NAME
     if not configuration_path.is_file():
         return {}
-    return (yaml.safe_load(configuration_path.read_text()) or {}).get("ExperimentConfiguration") or {}
+    configuration = yaml.safe_load(configuration_path.read_text()) or {}
+    expand_configuration_paths(configuration=configuration, strict=False)
+    return configuration.get("ExperimentConfiguration") or {}
 
 
 def read_confusion_matrix(iteration_folder: Path) -> Optional[Dict[str, Any]]:

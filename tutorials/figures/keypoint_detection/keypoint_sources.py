@@ -21,7 +21,8 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from tutorials.figures.figure_utilities import SERIES_COLOURS, is_snapshot_folder, resolve_dataset_path
+from tutorials.figures.figure_utilities import (SERIES_COLOURS, is_snapshot_folder, replace_recorded_placeholders,
+                                               resolve_dataset_path)
 from tutorial_builder.figure_context import find_repository_root
 from vision_training.configuration_processing.configuration_loader import load_configuration
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset
@@ -104,8 +105,9 @@ def list_changed_settings(first_value: Any, second_value: Any, prefix: str) -> L
 
 def read_repository_configuration(run_folder: Path) -> Dict[str, Any]:
     """
-    Reads the repository configuration of the synthetic keypoint run and checks that it defines the model of the run,
-    so that the model rebuilt from it for the figures is the trained one: the Backbone, HRNet and KeypointHead
+    Reads the repository configuration of the synthetic keypoint run, its path placeholders replaced by the roots of
+    the machine of the run (replace_recorded_placeholders), and checks that it defines the model of the run, so that
+    the model rebuilt from it for the figures is the trained one: the Backbone, HRNet and KeypointHead
     sections, the image settings and the label mapping must be those of the training_configuration.yaml of the run.
     For a run read from the committed snapshots, its test split and mapping file then point at the dataset files of
     the snapshots (resolve_dataset_path), so that the figures never read the datasets of the machine.
@@ -119,7 +121,8 @@ def read_repository_configuration(run_folder: Path) -> Dict[str, Any]:
     Raises:
         ValueError: If a model section of the repository configuration differs from the one of the run.
     """
-    repository_configuration = load_configuration(configuration_path=REPOSITORY_CONFIGURATION_PATH)
+    repository_configuration = replace_recorded_placeholders(
+        value=load_configuration(configuration_path=REPOSITORY_CONFIGURATION_PATH))
     run_configuration = load_configuration(configuration_path=run_folder / "training_configuration.yaml")
 
     # Every section defining the model, and the settings of the images and classes it was trained on

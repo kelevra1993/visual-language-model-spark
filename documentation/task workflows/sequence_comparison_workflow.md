@@ -3,7 +3,7 @@
 This document follows one sequence comparison run (CMP: one class per pair of sequences, a before member and an after member) from `main()` to the evaluation of a checkpoint. Each stage has one step per function, with a short explanation and a **real** output. Steps shared with other tasks are explained in `sequence_classification_workflow.md` and `classification_workflow.md`. The steps specific to pairs are explained here in full.
 
 The examples come from real runs on CPU, so that the GPU stayed free:
-- **Stages 1 and 2**: `vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml` (2 classes `loss_of_object` and `same_number_of_objects`, at most 50 frames per member, 512 pixels, batch size 16, mean pooling, difference fusion). Its dataset (`/home/robert_kelevra/Data/sequence_data/synthetic_object_loss_pairs`) then held members of 2 to 6 frames of 128 pixels. It was generated again on 2026-11-18 (2 to 12 frames of 512 pixels, 2 to 6 objects in the before member), and the README run trained on it.
+- **Stages 1 and 2**: `vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml` (2 classes `loss_of_object` and `same_number_of_objects`, at most 50 frames per member, 512 pixels, batch size 16, mean pooling, difference fusion). Its dataset (`${DATA_ROOT}/sequence_data/synthetic_object_loss_pairs`) then held members of 2 to 6 frames of 128 pixels. It was generated again on 2026-11-18 (2 to 12 frames of 512 pixels, 2 to 6 objects in the before member), and the README run trained on it.
 - **Stages 3, 4 and 5**: the same configuration at 64 pixels, batch size 4, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, a validation batch every 10, error images and MLflow on. The network then predicts `same_number_of_objects` for every pair (loss near ln 2 = 0.693): the metrics are poor on purpose.
 - **Differences from the current code**: the Stage 3 run (2026-10-10) shows `Top-1 Accuracy` (`top_k: 1`), where k is now fixed at 5 (`Top-5 Accuracy`, always 100.00 % for 2 classes). It ran in float32, where the code now runs bfloat16 autocast (Step 3.9). It predates the ROC and precision-recall curves, the nine significant digits of the probabilities of `predictions.csv` and the current layout of the report blocks (Step 4.11). The current evaluation outputs come from the README run in `~/Data/tutorial_runs/readme_screenshots/`, `CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2`, trained for 1,000 iterations on 2026-11-19, checkpoints 500 and 1000 evaluated into its `Checkpoint_Evaluation` folder.
 - Rates are shown as the code prints them (`46.00 %`); files, TensorBoard and MLflow keep values between 0 and 1.
@@ -73,9 +73,9 @@ In order to train on the synthetic pairs, generate them, launch the training, th
 
 ```bash
 # Generate the synthetic pairs (2,000 / 200 / 200 pairs, members of 2 to 12 frames of 512 pixels, 2 to 6 objects in the before member)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison --output_folder="$HOME/Data/sequence_data/synthetic_object_loss_pairs"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison
 
-# Train (set experiment_folder, the three data folders and Data.label_mapping.mapping_file_path first)
+# Train (the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env)
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml"
 
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/

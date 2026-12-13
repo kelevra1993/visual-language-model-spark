@@ -24,7 +24,8 @@ from vision_training.models.pretrained_models import (CHECKPOINT_REGISTRY_NAME, 
                                                       PUBLISHED_WEIGHTS_KEY, build_published_checkpoint,
                                                       build_published_folder, compute_file_sha256,
                                                       ensure_pretrained_model, ensure_pretrained_models,
-                                                      read_manifest, resolve_pretrained_path, write_manifest)
+                                                      is_model_up_to_date, read_manifest, resolve_pretrained_path,
+                                                      write_manifest)
 from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_checkpoint_path
 from tests.fixtures.configuration_fixtures import get_detection_model_configuration
 from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_DRIVE_FOLDER, list_models_folder,
@@ -355,3 +356,26 @@ def test_runs_outside_the_models_folder_are_left_to_the_transfer(tmp_path: Path,
     """
     monkeypatch.setattr(target=pretrained_models, name="MANIFEST_PATH", value=tmp_path / "missing.json")
     assert ensure_pretrained_models(experiment_folders=[str(tmp_path / "run"), None]) == []
+
+
+def test_rewritten_source_folder_keeps_the_download_up_to_date(tmp_path: Path) -> None:
+    """
+    Verifies that a manifest entry whose run folder is written again (a machine path replaced by
+    '${EXPERIMENTS_ROOT}/...') leaves a downloaded model up to date, the folder changing no file, while a newer
+    iteration still makes it outdated.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the downloaded model.
+    """
+    model_folder = tmp_path / MODEL_NAME
+    (model_folder / "Weights").mkdir(parents=True)
+    (model_folder / "Weights" / "model.pt").write_bytes(data=b"weights")
+    model_entry = {"task": "classification", "run_name": "run", "source_experiment_folder": "/home/user/runs/run",
+                   "iteration": FIRST_RUN_ITERATION, "weights": "averaged", "published": "2026-12-13",
+                   "files": {"Weights/model.pt": {"bytes": len(b"weights"), "sha256": "unused", "drive_file_id": "id"}}}
+    (model_folder / PUBLICATION_RECORD_NAME).write_text(data=json.dumps(obj=model_entry))
+
+    assert is_model_up_to_date(model_folder=model_folder,
+                               model_entry={**model_entry, "source_experiment_folder": "${EXPERIMENTS_ROOT}/runs/run"})
+    assert not is_model_up_to_date(model_folder=model_folder,
+                                   model_entry={**model_entry, "iteration": FIRST_RUN_ITERATION + 1})

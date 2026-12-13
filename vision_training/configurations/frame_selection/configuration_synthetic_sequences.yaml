@@ -6,16 +6,16 @@ ExperimentConfiguration:
   task: "frame_selection"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # batch size, learning rate, schedule, dropout, decoding can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/experiments"
+  experiment_folder: "${EXPERIMENTS_ROOT}/experiments"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training sequences (frames in data/<sequence name>/) and labels.json manifest.
-  train_data_folder: "/home/robert_kelevra/Data/sequence_data/synthetic_selected_shapes/train"
+  train_data_folder: "${DATA_ROOT}/sequence_data/synthetic_selected_shapes/train"
   # Validation sequences and labels.json manifest.
-  validation_data_folder: "/home/robert_kelevra/Data/sequence_data/synthetic_selected_shapes/validation"
+  validation_data_folder: "${DATA_ROOT}/sequence_data/synthetic_selected_shapes/validation"
   # Test sequences and labels.json manifest.
-  test_data_folder: "/home/robert_kelevra/Data/sequence_data/synthetic_selected_shapes/test"
+  test_data_folder: "${DATA_ROOT}/sequence_data/synthetic_selected_shapes/test"
   # Sequences per forward/backward pass (fed whole, at most Data.sequence_settings.maximum_sequence_length frames); a
   # step runs the backbone on up to batch_size x maximum_sequence_length frames.
   batch_size: 16
@@ -122,7 +122,7 @@ Data:
     # labels.json category, Selection.unselected_category included; frames of unmapped categories become unselected.
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
-    mapping_file_path: "/home/robert_kelevra/Data/sequence_data/synthetic_selected_shapes/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/sequence_data/synthetic_selected_shapes/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True

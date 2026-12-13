@@ -65,14 +65,14 @@ Should you need to change one part of the task, this table gives the file holdin
 
 ### Run It
 
-In order to train and evaluate the task on the synthetic shapes from scratch, set the values of the configuration, then run these commands from the repository root.
+In order to train and evaluate the task on the synthetic shapes from scratch, run these commands from the repository root, once `.env` gives `DATA_ROOT` and `EXPERIMENTS_ROOT`.
 
 ```bash
 # Create the synthetic dataset of configuration_synthetic_shapes.yaml (500,000 / 50,000 / 50,000 images of 512 pixels);
 # --task=self_supervised creates the counted shapes of the configuration_counted_shapes_*.yaml files instead
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification --output_folder="$HOME/Data/classifier_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
 
-# Train: set experiment_folder, the three data folders and Data.label_mapping.mapping_file_path first
+# Train: the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
 
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/ (Step 5.1)

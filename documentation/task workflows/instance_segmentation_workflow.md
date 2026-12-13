@@ -81,11 +81,11 @@ Suppose you want to train and evaluate an instance segmenter from nothing: these
 
 The dataset script writes 128,000 / 20,000 / 20,000 images of 512 pixels with 5 to 6 shapes, each segmented by a compressed RLE (its `instance_segmentation` entries of `TASK_IMAGE_SIZES`, `TASK_SPLIT_SIZES`, `TASK_MAXIMUM_OBJECTS`). Shapes come from the 35 `SHAPE_CATEGORIES` (`MC35`; [tasks reference](../reference/tasks_reference.md#synthetic-datasets)); the runs below used 20 (`MC20`). Should you need the dataset of the finished INS benchmark, copy the `object_detection` entries of `TASK_IMAGE_SIZES` and `TASK_MAXIMUM_OBJECTS` (1024 pixels, 5 to 12 shapes) into the `instance_segmentation` ones, then add `--split_sizes train=512000 validation=50000 test=10000` (`documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md`); it is on this machine (35 classes, test cut to 10,000 images, 84,922 objects).
 
-Before training, point the three data folders, `Data.label_mapping.mapping_file_path` and `experiment_folder` of the configuration to absolute paths. To evaluate again, only `--experiment_folder` of `scripts/evaluation/evaluate_checkpoint.py` is required; `--iteration` (the last checkpoint by default, a number, or `all`) and the other arguments are in Step 5.1, those of the run kept when not given. It writes in `<run>/Checkpoint_Evaluation/`.
+The folders of the configuration come from `DATA_ROOT` and `EXPERIMENTS_ROOT` of `.env` (copied from `.env.example`). To evaluate again, only `--experiment_folder` of `scripts/evaluation/evaluate_checkpoint.py` is required; `--iteration` (the last checkpoint by default, a number, or `all`) and the other arguments are in Step 5.1, those of the run kept when not given. It writes in `<run>/Checkpoint_Evaluation/`.
 
 ```bash
 # Generate the synthetic instance segmentation dataset
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation --output_folder="$HOME/Data/instance_segmentation_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation
 
 # Train with the synthetic configuration
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml"

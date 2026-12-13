@@ -80,9 +80,9 @@ If one wishes to run the whole task, generate the data, train, evaluate, then ex
 
 ```bash
 # Generate 250,000 / 50,000 / 50,000 images of 512 pixels (add --split_sizes train=300 validation=30 test=30 for a first try)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection --output_folder="$HOME/Data/keypoint_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection
 
-# Train, after setting experiment_folder, the three data folders and Data.label_mapping.mapping_file_path
+# Train, the folders of the configuration coming from DATA_ROOT and EXPERIMENTS_ROOT of .env
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml"
 
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/, error images off since the task draws none (Step 5.1)

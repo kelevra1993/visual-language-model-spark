@@ -6,16 +6,16 @@ ExperimentConfiguration:
   task: "classification"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # batch size, learning rate, schedule, dropout can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/small"
+  experiment_folder: "${EXPERIMENTS_ROOT}/imagenet_experiments/small"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training images and labels.json manifest (ImageNet-22k: about 14.1M images).
-  train_data_folder: "/home/robert_kelevra/Data/classifier_data/imagenet-22k/manifests/train"
+  train_data_folder: "${DATA_ROOT}/classifier_data/imagenet-22k/manifests/train"
   # Validation images and labels.json manifest: the images of the test split, read again.
-  validation_data_folder: "/home/robert_kelevra/Data/classifier_data/imagenet-22k/manifests/validation"
+  validation_data_folder: "${DATA_ROOT}/classifier_data/imagenet-22k/manifests/validation"
   # Test images and labels.json manifest (18,846 images held out of ImageNet-22k, one per class of 50 images or more).
-  test_data_folder: "/home/robert_kelevra/Data/classifier_data/imagenet-22k/manifests/test"
+  test_data_folder: "${DATA_ROOT}/classifier_data/imagenet-22k/manifests/test"
   # Images per forward/backward pass.
   batch_size: 256
   # Metric logging interval, in iterations.
@@ -139,7 +139,7 @@ Data:
     # categories.
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
-    mapping_file_path: "/home/robert_kelevra/Data/classifier_data/imagenet-22k/manifests/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/classifier_data/imagenet-22k/manifests/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True

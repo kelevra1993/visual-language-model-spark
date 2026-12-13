@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from scripts.evaluation.collect_experiment_results import TEST_FOLDERS
 from scripts.evaluation.compare_best_evaluations import read_key_value_argument
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
 from vision_training.evaluation.classification.classification_metrics import (compute_confusion_matrix,
                                                                               compute_metrics_from_confusion_matrix)
@@ -610,8 +611,10 @@ def find_training_labels_path(experiment_folder: Path) -> Path:
 
     Raises:
         FileNotFoundError: If the labels file is missing, e.g. a data folder moved since the training.
+        ConfigurationError: If the folder is a '${NAME}' placeholder that the '.env' of the repository does not give.
     """
     configuration = yaml.safe_load(stream=(experiment_folder / TRAINING_CONFIGURATION_FILE_NAME).read_text())
+    expand_configuration_paths(configuration=configuration, strict=True)
     labels_path = Path(configuration["ExperimentConfiguration"]["train_data_folder"]) / LABELS_FILE_NAME
     if not labels_path.is_file():
         raise FileNotFoundError(f"No training labels file at {format_path_link(path=labels_path)}, the "

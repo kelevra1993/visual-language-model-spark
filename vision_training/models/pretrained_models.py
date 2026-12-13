@@ -48,6 +48,10 @@ MANIFEST_PATH = PRETRAINED_MODELS_FOLDER / MANIFEST_FILE_NAME
 # at every launch so that a model published again is downloaded again
 PUBLICATION_RECORD_NAME = "publication.json"
 
+# Key of the run folder a model was published from in its manifest entry, written under a root of the .env of the owner
+# ('${EXPERIMENTS_ROOT}/...'): rewriting it changes no file of the model, so it never makes a download outdated
+SOURCE_FOLDER_KEY = "source_experiment_folder"
+
 # Key of a published checkpoint naming the weights it holds, "averaged" (the moving average of the weights of the run)
 # or "trained"
 PUBLISHED_WEIGHTS_KEY = "published_weights"
@@ -467,7 +471,8 @@ def download_pretrained_model(model_name: str, manifest: Dict[str, Any], models_
 def is_model_up_to_date(model_folder: Path, model_entry: Dict[str, Any]) -> bool:
     """
     Tells whether a downloaded model is the version of the manifest, without reading its weights, checked at every
-    launch: its publication record must be the manifest entry and every file must have its recorded size.
+    launch: its publication record must be the manifest entry, the way the manifest writes the run folder it comes from
+    aside (SOURCE_FOLDER_KEY, which changes no file), and every file must have its recorded size.
 
     Args:
         model_folder (Path): The folder of the downloaded model.
@@ -477,7 +482,11 @@ def is_model_up_to_date(model_folder: Path, model_entry: Dict[str, Any]) -> bool
         bool: True when the folder holds the published version.
     """
     record_path = model_folder / PUBLICATION_RECORD_NAME
-    if not record_path.is_file() or json.loads(s=record_path.read_text(encoding="utf-8")) != model_entry:
+    if not record_path.is_file():
+        return False
+    publication_record = json.loads(s=record_path.read_text(encoding="utf-8"))
+    if {key: value for key, value in publication_record.items() if key != SOURCE_FOLDER_KEY} != \
+            {key: value for key, value in model_entry.items() if key != SOURCE_FOLDER_KEY}:
         return False
     return all((model_folder / relative_path).is_file() and
                (model_folder / relative_path).stat().st_size == file_description["bytes"]

@@ -35,6 +35,9 @@ import yaml
 
 from PIL import Image, UnidentifiedImageError
 
+from vision_training.configuration_processing.configuration_values import ConfigurationError
+from vision_training.configuration_processing import environment_paths
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.control_panel.configuration_files import list_launch_files
 from vision_training.control_panel.job_manager import get_job_manager
 from vision_training.control_panel.panel_server import (FileResponse, PanelContext, PanelError, PanelRequest,
@@ -134,8 +137,9 @@ RUNNING_COMPUTATIONS: Dict[str, Dict[str, Any]] = {}
 GALLERY_LOCK = threading.Lock()
 GALLERY_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 
-# Data settings of the configuration files, keyed by path, with the modification time they were read at
-CONFIGURATION_SETTINGS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+# Data settings of the configuration files, keyed by path, with the modification times of the file and of .env they
+# were read at
+CONFIGURATION_SETTINGS_CACHE: Dict[str, Tuple[Tuple[float, Optional[float]], Dict[str, Any]]] = {}
 
 
 def is_excluded_path(path: Path) -> bool:
@@ -329,7 +333,8 @@ def read_cached_statistics(cache_paths: Dict[str, Path], labels_path: Path) -> O
 def read_data_settings(configuration_path: Path) -> Dict[str, Any]:
     """
     Reads the data settings of a launch file or of the configuration of a run: its task, its three split folders and
-    its label mapping, kept until the file changes, so that the list of the datasets reads each file once.
+    its label mapping, their '${NAME}' placeholders replaced by the values of '.env', kept until the file or '.env'
+    changes, so that the list of the datasets reads each file once.
 
     Args:
         configuration_path (Path): The configuration file.
@@ -341,14 +346,18 @@ def read_data_settings(configuration_path: Path) -> Dict[str, Any]:
     Raises:
         KeyError: If the file lacks one of these settings.
         yaml.YAMLError: If the file is not valid YAML.
+        ConfigurationError: If a placeholder cannot be replaced (no '.env', a variable missing from it).
     """
-    modification_time = configuration_path.stat().st_mtime
+    environment_file_path = environment_paths.ENVIRONMENT_FILE_PATH
+    modification_time = (configuration_path.stat().st_mtime,
+                         environment_file_path.stat().st_mtime if environment_file_path.is_file() else None)
     cached_settings = CONFIGURATION_SETTINGS_CACHE.get(str(configuration_path))
     if cached_settings is not None and cached_settings[0] == modification_time:
         return cached_settings[1]
 
-    # Settings read with their keys, a missing one naming itself in the error
+    # Settings read with their keys, a missing one naming itself in the error, once the placeholders are replaced
     configuration = yaml.safe_load(configuration_path.read_text(errors="replace"))
+    expand_configuration_paths(configuration=configuration, strict=True)
     experiment_configuration = configuration["ExperimentConfiguration"]
     label_mapping = configuration["Data"]["label_mapping"]
     settings = {"task": experiment_configuration["task"],
@@ -398,7 +407,7 @@ def collect_split_references(context: PanelContext, refresh: bool) -> Dict[str, 
         # Data settings of the file, a file that cannot be read being listed instead
         try:
             settings = read_data_settings(configuration_path=configuration_path)
-        except (OSError, KeyError, TypeError, yaml.YAMLError) as error:
+        except (OSError, KeyError, TypeError, yaml.YAMLError, ConfigurationError) as error:
             unreadable.append({"kind": kind, "path": str(configuration_path),
                                "error": f"{type(error).__name__}: {error}"})
             continue
@@ -2166,7 +2175,7 @@ def route_label_mapping(request: PanelRequest) -> Dict[str, Any]:
         configuration_path = check_dataset_path(path_text=request.query["configuration"], context=context)
         try:
             settings = read_data_settings(configuration_path=configuration_path)
-        except (OSError, KeyError, TypeError, yaml.YAMLError) as error:
+        except (OSError, KeyError, TypeError, yaml.YAMLError, ConfigurationError) as error:
             raise PanelError(message=f"The configuration {configuration_path} cannot be read: "
                                      f"{type(error).__name__}: {error}.") from error
         mode, mapping_file = settings["label_mapping"]["mode"], settings["label_mapping"]["mapping_file_path"]

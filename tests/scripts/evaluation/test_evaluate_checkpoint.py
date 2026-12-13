@@ -45,6 +45,21 @@ EVALUATION_SCRIPT_ARGUMENTS = ["--experiment_folder", "--iteration", "--test_dat
                                "--target_precisions", "--nms_criterion", "--nms_distance_exponent"]
 
 
+@pytest.fixture(autouse=True)
+def use_synthetic_data_root(synthetic_data_root: Path) -> Path:
+    """
+    Points every test of the module at the label mapping files of the synthetic datasets (synthetic_data_root of
+    tests/conftest.py), so that the synthetic configurations the tests load need no dataset of the machine.
+
+    Args:
+        synthetic_data_root (Path): The data root holding the label mapping files.
+
+    Returns:
+        Path: The data root.
+    """
+    return synthetic_data_root
+
+
 def load_greedy_detection_configuration() -> Dict[str, Any]:
     """
     Loads the model configuration of the example detection run with the greedy final NMS ("iou", exponent 1.0), the

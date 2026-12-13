@@ -63,11 +63,11 @@ If you are looking for the code of a step, the table lists the files of the task
 
 ### Run It
 
-In order to generate, train, evaluate and export the synthetic shapes segmenter from scratch, run these commands from the repository root. Before training, set `experiment_folder`, the three data folders, `Data.label_mapping.mapping_file_path` and `number_iterations` (1e10 in this file; 2000 for the 9-class run of `tutorials/run_snapshots/readme_screenshots`).
+In order to generate, train, evaluate and export the synthetic shapes segmenter from scratch, run these commands from the repository root. The folders of the configuration come from `DATA_ROOT` and `EXPERIMENTS_ROOT` of `.env`; before training, set `number_iterations` (1e10 in this file; 2000 for the 9-class run of `tutorials/run_snapshots/readme_screenshots`).
 
 ```bash
 # Generate the dataset: 50,000 / 200 / 200 images of 512 pixels, up to 6 of the 35 shapes, with class masks
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation --output_folder="$HOME/Data/segmentation_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation
 
 # Train (Ctrl+C saves a checkpoint)
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml"

@@ -5,7 +5,7 @@ This document follows one sequence classification run (many to one, M2O: one cla
 Every sequence is one sample, read whole: there is no window. A sequence longer than `Data.sequence_settings.maximum_sequence_length` is left out of its split with a warning. The sequences of a batch are padded with black frames to the longest one.
 
 The examples come from real runs on CPU:
-- **Stages 1 and 2**: `vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml` (4 classes `moving_left`, `moving_right`, `moving_up`, `moving_down`, `maximum_sequence_length: 50`, 128 pixel frames, batch size 16), on a generated dataset of 2000 training, 200 validation and 200 test sequences of 2 to 12 frames. The dataset the configuration points to (`/home/robert_kelevra/Data/sequence_data/synthetic_moving_shapes`, 2026-11-18) has the same counts at 512 pixels.
+- **Stages 1 and 2**: `vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml` (4 classes `moving_left`, `moving_right`, `moving_up`, `moving_down`, `maximum_sequence_length: 50`, 128 pixel frames, batch size 16), on a generated dataset of 2000 training, 200 validation and 200 test sequences of 2 to 12 frames. The dataset the configuration points to (`${DATA_ROOT}/sequence_data/synthetic_moving_shapes`, 2026-11-18) has the same counts at 512 pixels.
 - **Stages 3, 4 and 5**: the same configuration shortened to 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, a validation batch every 10, error images and MLflow on. It predicts `moving_down` for every sequence (about 25 % accuracy, a loss near ln 4 = 1.386): the metrics are poor on purpose.
 
 This short run dates from 2026-10-18, before the ROC and precision-recall curves, the `flatten` pooling (it used `average`), the fixed top-5 accuracy (it shows `Top-2 Accuracy`), the bfloat16 autocast and the current layout of the report blocks (Step 4.13). Each step says where the current code prints more. Rates are shown as the current code writes them (`23.50 %`); files, TensorBoard and MLflow keep 0 to 1. The current outputs come from the README runs of `~/Data/tutorial_runs/readme_screenshots/` (`M2O_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HFLAT.64_MC4` at 256 pixels, an `average` run and a `flatten` run at 512 pixels) and from the 128 pixel flatten README run of 2026-10-23 evaluated again on 2026-11-12 (Steps 4.10 to 4.13). Console paths are terminal hyperlinks (`format_path_link()`); the examples write the `file://` URI they open.
@@ -67,9 +67,9 @@ Before a first run of the task, generate the moving shapes once, then train the 
 
 ```bash
 # Generate 2,000 / 200 / 200 sequences of 2 to 12 frames of 512 pixels, one shape moving left, right, up or down
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_classification --output_folder="$HOME/Data/sequence_data/synthetic_moving_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_classification
 
-# Train: set experiment_folder, the three data folders and Data.label_mapping.mapping_file_path first
+# Train: the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml"
 
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/ (split, batch size, tracking, predictions,

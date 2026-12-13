@@ -8,6 +8,7 @@ To find your way in this reference, the sections are:
   - [Keys Per Task](#keys-per-task)
   - [Values Per Task](#values-per-task)
   - [Fixed Settings](#fixed-settings)
+  - [Machine Paths](#machine-paths)
   - [Checking Without Training](#checking-without-training)
   - [Evaluation Outputs](#evaluation-outputs)
 - [Run Names](#run-names)
@@ -138,6 +139,22 @@ The figure shows a refused configuration.
 <p align="center">
   <img src="../../README/configuration_rejected.png" width="100%" />
 </p>
+
+### Machine Paths
+So that one configuration runs on every machine, its path settings may hold `${NAME}` placeholders. The loader replaces them with the values of `.env` at the repository root (`vision_training/configuration_processing/environment_paths.py`).
+
+```bash
+# Create the file once per machine, then write absolute paths in it
+cp .env.example .env
+```
+
+- **Settings**: `experiment_folder`, the three data folders, `Data.label_mapping.mapping_file_path`, every `pretrained.experiment_folder`, `Distillation.teacher_experiment_folder` and `Distillation.unlabelled_data_folder`, and `tracking.tracking_uri`.
+- **Variables**: the tracked configurations use `DATA_ROOT` (the datasets) and `EXPERIMENTS_ROOT` (the experiment folders). Any other name works once `.env` gives it.
+- **Source**: only `.env` is read, never the shell environment. `~` and `$HOME` are not expanded.
+- **Refusals**: a missing `.env`, a variable not set or empty, and a folder that is not absolute once replaced stop the loading. Each variable gives one line naming the settings using it. A placeholder in another setting is refused too.
+- **Literal paths**: a path without placeholder is kept as it is, and a file without placeholder never reads `.env`.
+- **Run folder**: `training_configuration.yaml` keeps the placeholders as written. A resumed run compares its folders once replaced, so a literal folder and its placeholder are no change.
+- **Machine check**: `uv run python -m vision_training.doctor` checks `.env`, both roots and their free space, and with `--check_configs` loads every tracked configuration.
 
 ### Checking Without Training
 Whenever a pipeline has to decide whether a file can start a training, `vision_training/check_configuration.py` runs the loading and checks of a training without building a model or a loader.

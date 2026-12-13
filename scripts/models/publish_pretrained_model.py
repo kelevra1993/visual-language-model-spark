@@ -24,6 +24,7 @@ import urllib.error
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from vision_training.configuration_processing.environment_paths import load_repository_environment, replace_placeholders
 from vision_training.core.contracts import EvaluationTable
 from vision_training.evaluation.report_formatting import build_table_renderables, print_report
 from vision_training.models.pretrained_models import (DRIVE_FILE_IDENTIFIER_KEY, MANIFEST_FILE_NAME,
@@ -44,6 +45,50 @@ MODELS_README_NAME = "README.md"
 
 # Commit message tag of the publications, printed with the commands that share the new manifest
 PUBLICATION_COMMIT_TAG = "[MODELS]"
+
+# Variables of .env under which the manifest records the run folder of a model, '${NAME}/<path inside it>' for the first
+# holding the run, so that the tracked manifest holds no path of the machine of the owner
+SOURCE_FOLDER_VARIABLES = ["EXPERIMENTS_ROOT", "DATA_ROOT"]
+
+
+def record_source_folder(experiment_folder: Path) -> str:
+    """
+    Writes the run folder of a published model as the manifest records it: under the first variable of
+    SOURCE_FOLDER_VARIABLES of '.env' holding it ('${EXPERIMENTS_ROOT}/imagenet_experiments/large/<run>'), the absolute
+    folder otherwise, so that the tracked manifest holds no machine path when the runs lie under the roots of '.env'.
+
+    Args:
+        experiment_folder (Path): The absolute run folder.
+
+    Returns:
+        str: The recorded folder.
+    """
+    environment = load_repository_environment()
+    for name in SOURCE_FOLDER_VARIABLES:
+        if environment is None or name not in environment or not environment[name]:
+            continue
+        root = Path(environment[name])
+        if root.is_absolute() and experiment_folder.is_relative_to(root):
+            return f"${{{name}}}/{experiment_folder.relative_to(root).as_posix()}"
+    return str(experiment_folder)
+
+
+def resolve_source_folder(recorded_folder: str) -> Optional[Path]:
+    """
+    Finds on this machine the run folder recorded in the manifest (record_source_folder), its placeholder replaced by
+    the value of '.env', for the republication of a model whose run went on.
+
+    Args:
+        recorded_folder (str): The 'source_experiment_folder' of the manifest entry.
+
+    Returns:
+        Optional[Path]: The run folder of this machine, None when '.env' does not give its placeholder.
+    """
+    folder, missing_names, invalid_placeholders = replace_placeholders(value=recorded_folder,
+                                                                       environment=load_repository_environment())
+    if missing_names or invalid_placeholders or "${" in folder:
+        return None
+    return Path(folder)
 
 
 def parse_publication_arguments(arguments: List[str]) -> argparse.Namespace:
@@ -130,11 +175,12 @@ def plan_new_publication(experiment_folder: Path, model_name: str,
     if model_name in manifest["models"]:
         model_entry = manifest["models"][model_name]
         published_iteration = model_entry["iteration"]
-        if Path(model_entry["source_experiment_folder"]) == experiment_folder and published_iteration >= iteration:
+        source_folder = resolve_source_folder(recorded_folder=model_entry["source_experiment_folder"])
+        if source_folder == experiment_folder and published_iteration >= iteration:
             print_color(color="green", output=f"{model_name} Is Already Published From The Last Checkpoint Of Its Run "
                                               f"(Iteration {published_iteration})")
             return None
-        if Path(model_entry["source_experiment_folder"]) != experiment_folder:
+        if source_folder != experiment_folder:
             print_color(color="yellow", output=f"{model_name} Was Published From Another Run, Which This One Replaces: "
                                                f"{model_entry['run_name']}")
     return {"name": model_name, "experiment_folder": experiment_folder, "iteration": iteration,
@@ -144,8 +190,9 @@ def plan_new_publication(experiment_folder: Path, model_name: str,
 def plan_republications(manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Plans the publications of the script launched without arguments: every published model whose run, found on this
-    machine at its recorded folder, holds a checkpoint newer than the published one, so that a pretraining that went on
-    is shared again with one command. The runs missing on this machine are named and skipped.
+    machine at its recorded folder (its placeholder replaced by the value of '.env'), holds a checkpoint newer than the
+    published one, so that a pretraining that went on is shared again with one command. The runs missing on this machine
+    are named and skipped.
 
     Args:
         manifest (Dict[str, Any]): The manifest of the published models.
@@ -158,10 +205,10 @@ def plan_republications(manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
     for model_name in sorted(manifest["models"]):
         # Runs of another machine or deleted cannot be published again from here
         model_entry = manifest["models"][model_name]
-        experiment_folder = Path(model_entry["source_experiment_folder"])
-        if not experiment_folder.is_dir():
+        experiment_folder = resolve_source_folder(recorded_folder=model_entry["source_experiment_folder"])
+        if experiment_folder is None or not experiment_folder.is_dir():
             print_color(color="yellow", output=f"{model_name} Is Skipped, Its Run Is Not On This Machine: "
-                                               f"{format_path_link(path=experiment_folder)}")
+                                               f"{model_entry['source_experiment_folder']}")
             continue
 
         # Only a checkpoint newer than the published one gives a new version
@@ -175,7 +222,8 @@ def plan_republications(manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
 def build_manifest_entry(publication: Dict[str, Any], published_folder: Dict[str, Any]) -> Dict[str, Any]:
     """
     Writes the manifest entry of a published model, read by every download and by the next publications: the task and
-    the run it comes from, the published iteration and weights, the date and the size and SHA-256 of its files.
+    the run it comes from (its folder under a root of '.env', record_source_folder), the published iteration and
+    weights, the date and the size and SHA-256 of its files.
 
     Args:
         publication (Dict[str, Any]): The planned publication (plan_new_publication, plan_republications).
@@ -185,7 +233,7 @@ def build_manifest_entry(publication: Dict[str, Any], published_folder: Dict[str
         Dict[str, Any]: The manifest entry.
     """
     return {"task": published_folder["task"], "run_name": publication["experiment_folder"].name,
-            "source_experiment_folder": str(publication["experiment_folder"]),
+            "source_experiment_folder": record_source_folder(experiment_folder=publication["experiment_folder"]),
             "iteration": published_folder["iteration"], "weights": published_folder["weights"],
             "published": datetime.date.today().isoformat(), "files": published_folder["files"]}
 

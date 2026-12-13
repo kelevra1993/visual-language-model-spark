@@ -54,13 +54,13 @@ Whenever a part of the task has to change, this table gives the file holding it 
 | Export and deployment | `vision_training/deployment/export_model.py`, `frame_selection_deployment.py`, `frame_selection_decoder_backend.py`, `deployment_utilities.py` | `export_experiment`, `install_staged_models`, `build_decoding_settings`, `find_evaluation_file`, `export_frame_selection_decoding`, `TritonPythonModel` of the decoder |
 
 ### Run It
-In order to generate the dataset, then train, evaluate and export the task, set the configuration, then run these commands from the repository root.
+In order to generate the dataset, then train, evaluate and export the task, run these commands from the repository root, once `.env` gives `DATA_ROOT` and `EXPERIMENTS_ROOT`.
 
 ```bash
 # Generate 2,000 / 200 / 200 sequences of 4 to 12 frames of 256 pixels, one shape per frame (other sizes with --split_sizes)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection --output_folder="$HOME/Data/sequence_data/synthetic_selected_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection
 
-# Train, after setting experiment_folder, the three data folders and Data.label_mapping.mapping_file_path
+# Train, the folders of the configuration coming from DATA_ROOT and EXPERIMENTS_ROOT of .env
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml"
 
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/; --target_precisions takes a single number for this task

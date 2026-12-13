@@ -6,16 +6,16 @@ ExperimentConfiguration:
   task: "instance_segmentation"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # batch size, learning rate, schedule, mask threshold can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/experiments"
+  experiment_folder: "${EXPERIMENTS_ROOT}/experiments"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training images and labels.json annotations.
-  train_data_folder: "/home/robert_kelevra/Data/instance_segmentation_data/synthetic_shapes/train"
+  train_data_folder: "${DATA_ROOT}/instance_segmentation_data/synthetic_shapes/train"
   # Validation images and labels.json annotations.
-  validation_data_folder: "/home/robert_kelevra/Data/instance_segmentation_data/synthetic_shapes/validation"
+  validation_data_folder: "${DATA_ROOT}/instance_segmentation_data/synthetic_shapes/validation"
   # Test images and labels.json annotations.
-  test_data_folder: "/home/robert_kelevra/Data/instance_segmentation_data/synthetic_shapes/test"
+  test_data_folder: "${DATA_ROOT}/instance_segmentation_data/synthetic_shapes/test"
   # Images per forward/backward pass.
   batch_size: 64
   # Metric logging interval, in iterations.
@@ -141,7 +141,7 @@ Data:
     # "binary" maps every foreground object to 1; "multi_class" uses the mapping file.
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
-    mapping_file_path: "/home/robert_kelevra/Data/instance_segmentation_data/synthetic_shapes/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/instance_segmentation_data/synthetic_shapes/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True

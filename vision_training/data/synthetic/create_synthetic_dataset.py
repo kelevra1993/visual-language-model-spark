@@ -10,11 +10,13 @@ what the image shows: the detection labels leave out the shapes mostly hidden, a
 counts, compares or names their shapes are drawn again until every shape is visible enough. The counted shapes images of
 the self-supervised and multi-label configurations are drawn like the sequence labelling frames, so that their backbone
 can initialise the sequence labelling model, and the occlusion test split of the detection benchmark overlaps its
-objects more, partly in overlapping pairs of a class. Run as a script with the required --task and --output_folder
-arguments (the task and the root folder of the dataset) and the optional split sizes, worker processes and overlap
-settings, the help being printed when no argument is given; the image size, default split sizes, shapes per image and
-frames of every task are the TASK_* constants of the file. The console describes every split in a rich panel (its
-samples, the count of every class, its generation time) and closes with a panel of the whole dataset.
+objects more, partly in overlapping pairs of a class. Run as a script with the required --task (or 'all' for every
+synthetic configuration), the root folder of the dataset (by default its folder under the DATA_ROOT of .env, the one its
+synthetic configurations read, TASK_DEFAULT_SUBFOLDERS), the optional split sizes (small ones with --quick), worker
+processes and overlap settings, the help being printed when no argument is given; the image size, default split
+sizes, shapes per image and frames of every task are the TASK_* constants of the file. The console describes every
+split in a rich panel (its samples, the count of every class, its generation time) and closes with a panel of the whole
+dataset.
 """
 
 import argparse
@@ -37,6 +39,9 @@ from rich.text import Text
 from tqdm import tqdm
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from vision_training.configuration_processing.configuration_values import ConfigurationError
+from vision_training.configuration_processing.environment_paths import (ENVIRONMENT_TEMPLATE_NAME,
+                                                                        load_repository_environment)
 from vision_training.data.detection.coco_masks import encode_run_length_encoding
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS
 from vision_training.trainers.metric_tracking import MetricTracker
@@ -459,6 +464,26 @@ TASK_SPLIT_SIZES = {"object_detection": {"train": 512000, "validation": 50000, "
                     "frame_selection": {"train": 2000, "validation": 200, "test": 200},
                     "self_supervised": {"train": 500000, "validation": 10000, "test": 10000},
                     "multi_label_classification": {"train": 512000, "validation": 50000, "test": 50000}}
+
+# Folder of the synthetic dataset of every task under the DATA_ROOT of .env, the folder its synthetic configurations
+# read (classification and self_supervised/configuration_synthetic_shapes.yaml share the classification one, object
+# detection and instance segmentation the instance segmentation one), where --output_folder defaults to and --task all
+# writes. The 1024 pixel object detection dataset of the detection benchmark has none: its folder is always given
+TASK_DEFAULT_SUBFOLDERS = {"classification": "classifier_data/synthetic_shapes",
+                           "multi_label_classification": "classifier_data/synthetic_counted_shapes",
+                           "instance_segmentation": "instance_segmentation_data/synthetic_shapes",
+                           "keypoint_detection": "keypoint_data/synthetic_shapes",
+                           "semantic_segmentation": "segmentation_data/synthetic_shapes",
+                           "sequence_classification": "sequence_data/synthetic_moving_shapes",
+                           "sequence_labelling": "sequence_data/synthetic_changing_shapes",
+                           "sequence_comparison": "sequence_data/synthetic_object_loss_pairs",
+                           "frame_selection": "sequence_data/synthetic_selected_shapes",
+                           "self_supervised": "self_supervised_data/synthetic_counted_shapes"}
+
+# Value of --task generating the dataset of every task of TASK_DEFAULT_SUBFOLDERS, and the split sizes of --quick, a
+# first dataset of every task generated within minutes to check an installation, --split_sizes taking precedence
+ALL_TASKS = "all"
+QUICK_SPLIT_SIZES = {"train": 200, "validation": 40, "test": 40}
 
 # Maximum number of shapes drawn in one image (at least five for the object detection, instance segmentation and
 # semantic segmentation, at least two for the keypoint detection, one for the classification), in a sequence labelling
@@ -2470,6 +2495,27 @@ def build_keypoint_label_mapping() -> Dict[str, int]:
     return {str(KEYPOINT_CATEGORIES[name]): class_index + 1 for class_index, name in enumerate(keypoint_category_names)}
 
 
+def build_task_label_mapping(task: str) -> Dict[str, int]:
+    """
+    Builds the 'label_mapping.json' of the synthetic dataset of a task, read by the 'multi_class' label mapping of its
+    synthetic configurations and written by create_synthetic_dataset: every raw category identifier maps to itself for
+    the detector and the segmenters (index 0 being their background), to a class index from 0 for the models of the
+    other tasks, and the categories with keypoints are numbered from 1 for the keypoint detection
+    (build_keypoint_label_mapping).
+
+    Args:
+        task (str): The task of the dataset, a key of TASK_CATEGORIES.
+
+    Returns:
+        Dict[str, int]: The class index of every category identifier, as a string key.
+    """
+    if task == "keypoint_detection":
+        return build_keypoint_label_mapping()
+    class_index_offset = 0 if task in TASKS_WITH_BACKGROUND_CLASS else 1
+    return {str(category_identifier): category_identifier - class_index_offset
+            for category_identifier in TASK_CATEGORIES[task].values()}
+
+
 def build_keypoint_labels(image_records: List[Dict[str, Any]], image_size: int, split_name: str) -> Tuple[
         Dict[str, Any], Dict[str, int]]:
     """
@@ -3701,15 +3747,8 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
         split_summaries.append({"split_name": split_name, "number_samples": number_samples,
                                 "labelled_count": sum(class_counts.values()), "duration_seconds": duration_seconds})
 
-    # Map every raw category identifier to its class index: itself for the detector and the segmenters (index 0 being
-    # their background), from 0 for the models of the other tasks, and the categories with keypoints numbered from 1
-    # for the keypoint detection
-    if task == "keypoint_detection":
-        label_mapping = build_keypoint_label_mapping()
-    else:
-        class_index_offset = 0 if task in TASKS_WITH_BACKGROUND_CLASS else 1
-        label_mapping = {str(category_identifier): category_identifier - class_index_offset
-                         for category_identifier in TASK_CATEGORIES[task].values()}
+    # Map every raw category identifier to its class index
+    label_mapping = build_task_label_mapping(task=task)
     label_mapping_path = os.path.abspath(os.path.join(output_folder, "label_mapping.json"))
     with open(label_mapping_path, "w") as label_mapping_file:
         json.dump(label_mapping, label_mapping_file, indent=4)
@@ -3753,34 +3792,73 @@ def read_split_size_argument(value: str) -> Tuple[str, int]:
     return split_name, number_samples
 
 
+def find_default_output_folder(task: str, environment: Optional[Dict[str, str]]) -> Path:
+    """
+    Gives the folder the synthetic dataset of a task is written to when --output_folder is not given: its subfolder of
+    TASK_DEFAULT_SUBFOLDERS under the DATA_ROOT of the '.env' file of the repository, the folder its synthetic
+    configurations read through '${DATA_ROOT}', so that a dataset and its configuration never disagree.
+
+    Args:
+        task (str): The task of the dataset.
+        environment (Optional[Dict[str, str]]): The variables of '.env', None when the repository has none.
+
+    Returns:
+        Path: The root folder of the dataset.
+
+    Raises:
+        ValueError: If the task has no default folder (the object detection benchmark dataset), if there is no '.env',
+            or if its DATA_ROOT is missing, empty or not an absolute path.
+    """
+    if task not in TASK_DEFAULT_SUBFOLDERS:
+        raise ValueError(f"the {task} dataset has no default folder: give --output_folder")
+    if environment is None:
+        raise ValueError(f"--output_folder is not given and the repository has no .env: run 'cp "
+                         f"{ENVIRONMENT_TEMPLATE_NAME} .env' in the repository root and set DATA_ROOT, or give "
+                         f"--output_folder")
+    if "DATA_ROOT" not in environment or not environment["DATA_ROOT"]:
+        raise ValueError("--output_folder is not given and DATA_ROOT is not set in .env: set it to an absolute path, "
+                         "or give --output_folder")
+    data_root = Path(environment["DATA_ROOT"])
+    if not data_root.is_absolute():
+        raise ValueError(f"DATA_ROOT of .env is '{data_root}', not an absolute path ('~' and '$HOME' are not expanded)")
+    return data_root / TASK_DEFAULT_SUBFOLDERS[task]
+
+
 def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespace:
     """
-    Reads the settings of a synthetic dataset from the command line of the generator, so that a dataset is generated
-    without editing the file: the task and the root folder of the dataset are required, the split sizes default to the
-    entry of the task in TASK_SPLIT_SIZES (only the splits given being written), the worker processes to
-    DEFAULT_NUMBER_WORKERS and the overlap settings to the defaults of create_synthetic_dataset. The image size, the
-    shapes per image and the frames of every task stay the TASK_* constants of the file. Launched without any argument,
-    the script prints the help of every argument and stops. A '~' left by the shell at the start of the folder
-    ('--output_folder=~/Data/...') is expanded to the home folder.
+    Reads the settings of the synthetic datasets to generate from the command line of the generator, so that a dataset
+    is generated without editing the file: the task is required, 'all' standing for every task of
+    TASK_DEFAULT_SUBFOLDERS; the root folder of the dataset defaults to its folder under the DATA_ROOT of '.env'
+    (find_default_output_folder), the folder its synthetic configurations read; the split sizes default to the entry
+    of the task in TASK_SPLIT_SIZES, or to QUICK_SPLIT_SIZES with --quick (only the splits given being written); the
+    worker processes to DEFAULT_NUMBER_WORKERS and the overlap settings to the defaults of create_synthetic_dataset.
+    The image size, the shapes per image and the frames of every task stay the TASK_* constants of the file. Launched
+    without any argument, the script prints the help of every argument and stops. A '~' left by the shell at the start
+    of the folder ('--output_folder=~/Data/...') is expanded to the home folder.
 
     Args:
         arguments (List[str]): The command line arguments, without the script name.
 
     Returns:
-        argparse.Namespace: The task, the output folder, the split sizes as a dictionary in the order of SPLIT_NAMES,
-            the number of workers and the overlap settings, every name a parameter of create_synthetic_dataset.
+        argparse.Namespace: 'datasets', the task, output folder and split sizes (a dictionary in the order of
+            SPLIT_NAMES) of every dataset to generate, in the order of TASK_DEFAULT_SUBFOLDERS for 'all', then the
+            number of workers and the overlap settings, every name a parameter of create_synthetic_dataset.
 
     Raises:
-        SystemExit: After printing the help when no argument is given, or the usage and the error when the task or the
-            folder is missing, a split pair is malformed or names a split twice, or a value is not a number.
+        SystemExit: After printing the help when no argument is given, or the usage and the error when the task is
+            missing, the folder is missing and cannot be taken from '.env' (or is given with 'all'), a split pair is
+            malformed or names a split twice, or a value is not a number.
     """
     # The description and the example keep their line breaks, argparse wrapping the help of every argument
     parser = argparse.ArgumentParser(
         prog="uv run python -m vision_training.data.synthetic.create_synthetic_dataset",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Creates the synthetic shapes dataset of a task, its splits and label_mapping.json, the image\n"
-                    "size, shapes per image and frames of every task being the TASK_* constants of the file.",
-        epilog="Example, a first keypoint dataset of 300 / 30 / 30 images:\n"
+                    "size, shapes per image and frames of every task being the TASK_* constants of the file.\n"
+                    "Without --output_folder, the dataset goes to the folder its synthetic configurations read under\n"
+                    "the DATA_ROOT of .env.",
+        epilog="Examples, a first dataset of every task, then a keypoint dataset of 300 / 30 / 30 images:\n"
+               "  uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task all --quick\n"
                "  uv run python -m vision_training.data.synthetic.create_synthetic_dataset \\\n"
                "      --task keypoint_detection --output_folder ~/Data/keypoint_data/synthetic_shapes \\\n"
                "      --split_sizes train=300 validation=30 test=30")
@@ -3792,21 +3870,29 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     # from one frame to the next, labelled per frame), "sequence_comparison" (a before and an after sequence of the same
     # objects, labelled with whether the after member lost one of them), "frame_selection" (one shape per frame, the
     # largest circle, triangle and star being the frames to select), "self_supervised" (5 to 10 shapes per image drawn
-    # like a sequence labelling frame, labelled with their number of shapes and keeping the classes of their shapes) or
-    # "multi_label_classification" (the same images, labelled with the distinct classes of their shapes)
-    parser.add_argument("--task", required=True, choices=list(TASK_SAMPLE_NAMES),
-                        help="Task of the dataset (required).")
+    # like a sequence labelling frame, labelled with their number of shapes and keeping the classes of their shapes),
+    # "multi_label_classification" (the same images, labelled with the distinct classes of their shapes), or "all"
+    # (the dataset of every task of TASK_DEFAULT_SUBFOLDERS, each in its folder under DATA_ROOT)
+    parser.add_argument("--task", required=True, choices=list(TASK_SAMPLE_NAMES) + [ALL_TASKS],
+                        help=f"Task of the dataset, or '{ALL_TASKS}' for the dataset of every synthetic configuration "
+                             f"(required).")
     # Root folder of the dataset, the folder the split folders and label_mapping.json go to, which the data folders
     # and the mapping file of the synthetic configuration of the task then point to
-    parser.add_argument("--output_folder", type=Path, required=True,
+    parser.add_argument("--output_folder", type=Path, default=None,
                         help="Root folder of the created dataset, its existing splits of the same names being "
-                             "overwritten (required), e.g. ~/Data/classifier_data/synthetic_shapes.")
+                             "overwritten, e.g. ~/Data/classifier_data/synthetic_shapes (default: the folder of the "
+                             "task under the DATA_ROOT of .env, the one its synthetic configurations read; not with "
+                             f"--task {ALL_TASKS}).")
     # Splits written and their sizes, then the worker processes and the overlap of the objects
     parser.add_argument("--split_sizes", type=read_split_size_argument, nargs="+", default=None,
                         metavar="SPLIT=NUMBER",
                         help=f"Number of images, sequences or pairs of every split written, among "
                              f"{', '.join(SPLIT_NAMES)}, e.g. train=300 validation=30 test=30, or test=5000 for a "
                              f"test split alone (default: the sizes of the task in TASK_SPLIT_SIZES).")
+    parser.add_argument("--quick", action="store_true",
+                        help=f"Write the small splits of QUICK_SPLIT_SIZES "
+                             f"({' '.join(f'{name}={size}' for name, size in QUICK_SPLIT_SIZES.items())}), a first "
+                             f"dataset generated within minutes; --split_sizes takes precedence.")
     parser.add_argument("--number_workers", type=int, default=DEFAULT_NUMBER_WORKERS,
                         help="Worker processes generating the samples (default: %(default)s).")
     parser.add_argument("--maximum_object_intersection_over_union", type=float,
@@ -3825,33 +3911,59 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
         parser.print_help()
         parser.exit(status=0)
     parsed_arguments = parser.parse_args(args=arguments)
-    parsed_arguments.output_folder = parsed_arguments.output_folder.expanduser()
+    if parsed_arguments.task == ALL_TASKS and parsed_arguments.output_folder is not None:
+        parser.error(message=f"argument --output_folder: a single folder cannot hold the dataset of every task, leave "
+                             f"it out with --task {ALL_TASKS}")
 
-    # The sizes of the task without --split_sizes, otherwise the splits given, each once, in the order of SPLIT_NAMES
-    if parsed_arguments.split_sizes is None:
-        parsed_arguments.split_sizes = dict(TASK_SPLIT_SIZES[parsed_arguments.task])
-    else:
+    # The splits given, each once, in the order of SPLIT_NAMES
+    given_split_sizes = None
+    if parsed_arguments.split_sizes is not None:
         given_split_names = [split_name for split_name, _ in parsed_arguments.split_sizes]
         if len(set(given_split_names)) != len(given_split_names):
             parser.error(message=f"argument --split_sizes: every split is given once, got "
                                  f"{' '.join(given_split_names)}")
         given_sizes = dict(parsed_arguments.split_sizes)
-        parsed_arguments.split_sizes = {split_name: given_sizes[split_name] for split_name in SPLIT_NAMES
-                                        if split_name in given_sizes}
-    return parsed_arguments
+        given_split_sizes = {split_name: given_sizes[split_name] for split_name in SPLIT_NAMES
+                             if split_name in given_sizes}
+
+    # Every dataset to generate: its folder given or taken from .env, read only when needed, and its split sizes
+    tasks = list(TASK_DEFAULT_SUBFOLDERS) if parsed_arguments.task == ALL_TASKS else [parsed_arguments.task]
+    environment = None
+    if parsed_arguments.output_folder is None and all(task in TASK_DEFAULT_SUBFOLDERS for task in tasks):
+        try:
+            environment = load_repository_environment()
+        except ConfigurationError as error:
+            parser.error(message=f"the .env of the repository is malformed: {' '.join(error.errors)}")
+    datasets = []
+    for task in tasks:
+        if parsed_arguments.output_folder is not None:
+            output_folder = parsed_arguments.output_folder.expanduser()
+        else:
+            try:
+                output_folder = find_default_output_folder(task=task, environment=environment)
+            except ValueError as error:
+                parser.error(message=f"argument --output_folder: {error}")
+        split_sizes = given_split_sizes if given_split_sizes is not None else \
+            dict(QUICK_SPLIT_SIZES) if parsed_arguments.quick else dict(TASK_SPLIT_SIZES[task])
+        datasets.append({"task": task, "output_folder": output_folder, "split_sizes": split_sizes})
+    return argparse.Namespace(datasets=datasets, number_workers=parsed_arguments.number_workers,
+                              maximum_object_intersection_over_union=(
+                                  parsed_arguments.maximum_object_intersection_over_union),
+                              same_class_neighbour_probability=parsed_arguments.same_class_neighbour_probability)
 
 
 if __name__ == "__main__":
-    # Task, dataset folder, split sizes and generation settings read from the command line, the help printed when none
-    # is given
+    # Datasets, folders, split sizes and generation settings read from the command line, the help printed when none is
+    # given
     generator_arguments = parse_synthetic_dataset_arguments(arguments=sys.argv[1:])
-    task = generator_arguments.task
 
-    # Image size, shapes per image and frames of the task taken from the constants at the top of the file
-    create_synthetic_dataset(output_folder=str(generator_arguments.output_folder), image_size=TASK_IMAGE_SIZES[task],
-                             split_sizes=generator_arguments.split_sizes, maximum_objects=TASK_MAXIMUM_OBJECTS[task],
-                             minimum_frames=TASK_MINIMUM_FRAMES[task], maximum_frames=TASK_MAXIMUM_FRAMES[task],
-                             number_workers=generator_arguments.number_workers, task=task,
-                             maximum_object_intersection_over_union=(
-                                 generator_arguments.maximum_object_intersection_over_union),
-                             same_class_neighbour_probability=generator_arguments.same_class_neighbour_probability)
+    # Every dataset in turn, its image size, shapes per image and frames taken from the constants at the top of the file
+    for dataset in generator_arguments.datasets:
+        task = dataset["task"]
+        create_synthetic_dataset(output_folder=str(dataset["output_folder"]), image_size=TASK_IMAGE_SIZES[task],
+                                 split_sizes=dataset["split_sizes"], maximum_objects=TASK_MAXIMUM_OBJECTS[task],
+                                 minimum_frames=TASK_MINIMUM_FRAMES[task], maximum_frames=TASK_MAXIMUM_FRAMES[task],
+                                 number_workers=generator_arguments.number_workers, task=task,
+                                 maximum_object_intersection_over_union=(
+                                     generator_arguments.maximum_object_intersection_over_union),
+                                 same_class_neighbour_probability=generator_arguments.same_class_neighbour_probability)

@@ -1,11 +1,11 @@
 """
 Runs of the machine for the control panel: the experiments folders searched (those given at launch, the folders of the
-repository root whose name holds 'experiments', the experiment folders named by the launch files of the repository,
-and the folders added from the runs page, kept in '<state folder>/experiments_roots.json'), the run folders found in
-them (a folder holding a 'training_configuration.yaml', up to RUN_SEARCH_DEPTH folders deep) and the summary of every
-run shown by the runs list: task, last checkpoint, configured iterations, last activity, headline test metric and
-whether it is tracked in MLflow. The run pages (run_details.py) and the inference, export and evaluation forms start
-from this list.
+repository root and of the EXPERIMENTS_ROOT of '.env' whose name holds 'experiments', the experiment folders named by
+the launch files of the repository, and the folders added from the runs page, kept in
+'<state folder>/experiments_roots.json'), the run folders found in them (a folder holding a
+'training_configuration.yaml', up to RUN_SEARCH_DEPTH folders deep) and the summary of every run shown by the runs list:
+task, last checkpoint, configured iterations, last activity, headline test metric and whether it is tracked in MLflow.
+The run pages (run_details.py) and the inference, export and evaluation forms start from this list.
 """
 
 import json
@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import yaml
 
 from vision_training.configuration_processing.configuration_changes import flatten_settings
+from vision_training.configuration_processing.environment_paths import load_repository_environment, replace_placeholders
 from vision_training.control_panel.panel_server import PanelContext, PanelError, PanelRequest
 from vision_training.control_panel.tensorboard_scalars import read_headline_summary
 from vision_training.trainers.checkpointing import get_checkpoint_iterations
@@ -65,24 +66,41 @@ SETTINGS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 def find_default_experiments_roots(repository_root: Path) -> List[Path]:
     """
-    Lists the experiments folders searched when none is given: the folders of the repository root whose name holds
-    'experiments' (as the temperature explorer serves them) and the experiment folders named by the launch files of the
-    repository, so that the runs of every configuration of the machine are found without being listed by hand.
+    Lists the experiments folders searched when none is given: the folders of the repository root and of the
+    EXPERIMENTS_ROOT of '.env' whose name holds 'experiments' (as the temperature explorer serves them) and the
+    experiment folders named by the launch files of the repository, their '${NAME}' placeholders replaced by the values
+    of '.env', so that the runs of every configuration of the machine are found without being listed by hand. A launch
+    file whose placeholder '.env' does not give (no '.env', or a variable it lacks) adds no folder.
 
     Args:
         repository_root (Path): The repository.
 
     Returns:
         List[Path]: The existing folders, without duplicates, sorted.
+
+    Raises:
+        ConfigurationError: If '.env' holds a malformed line.
     """
-    roots = {folder for folder in repository_root.iterdir() if folder.is_dir() and "experiments" in folder.name}
+    environment = load_repository_environment()
+    searched_folders = [repository_root]
+    if environment is not None and "EXPERIMENTS_ROOT" in environment and environment["EXPERIMENTS_ROOT"] and \
+            Path(environment["EXPERIMENTS_ROOT"]).is_dir():
+        searched_folders.append(Path(environment["EXPERIMENTS_ROOT"]))
+    roots = {folder for searched_folder in searched_folders for folder in searched_folder.iterdir()
+             if folder.is_dir() and "experiments" in folder.name}
+
+    # Experiment folder of every launch file, once its placeholders are replaced
     for launch_folder_name in LAUNCH_FILE_FOLDERS:
         for configuration_path in (repository_root / launch_folder_name).rglob("*.yaml"):
             if "previous_configurations" in configuration_path.parts:
                 continue
             match = EXPERIMENT_FOLDER_PATTERN.search(string=configuration_path.read_text(errors="replace"))
-            if match is not None:
-                roots.add(Path(match.group(1).strip()).expanduser())
+            if match is None:
+                continue
+            experiment_folder, missing_names, invalid_placeholders = replace_placeholders(
+                value=match.group(1).strip(), environment=environment)
+            if not missing_names and not invalid_placeholders and "${" not in experiment_folder:
+                roots.add(Path(experiment_folder).expanduser())
     return sorted(root for root in roots if root.is_dir())
 
 

@@ -233,6 +233,42 @@ def resolve_dataset_path(path: Any, snapshot_mode: bool) -> Path:
     return find_snapshot_root() / "datasets" / original_path.relative_to(recorded_data_root)
 
 
+def replace_recorded_placeholders(value: Any) -> Any:
+    """
+    Replaces the '${DATA_ROOT}' and '${EXPERIMENTS_ROOT}' placeholders of a tracked configuration of
+    vision_training/configurations by the roots of the machine of the runs (recorded_data_root and
+    recorded_experiments_root of the snapshots in tutorial_sources.yaml), in every string of a configuration or in its
+    text, so that a figure script compares the configuration with the saved configuration of a run, and reads or checks
+    its files, as on that machine, without reading the .env of the machine that builds the videos.
+
+    Args:
+        value (Any): A configuration, one of its sections or values, or the text of a configuration file.
+
+    Returns:
+        Any: The same structure with its placeholders replaced.
+
+    Raises:
+        ValueError: If a placeholder names another variable, which the runs did not record.
+    """
+    snapshots = read_tutorial_sources()["snapshots"]
+    recorded_roots = {"DATA_ROOT": snapshots["recorded_data_root"],
+                      "EXPERIMENTS_ROOT": snapshots["recorded_experiments_root"]}
+    if isinstance(value, dict):
+        return {key: replace_recorded_placeholders(value=item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [replace_recorded_placeholders(value=item) for item in value]
+    if not isinstance(value, str) or "${" not in value:
+        return value
+    replaced_value = value
+    for name, root in recorded_roots.items():
+        replaced_value = replaced_value.replace(f"${{{name}}}", root)
+    if "${" in replaced_value:
+        raise ValueError(f"A placeholder of '{value[:200]}' is neither of the recorded roots "
+                         f"{sorted(recorded_roots)} of tutorial_sources.yaml: record its value on the machine of the "
+                         f"runs.")
+    return replaced_value
+
+
 def remap_recorded_dataset_paths(value: Any) -> Any:
     """
     Replaces, in a configuration read from the snapshots, every string path under the recorded data root by its copy

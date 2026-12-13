@@ -117,14 +117,17 @@ scenes:
     lines:
       - {role: comment, text: "# The environment pinned by uv.lock"}
       - {role: command, text: "uv sync"}
-      - {role: comment, text: "# A synthetic data set: its task and its folder given as arguments"}
-      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification --output_folder=~/Data/classifier_data/synthetic_shapes"}
+      - {role: comment, text: "# The machine paths, DATA_ROOT and EXPERIMENTS_ROOT, written once in .env"}
+      - {role: command, text: "cp .env.example .env"}
+      - {role: comment, text: "# A synthetic data set: its task as argument, its folder under DATA_ROOT"}
+      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification"}
       - {role: comment, text: "# A training: its only argument is the path of its configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_shapes.yaml\""}
     narration:
       - "uv sync installs the environment pinned by the lock file, and every script then runs as a module from the repository root."
-      - "Say you want to try a task before any data is at hand: the synthetic data set script draws a shapes data set for it, with nothing to download; its task and its folder are its required arguments, and the split sizes an option over the recipe of each task."
-      - "The training takes a single argument, the path of its configuration file, and that file alone defines the run."
+      - "The tracked configurations write their folders under the data root and the experiments root, machine paths that each machine writes in the environment file copied from its example."
+      - "Say you want to try a task before any data is at hand: the synthetic data set script draws a shapes data set for it, with nothing to download; its task is its only required argument, its folder the one its configuration reads under the data root, and the split sizes an option over the recipe of each task."
+      - "The training takes a single argument, the path of its configuration file, and that file defines the run."
 
   # The download prints nothing before it reaches the gated data set of Hugging Face, so the scene shows its commands
   # alone; the settings quoted are the defaults of its arguments (DEFAULT_DOWNLOAD_SETTINGS, read by code_values.py)

@@ -5,7 +5,7 @@
         "imagenet-classification-large": {
             "task": "classification",
             "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
-            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/large/CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
+            "source_experiment_folder": "${EXPERIMENTS_ROOT}/imagenet_experiments/large/CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
             "iteration": 121896,
             "weights": "averaged",
             "published": "2026-12-08",
@@ -40,7 +40,7 @@
         "imagenet-classification-medium": {
             "task": "classification",
             "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842",
-            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/medium/CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842",
+            "source_experiment_folder": "${EXPERIMENTS_ROOT}/imagenet_experiments/medium/CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842",
             "iteration": 250000,
             "weights": "averaged",
             "published": "2026-12-12",
@@ -75,7 +75,7 @@
         "imagenet-classification-small": {
             "task": "classification",
             "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842",
-            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/small/CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842",
+            "source_experiment_folder": "${EXPERIMENTS_ROOT}/imagenet_experiments/small/CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842",
             "iteration": 250000,
             "weights": "averaged",
             "published": "2026-12-13",
@@ -110,7 +110,7 @@
         "open-images-detection-medium": {
             "task": "object_detection",
             "run_name": "DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601",
-            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/medium/DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601",
+            "source_experiment_folder": "${EXPERIMENTS_ROOT}/open_images_experiments/medium/DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601",
             "iteration": 91764,
             "weights": "averaged",
             "published": "2026-12-08",
@@ -145,7 +145,7 @@
         "open-images-detection-small": {
             "task": "object_detection",
             "run_name": "DET_IN-KAR-1024_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64.20x64-PT_L34567-NPAN32BN_A15.8-768.cac574_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC601",
-            "source_experiment_folder": "/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/small/DET_IN-KAR-1024_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64.20x64-PT_L34567-NPAN32BN_A15.8-768.cac574_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC601",
+            "source_experiment_folder": "${EXPERIMENTS_ROOT}/open_images_experiments/small/DET_IN-KAR-1024_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64.20x64-PT_L34567-NPAN32BN_A15.8-768.cac574_RBN-R2x32-RPL_DSE-DRES-DBN-D7.2x32.64.32_MC601",
             "iteration": 93457,
             "weights": "averaged",
             "published": "2026-12-08",

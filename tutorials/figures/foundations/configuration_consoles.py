@@ -6,8 +6,9 @@ misspelled key, which the check refuses alone, and the conversion of the files
 written before a setting was removed (scripts/configuration_processing/convert_fixed_settings.py), whose file is first
 refused by the same check and then listed by convert_fixed_settings without writing files, with the backup suffix the
 script takes when its command line gives none (DEFAULT_BACKUP_SUFFIX). The copies are written into
-temporary folders from the synthetic configuration as it is in the repository, so that the consoles follow its keys
-and the checks; their label mapping is the one the configuration names, read from the committed dataset files of the
+temporary folders from the synthetic configuration as it is in the repository, its path placeholders replaced by the
+roots of the machine of the runs (replace_recorded_placeholders), so that the consoles follow its keys and the checks
+without a .env; their label mapping is the one the configuration names, read from the committed dataset files of the
 run snapshots when the build reads them (resolve_dataset_path), so that the check, which loads the label mapping, never
 reads a dataset of the machine. The console lines, without their colours and hyperlinks, are the facts the terminal
 scenes print, with the exit code of the check.
@@ -23,7 +24,7 @@ from typing import Any, Dict, List, Tuple
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, FIXED_SETTINGS,
                                                                      FIXED_VALUES, KEY_LINE_PATTERN,
                                                                      convert_fixed_settings, find_key_paths)
-from tutorials.figures.figure_utilities import is_snapshot_folder, resolve_dataset_path
+from tutorials.figures.figure_utilities import is_snapshot_folder, replace_recorded_placeholders, resolve_dataset_path
 from tutorials.figures.foundations.listings import capture_printed_text
 from tutorial_builder.figure_context import find_repository_root
 from vision_training.configuration_processing.common_checks import REMOVED_SETTINGS
@@ -214,8 +215,10 @@ def make_configuration_consoles(run_folder: Path, configuration_path: Path) -> D
             not for its misspelled key alone, or the old copy not for its removed setting alone and listed by the
             conversion.
     """
-    configuration_text = configuration_path.read_text(encoding="utf-8")
-    configuration = load_configuration(configuration_path=configuration_path)
+    # The configuration with the folders of the machine of the runs in place of its path placeholders, so that the
+    # copies are checked without a .env
+    configuration_text = replace_recorded_placeholders(value=configuration_path.read_text(encoding="utf-8"))
+    configuration = replace_recorded_placeholders(value=load_configuration(configuration_path=configuration_path))
 
     # Label mapping of the copies: the file the configuration names, or its committed copy for a build from the
     # snapshots

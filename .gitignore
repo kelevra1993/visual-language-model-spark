@@ -9,6 +9,10 @@ wheels/
 # Virtual environments
 .venv
 
+# Machine paths of the configurations, the values of their ${DATA_ROOT} and ${EXPERIMENTS_ROOT}, copied from the
+# tracked template .env.example
+.env
+
 # IDE files
 .idea/
 .mcp.json
@@ -48,6 +52,11 @@ vision_training/deployment/triton/served_models/
 # machine whose datasets they read and out of version control
 vision_training/configurations/classification/imagenet_merged/
 vision_training/configurations/self_supervised/imagenet_merged/
+# Company launch files, the backups written by scripts/configuration_processing/convert_fixed_settings.py and the launch
+# files of the experiment plans, kept out of version control next to the tracked configurations
+vision_training/configurations/ficha_configuration_files/
+vision_training/configurations/**/previous_configurations/
+vision_training/configurations/**/run-*.yaml
 # Committed run snapshots of the tutorials: copies of small run, dataset and figure files at
 # the paths of the experiments folder, whose folder names (hyperparameter_experiments, experiments, datasets) the rules
 # above would otherwise ignore

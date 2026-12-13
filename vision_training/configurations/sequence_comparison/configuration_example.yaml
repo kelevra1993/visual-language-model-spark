@@ -6,16 +6,16 @@ ExperimentConfiguration:
   task: "sequence_comparison"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # batch size, learning rate, schedule, dropout can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/experiments"
+  experiment_folder: "${EXPERIMENTS_ROOT}/experiments"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training pairs (member frames in data/) and labels.json manifest.
-  train_data_folder: "/home/robert_kelevra/Data/sequence_data/sequence_comparison/manifests/train"
+  train_data_folder: "${DATA_ROOT}/sequence_data/sequence_comparison/manifests/train"
   # Validation pairs and labels.json manifest.
-  validation_data_folder: "/home/robert_kelevra/Data/sequence_data/sequence_comparison/manifests/validation"
+  validation_data_folder: "${DATA_ROOT}/sequence_data/sequence_comparison/manifests/validation"
   # Test pairs and labels.json manifest.
-  test_data_folder: "/home/robert_kelevra/Data/sequence_data/sequence_comparison/manifests/validation"
+  test_data_folder: "${DATA_ROOT}/sequence_data/sequence_comparison/manifests/validation"
   # Pairs per forward/backward pass; a step runs the backbone on up to 2 x batch_size x maximum_sequence_length frames.
   batch_size: 8
   # Metric logging interval, in iterations.
@@ -118,7 +118,7 @@ Data:
     # labels.json category.
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
-    mapping_file_path: "/home/robert_kelevra/Data/sequence_data/sequence_comparison/manifests/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/sequence_data/sequence_comparison/manifests/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True

@@ -1,8 +1,9 @@
 """
 Loading of the YAML configuration files: parses a file, splits it into the experiment and model configurations,
-processes the experiment paths and types and runs the configuration checks. Used by main.py, the scripts and the
-tests to obtain the configurations given to the trainers, which stop on an invalid file, and by
-vision_training/check_configuration.py, which reports the problems of several files without stopping.
+replaces the placeholders of its paths by the values of the .env file (environment_paths.py), processes the experiment
+paths and types and runs the configuration checks. Used by main.py, the scripts and the tests to obtain the
+configurations given to the trainers, which stop on an invalid file, and by vision_training/check_configuration.py,
+which reports the problems of several files without stopping.
 """
 
 import sys
@@ -15,6 +16,7 @@ from vision_training.configuration_processing.common_checks import PRETRAINED_CO
 from vision_training.configuration_processing.configuration_checker import (check_configuration,
                                                                             check_configuration_keys)
 from vision_training.configuration_processing.configuration_values import ConfigurationError, convert_integral_count
+from vision_training.configuration_processing.environment_paths import expand_configuration_paths
 from vision_training.data.keypoints.keypoint_categories import read_keypoint_categories
 from vision_training.data.label_mapping import build_label_dictionary, read_run_label_dictionary
 from vision_training.models.pretrained_models import resolve_pretrained_path
@@ -82,7 +84,9 @@ def prepare_experiment_configuration(configuration_path: str | Path) -> Tuple[Di
     the experiment folder is handled by the Trainer.
 
     This function extracts the 'ExperimentConfiguration' section, refuses the removed settings and the keys the code
-    does not read on the file as written (check_configuration_keys), processes its paths and types (the
+    does not read on the file as written (check_configuration_keys), replaces the '${NAME}' placeholders of the path
+    settings by the values of the '.env' file of the repository root (expand_configuration_paths, a literal path being
+    kept as written), processes its paths and types (the
     'pretrained.experiment_folder' written 'pretrained_models/<name>', a published model, taken from the root of the
     repository, see resolve_pretrained_path), adds the 'tracking_root', 'run_name' (None) and
     'standalone_evaluation_folder' (None) runtime keys read by the trainer, and returns it alongside the rest of the
@@ -106,7 +110,9 @@ def prepare_experiment_configuration(configuration_path: str | Path) -> Tuple[Di
         KeyError: If 'ExperimentConfiguration' is missing from the file.
         TypeError: If a folder or the learning rate has a value the conversion refuses, e.g. null.
         ConfigurationError: If the file holds removed settings or keys the code does not read (see
-            'check_configuration_keys'), or if the configuration is incomplete or inconsistent (see
+            'check_configuration_keys'), if a placeholder of a path setting cannot be replaced (no '.env', a variable
+            missing or empty in it, a value that is not absolute once replaced) or sits in another setting (see
+            'expand_configuration_paths'), or if the configuration is incomplete or inconsistent (see
             'check_configuration'), listing every problem, a count that is not an integral number (e.g. 31.7, null or
             a text) among them.
     """
@@ -120,6 +126,11 @@ def prepare_experiment_configuration(configuration_path: str | Path) -> Tuple[Di
     # Refuse the removed settings, then the keys the code does not read, on the file as written, before the
     # conversions and the keys added below
     check_configuration_keys(experiment_configuration=experiment_configuration, model_configuration=model_configuration)
+
+    # Replace the ${NAME} placeholders of the path settings by the values of the .env file of the repository root,
+    # before the paths are converted, the label mapping file read and the pretrained source runs resolved
+    expand_configuration_paths(configuration={"ExperimentConfiguration": experiment_configuration,
+                                              **model_configuration}, strict=True)
 
     # Convert paths
     path_keys = ["experiment_folder", "train_data_folder", "validation_data_folder", "test_data_folder"]

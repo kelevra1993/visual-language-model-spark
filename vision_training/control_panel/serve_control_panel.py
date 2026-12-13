@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import List
 
+from vision_training.configuration_processing.environment_paths import load_repository_environment
 from vision_training.control_panel.panel_server import ControlPanelServer, PanelContext
 from vision_training.control_panel.run_discovery import find_default_experiments_roots
 
@@ -28,6 +29,27 @@ DEFAULT_PORT = 8095
 # Folder of the jobs, the queue and the settings of the panel, outside the repository so that a checkout change keeps
 # them
 DEFAULT_STATE_FOLDER = Path.home() / ".cache" / "vision_training_control_panel"
+
+
+def find_default_readable_roots() -> List[Path]:
+    """
+    Lists the folders the pages may read when none is given: the home folder, and the DATA_ROOT of '.env' when it lies
+    outside it, so that the datasets of the tracked configurations are browsed on a machine whose data sit on another
+    disk without listing them at launch.
+
+    Returns:
+        List[Path]: The home folder, followed by DATA_ROOT when '.env' sets it outside the home folder.
+
+    Raises:
+        ConfigurationError: If '.env' holds a malformed line.
+    """
+    readable_roots = [Path.home()]
+    environment = load_repository_environment()
+    if environment is not None and "DATA_ROOT" in environment and environment["DATA_ROOT"]:
+        data_root = Path(environment["DATA_ROOT"])
+        if data_root.is_absolute() and not data_root.resolve().is_relative_to(Path.home().resolve()):
+            readable_roots.append(data_root)
+    return readable_roots
 
 
 def serve_control_panel(port: int, host: str, experiments_roots: List[Path], readable_roots: List[Path],
@@ -85,11 +107,13 @@ def parse_control_panel_arguments(arguments: List[str]) -> argparse.Namespace:
                         help="Address listened on; 127.0.0.1 keeps the panel to this machine and its SSH tunnels "
                              "(default: %(default)s).")
     parser.add_argument("--experiments_roots", type=Path, nargs="+", default=None,
-                        help="Experiments folders searched for runs (default: the folders of the repository root "
-                             "whose name holds 'experiments' and the experiment folders of the launch files).")
-    parser.add_argument("--readable_roots", type=Path, nargs="+", default=[Path.home()],
+                        help="Experiments folders searched for runs (default: the folders of the repository root and "
+                             "of the EXPERIMENTS_ROOT of .env whose name holds 'experiments' and the experiment "
+                             "folders of the launch files).")
+    parser.add_argument("--readable_roots", type=Path, nargs="+", default=None,
                         help="Folders whose files (images, datasets, logs) the pages may read, besides the "
-                             "repository and the experiments folders (default: the home folder).")
+                             "repository and the experiments folders (default: the home folder, and the DATA_ROOT of "
+                             ".env when it lies outside it).")
     parser.add_argument("--state_folder", type=Path, default=DEFAULT_STATE_FOLDER,
                         help="Folder of the jobs, the training queue and the settings of the panel (default: "
                              "%(default)s).")
@@ -98,6 +122,8 @@ def parse_control_panel_arguments(arguments: List[str]) -> argparse.Namespace:
     # A '~' left by the shell after '=' points to the home folder, as in the other scripts of the repository
     if parsed_arguments.experiments_roots is None:
         parsed_arguments.experiments_roots = find_default_experiments_roots(repository_root=REPOSITORY_ROOT)
+    if parsed_arguments.readable_roots is None:
+        parsed_arguments.readable_roots = find_default_readable_roots()
     parsed_arguments.experiments_roots = [root.expanduser() for root in parsed_arguments.experiments_roots]
     parsed_arguments.readable_roots = [root.expanduser() for root in parsed_arguments.readable_roots]
     parsed_arguments.state_folder = parsed_arguments.state_folder.expanduser()

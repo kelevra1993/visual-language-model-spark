@@ -80,68 +80,88 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Install the Python of .python-version
 uv python install
 
-# Install the packages of uv.lock
+# Install the packages of uv.lock with the dev group (add --group datasets for FiftyOne)
 uv sync
 
 # Activate the environment (so that python runs without uv run in front)
 source .venv/bin/activate
 ```
 
+So that the tracked configurations run on any machine, their folders start with `${DATA_ROOT}` (the datasets) or `${EXPERIMENTS_ROOT}` (the experiment folders). Each machine gives both once, as absolute paths, in `.env`, a git-ignored file at the repository root:
+
+```bash
+# Copy the template, then write your two paths in it
+cp .env.example .env
+
+# Check the machine: Python and PyTorch, .env, synthetic datasets, pretrained models, Triton (--check_configs loads every tracked configuration)
+uv run python -m vision_training.doctor
+```
+
+The loader replaces the placeholders when it reads a configuration. Only `.env` is read, never the shell environment. A missing variable stops the run and names the settings using it. A path written literally is kept as it is.
+
 ## Quick Start With Synthetic Data
 In order to check the installation or a configuration within minutes, every task has a synthetic shapes dataset:
 
 ```bash
-# Classification (CLS): generate its dataset
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification --output_folder="$HOME/Data/classifier_data/synthetic_shapes"
+# Classification (CLS): generate its dataset under DATA_ROOT, in the folder its configuration reads
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
 
-# First edit configuration_synthetic_shapes.yaml: experiment_folder, the three data folders and mapping_file_path
-# must be your own absolute paths (no ~ nor $HOME), then train
+# Train
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/configuration_synthetic_shapes.yaml"
 ```
 
-Every other task works the same way: generate its dataset with its `--task`, edit the paths of its synthetic configuration, then train with it:
+`--quick` writes 200 training, 40 validation and 40 test samples instead of the full splits. `--task=all` writes the dataset of every task. `--output_folder` writes elsewhere.
+
+Every other task works the same way: generate its dataset with its `--task`, then train with its synthetic configuration:
 
 ```bash
 # Multi-label classification (CLS)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=multi_label_classification --output_folder="$HOME/Data/classifier_data/synthetic_counted_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=multi_label_classification
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/configuration_synthetic_counted_shapes.yaml"
 
 # Object detection (DET) and instance segmentation (INS), which share one dataset
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation --output_folder="$HOME/Data/instance_segmentation_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml"
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml"
 
 # Keypoint detection (KPT)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection --output_folder="$HOME/Data/keypoint_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml"
 
 # Semantic segmentation (SEG)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation --output_folder="$HOME/Data/segmentation_data/synthetic_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml"
 
 # Sequence classification (M2O)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_classification --output_folder="$HOME/Data/sequence_data/synthetic_moving_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_classification
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml"
 
 # Sequence labelling (M2M)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_labelling --output_folder="$HOME/Data/sequence_data/synthetic_changing_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_labelling
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/sequence_labelling/configuration_synthetic_sequences.yaml"
 
 # Sequence comparison (CMP)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison --output_folder="$HOME/Data/sequence_data/synthetic_object_loss_pairs"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml"
 
 # Frame selection (SEL)
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection --output_folder="$HOME/Data/sequence_data/synthetic_selected_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml"
 
 # Self-supervised learning (SSL) on the classification dataset generated above
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
 
 # Self-supervised learning (SSL) on counted shapes, with SimCLR or Barlow Twins
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=self_supervised --output_folder="$HOME/Data/self_supervised_data/synthetic_counted_shapes"
+uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=self_supervised
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_simclr.yaml"
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_barlow_twins.yaml"
+```
+
+Should you need to see the whole lifecycle work on a new machine, the smoke run generates a tiny classification dataset, then checks, trains, evaluates, exports and runs the model with ONNX Runtime, each step by its own command. It writes into `EXPERIMENTS_ROOT/onboarding_smoke` and prints what every step wrote:
+
+```bash
+# About two minutes; the export and the ONNX Runtime check need a CUDA GPU, and are skipped without one
+uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check
 ```
 
 ## Training
@@ -150,7 +170,7 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 Once a dataset is ready, start from the example configuration of its task:
 
 ```bash
-# Copy vision_training/configurations/<task>/configuration_example.yaml, fill its folders as absolute paths
+# Copy vision_training/configurations/<task>/configuration_example.yaml, then set its folders (absolute, or under ${DATA_ROOT} and ${EXPERIMENTS_ROOT})
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
 ```
 

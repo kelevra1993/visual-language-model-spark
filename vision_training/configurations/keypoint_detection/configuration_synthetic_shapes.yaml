@@ -6,17 +6,17 @@ ExperimentConfiguration:
   task: "keypoint_detection"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; augmentation,
   # heatmap sigma, tag loss, grouping, batch size, learning rate, schedule can change on resume.
-  experiment_folder: "/home/robert_kelevra/Projects/visual-language-model-spark/experiments"
+  experiment_folder: "${EXPERIMENTS_ROOT}/experiments"
   # Last run name section, e.g. "v1" giving <run name>_v1, to start a new folder for the same settings with another
   # batch size, augmentation or learning rate. Letters, digits, '-' and '.', null for none.
   run_name_suffix: null
   # Training images and labels.json annotations, which also give the keypoint names and skeleton of every category.
-  train_data_folder: "/home/robert_kelevra/Data/keypoint_data/synthetic_shapes/train"
+  train_data_folder: "${DATA_ROOT}/keypoint_data/synthetic_shapes/train"
   # Validation images and labels.json annotations.
-  validation_data_folder: "/home/robert_kelevra/Data/keypoint_data/synthetic_shapes/validation"
+  validation_data_folder: "${DATA_ROOT}/keypoint_data/synthetic_shapes/validation"
   # Test images and labels.json annotations. The distractor shapes, of categories without keypoints, are left out of the
   # labels of every split, their images kept: the heatmaps learn to find no keypoint on them.
-  test_data_folder: "/home/robert_kelevra/Data/keypoint_data/synthetic_shapes/test"
+  test_data_folder: "${DATA_ROOT}/keypoint_data/synthetic_shapes/test"
   # Whole images per forward/backward pass.
   batch_size: 16
   # Metric logging interval, in iterations.
@@ -114,7 +114,7 @@ Data:
     mode: "multi_class"
     # JSON file mapping category IDs to sequential class IDs (0 background); keypoint categories from 1, the circle,
     # ellipse, annulus and hollow ellipse distractors left unlabelled. Merged categories need the same keypoint names.
-    mapping_file_path: "/home/robert_kelevra/Data/keypoint_data/synthetic_shapes/label_mapping.json"
+    mapping_file_path: "${DATA_ROOT}/keypoint_data/synthetic_shapes/label_mapping.json"
   data_augmentation:
     # Global switch of the data augmentation (on the GPU, training batches only).
     activated: True
