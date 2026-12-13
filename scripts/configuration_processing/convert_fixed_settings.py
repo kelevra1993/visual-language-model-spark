@@ -25,7 +25,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
 image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
-PyTorch default starting weights), and
+PyTorch default starting weights; the 'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone'
+section of every task, False and 0.0, the convolution blocks without ConvNeXt blocks), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -175,6 +176,16 @@ BACKBONE_RESIDUAL_PROJECTIONS_LINES = [
     '# 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every',
     '# layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.',
     'residual_projections: False']
+
+# Lines of the ConvNeXt blocks and of their stochastic depth added to the backbone modules of the runs of every task
+# written before them, off: the comment lines, then the setting
+BACKBONE_CONVNEXT_LINES = [
+    '# ConvNeXt blocks (https://arxiv.org/abs/2201.03545) from block 3: 7x7 depthwise convolution, layer norm,',
+    '# 4x inverted bottleneck, GELU, layer scale. No inception, residual_nets_v2 or residual_projections; CNX3 token.',
+    'convnext: False']
+BACKBONE_DROP_PATH_RATE_LINES = [
+    '# Stochastic depth of the ConvNeXt layers, ramped from 0 to this rate at the last layer; 0.0 without convnext.',
+    'drop_path_rate: 0.0']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -410,7 +421,13 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": BACKBONE_RESIDUAL_PROJECTIONS_LINES},
                   "Optimization.weight_initialization": {
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Optimization.minimum_learning_rate_ratio",
-                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES}}
+                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES},
+                  "Backbone.modules.convnext": {
+                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.inception",
+                      "lines": BACKBONE_CONVNEXT_LINES},
+                  "Backbone.modules.drop_path_rate": {
+                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.convnext",
+                      "lines": BACKBONE_DROP_PATH_RATE_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -449,8 +466,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'evaluation.save_predictions' of the object detection added on 2026-11-29, then '_before_size_report' for the
 # 'evaluation.size_report' of the detection tasks and of the keypoint detection, then '_before_distillation' for the
 # 'Distillation' section of the classification and the object detection added on 2026-12-05, then
-# '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10
-DEFAULT_BACKUP_SUFFIX = "_before_weight_initialization"
+# '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10, then
+# '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13
+DEFAULT_BACKUP_SUFFIX = "_before_convnext"
 
 
 def get_indentation(line: str) -> int:

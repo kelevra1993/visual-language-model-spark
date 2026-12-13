@@ -3,7 +3,9 @@ Starting weights of the convolution and linear layers of a model trained from sc
 by 'Optimization.weight_initialization': "pytorch" keeps the default initialisation every layer drew when it was built,
 "he" draws them again with the He initialisation (He et al., 2015), suited to ReLU activations. The base trainer
 applies it right after building the model, before the components transferred from other runs replace their weights
-and before a resumed run loads its checkpoint, so that only the parts trained from scratch keep it.
+and before a resumed run loads its checkpoint, so that only the parts trained from scratch keep it. The layers of the
+ConvNeXt blocks of the backbone draw the truncated normal law of the official ConvNeXt code when built
+(initialize_truncated_normal) and keep it with both choices.
 """
 
 import torch
@@ -14,7 +16,8 @@ from torch import nn
 WEIGHT_INITIALIZATIONS = ["pytorch", "he"]
 
 # Attribute of a layer whose model sets its own starting weights (the last convolution of the keypoint heads, started
-# at the prior probability), which the He initialisation leaves as they are
+# at the prior probability, the convolution and linear layers of the ConvNeXt blocks), which the He initialisation
+# leaves as they are
 KEPT_INITIALIZATION_ATTRIBUTE = "keeps_its_initialization"
 
 # Layers whose weights the He initialisation draws again
@@ -32,14 +35,33 @@ def keep_initialization(layer: nn.Module) -> None:
     setattr(layer, KEPT_INITIALIZATION_ATTRIBUTE, True)
 
 
+def initialize_truncated_normal(layer: nn.Module, standard_deviation: float) -> None:
+    """
+    Draws the weights of a convolution or linear layer of the ConvNeXt blocks of the backbone
+    (models/components/convnext.py) from a normal law of the given standard deviation truncated to [-2, 2], and sets
+    its bias to 0, as _init_weights of the official ConvNeXt code (trunc_normal_ with std 0.02), then marks the layer
+    with keep_initialization, so that the He initialisation, calibrated for ReLU layers without layer scale, leaves it.
+
+    Args:
+        layer (nn.Module): The convolution or linear layer, just built.
+        standard_deviation (float): The standard deviation of the normal law before truncation.
+    """
+    with torch.no_grad():
+        nn.init.trunc_normal_(tensor=layer.weight, mean=0.0, std=standard_deviation, a=-2.0, b=2.0)
+        if layer.bias is not None:
+            nn.init.zeros_(tensor=layer.bias)
+    keep_initialization(layer=layer)
+
+
 def initialize_weights(model: nn.Module, weight_initialization: str) -> None:
     """
     Draws the starting weights of a newly built model with the initialisation of 'Optimization.weight_initialization',
     called once by the base trainer right after build_model, whatever the task. "pytorch" keeps the weights drawn when
     the layers were built. "he" draws the weights of every convolution and linear layer from a normal law of variance
     2 / (number of inputs of an output), the He initialisation for ReLU activations, and sets their biases to 0. The
-    layers marked by keep_initialization and the projections of the attention layers, which set their own starting
-    weights, keep them, and the normalization layers keep their scale of 1 and shift of 0.
+    layers marked by keep_initialization (the ConvNeXt layers among them) and the projections of the attention layers,
+    which set their own starting weights, keep them, and the normalization layers keep their scale of 1 and shift of
+    0.
 
     Args:
         model (nn.Module): The model just built, before any transferred component or checkpoint is loaded.

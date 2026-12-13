@@ -27,6 +27,11 @@ In order to raise the repository from a single-workstation vision workbench to a
 
 If one wishes to upgrade the accuracy and receptive field of the backbone without giving up block-by-block expandability, prefix transfer, or export parity, a native ConvNeXt block belongs directly inside `vision_training/models/`. It uses standard convolutions, channel-wise `LayerNorm`, and `GELU`, keeping the one backbone design shared by all ten tasks intact.
 
+**Status (2026-12-13): implemented.** `Backbone.modules.convnext` (`CNX3`) and `Backbone.modules.drop_path_rate` are in every configuration file, built by `vision_training/models/components/convnext.py`. Differences from the plan below:
+- `drop_path_rate` gives no run name token, as the dropout, so that it can change between two resumptions of a run; it changes no weight, so the transfer ignores it.
+- Every ConvNeXt block ends with a layer normalization before its max pooling, as the output normalizations of the official detection and segmentation backbones, so that the heads and the next block read a normalized map.
+- The `LN + 2×2 stride-2` downsampling option and the synthetic ablation against `SE-RES-BN` were not built or run; the TensorRT FP32/FP16 check of a ConvNeXt export was not run (the TorchScript and ONNX Runtime parity tests and the FP16 TorchScript conversion pass).
+
 ### Primary Sources And Line-By-Line Comparison
 
 Before writing any layer, check each detail against the published paper (*A ConvNet for the 2020s*, Liu et al., CVPR 2022, arXiv:2201.03545) and the official repository (`facebookresearch/ConvNeXt`, `models/convnext.py`).

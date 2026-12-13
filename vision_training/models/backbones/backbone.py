@@ -1,9 +1,10 @@
 """
-Shared convolutional feature extractor of every task model: the Backbone class (stacked ConvolutionBlocks, input
-normalization, detection block outputs, block outputs before pooling for the segmentation decoder, skip outputs for the
-mask heads of the instance segmentation, summaries and receptive field), build_backbone, called by the detector, the
-image classifier, the sequence models and the semantic segmenter so that a backbone trained for one task can initialise
-another one, and split_skip_outputs, which separates the skip outputs from the detection block outputs before the neck.
+Shared convolutional feature extractor of every task model: the Backbone class (stacked ConvolutionBlocks, or
+ConvNeXtBlocks from block CONVNEXT_STARTING_BLOCK with 'modules.convnext', input normalization, detection block
+outputs, block outputs before pooling for the segmentation decoder, skip outputs for the mask heads of the instance
+segmentation, summaries and receptive field), build_backbone, called by the detector, the image classifier, the
+sequence models and the semantic segmenter so that a backbone trained for one task can initialise another one, and
+split_skip_outputs, which separates the skip outputs from the detection block outputs before the neck.
 """
 
 import torch
@@ -12,12 +13,18 @@ from typing import Dict, Any, List, Optional, Tuple
 from rich.panel import Panel
 
 from vision_training.core.contracts import SequenceGrouping
+from vision_training.models.components.convnext import ConvNeXtBlock
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM, ConvolutionBlock
 from vision_training.models.components.input_normalization import InputNormalizer
 from vision_training.utilities.os_utilities import create_terminal_console, print_color
 
 # Convolution block (1-indexed) from which inception modules replace the plain convolutions of a backbone using them
 INCEPTION_STARTING_BLOCK = 3
+
+# Convolution block (1-indexed) from which ConvNeXt blocks replace the convolution blocks of a backbone using them, the
+# blocks before it, at the two finest resolutions, keeping the plain or residual convolutions read by the skip
+# connections of the segmentation decoder and of the mask heads
+CONVNEXT_STARTING_BLOCK = 3
 
 # Prefix of the keys of the skip outputs among the backbone outputs, 'skip_0' being the normalized input image and
 # 'skip_<b>' the output of block b before its pooling, so that they never mix with the detection block keys
@@ -26,7 +33,8 @@ SKIP_OUTPUT_PREFIX = "skip_"
 
 class Backbone(nn.Module):
     """
-    Constructs the foundational feature extractor backbone consisting of multiple stacked ConvolutionBlocks.
+    Constructs the foundational feature extractor backbone consisting of multiple stacked ConvolutionBlocks, replaced by
+    ConvNeXtBlocks from block CONVNEXT_STARTING_BLOCK when 'modules.convnext' is on.
 
     In the context of the visual language model pipeline, this module is responsible for ingesting the raw input
     images and iteratively downsampling their spatial dimensions while expanding their channel capacity. The resulting
@@ -48,7 +56,8 @@ class Backbone(nn.Module):
             modules (Dict[str, Any]): Dictionary specifying which advanced modules to use ('squeeze_and_excite',
                 'residual_nets', 'residual_nets_v2' for the pre-activation placement of the shortcuts,
                 'residual_projections' for the 1x1 projection shortcuts of the blocks changing their channel count,
-                'inception' from block INCEPTION_STARTING_BLOCK).
+                'inception' from block INCEPTION_STARTING_BLOCK, 'convnext' for the ConvNeXt blocks from block
+                CONVNEXT_STARTING_BLOCK and 'drop_path_rate', the stochastic depth of their last layer).
             last_max_pooling (bool): Whether to apply max pooling at the very end of the last convolution block.
             normalization (Dict[str, Any]): Dictionary containing the 'feature_map_normalization' strategy, whose
                 batch statistics follow BATCH_NORMALIZATION_MOMENTUM, and the 'input_normalization' /
@@ -103,9 +112,19 @@ class Backbone(nn.Module):
         self.residual_nets_v2 = bool(modules["residual_nets_v2"])
         self.residual_projections = bool(modules["residual_projections"])
         self.inception = bool(modules["inception"])
+        self.convnext = bool(modules["convnext"])
+        self.drop_path_rate = float(modules["drop_path_rate"])
 
         # Count total blocks to identify the last block during iteration
         number_of_blocks = len(convolutions)
+
+        # Stochastic depth of every ConvNeXt layer, ramped linearly from 0 at the first layer to drop_path_rate at the
+        # last one of the backbone, as over the layers of all the stages of the official code
+        number_convnext_layers = sum(block_information[0] for block_number, block_information
+                                     in enumerate(convolutions.values(), start=1)
+                                     if self.convnext and block_number >= CONVNEXT_STARTING_BLOCK)
+        remaining_drop_path_rates = [self.drop_path_rate * layer_index / max(number_convnext_layers - 1, 1)
+                                     for layer_index in range(number_convnext_layers)]
 
         # Iterate through the convolution blocks configuration to build the feature extraction path
         # In current Python implementations, dictionary items maintain their insertion order
@@ -124,6 +143,16 @@ class Backbone(nn.Module):
             use_pre_activation = use_residual and self.residual_nets_v2
             use_projection_shortcut = use_residual and self.residual_projections
             use_inception = self.inception and block_number >= INCEPTION_STARTING_BLOCK
+
+            # ConvNeXt block from block CONVNEXT_STARTING_BLOCK, taking the next drop path rates of the ramp
+            if self.convnext and block_number >= CONVNEXT_STARTING_BLOCK:
+                block_drop_path_rates = remaining_drop_path_rates[:number_layers]
+                remaining_drop_path_rates = remaining_drop_path_rates[number_layers:]
+                self.convolution_blocks.append(ConvNeXtBlock(
+                    input_channels=current_input_channels, output_channels=output_channels, number_layers=number_layers,
+                    drop_path_rates=block_drop_path_rates, add_pooling=add_pooling, device=device, dtype=dtype))
+                current_input_channels = output_channels
+                continue
 
             # Instantiate the convolution block with the explicitly provided parameters
             convolution_block = ConvolutionBlock(input_channels=current_input_channels, output_channels=output_channels,
@@ -215,7 +244,10 @@ class Backbone(nn.Module):
         # Initialize the textual representation of the architecture,
         # including the applied normalization strategy prominently
         architecture_text = (f"[bold]Normalization Strategy:[/bold]"
-                             f" {str(object=self.feature_map_normalization).capitalize()}\n\n")
+                             f" {str(object=self.feature_map_normalization).capitalize()}")
+        if self.convnext:
+            architecture_text += f", Layer from block {CONVNEXT_STARTING_BLOCK} (ConvNeXt)"
+        architecture_text += "\n\n"
 
         # Trace the shapes in evaluation mode and without gradients, so that the summary leaves the batch normalization
         # statistics untouched (they may be those of a backbone transferred from another run), then restore the mode

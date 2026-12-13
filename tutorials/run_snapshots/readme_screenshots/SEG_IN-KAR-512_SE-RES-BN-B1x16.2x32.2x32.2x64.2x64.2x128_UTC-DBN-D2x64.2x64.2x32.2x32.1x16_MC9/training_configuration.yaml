@@ -173,6 +173,8 @@ Backbone:
     residual_nets_v2: false
     residual_projections: false
     inception: false
+    convnext: false
+    drop_path_rate: 0.0
     squeeze_and_excite: true
   pretrained:
     experiment_folder: null

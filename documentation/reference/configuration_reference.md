@@ -213,7 +213,7 @@ So that the same settings resume in the same folder and changed settings start a
 - A setting identical on every detection level is written once; otherwise the levels are joined with `+`.
 - Class counts are the foreground classes, merged categories counting once.
 
-Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `Data.grouped_batches`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
+Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, the drop path rate of the ConvNeXt layers (`Backbone.modules.drop_path_rate`), loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `Data.grouped_batches`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
 
 The table lists every token, the setting it comes from and its tasks.
 
@@ -221,7 +221,7 @@ The table lists every token, the setting it comes from and its tasks.
 |---|---|---|---|
 | Task | `DET`, `INS`, `CLS`, `M2O`, `M2M`, `CMP`, `SEG`, `SEL`, `SSL`, `KPT` | `ExperimentConfiguration.task` | all |
 | Input | `IN`, `PSN`, `KAR`, `<size>` | `input_normalization`, `per_sample_normalization`, `keep_ratio`, `Data.image_settings.size` | all |
-| Backbone | `SE`, `RES`, `RES2` (pre-activation), `RESP` (projection shortcuts), `INC3` | `Backbone.modules` | all |
+| Backbone | `SE`, `RES`, `RES2` (pre-activation), `RESP` (projection shortcuts), `INC3`, `CNX3` (ConvNeXt blocks) | `Backbone.modules` | all |
 | Backbone | `BN`, `LN`, `NN`, `SN` | `feature_map_normalization`: batch, layer, none, sequence | all (`SN`: M2O, M2M, CMP, SEL) |
 | Backbone | `B<layers>x<filters>.…`, `LMP` | `Backbone.convolutions`, `last_max_pooling` | all |
 | Backbone | `PT`, `FRZ`, `FBN` | `Backbone.pretrained`, `freeze`, `freeze_normalization_parameters` | all |

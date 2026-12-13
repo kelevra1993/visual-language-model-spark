@@ -54,12 +54,15 @@ scenes:
       - {key: Backbone.modules.residual_nets_v2, sentences: [3]}
       - {key: Backbone.modules.residual_projections, sentences: [3]}
       - {key: Backbone.modules.inception, sentences: [3]}
+      - {key: Backbone.modules.convnext, sentences: [3]}
+      - {key: Backbone.modules.drop_path_rate, sentences: [4]}
       - {key: Backbone.modules.squeeze_and_excite, sentences: [3]}
     narration:
       - "The convolutions list the blocks in order: every entry gives the number of convolution layers of a block, then the filters of each of its layers."
       - "Every block ends with a {{foundations.listings.pooling_size:words}} by {{foundations.listings.pooling_size:words}} max pooling, but the last one while last max pooling is false, which gives this backbone a stride of {{foundations.listings.final_stride}}."
       - "The input normalization maps the pixels to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}}, and the feature map normalization follows every convolution: batch, layer or none, the batch statistics following the training batches at a fixed momentum of {{constant:vision_training/models/components/convolution_block.py#BATCH_NORMALIZATION_MOMENTUM}}."
-      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, and squeeze and excitation; every one of them enters the run name."
+      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, ConvNeXt blocks from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK:words}}, and squeeze and excitation; each enters the run name."
+      - "The drop path rate, the stochastic depth of the ConvNeXt layers, gives no token, so a run can resume with another rate."
 
   - kind: html
     page: diagram
