@@ -1,9 +1,10 @@
 # Tools Reference
 
-If you are looking for the settings and outputs of the scripts run after a training, this reference completes the [Evaluating Checkpoints](../../README.md#evaluating-checkpoints), [Deployment](../../README.md#deployment) and [Pretrained Models](../../README.md#pretrained-models) sections of the README. Every setting is a command line argument of its script; `--help` lists them with their defaults.
+If you are looking for the settings and outputs of the scripts run on a new machine or after a training, this reference completes the [Prerequisites](../../README.md#prerequisites), [Evaluating Checkpoints](../../README.md#evaluating-checkpoints), [Deployment](../../README.md#deployment) and [Pretrained Models](../../README.md#pretrained-models) sections of the README. Every setting is a command line argument of its script; `--help` lists them with their defaults.
 
 ## Table Of Content
 To find your way in this reference, the sections are:
+- [Checking A New Machine](#checking-a-new-machine)
 - [Evaluating Checkpoints](#evaluating-checkpoints)
   - [Logit Temperature](#logit-temperature)
   - [Drawing The Figures Of A Research Report](#drawing-the-figures-of-a-research-report)
@@ -28,6 +29,20 @@ To find your way in this reference, the sections are:
   - [Serving Benchmark](#serving-benchmark)
   - [Serving Benchmark Results](#serving-benchmark-results)
 - [Pretrained Models](#pretrained-models)
+
+## Checking A New Machine
+Before the first training on a new machine, two commands check it. The folders of `.env` are explained in [Machine Paths](configuration_reference.md#machine-paths).
+
+```bash
+# Python, PyTorch and GPU, .env and its two roots, synthetic datasets, Triton, pretrained models (exit code 1 on a failure)
+uv run python -m vision_training.doctor --check_configs
+
+# Every step once, each by its own command, into EXPERIMENTS_ROOT/onboarding_smoke (--output_folder elsewhere)
+uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check
+```
+
+- **Doctor**: a missing or malformed `.env`, an unset or relative root and an invalid tracked configuration fail. A missing synthetic dataset warns with its generation command. `--check_configs` loads every tracked configuration.
+- **Smoke run**: it generates a 64, 16 and 16 image classification dataset, checks the configuration, trains 20 iterations, evaluates, exports TorchScript and ONNX, and runs ONNX Runtime on a test image. It takes about a minute. The export and ONNX Runtime steps need a CUDA GPU and are skipped without one. A failed step names its log in `logs/`.
 
 ## Evaluating Checkpoints
 Whenever the checkpoints of a trained run must be judged again, on another split, with other target precisions or another NMS, use `scripts/evaluation/evaluate_checkpoint.py`. It writes into `<run>/Checkpoint_Evaluation/` and leaves the training files untouched. The table lists its arguments; one left out keeps the value of the run, and the two with a default keep it with `None`.

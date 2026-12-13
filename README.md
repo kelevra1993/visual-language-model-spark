@@ -66,7 +66,7 @@ If this README is not enough, see `documentation/`:
 | follow a run: run folder, console, resuming, augmentations | [Training reference](documentation/reference/training_reference.md) |
 | prepare data: datasets, label formats, losses | [Tasks reference](documentation/reference/tasks_reference.md) |
 | set a configuration key or read an output | [Configuration reference](documentation/reference/configuration_reference.md) |
-| evaluate, compare, export or serve a model | [Tools reference](documentation/reference/tools_reference.md) |
+| check a new machine, evaluate, compare, export or serve a model | [Tools reference](documentation/reference/tools_reference.md) |
 | pre-train backbones on ImageNet-22k and Open Images V7 | [Pretraining reference](documentation/reference/pretraining_reference.md) |
 | understand a metric of the evaluation reports | [Metrics reference](documentation/reference/metrics_reference.md) |
 
@@ -80,37 +80,30 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Install the Python of .python-version
 uv python install
 
-# Install the packages of uv.lock with the dev group (add --group datasets for FiftyOne)
+# Install the packages of uv.lock (--group datasets adds FiftyOne)
 uv sync
 
 # Activate the environment (so that python runs without uv run in front)
 source .venv/bin/activate
-```
 
-So that the tracked configurations run on any machine, their folders start with `${DATA_ROOT}` (the datasets) or `${EXPERIMENTS_ROOT}` (the experiment folders). Each machine gives both once, as absolute paths, in `.env`, a git-ignored file at the repository root:
-
-```bash
-# Copy the template, then write your two paths in it
+# Write your data and experiments folders (DATA_ROOT, EXPERIMENTS_ROOT), read by the configurations
 cp .env.example .env
 
-# Check the machine: Python and PyTorch, .env, synthetic datasets, pretrained models, Triton (--check_configs loads every tracked configuration)
+# Check the machine, then run every step once on a tiny dataset
 uv run python -m vision_training.doctor
+uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check
 ```
-
-The loader replaces the placeholders when it reads a configuration. Only `.env` is read, never the shell environment. A missing variable stops the run and names the settings using it. A path written literally is kept as it is.
 
 ## Quick Start With Synthetic Data
 In order to check the installation or a configuration within minutes, every task has a synthetic shapes dataset:
 
 ```bash
-# Classification (CLS): generate its dataset under DATA_ROOT, in the folder its configuration reads
+# Classification (CLS): generate its dataset under DATA_ROOT (--quick for a small one, --task=all for every task)
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
 
 # Train
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/configuration_synthetic_shapes.yaml"
 ```
-
-`--quick` writes 200 training, 40 validation and 40 test samples instead of the full splits. `--task=all` writes the dataset of every task. `--output_folder` writes elsewhere.
 
 Every other task works the same way: generate its dataset with its `--task`, then train with its synthetic configuration:
 
@@ -157,20 +150,13 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_barlow_twins.yaml"
 ```
 
-Should you need to see the whole lifecycle work on a new machine, the smoke run generates a tiny classification dataset, then checks, trains, evaluates, exports and runs the model with ONNX Runtime, each step by its own command. It writes into `EXPERIMENTS_ROOT/onboarding_smoke` and prints what every step wrote:
-
-```bash
-# About two minutes; the export and the ONNX Runtime check need a CUDA GPU, and are skipped without one
-uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check
-```
-
 ## Training
 
 ### Launching A Run
 Once a dataset is ready, start from the example configuration of its task:
 
 ```bash
-# Copy vision_training/configurations/<task>/configuration_example.yaml, then set its folders (absolute, or under ${DATA_ROOT} and ${EXPERIMENTS_ROOT})
+# Copy vision_training/configurations/<task>/configuration_example.yaml, then set its folders
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
 ```
 
@@ -641,6 +627,7 @@ To find your way in the code, the diagram follows the packages along the path of
 ├── README.md                          # This documentation file
 ├── README/                            # Images used in the documentation
 ├── pyproject.toml, uv.lock            # Dependencies and their locked versions
+├── .env.example                       # Template of .env (git-ignored): DATA_ROOT and EXPERIMENTS_ROOT of the machine
 ├── documentation/
 │   ├── architecture_benchmarking/     # Experiment plans, copies of their results, stage figures, experiment_comparisons.yaml
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it
@@ -650,6 +637,7 @@ To find your way in the code, the diagram follows the packages along the path of
 ├── vision_training/                   # Training framework
 │   ├── main.py                        # Entry point of the trainings
 │   ├── check_configuration.py         # Check of configuration files without training, for pipelines
+│   ├── doctor.py                      # Check of a machine: Python, .env, datasets, pretrained models, Triton
 │   ├── configurations/                # Example and synthetic configuration of every task
 │   ├── configuration_processing/      # Loading, checks, run names and comparison of the configurations
 │   ├── core/                          # Task registry and contracts shared by the tasks
@@ -663,7 +651,7 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── control_panel/                 # Browser control panel: server, routes of every page, detached jobs, page scripts in static/
 │   └── utilities/                     # File, tensor, mask and visualization helpers
 ├── pretrained_models/                 # Shared pretrained models: manifest.json and README.md tracked, the downloaded models git-ignored
-├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check and estimate), embedding, evaluation, model drawing and pretrained model publication and download scripts
+├── scripts/                           # Configuration, data, deployment (serving benchmark, export size check and estimate), embedding, evaluation, model drawing, pretrained model publication and download, and onboarding smoke run scripts
 ├── tests/                             # Tests, mirroring vision_training/ and scripts/
 └── tutorials/                         # Narrated tutorial videos: storyboards, figure scripts, run snapshots, README.md of the build
 ```
