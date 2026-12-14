@@ -85,6 +85,7 @@ scenes:
       - heading: "vision_training/"
         lines:
           - "main.py                   entry point"
+          - "doctor.py                 checks the machine"
           - "configurations/           one folder per task"
           - "configuration_processing/ load, check, name"
           - "data/                     datasets, augmentation"
@@ -97,6 +98,7 @@ scenes:
       - heading: "around it"
         lines:
           - "scripts/        evaluation and tools"
+          - "  onboarding/   smoke run of every step"
           - "tests/          mirrors the package"
           - "documentation/  benchmark, workflows, suggestions"
           - "  reference/    the details of the README"
@@ -104,6 +106,7 @@ scenes:
           - "                shared models, downloaded"
           - "tutorials/      these videos"
           - "README.md       commands of every task"
+          - ".env.example    template of the machine paths"
     narration:
       - "The training framework is one package: its main module is the entry point of every training, and every task adds its trainer, data set, model, loss and metrics to the matching folders."
       - "Its control panel serves one page to work from a browser rather than from terminals: it writes and launches the configurations, follows the runs, and evaluates, exports and serves them."
