@@ -174,7 +174,7 @@ scenes:
     literal_numbers: ["26", "256"]
     lines:
       - {role: comment, text: "# Data: task as an argument, {{sequence_labelling.generator.train_sequences:,}} / {{sequence_labelling.generator.validation_sequences:,}} / {{sequence_labelling.generator.test_sequences:,}} sequences by default (--split_sizes)"}
-      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_labelling --output_folder=~/Data/sequence_data/synthetic_changing_shapes"}
+      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_labelling"}
       - {role: comment, text: "# test_{{sequence_labelling.subset.sequence_count}}: {{sequence_labelling.subset.sequence_count:,}} test sequences drawn with the seed {{sequence_labelling.subset.seed}}, linked to the test frames"}
       - {role: command, text: "uv run python -m scripts.data.create_sequence_split_subset --source_split_folder=<test split> --output_split_folder=<subset folder>"}
       - {role: comment, text: "# Training from the configuration alone, then any checkpoint again from its run folder"}

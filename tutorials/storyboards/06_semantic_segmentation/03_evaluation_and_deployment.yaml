@@ -158,8 +158,8 @@ scenes:
     title: "Generate, train, evaluate, export"
     code_reference: "vision_training/deployment/export_model.py · export_experiment"
     lines:
-      - {role: comment, text: "# Synthetic data set: its task given as an argument to the script"}
-      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation --output_folder=~/Data/segmentation_data/synthetic_shapes"}
+      - {role: comment, text: "# Synthetic data set: its task as argument, its folder under DATA_ROOT"}
+      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation"}
       - {role: comment, text: "# Training: Ctrl+C stops it and saves a checkpoint"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml\""}
       - {role: comment, text: "# Evaluation into <run>/Checkpoint_Evaluation/: run folder and iteration as arguments"}

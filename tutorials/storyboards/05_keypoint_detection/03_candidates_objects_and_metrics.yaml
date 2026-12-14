@@ -191,8 +191,8 @@ scenes:
     title: "Generate, train, evaluate, export"
     code_reference: "vision_training/deployment/export_model.py · export_experiment"
     lines:
-      - {role: comment, text: "# Synthetic key point data set: its task given as an argument to the script"}
-      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection --output_folder=~/Data/keypoint_data/synthetic_shapes"}
+      - {role: comment, text: "# Synthetic key point data set: its task as argument, its folder under DATA_ROOT"}
+      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection"}
       - {role: comment, text: "# Training, its data folders and label mapping set in the configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml\""}
       - {role: comment, text: "# Evaluation of checkpoints: the run folder and the iteration as arguments"}

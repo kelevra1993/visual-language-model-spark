@@ -89,8 +89,8 @@ scenes:
     title: "Generate and train"
     code_reference: "vision_training/data/synthetic/create_synthetic_dataset.py · generate_object_loss_pair"
     lines:
-      - {role: comment, text: "# Synthetic pairs: task sequence_comparison and output folder as arguments"}
-      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison --output_folder=~/Data/sequence_data/synthetic_object_loss_pairs"}
+      - {role: comment, text: "# Synthetic pairs: task sequence_comparison as an argument, their folder under DATA_ROOT"}
+      - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_comparison"}
       - {role: comment, text: "# The training"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml\""}
     narration:
