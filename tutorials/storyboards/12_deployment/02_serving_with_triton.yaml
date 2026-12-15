@@ -156,8 +156,8 @@ scenes:
       - {type: text, position: [1420, 82], text: "the reference", font: diagram_small, anchor: lm}
       - {type: box, box: [20, 130, 1740, 205], fill: null, outline: border, highlight: [1]}
       - {type: text, position: [30, 167], text: "TorchScript", font: diagram_small, anchor: lm}
-      - {type: text, position: [500, 167], text: "model.pt · pytorch_libtorch", font: diagram_small, anchor: lm}
-      - {type: text, position: [1050, 167], text: "FP32 by libtorch", font: diagram_small, anchor: lm}
+      - {type: text, position: [500, 167], text: "model.pt (or _fp16) · pytorch_libtorch", font: diagram_small, anchor: lm}
+      - {type: text, position: [1050, 167], text: "FP32, FP16 by libtorch", font: diagram_small, anchor: lm}
       - {type: text, position: [1420, 167], text: "checked on CUDA", font: diagram_small, anchor: lm}
       - {type: box, box: [20, 215, 1740, 290], fill: null, outline: border, highlight: [1]}
       - {type: text, position: [30, 252], text: "ONNX Runtime CUDA", font: diagram_small, anchor: lm}
@@ -188,7 +188,7 @@ scenes:
       - {type: text, position: [880, 710], text: "float inputs and outputs float32 on every path · INT8 and FP8 left out, without calibration", font: diagram_small, colour: dim, anchor: mm, appear: 8}
     narration:
       - "The reference of every comparison is the eager model in the process, which runs its convolutions in TF32, the default of PyTorch."
-      - "TorchScript is served by libtorch and plain ONNX by ONNX Runtime on CUDA, both in float32, and both checked by the export."
+      - "TorchScript is served by libtorch, in float32 by default or half precision with a model FP16 file, and plain ONNX by ONNX Runtime on CUDA in float32, both checked by the export."
       - "With the TensorRT accelerator, ONNX Runtime hands the parts of the graph TensorRT supports to an engine built for this GPU: layers fused, kernels timed on the device, TF32 allowed in FP32."
       - "In FP16, TensorRT may run any layer in half precision where it finds it faster, and the export checks both engines against the eager model."
       - "The TF32 roundings of an FP32 engine can exceed the FP32 tolerances: they move the candidate scores of the keypoint detector of the tutorials and the probabilities of the sequence labeller."

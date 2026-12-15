@@ -32,6 +32,7 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
                                                 round_fact, save_figure, style_chart_panel)
 from tutorials.figures.self_supervised.ssl_sources import LOG_FILE_NAME
 from vision_training.evaluation.report_formatting import format_percentage_tick
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 from vision_training.trainers.self_supervised_trainer import SelfSupervisedTrainer
 
 # Smoothing weight of the training curves, the exponential moving average of TensorBoard
@@ -61,26 +62,33 @@ ESCAPE_SEQUENCE_PATTERN = re.compile(pattern=r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\
 
 def read_scalars(log_folder: Path, tag: str) -> Tuple[numpy.ndarray, numpy.ndarray]:
     """
-    Reads every value of one scalar of a TensorBoard log folder of the run with tensorboard's EventAccumulator.
+    Reads every value of one scalar of a TensorBoard log folder of the run with tensorboard's EventAccumulator,
+    matching plain display names against both older flat tags ('InfoNCE Loss', 'k-NN Accuracy') and the 'Loss/' and
+    'Test/' sections written by current runs (tensorboard_tags.py), so that the training and evaluation figures work
+    on snapshots and newly trained runs alike.
 
     Args:
         log_folder (Path): The Train, Validation or Test folder of the run.
-        tag (str): The scalar, e.g. "InfoNCE Loss".
+        tag (str): The plain scalar name, e.g. "InfoNCE Loss" or "k-NN Accuracy".
 
     Returns:
         Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the values.
 
     Raises:
         FileNotFoundError: If the log folder is missing.
-        KeyError: If the folder has no such scalar.
+        KeyError: If the folder has no scalar matching tag.
     """
     if not log_folder.is_dir():
         raise FileNotFoundError(f"No TensorBoard log folder {log_folder}.")
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    if tag not in accumulator.Tags()["scalars"]:
-        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {accumulator.Tags()['scalars']}.")
-    events = accumulator.Scalars(tag)
+    available_tags = accumulator.Tags()["scalars"]
+    resolved_tag = next((scalar_tag for scalar_tag in available_tags
+                         if scalar_tag == tag or read_training_name(tag=scalar_tag) == tag
+                         or read_test_scalar_name(tag=scalar_tag) == tag), None)
+    if resolved_tag is None:
+        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {available_tags}.")
+    events = accumulator.Scalars(resolved_tag)
     return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
 
 

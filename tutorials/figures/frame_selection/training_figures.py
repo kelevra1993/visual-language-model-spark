@@ -26,9 +26,10 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
                                                 TEXT_PRIMARY_COLOUR, TEXT_SECONDARY_COLOUR, compute_pixel_box,
                                                 format_thousands, register_fonts, round_fact, save_figure,
                                                 style_chart_panel)
-from tutorials.figures.foundations.training_curves import read_scalars, smooth_values
+from tutorials.figures.foundations.training_curves import smooth_values
 from tutorials.figures.sequence_labelling.sequence_utilities import read_run_sections
 from vision_training.evaluation.report_formatting import format_percentage, format_percentage_tick
+from vision_training.tracking.tensorboard_tags import read_training_name
 
 # Name of the figures of the training curves
 FIGURE_NAME = "training_curves"
@@ -55,6 +56,57 @@ ACCURACY_AXIS_BOTTOM = 0.5
 THROUGHPUT_TAG = "Total Loss"
 
 
+def resolve_training_tag(accumulator: EventAccumulator, display_name: str, log_folder: Path) -> str:
+    """
+    Finds the TensorBoard scalar tag matching a training or validation display name in a loaded event accumulator,
+    handling both the plain names written by older runs ('Total Loss') and the 'Loss/' section written by current runs
+    ('Loss/Total', mapped back by read_training_name of tensorboard_tags.py), so that the training figures build from
+    both snapshots and newly trained runs.
+
+    Args:
+        accumulator (EventAccumulator): Reloaded TensorBoard event accumulator of the log folder.
+        display_name (str): Plain display name of the scalar, e.g. "Total Loss" or "Accuracy".
+        log_folder (Path): Log folder path, named in the error when the scalar is missing.
+
+    Returns:
+        str: Exact TensorBoard tag stored in the log folder.
+
+    Raises:
+        KeyError: If no scalar in the log folder maps to display_name.
+    """
+    available_tags = accumulator.Tags()["scalars"]
+    for scalar_tag in available_tags:
+        if scalar_tag == display_name or read_training_name(tag=scalar_tag) == display_name:
+            return scalar_tag
+    raise KeyError(f"No scalar matching {display_name!r} in {log_folder}, whose scalars are {available_tags}.")
+
+
+def read_training_scalars(log_folder: Path, display_name: str) -> Tuple[numpy.ndarray, numpy.ndarray]:
+    """
+    Reads every step and value of a training or validation scalar from a TensorBoard log folder of the frame selection
+    run, resolving plain display names against both older flat tags and current 'Loss/' tags before returning arrays
+    for plotting and fact extraction.
+
+    Args:
+        log_folder (Path): The Train or Validation folder of the TensorBoard logs of the run.
+        display_name (str): Plain display name of the scalar, e.g. "Selection Loss" or "Accuracy".
+
+    Returns:
+        Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the scalar values.
+
+    Raises:
+        FileNotFoundError: If the log folder does not exist.
+        KeyError: If the folder holds no scalar matching display_name.
+    """
+    if not log_folder.is_dir():
+        raise FileNotFoundError(f"No TensorBoard log folder {log_folder}.")
+    accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
+    accumulator.Reload()
+    resolved_tag = resolve_training_tag(accumulator=accumulator, display_name=display_name, log_folder=log_folder)
+    events = accumulator.Scalars(resolved_tag)
+    return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
+
+
 def compute_training_throughput(log_folder: Path, batch_size: int) -> float:
     """
     Measures the throughput of the training of the run from the wall times TensorBoard recorded with its scalar of
@@ -75,13 +127,14 @@ def compute_training_throughput(log_folder: Path, batch_size: int) -> float:
     """
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    events = accumulator.Scalars(THROUGHPUT_TAG)
+    throughput_tag = resolve_training_tag(accumulator=accumulator, display_name=THROUGHPUT_TAG, log_folder=log_folder)
+    events = accumulator.Scalars(throughput_tag)
     iterations = numpy.array([event.step for event in events])
     wall_times = numpy.array([event.wall_time for event in events])
 
     # Time of every iteration, from the scalars of two consecutive iterations
     if not numpy.all(numpy.diff(iterations) == 1):
-        raise ValueError(f"The '{THROUGHPUT_TAG}' scalar of {log_folder} is not written at every iteration, so the "
+        raise ValueError(f"The '{throughput_tag}' scalar of {log_folder} is not written at every iteration, so the "
                          f"time between two of its events is not the time of one iteration.")
     return float(numpy.median(batch_size / numpy.diff(wall_times)))
 
@@ -152,7 +205,7 @@ def make_training_figures(output_folder: Path, run_folder: Path, run_label: str,
     Returns:
         Dict[str, Any]: The facts of the figure, named training.*.
     """
-    curves = {(split, tag): read_scalars(log_folder=run_folder / "Tensorboard" / split, tag=tag)
+    curves = {(split, tag): read_training_scalars(log_folder=run_folder / "Tensorboard" / split, display_name=tag)
               for split in ["Train", "Validation"]
               for tag in ["Total Loss", "Classification Loss", "Selection Loss", "Accuracy"]}
     last_iteration = int(curves[("Train", "Total Loss")][0][-1])

@@ -454,12 +454,15 @@ def make_representation_figures(output_folder: Path, run_folder: Path, force: bo
     Raises:
         FileNotFoundError: If a run read from the snapshots has no committed mosaic.
     """
-    # Figures of the previous build, or those committed in the run snapshots for a run without its checkpoints
+    # Figures of the previous build, or those committed in the run snapshots for a run without its checkpoints (which
+    # stays reused even under --force, since no checkpoint is present to recompute them from)
     representation_folder = output_folder / REPRESENTATION_FAMILY_FOLDER
     facts_path = representation_folder / FACTS_FILE_NAME
-    if not has_every_checkpoint(run_folder=run_folder, iterations=list_evaluated_iterations(run_folder=run_folder)):
+    checkpoints_present = has_every_checkpoint(run_folder=run_folder,
+                                               iterations=list_evaluated_iterations(run_folder=run_folder))
+    if not checkpoints_present:
         restore_committed_figures(output_folder=output_folder, family_folder=REPRESENTATION_FAMILY_FOLDER)
-    reused_facts = read_reused_facts(facts_path=facts_path, required_paths=[], force=force)
+    reused_facts = read_reused_facts(facts_path=facts_path, required_paths=[], force=force and checkpoints_present)
     if reused_facts is not None and REFERENCE_FACT_NAME in reused_facts:
         # The mosaic of a run read from the snapshots stays the committed one, its reference images not being there
         if is_snapshot_folder(folder=run_folder):

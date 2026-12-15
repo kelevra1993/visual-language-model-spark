@@ -39,8 +39,10 @@ THRESHOLD_ITERATIONS = [1000, 2000]
 # Iteration of the evaluation block listed in the report scene
 LISTED_ITERATION = 1000
 
-# Characters kept of every listed line, the header line ending with a rule as wide as the console
+# Characters kept of the header rule line (which ends with a rule as wide as the console: single line in older reports,
+# double or dashed line in current ones), leaving prose lines untouched so words at the right margin are never cut
 LISTED_LINE_LENGTH = 118
+HEADER_RULE_CHARACTERS = ("─", "═", "╌")
 
 # Title of the per-class table of a block, whose first row after its rule is the worst class of the decoding of the run
 PER_CLASS_TABLE_TITLE = "Per Class Selection"
@@ -285,10 +287,12 @@ def make_evaluation_figures(output_folder: Path, run_folder: Path) -> Dict[str, 
     Returns:
         Dict[str, Any]: The facts, named evaluation.* and thresholds.*.
     """
-    # Block of the listed iteration in the Results.txt of the standalone evaluation, its rates in percent
+    # Block of the listed iteration in the Results.txt of the standalone evaluation, its rates in percent, trimming
+    # only the trailing rule of the header line so prose lines up to the 120-character report width stay intact
     results_path = run_folder / EVALUATION_FOLDER_NAME / "Results.txt"
     block_lines = read_results_block(results_path=results_path, iteration=LISTED_ITERATION)
-    write_listing(lines=[line[:LISTED_LINE_LENGTH] for line in block_lines],
+    write_listing(lines=[line[:LISTED_LINE_LENGTH] if line.endswith(HEADER_RULE_CHARACTERS) else line
+                         for line in block_lines],
                   listing_path=output_folder / "listings" / "results_block.txt")
     facts = draw_thresholds_figure(run_folder=run_folder, output_path=output_folder / "evaluation" /
                                    "thresholds.png")

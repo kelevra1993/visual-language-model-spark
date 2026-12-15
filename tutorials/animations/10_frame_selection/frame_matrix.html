@@ -83,6 +83,13 @@
             return picks;
         }
 
+        /* Key of a row or column band including its colour, so two states outlining the same row or column in
+         * different colours create two rectangles and cross-fade between them instead of keeping the first colour. */
+        function getBandKey(band) {
+            const bandColour = band.colour || "yellow";
+            return band.row !== undefined ? `row-${band.row}-${bandColour}` : `column-${band.column}-${bandColour}`;
+        }
+
         /* Builds the cells, labels, outlines and side panel of the matrix once, and returns its update function. */
         async function setupMatrix(context) {
             const helpers = context.helpers;
@@ -150,11 +157,11 @@
                 });
             });
 
-            // Bands outlining whole rows or columns, created for every band a state names
+            // Bands outlining whole rows or columns, created for every (row or column, colour) a state names
             const bands = {};
             states.forEach((state) => {
                 (state.bands || []).forEach((band) => {
-                    const key = band.row !== undefined ? `row-${band.row}` : `column-${band.column}`;
+                    const key = getBandKey(band);
                     if (key in bands) {
                         return;
                     }
@@ -251,10 +258,9 @@
 
                 // Bands of the current state, the others faded out
                 Object.entries(bands).forEach(([key, band]) => {
-                    const inCurrent = state && (state.bands || []).some((entry) =>
-                        (entry.row !== undefined ? `row-${entry.row}` : `column-${entry.column}`) === key);
-                    const inPrevious = previousState && (previousState.bands || []).some((entry) =>
-                        (entry.row !== undefined ? `row-${entry.row}` : `column-${entry.column}`) === key);
+                    const inCurrent = state && (state.bands || []).some((entry) => getBandKey(entry) === key);
+                    const inPrevious = previousState && (previousState.bands || []).some(
+                        (entry) => getBandKey(entry) === key);
                     const opacity = inCurrent && inPrevious ? 1 : (inCurrent ? progress : (inPrevious ?
                         1 - progress : 0));
                     band.setAttribute("opacity", opacity.toFixed(4));
