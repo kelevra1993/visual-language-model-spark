@@ -215,8 +215,9 @@ def is_snapshot_folder(folder: Path) -> bool:
 def resolve_dataset_path(path: Any, snapshot_mode: bool) -> Path:
     """
     Gives the dataset file or folder a figure script reads: the path written in a configuration on the machine of the
-    runs, or, for a run read from the snapshots, the same path under datasets/ of the snapshot folder when it starts
-    with the recorded data root of tutorial_sources.yaml, so that the snapshot build never reads the datasets of the
+    runs (its '${DATA_ROOT}' and '${EXPERIMENTS_ROOT}' placeholders replaced from tutorial_sources.yaml when present),
+    or, for a run read from the snapshots, the same path under datasets/ of the snapshot folder when it starts with
+    the recorded data root of tutorial_sources.yaml, so that the snapshot build never reads the datasets of the
     machine (and fails loudly on a dataset file the snapshot does not hold).
 
     Args:
@@ -227,22 +228,25 @@ def resolve_dataset_path(path: Any, snapshot_mode: bool) -> Path:
         Path: The path to read.
     """
     recorded_data_root = Path(read_tutorial_sources()["snapshots"]["recorded_data_root"])
-    original_path = Path(path)
+    original_path = Path(replace_recorded_placeholders(value=str(path)))
     if not snapshot_mode or not original_path.is_relative_to(recorded_data_root):
         return original_path
     return find_snapshot_root() / "datasets" / original_path.relative_to(recorded_data_root)
 
 
-def replace_recorded_placeholders(value: Any) -> Any:
+def replace_recorded_placeholders(value: Any, recorded_roots: Optional[Dict[str, str]] = None) -> Any:
     """
     Replaces the '${DATA_ROOT}' and '${EXPERIMENTS_ROOT}' placeholders of a tracked configuration of
-    vision_training/configurations by the roots of the machine of the runs (recorded_data_root and
-    recorded_experiments_root of the snapshots in tutorial_sources.yaml), in every string of a configuration or in its
-    text, so that a figure script compares the configuration with the saved configuration of a run, and reads or checks
-    its files, as on that machine, without reading the .env of the machine that builds the videos.
+    vision_training/configurations (or of a saved run configuration written with them) by the roots of the machine of
+    the runs (recorded_data_root and recorded_experiments_root of the snapshots in tutorial_sources.yaml), in every
+    string of a configuration or in its text, so that a figure script compares the configuration with the saved
+    configuration of a run, and reads or checks its files, as on that machine, without reading the .env of the machine
+    that builds the videos.
 
     Args:
         value (Any): A configuration, one of its sections or values, or the text of a configuration file.
+        recorded_roots (Optional[Dict[str, str]]): Optional pre-read mapping of placeholder names to roots, used by
+            recursive calls so tutorial_sources.yaml is read only once when a placeholder is found.
 
     Returns:
         Any: The same structure with its placeholders replaced.
@@ -250,15 +254,17 @@ def replace_recorded_placeholders(value: Any) -> Any:
     Raises:
         ValueError: If a placeholder names another variable, which the runs did not record.
     """
-    snapshots = read_tutorial_sources()["snapshots"]
-    recorded_roots = {"DATA_ROOT": snapshots["recorded_data_root"],
-                      "EXPERIMENTS_ROOT": snapshots["recorded_experiments_root"]}
     if isinstance(value, dict):
-        return {key: replace_recorded_placeholders(value=item) for key, item in value.items()}
+        return {key: replace_recorded_placeholders(value=item, recorded_roots=recorded_roots)
+                for key, item in value.items()}
     if isinstance(value, list):
-        return [replace_recorded_placeholders(value=item) for item in value]
+        return [replace_recorded_placeholders(value=item, recorded_roots=recorded_roots) for item in value]
     if not isinstance(value, str) or "${" not in value:
         return value
+    if recorded_roots is None:
+        snapshots = read_tutorial_sources()["snapshots"]
+        recorded_roots = {"DATA_ROOT": snapshots["recorded_data_root"],
+                          "EXPERIMENTS_ROOT": snapshots["recorded_experiments_root"]}
     replaced_value = value
     for name, root in recorded_roots.items():
         replaced_value = replaced_value.replace(f"${{{name}}}", root)
@@ -269,7 +275,7 @@ def replace_recorded_placeholders(value: Any) -> Any:
     return replaced_value
 
 
-def remap_recorded_dataset_paths(value: Any) -> Any:
+def remap_recorded_dataset_paths(value: Any, recorded_data_root: Optional[str] = None) -> Any:
     """
     Replaces, in a configuration read from the snapshots, every string path under the recorded data root by its copy
     under datasets/ of the snapshot folder (resolve_dataset_path), whatever section holds it (the data folders of
@@ -278,15 +284,19 @@ def remap_recorded_dataset_paths(value: Any) -> Any:
 
     Args:
         value (Any): A configuration, or one of its sections or values.
+        recorded_data_root (Optional[str]): Optional pre-read recorded data root, passed down recursive calls so
+            tutorial_sources.yaml is read once per configuration.
 
     Returns:
         Any: The same structure with its dataset paths replaced.
     """
-    recorded_data_root = read_tutorial_sources()["snapshots"]["recorded_data_root"]
+    if recorded_data_root is None:
+        recorded_data_root = read_tutorial_sources()["snapshots"]["recorded_data_root"]
     if isinstance(value, dict):
-        return {key: remap_recorded_dataset_paths(value=item) for key, item in value.items()}
+        return {key: remap_recorded_dataset_paths(value=item, recorded_data_root=recorded_data_root)
+                for key, item in value.items()}
     if isinstance(value, list):
-        return [remap_recorded_dataset_paths(value=item) for item in value]
+        return [remap_recorded_dataset_paths(value=item, recorded_data_root=recorded_data_root) for item in value]
     if isinstance(value, str) and value.startswith(recorded_data_root.rstrip("/") + "/"):
         return str(resolve_dataset_path(path=value, snapshot_mode=True))
     return value
@@ -344,8 +354,9 @@ def restore_committed_figures(output_folder: Path, family_folder: str) -> bool:
 def read_run_configuration(run_folder: Path) -> Dict[str, Any]:
     """
     Reads the training configuration saved in a run folder, which gives its dataset folders, its image settings and
-    the settings of its model, as the run used them; for a run read from the snapshots, its dataset paths point at the
-    committed dataset files (remap_recorded_dataset_paths).
+    the settings of its model, as the run used them: any '${DATA_ROOT}' or '${EXPERIMENTS_ROOT}' placeholders saved in
+    it are replaced from tutorial_sources.yaml (replace_recorded_placeholders), and for a run read from the snapshots,
+    its dataset paths point at the committed dataset files (remap_recorded_dataset_paths).
 
     Args:
         run_folder (Path): The run folder.
@@ -353,7 +364,8 @@ def read_run_configuration(run_folder: Path) -> Dict[str, Any]:
     Returns:
         Dict[str, Any]: The configuration, with its ExperimentConfiguration, Optimization, Data and model sections.
     """
-    configuration = load_configuration(configuration_path=run_folder / "training_configuration.yaml")
+    configuration = replace_recorded_placeholders(
+        value=load_configuration(configuration_path=run_folder / "training_configuration.yaml"))
     if is_snapshot_folder(folder=run_folder):
         return remap_recorded_dataset_paths(value=configuration)
     return configuration
@@ -365,10 +377,13 @@ def build_console_metric_tracker(run_folder: Path, trainer_class: Type[BaseTrain
     Builds the console metric tracker of a run as its trainer builds it, with the tracked metrics and rates of the
     current code, so that the console summary scenes of the series show a summary cut from the log of an older run in
     the columns and units a run trained today prints (reformat_console_summary). The trainer is made without its
-    constructor, which would build the loaders and the model, and receives the attributes its metric lists read.
+    constructor, which would build the loaders and the model; the base distillation flag ('distills') is derived from
+    the saved run configuration as BaseTrainer sets it, and any task-specific attributes read by its metric lists are
+    set from trainer_attributes.
 
     Args:
-        run_folder (Path): The run, whose saved configuration gives the batch size and the validation ratio.
+        run_folder (Path): The run, whose saved configuration gives the batch size, the validation ratio and whether
+            knowledge distillation is active.
         trainer_class (Type[BaseTrainer]): The trainer of the run, e.g. DetectionTrainer.
         trainer_attributes (Dict[str, Any]): The attributes read by get_tracked_metrics and get_percent_tracked_metrics
             of the trainer, e.g. {"method": "simclr"} for the self-supervised trainer,
@@ -377,13 +392,17 @@ def build_console_metric_tracker(run_folder: Path, trainer_class: Type[BaseTrain
     Returns:
         MetricTracker: The tracker, without previous or best values.
     """
-    # Trainer holding only the attributes its metric lists read
+    # Trainer holding the base attributes read by the metric lists, plus the task-specific attributes given by caller
+    run_configuration = read_run_configuration(run_folder=run_folder)
     trainer = object.__new__(trainer_class)
+    distillation_configuration = run_configuration["Distillation"] if "Distillation" in run_configuration else None
+    trainer.distills = (distillation_configuration is not None and
+                        distillation_configuration["teacher_experiment_folder"] is not None)
     for attribute_name, attribute_value in trainer_attributes.items():
         setattr(trainer, attribute_name, attribute_value)
 
     # Tracker set up with the settings of the run, as BaseTrainer sets it up
-    experiment_configuration = read_run_configuration(run_folder=run_folder)["ExperimentConfiguration"]
+    experiment_configuration = run_configuration["ExperimentConfiguration"]
     return MetricTracker(tracked_metrics_mapping=trainer.get_tracked_metrics(),
                          batch_size=int(experiment_configuration["batch_size"]),
                          validation_iteration_ratio=int(experiment_configuration["validation_iteration_ratio"]),

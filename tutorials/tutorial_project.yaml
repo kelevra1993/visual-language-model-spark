@@ -10,7 +10,8 @@ terminal_title: "bash — ~/Projects/visual-language-model-spark"
 figures_module: tutorials.figures.make_figures
 # Videos, subtitles and index page, outside the repository (the folder of the builds made before the builder moved out)
 output_folder: ~/Data/tutorial_videos
-# Voice and speech recognition models, narration of every sentence, figures and previews, kept between builds
+# Voice and speech recognition models, narration of every sentence, figures, previews, the scene segments reused from
+# one build to the next, and the chapter videos joined into the series videos
 cache_folder: ~/.cache/vlms_tutorials
 # Real runs read by the figure scripts, kept outside the repository so that cleaning its experiments/ keeps them, and
 # Python of the repository environment running them, relative to the repository

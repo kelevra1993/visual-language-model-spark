@@ -101,11 +101,12 @@ Optimization:
   exponential_moving_average:
     # Turns the moving average of the weights on.
     activated: True
-    # Fraction of the average kept at every update, strictly between 0 and 1.
+    # Share of the average kept per update, strictly between 0 and 1: the average looks back about 1 / (1 - decay)
+    # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
     decay: 0.999
 
-# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened
-# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.
+# Knowledge distillation: the student learns the teacher probabilities of its training images, softened by a
+# temperature (Hinton et al., 2015), the labelled images also learning their labels.
 Distillation:
   # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
   # size), null for none (KD run name section); read at every training launch.
@@ -148,7 +149,7 @@ Data:
     # Probability that a training image is augmented at all. Each activated type below is then applied to that
     # image with its own probability. For image sequences, all frames of a sequence share the same augmentation.
     probability: 0.4
-    # The types turned on are those of the sequence labelling launches (sequence_labelling/run-1.yaml).
+    # Types turned on as in the sequence labelling launches.
     types:
       # Geometric augmentations : the class of an image does not change with them.
       # Random Crop : crop keeping 75% to 100% of each side (same aspect ratio), resized back to the input size
@@ -311,8 +312,8 @@ ClassificationHead:
   output_mode: "multi_label"
   # Label smoothing of the classification loss, within [0, 1), 0 to disable.
   label_smoothing: 0.0
-  # Weighting of the classes in the loss: "none" (every sample weighs the same) or "balanced" (every class weighs the
-  # same, the weights being inversely proportional to the number of training samples of each class).
+  # Loss class weights: "none" or "balanced" (multi_class: inverse to the training samples of each class; multi_label:
+  # weight of the positive targets of each class, its training images without the class over those with it).
   class_weighting: "balanced"
   # DeCov loss on one hidden head layer (before ReLU): weighted sum of the squared off-diagonal correlations of its
   # batch-normalized features (floor about units x (units - 1) / (N - 1) above N images); no run name token.
@@ -326,7 +327,7 @@ ClassificationHead:
     # when activated.
     hidden_layer: 1
   # Classification head of another run initialising this one: fully_connected, its normalization and the input size must
-  # match; every source class must be in this run, first in order or by name (rows moved), others staying random.
+  # match; its class layer is loaded with class_layer True only, which needs every source class in this run.
   pretrained:
     # Run folder whose trained classification head initialises this run, null to start from random weights. A
     # run resuming from its own checkpoints does not load it again.

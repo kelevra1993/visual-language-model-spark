@@ -24,7 +24,7 @@ ExperimentConfiguration:
   weight_saving_iterations: 2500
   # Interval (iterations) of extra checkpoints without test evaluation, below weight_saving_iterations, 0 for none.
   intermediate_weight_saving_iterations: 0
-  # Total training iterations: 10,000 of 256 images see the 512,000 training images 5 times.
+  # Total training iterations.
   number_iterations: 40000
   # Validation interval in iterations: 0 never, 1 every iteration, N every Nth.
   validation_iteration_ratio: 0
@@ -99,11 +99,12 @@ Optimization:
   exponential_moving_average:
     # Turns the weight moving average on.
     activated: False
-    # Share of the average kept per update, strictly between 0 and 1.
+    # Share of the average kept per update, strictly between 0 and 1: the average looks back about 1 / (1 - decay)
+    # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
     decay: 0.999
 
-# Knowledge distillation: the student also learns the teacher probabilities of its augmented images, softened
-# by a temperature (Hinton et al., 2015), and of the unlabelled images when a folder of them is given.
+# Knowledge distillation: the student learns the teacher probabilities of its training images, softened by a
+# temperature (Hinton et al., 2015), the labelled images also learning their labels.
 Distillation:
   # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
   # size), null for none (KD run name section); read at every training launch.
@@ -299,7 +300,8 @@ ClassificationHead:
   output_mode: "multi_label"
   # Label smoothing, in [0, 1), 0 to disable.
   label_smoothing: 0.0
-  # Loss class weights: "none" or "balanced" (inverse to the training samples of each class).
+  # Loss class weights: "none" or "balanced" (multi_class: inverse to the training samples of each class; multi_label:
+  # weight of the positive targets of each class, its training images without the class over those with it).
   class_weighting: "balanced"
   # DeCov loss on one hidden head layer (before ReLU): weighted sum of the squared off-diagonal correlations of its
   # batch-normalized features (floor about units x (units - 1) / (N - 1) above N images); no run name token.
@@ -311,7 +313,7 @@ ClassificationHead:
     # Decorrelated hidden layer, from 1 to the number of hidden layers.
     hidden_layer: 1
   # Classification head of another run initialising this one: fully_connected, its normalization and the input size must
-  # match; every source class must be in this run, first in order or by name (rows moved), others staying random.
+  # match; its class layer is loaded with class_layer True only, which needs every source class in this run.
   pretrained:
     # Run folder of the loaded head, null for random weights; not reloaded when the run resumes.
     experiment_folder: null

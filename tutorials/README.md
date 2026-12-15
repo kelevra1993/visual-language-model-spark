@@ -49,7 +49,7 @@ To find your way in this folder, what each file holds:
 
 ## Prerequisites
 Before the first build, the machine needs:
-- uv, to create the environment of this folder (`uv sync --project tutorials`) and the one of the repository (`uv sync` at its root): the figure scripts need PyTorch and the repository code.
+- uv, to create the environment of this folder (`uv sync --project tutorials`) and the one of the repository (`uv sync` at its root): the figure scripts need PyTorch and the repository code. No `.env` is needed to build the videos, since the figure scripts replace `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}` from `tutorial_sources.yaml`.
 - SSH access to GitHub for the private builder repository: `uv sync` clones it with `ssh://git@github.com/kelevra1993/tutorial-video-builder.git`.
 - Chrome or Chromium, to capture the HTML scenes. The first `google-chrome`, `google-chrome-stable`, `chromium` or `chromium-browser` of the PATH is used, or the one given by `--chrome-executable` or `TUTORIAL_BUILDER_CHROME`; without any, run `uv run --project tutorials playwright install chromium`.
 - The real runs of `tutorial_sources.yaml` in the experiments folder (`~/Data/tutorial_runs`, outside the repository so that cleaning its `experiments/` keeps them), each with its dataset; or, on a machine without them, the committed snapshots: `--experiments-folder tutorials/run_snapshots`.
@@ -120,7 +120,7 @@ Every two to four weeks, or after a change of the code they show:
 2. When a run of `tutorial_sources.yaml` was trained again (or must be, after a change of its task), update its folder there. So that such a run converges sooner, start its backbone from the shape pretrainer of the same blocks (`Backbone.pretrained.experiment_folder`): `~/Data/tutorial_runs/pretrained` holds one per architecture, named after its blocks (`SE-RES-BN-B…`), trained on the 35 counted synthetic shapes by the launch files of `run_configurations/pretraining/`, its `README.md` (copied into `run_snapshots/pretrained/README.md`) listing their scores and the configurations each one fits.
 3. Read the narration of the chapters whose code changed: an excerpt follows the file, but the sentence explaining it does not.
 4. `tutorials/build_tutorials.sh --check-drift` lists the scenes the new values change; rebuild (every series, only the changed scenes are drawn again), then read `verification_report.md` and look at the contact sheets of the chapters you edited.
-5. When a run, a file a figure script reads or a figure needing a checkpoint changed, write the snapshots again (`.venv/bin/python -m tutorials.make_run_snapshots`) and check that the series still builds from them alone (`tutorials/build_tutorials.sh --experiments-folder tutorials/run_snapshots`).
+5. When a run, a file a figure script reads or a figure needing a checkpoint changed, write the snapshots again (`.venv/bin/python -m tutorials.make_run_snapshots`), check that they match their manifests (`.venv/bin/python -m tutorials.make_run_snapshots --check`) and check that the series still builds from them alone (`tutorials/build_tutorials.sh --experiments-folder tutorials/run_snapshots`). When a configuration change adds required keys to saved runs, convert the runs in `~/Data/tutorial_runs` with `scripts/configuration_processing/convert_fixed_settings.py` before writing the snapshots again.
 
 ## Writing A Chapter
 Suppose a series needs one more chapter:
@@ -138,7 +138,9 @@ If you are looking for where a number of the narration comes from, it is a fact 
 `figures/make_figures.py` (`figures_module` of `tutorial_project.yaml`) with the repository Python from the repository
 root, on the CPU. It reads its runs through `figures/figure_utilities.py` and `tutorial_sources.yaml` (from
 `run_snapshots/`, a run without its checkpoint takes its dataset files from `datasets/` and the figures that need the
-checkpoint from `figure_reuse/`, through `resolve_dataset_path` and `restore_committed_figures`), writes its PNG
+checkpoint from `figure_reuse/`, through `resolve_dataset_path` and `restore_committed_figures`; tracked configurations
+using `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}` have their placeholders replaced by `recorded_data_root` and
+`recorded_experiments_root` through `replace_recorded_placeholders`, without reading `.env`), writes its PNG
 files into the output folder, reuses its expensive figures unless forced, and returns its facts (numbers, and the pixel
 boxes of its panels for the highlights and reveals of the storyboards). Figures are drawn at the size they are shown
 (1720 x 700 for a figure filling the card) with the palette and fonts of `tutorial_builder.layout`; the repository root,
@@ -156,7 +158,7 @@ So that a chapter reads like the others, its narration follows these rules:
 - Pronunciation of the voice: write "pre-trained" (not "pretrained"), "data set" (not "dataset"), avoid reading tool names such as pytest aloud; "weighting" and "waiting" sound alike. A word the voice reads wrongly whatever its spelling gets a spoken form in `SPOKEN_FORMS` of `tutorial_builder/narration.py` of the builder ("ONNX" read "onyx"), the captions keeping the written word; decimals are written as usual (0.5, 35.3%), the builder giving the voice their decimal part as words. The [Narration](https://github.com/kelevra1993/tutorial-video-builder#narration) section of the builder has the rest.
 
 ## Numbers In The Storyboards
-So that a chapter stays true when a default, a constant or a run changes, no number is typed by hand: the reference
+To keep every chapter true when a default, a constant or a run changes, no number is typed by hand: the reference
 check stops the build on a digit or a number word ("one" excepted) left in a narration sentence or a text shown on
 screen, once its placeholders are removed.
 
@@ -171,7 +173,7 @@ screen, once its placeholders are removed.
 | A worked example with made-up values | the scene marked `example: true` |
 
 - In a narration sentence, a placeholder prints two decimals at most (`.2f`, `.1%`, `.2%`, `percent`, `percent_label`, `points`), so that a re-evaluated run moving by 0.0002 changes no spoken sentence; a value whose point needs more is listed in `exact_facts` of the scene, with a comment saying why. The texts shown on screen keep every decimal.
-- A YAML excerpt highlights a setting by its key (`{key: Data.augmentation.probability, sentences: [0]}`) rather than by its text, so the highlight survives a changed value.
+- A YAML excerpt highlights a setting by its key (`{key: Data.data_augmentation.probability, sentences: [0]}`) rather than by its text, so the highlight survives a changed value.
 - Should a number have no readable source (an inline literal of a function), keep it in `literal_numbers` with a comment naming the file and line it describes, so the next review finds it.
 
 The syntax and every rule are in the [Numbers In The Texts](https://github.com/kelevra1993/tutorial-video-builder#numbers-in-the-texts) section of the builder.
