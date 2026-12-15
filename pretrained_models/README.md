@@ -19,7 +19,7 @@ If you are looking for a model, this table lists every published one, with the s
 
 | Name | Task | Run | Iteration | Weights | Megabytes | Published |
 | --- | --- | --- | ---: | --- | ---: | --- |
-| imagenet-classification-large | classification | CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842 | 121 896 | averaged | 210.9 | 2026-12-08 |
+| imagenet-classification-large | classification | CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842 | 250 000 | averaged | 210.9 | 2026-12-15 |
 | imagenet-classification-medium | classification | CLS_IN-KAR-256_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128-PT_HFLAT.512.256-HLN-HPT_MC21842 | 250 000 | averaged | 82.7 | 2026-12-12 |
 | imagenet-classification-small | classification | CLS_IN-KAR-256_SE-RES-BN-B1x32.2x32.2x32.16x64.20x64.20x64_HFLAT.256.128-HLN_MC21842 | 250 000 | averaged | 30.7 | 2026-12-13 |
 | open-images-detection-medium | object_detection | DET_IN-KAR-1024_SE-RES-BN-B1x64.2x64.2x64.16x128.20x128.20x128.20x128-PT_L34567-NPAN64BN_A15.8-768.cac574_RBN-R2x64-RPL_DSE-DRES-DBN-D7.2x64.128.64_MC601 | 91 764 | averaged | 69.2 | 2026-12-08 |
