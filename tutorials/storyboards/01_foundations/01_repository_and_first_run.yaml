@@ -1,6 +1,7 @@
-# Foundations, chapter 1: what the repository is, where its parts live, how a run is installed (with uv) with the
-# ImageNet-22k download of the pre-trained backbones, configured, checked without training, converted after a removed
-# setting, named and launched, and what it prints and writes. Coordinates
+# Foundations, chapter 1: what the repository is, where its parts live, how a machine is installed (with uv), given its
+# paths in .env and checked with doctor and the onboarding smoke run, with the ImageNet-22k download of the pre-trained
+# backbones, configured, checked without training, converted after a removed setting, named and launched, and what it
+# prints and writes. Coordinates
 # of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the figures named
 # figures:foundations/... are made by tutorials/figures/foundations.
 series: foundations
@@ -13,11 +14,14 @@ voice: {name: af_heart, language: en-us}
 figures: [foundations]
 references:
   - "vision_training/main.py · main"
+  - "vision_training/doctor.py · run_doctor_checks"
+  - "vision_training/configuration_processing/environment_paths.py · expand_configuration_paths"
   - "vision_training/configuration_processing/configuration_loader.py · load_experiment_configuration"
   - "vision_training/configuration_processing/run_name.py"
   - "vision_training/data/synthetic/create_synthetic_dataset.py"
   - "vision_training/data/classification/imagenet_download.py"
   - "vision_training/check_configuration.py · main"
+  - "scripts/onboarding/run_smoke_pipeline.py · run_smoke_pipeline"
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "scripts/evaluation/evaluate_checkpoint.py"
   - "documentation/task workflows/classification_workflow.md"
@@ -51,7 +55,7 @@ scenes:
       - {type: cuboid, box: [770, 330, 805, 420], depth: 42, fill: blue}
       - {type: cuboid, box: [845, 345, 870, 405], depth: 52, fill: blue}
       - {type: text, position: [665, 530], text: "One backbone design", font: diagram_bold, anchor: ma}
-      - {type: text, position: [665, 572], text: "convolution blocks with optional\nsqueeze-and-excitation, residual\nand inception modules", font: diagram_small, colour: dim, anchor: ma, align: center}
+      - {type: text, position: [665, 572], text: "convolution or ConvNeXt blocks,\noptional squeeze-and-excitation,\nresidual and inception modules", font: diagram_small, colour: dim, anchor: ma, align: center}
       - {type: arrow, points: [[330, 145], [420, 320]], colour: blue}
       - {type: arrow, points: [[330, 375], [420, 375]], colour: aqua, appear: 2}
       - {type: arrow, points: [[330, 605], [420, 430]], colour: aqua, appear: 2}
@@ -116,21 +120,36 @@ scenes:
 
   - kind: terminal
     title: "Install, generate, train"
-    code_reference: "vision_training/main.py · main"
+    code_reference: "vision_training/configuration_processing/environment_paths.py · expand_configuration_paths"
     lines:
-      - {role: comment, text: "# The environment pinned by uv.lock"}
+      - {role: comment, text: "# The environment pinned by uv.lock (--group datasets adds FiftyOne)"}
       - {role: command, text: "uv sync"}
-      - {role: comment, text: "# The machine paths, DATA_ROOT and EXPERIMENTS_ROOT, written once in .env"}
+      - {role: comment, text: "# Absolute DATA_ROOT and EXPERIMENTS_ROOT written once in .env"}
       - {role: command, text: "cp .env.example .env"}
-      - {role: comment, text: "# A synthetic data set: its task as argument, its folder under DATA_ROOT"}
+      - {role: comment, text: "# Synthetic data set under DATA_ROOT (--quick for small splits, --task=all for all)"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification"}
       - {role: comment, text: "# A training: its only argument is the path of its configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_shapes.yaml\""}
     narration:
-      - "uv sync installs the environment pinned by the lock file, and every script then runs as a module from the repository root."
-      - "The tracked configurations write their folders under the data root and the experiments root, machine paths that each machine writes in the environment file copied from its example."
-      - "Say you want to try a task before any data is at hand: the synthetic data set script draws a shapes data set for it, with nothing to download; its task is its only required argument, its folder the one its configuration reads under the data root, and the split sizes an option over the recipe of each task."
+      - "uv sync installs the environment and the tests pinned by the lock file, leaving the optional FiftyOne data sets group out unless requested, and every script runs as a module from the repository root."
+      - "The tracked configurations write their folders with data root and experiments root placeholders, replaced from the environment file copied from its example."
+      - "Only that file is read, never shell variables, and its paths must be absolute; a configuration written with literal paths never reads it."
+      - "Say you want to try a task before any data is at hand: the synthetic data set script draws shapes under the data root, with quick for small splits and all for every task."
       - "The training takes a single argument, the path of its configuration file, and that file defines the run."
+
+  - kind: terminal
+    title: "Checking a new machine"
+    code_reference: "vision_training/doctor.py · run_doctor_checks"
+    lines:
+      - {role: comment, text: "# Python, GPU, .env, roots, free space, synthetic datasets, Triton, models"}
+      - {role: command, text: "uv run python -m vision_training.doctor --check_configs"}
+      - {role: comment, text: "# End-to-end smoke run into EXPERIMENTS_ROOT/{{constant:scripts/onboarding/run_smoke_pipeline.py#DEFAULT_OUTPUT_SUBFOLDER}}"}
+      - {role: command, text: "uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check"}
+    narration:
+      - "Before a first training on a new machine, the doctor module checks Python, PyTorch, the GPU, the environment file, both roots and their free space, the synthetic data sets, Triton and the pre-trained models."
+      - "With check configs, it also loads every tracked configuration, exiting with one on a failure while a missing synthetic data set only warns with the command that generates it."
+      - "Then the onboarding smoke run exercises every step through its own command on a tiny synthetic classification data set: generate, check, train, evaluate, export and ONNX Runtime."
+      - "It writes everything into the onboarding smoke folder of the experiments root, skipping the export steps when no CUDA GPU is visible."
 
   # The download prints nothing before it reaches the gated data set of Hugging Face, so the scene shows its commands
   # alone; the settings quoted are the defaults of its arguments (DEFAULT_DOWNLOAD_SETTINGS, read by code_values.py)
@@ -185,7 +204,7 @@ scenes:
     narration:
       - "The same checks run without training: the check configuration module loads every file it is given as a training does, here the synthetic configuration and a copy holding {{foundations.configuration_check.problem_count:words}} mistakes."
       - "A valid file prints the run folder it would train in, an invalid one every problem, and the command exits with {{foundations.configuration_check.exit_code:words}} when a file is invalid, so that a pipeline stops before the training."
-      - "With check paths, the data folders, the label mapping file and the pre-trained runs a new training reads must exist too, a shared model being downloaded first."
+      - "With check paths, the data folders, the label mapping file, the pre-trained runs and any distillation paths a new training reads must exist too, a shared model being downloaded first."
 
   # The copy writes ExperimentConfiguration.batch_size without its underscore (MISSPELLED_KEY of
   # configuration_consoles.py); the check refuses unknown keys alone, before the other checks
@@ -324,14 +343,14 @@ scenes:
     title: "Recap"
     items:
       - {text: "{{foundations.repository.task_count}} tasks: one backbone design, one loop, one configuration format, one report", sentences: [0]}
-      - {text: "uv sync and .env, then every script as a module from the repository root", sentences: [1]}
+      - {text: "uv sync, .env, doctor and the onboarding smoke run prepare a new machine", sentences: [1]}
       - {text: "One YAML file per run, checked at launch or by check_configuration", sentences: [2]}
       - {text: "Iterations, not epochs", sentences: [3]}
       - {text: "The run name encodes the model; run_name_suffix starts a new run", sentences: [4]}
       - {text: "Everything a run writes stays in its run folder", sentences: [5]}
     narration:
       - "To recap: the {{foundations.repository.task_count:words}} tasks share the same backbone code, training loop, configuration format, evaluation report and export, so this series holds for each of them."
-      - "uv sync installs the environment pinned by the lock file, the environment file gives the machine paths, and every script runs as a module from the repository root, its settings given as arguments."
+      - "uv sync installs the pinned environment, the environment file sets the machine paths, and the doctor and smoke run check a new machine before you run any module from the repository root."
       - "One YAML file defines the run, without defaults; its checks run at launch, or alone with the check configuration module, which lists every problem and refuses unknown keys."
       - "The length of a run, its checkpoints, evaluations and summaries are all counted in iterations; epochs only appear in the launch information."
       - "The run name is built from the settings that shape the model, so the same settings resume in the same folder, and a run name suffix starts another run of them."

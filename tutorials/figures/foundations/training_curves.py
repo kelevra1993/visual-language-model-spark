@@ -28,6 +28,7 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
                                                 format_thousands, register_fonts, round_fact, save_figure,
                                                 style_chart_panel)
 from vision_training.evaluation.report_formatting import format_percentage, format_percentage_tick
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 
 # Names of the figures, kept from the first tutorials
 FIGURE_NAME = "training_curves_readme_classification_run"
@@ -48,23 +49,38 @@ LOSS_AXIS_STEP = 0.5
 
 def read_scalars(log_folder: Path, tag: str) -> Tuple[numpy.ndarray, numpy.ndarray]:
     """
-    Reads every value of one scalar of a TensorBoard log folder of the run, the curve TensorBoard draws.
+    Reads every value of one scalar of a TensorBoard log folder of the run, the curve TensorBoard draws, matching both
+    the current section tags ('Loss/Total', 'Test/Accuracy') and the plain tags of older runs ('Total Loss',
+    'Accuracy') through read_training_name and read_test_scalar_name.
 
     Args:
         log_folder (Path): The Train, Validation or Test folder of the run.
-        tag (str): The scalar, e.g. "Total Loss".
+        tag (str): The scalar display name or exact TensorBoard tag, e.g. "Total Loss".
 
     Returns:
         Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the values.
 
     Raises:
         FileNotFoundError: If the log folder is missing.
+        KeyError: If no single scalar tag in the log folder matches the requested tag.
     """
     if not log_folder.is_dir():
         raise FileNotFoundError(f"No TensorBoard log folder {log_folder} in the classification run.")
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    events = accumulator.Scalars(tag)
+
+    # Exact tag match first, then the Loss/ and Test/ section tags mapped back to their display names
+    scalar_tags = accumulator.Tags()["scalars"]
+    if tag in scalar_tags:
+        resolved_tag = tag
+    else:
+        matching_tags = [scalar_tag for scalar_tag in scalar_tags
+                         if read_training_name(tag=scalar_tag) == tag or read_test_scalar_name(tag=scalar_tag) == tag]
+        if len(matching_tags) != 1:
+            raise KeyError(f"Expected one TensorBoard scalar for {tag!r} in {log_folder}, found {matching_tags} "
+                           f"among {scalar_tags}.")
+        resolved_tag = matching_tags[0]
+    events = accumulator.Scalars(resolved_tag)
     return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
 
 

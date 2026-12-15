@@ -205,7 +205,7 @@ scenes:
     elements:
       - {type: box, box: [20, 20, 860, 410], outline: aqua, fill: null, highlight: [0]}
       - {type: text, position: [440, 55], text: "Can change when the run resumes", font: diagram_bold, anchor: mm}
-      - {type: text, position: [60, 110], text: "batch size\nlearning rate, warm-up and schedule\naugmentation\nlearning rate multipliers of pre-trained parts\nmoving average of the weights\ndropout rates, decorrelation"}
+      - {type: text, position: [60, 110], text: "batch size\nlearning rate, warm-up and schedule\naugmentation\nlearning rate multipliers of pre-trained parts\nmoving average of the weights\ndropout rates, drop path rate, decorrelation"}
       - {type: box, box: [900, 20, 1740, 410], outline: magenta, fill: null, appear: 1, highlight: [1]}
       - {type: text, position: [1320, 55], text: "Gives another run name: a new run folder", font: diagram_bold, anchor: mm, appear: 1}
       - {type: text, position: [940, 110], text: "task, image size, aspect ratio\nbackbone blocks, modules, normalization\nhead pooling, hidden layers, normalization\nclasses, output mode, label smoothing\nclass weighting\noptimizer and weight decay\npre-trained or frozen parts, a teacher run", appear: 1}
@@ -213,7 +213,7 @@ scenes:
       - {type: box, box: [605, 450, 1155, 700], text: "launched again, no suffix\n\nalways resumes its folder;\nmove it away to start over", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
       - {type: box, box: [1190, 450, 1740, 700], text: "a labels.json that changed\n\nthe resume stops, unless\nallow_data_change_on_resume", font: diagram_small, outline: red, appear: 3, highlight: [3]}
     narration:
-      - "The settings without a run name token can change between two resumptions: the batch size, the learning rate and its schedule, the augmentation, the dropout and the other training settings."
+      - "The settings without a run name token can change between two resumptions: the batch size, the learning rate and its schedule, the augmentation, the dropout, the drop path rate and the other training settings."
       - "Any setting with a token gives another run name, so the training starts in a new folder."
       - "A run name suffix starts a new run of the same settings; without one, a launch always resumes the run folder, so move that folder away to start over."
       - "And imagine that the labels file of a split was corrected since the run started: the resume then stops, unless the data change is allowed."
