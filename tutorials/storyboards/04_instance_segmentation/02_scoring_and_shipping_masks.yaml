@@ -192,7 +192,7 @@ scenes:
       - "Since doubling the mask resolution did not help, the instance segmentation benchmark gave its mask heads finer inputs: design A crops every box from the input image, design B reads backbone blocks before their pooling."
       - "Averaged over {{instance_segmentation.mask_inputs.launches_per_arm:words}} launches, design A reaches a mask mAP from 0.5 to 0.95 of {{instance_segmentation.mask_inputs.image_branch_map:percent}} at iteration {{instance_segmentation.mask_inputs.compared_iteration:,}} and design B {{instance_segmentation.mask_inputs.backbone_skips_map:percent}}, a tie within the gap between launches, against {{instance_segmentation.mask_inputs.heads_map:percent}} without them."
       - "Both add a fusion convolution at the mask resolution, which alone, as a control, reaches only {{instance_segmentation.mask_inputs.control_map:percent}}: designs A and B owe {{instance_segmentation.mask_inputs.image_branch_over_control:points}} and {{instance_segmentation.mask_inputs.backbone_skips_over_control:points}} to their finer inputs."
-      - "The benchmark keeps design A for its next stages, though on photographs, where colour edges and object borders part more often than on these flat shapes, its plan expects the image branch to gain less and the skips to carry better."
+      - "The benchmark kept design A and shipped it into the example configuration, though on photographs, where colour edges and object borders part more often than on these flat shapes, its plan expects the image branch to gain less and the skips to carry better."
 
   - kind: html
     page: diagram
@@ -220,8 +220,8 @@ scenes:
       keys: [ExperimentConfiguration.evaluation.score_threshold, ExperimentConfiguration.evaluation.original_resolution, MaskHead.inference]
       comments: false
     highlights:
-      - {match: "original_resolution", sentences: [0, 1]}
-      - {match: "mask_threshold", sentences: [1]}
+      - {key: ExperimentConfiguration.evaluation.original_resolution, sentences: [0, 1]}
+      - {key: MaskHead.inference.mask_threshold, sentences: [1]}
     narration:
       - "With the original resolution off, the masks are scored at the network resolution, the objects whose mask vanished at {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixels being left out."
       - "When the goal is a score as COCO computes it, turn the original resolution on: the boxes are restored to the original images, the masks pasted and thresholded at that size, and the objects are those of the original annotations."
@@ -298,4 +298,4 @@ scenes:
       - "Per class at 0.75, the masks lose on the hollow shapes, the {{instance_segmentation.classes.largest_loss.name_text}} most: thin walls pooled from coarse strides hold too few cells for their borders."
       - "On the instance segmentation benchmark, the image branch and the backbone skips tie on the mask mAP over all overlap thresholds, both well above the heads without finer inputs."
       - "The export ships probability masks in the frame of their boxes, clipped to the window of their image: the client pastes them at the restored boxes, and applies the mask threshold itself."
-      - "That closes the series on instance masks; the keypoint detection series follows."
+      - "That closes the series on instance masks; the key point detection series follows."

@@ -333,7 +333,8 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     # their metric lines written again by the console tracker of the current instance segmentation trainer
     console_facts = {}
     metric_tracker = build_console_metric_tracker(run_folder=run_folder,
-                                                  trainer_class=InstanceSegmentationTrainer, trainer_attributes={})
+                                                  trainer_class=InstanceSegmentationTrainer,
+                                                  trainer_attributes={"distills": False})
     for log_name, iteration in CONSOLE_SUMMARIES:
         summary_lines = write_console_summary_listing(log_path=run_folder.parent / log_name, iteration=iteration,
                                                       output_path=listings_folder / f"console_{iteration}.txt",

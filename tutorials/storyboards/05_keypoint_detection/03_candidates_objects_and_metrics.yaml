@@ -195,7 +195,7 @@ scenes:
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=keypoint_detection"}
       - {role: comment, text: "# Training, its data folders and label mapping set in the configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml\""}
-      - {role: comment, text: "# Evaluation of checkpoints: the run folder and the iteration as arguments"}
+      - {role: comment, text: "# Last checkpoint evaluated into <run>/Checkpoint_Evaluation/ (--iteration for another)"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
       - {role: comment, text: "# Export on CUDA, the TensorRT engine checked: FP32 by default, or --tensorrt_precision=FP16"}
       - {role: command, text: "uv run python -m vision_training.deployment.export_model --experiment_folder=<run folder>"}

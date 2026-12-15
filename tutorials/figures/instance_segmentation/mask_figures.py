@@ -554,11 +554,13 @@ def count_mask_parameters(model: torch.nn.Module) -> Dict[str, Any]:
         raise ValueError(f"The mask heads of the levels have {level_parameters} parameters, where the chapters give "
                          f"one count for every head.")
     head = next(iter(model.mask_heads_dictionary.values()))
+    mask_parameter_prefixes = ("mask_heads_dictionary", "mask_fine_inputs")
     return {"model.total_parameters": sum(parameter.numel() for parameter in model.parameters()),
-            "model.mask_parameters": sum(parameter.numel() for parameter in model.mask_heads_dictionary.parameters()),
+            "model.mask_parameters": sum(parameter.numel() for name, parameter in model.named_parameters()
+                                         if name.startswith(mask_parameter_prefixes)),
             "model.mask_level_parameters": sum(parameter.numel() for parameter in head.parameters()),
             "model.detector_parameters": sum(parameter.numel() for name, parameter in model.named_parameters()
-                                             if not name.startswith("mask_heads_dictionary")),
+                                             if not name.startswith(mask_parameter_prefixes)),
             "model.pool_size": head.roi_align_pool_size, "model.upsamplings": head.number_upsamplings,
             "model.mask_size": head.mask_size, "model.number_classes": model.number_classes}
 

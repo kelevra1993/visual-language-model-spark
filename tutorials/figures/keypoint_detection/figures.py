@@ -14,7 +14,8 @@ output folder and gives its facts, gathered here into the facts.json the storybo
 from pathlib import Path
 from typing import Any, Dict
 
-from tutorials.figures.figure_utilities import describe_run_label, find_run_folder, merge_facts
+from tutorials.figures.figure_utilities import (describe_run_label, find_run_folder, merge_facts,
+                                                read_run_configuration)
 from tutorials.figures.keypoint_detection.dataset_figures import (draw_labelled_image, make_target_figures,
                                                                   write_channel_table, write_labels_listing)
 from tutorials.figures.keypoint_detection.evaluation_figures import (describe_metrics,
@@ -31,7 +32,6 @@ from tutorials.figures.keypoint_detection.network_figures import (describe_archi
                                                                   describe_heatmap_losses, describe_network,
                                                                   describe_stem_and_run, describe_tags,
                                                                   draw_training_curves)
-from vision_training.configuration_processing.configuration_loader import load_configuration
 from vision_training.data.augmentations import SUPERVISED_AUGMENTATION_STRENGTHS
 
 
@@ -71,7 +71,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
                         story_objects=story_objects)
     draw_training_curves(output_folder=output_folder, run_folder=run_folder, with_curves=True,
                          tag_loss_weight=architecture_facts["tag_loss_weight"])
-    run_configuration = load_configuration(configuration_path=run_folder / "training_configuration.yaml")
+    run_configuration = read_run_configuration(run_folder=run_folder)
     run_label = describe_run_label(experiments_folder=experiments_folder, run_folder=run_folder)
 
     # Facts of every family, with the objects named by their role, the settings of the run and the largest rotation of

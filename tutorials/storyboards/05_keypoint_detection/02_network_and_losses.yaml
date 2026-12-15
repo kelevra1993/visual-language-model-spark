@@ -45,8 +45,12 @@ scenes:
     highlights:
       - {key: Backbone.convolutions, sentences: [0, 1]}
       - {key: Backbone.last_max_pooling, sentences: [0]}
-      - {match: "base_width|modules_per_stage|blocks_per_branch", sentences: [2, 3]}
-      - {match: "heatmap_sigma|tag_pull_weight|tag_push_weight", sentences: [4]}
+      - {key: HRNet.base_width, sentences: [2, 3]}
+      - {key: HRNet.modules_per_stage, sentences: [2, 3]}
+      - {key: HRNet.blocks_per_branch, sentences: [2, 3]}
+      - {key: KeypointHead.heatmap_sigma, sentences: [4]}
+      - {key: KeypointHead.tag_pull_weight, sentences: [4]}
+      - {key: KeypointHead.tag_push_weight, sentences: [4]}
     narration:
       - "The stem is the backbone design of the other tasks, cut at a quarter of the image: {{keypoint_detection.stem_blocks_without_last_pooling:words}} blocks without the last max pooling, or {{keypoint_detection.stem_blocks_with_last_pooling:words}} with it, which the checks enforce."
       - "If one wishes to start the stem from a deeper backbone trained by another task, its first blocks are loaded when they match the stem, and its deeper blocks are left out."

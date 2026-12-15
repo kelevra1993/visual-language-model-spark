@@ -115,7 +115,7 @@ scenes:
       - {match: "channel_names.append", sentences: [1, 2]}
     narration:
       - "The table is filled with minus one, then every key point of every class takes the next free channel."
-      - "Its names are also written in the data json file of the run: a key point head transferred with its last heatmap and tag layers must give every channel the same class and key point name."
+      - "Its names are also written in the data json file of the run: a key point head transferred with its last heat map and tag layers must give every channel the same class and key point name."
       - "The export writes them next to the model too, in keypoint channels json, so a client groups the candidates without the training labels."
 
   - kind: yaml
@@ -130,10 +130,15 @@ scenes:
              Data.data_augmentation.types.random_jigsaw]
       comments: false
     highlights:
-      - {match: "random_crop|random_zoom_out|random_translation", sentences: [0]}
-      - {match: "random_left_right_flip|random_up_down_flip|random_90_rotation", sentences: [1, 2]}
-      - {match: "random_rotation:", sentences: [2]}
-      - {match: "random_perspective|random_jigsaw", sentences: [3]}
+      - {key: Data.data_augmentation.types.random_crop, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_zoom_out, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_translation, sentences: [0]}
+      - {key: Data.data_augmentation.types.random_left_right_flip, sentences: [1, 2]}
+      - {key: Data.data_augmentation.types.random_up_down_flip, sentences: [1, 2]}
+      - {key: Data.data_augmentation.types.random_90_rotation, sentences: [1, 2]}
+      - {key: Data.data_augmentation.types.random_rotation, sentences: [2]}
+      - {key: Data.data_augmentation.types.random_perspective, sentences: [3]}
+      - {key: Data.data_augmentation.types.random_jigsaw, sentences: [3]}
     # The name of the random_90_rotation type
     literal_numbers: [ninety]
     narration:

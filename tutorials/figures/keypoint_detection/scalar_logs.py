@@ -14,6 +14,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 from typing import Dict, List, Tuple
 
 from tutorials.figures.figure_utilities import POINTS_PER_PIXEL, round_fact
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 
 # Smoothing weight of the curves, the exponential moving average of TensorBoard
 SMOOTHING_WEIGHT = 0.95
@@ -24,11 +25,12 @@ def read_scalars(log_folder: Path, tag: str) -> Tuple[numpy.ndarray, numpy.ndarr
     Reads every value of one scalar of a TensorBoard log folder of a run, one value per iteration in the order of the
     iterations: when several event files log the same iteration (a launch stopped early and started again from the
     same iteration, which writes a new file), the value written last is kept, so that the curve is the one of the
-    launch that went on.
+    launch that went on. Matches both legacy plain tags and current sectioned tags ('Loss/...', 'Test/...' and
+    'Test <group>/...') through read_training_name and read_test_scalar_name.
 
     Args:
         log_folder (Path): The Train, Validation, Test or Test_EMA folder of the run.
-        tag (str): The scalar, e.g. "Total Loss".
+        tag (str): The plain scalar name, e.g. "Total Loss" or "Mean IoU".
 
     Returns:
         Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the values.
@@ -41,14 +43,19 @@ def read_scalars(log_folder: Path, tag: str) -> Tuple[numpy.ndarray, numpy.ndarr
         raise FileNotFoundError(f"No TensorBoard log folder {log_folder}.")
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    if tag not in accumulator.Tags()["scalars"]:
-        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {accumulator.Tags()['scalars'][:20]}.")
+    logged_tags = accumulator.Tags()["scalars"]
+    matching_tags = [logged_tag for logged_tag in logged_tags
+                     if logged_tag == tag or read_training_name(tag=logged_tag) == tag
+                     or read_test_scalar_name(tag=logged_tag) == tag]
+    if not matching_tags:
+        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {logged_tags[:20]}.")
 
-    # The last written value of every iteration, by wall time, then the iterations in order
+    # The last written value of every iteration across all matching tags, by wall time, then the iterations in order
     latest_events = {}
-    for event in accumulator.Scalars(tag):
-        if event.step not in latest_events or event.wall_time >= latest_events[event.step].wall_time:
-            latest_events[event.step] = event
+    for matched_tag in matching_tags:
+        for event in accumulator.Scalars(matched_tag):
+            if event.step not in latest_events or event.wall_time >= latest_events[event.step].wall_time:
+                latest_events[event.step] = event
     events = [latest_events[step] for step in sorted(latest_events)]
     return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
 

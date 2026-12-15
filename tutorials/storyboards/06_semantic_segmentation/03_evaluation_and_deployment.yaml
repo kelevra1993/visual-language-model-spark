@@ -162,7 +162,7 @@ scenes:
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=semantic_segmentation"}
       - {role: comment, text: "# Training: Ctrl+C stops it and saves a checkpoint"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml\""}
-      - {role: comment, text: "# Evaluation into <run>/Checkpoint_Evaluation/: run folder and iteration as arguments"}
+      - {role: comment, text: "# Last checkpoint evaluated into <run>/Checkpoint_Evaluation/ (--iteration for another)"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
       - {role: comment, text: "# Export to Torch Script and ONNX: needs CUDA, and Docker to check the TensorRT engine"}
       - {role: command, text: "uv run python -m vision_training.deployment.export_model --experiment_folder=<run folder>"}

@@ -24,20 +24,25 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
                                                 SERIES_COLOURS, SURFACE_COLOUR, TEXT_PRIMARY_COLOUR,
                                                 TEXT_SECONDARY_COLOUR, register_fonts, round_fact, save_figure,
                                                 style_chart_panel)
-from tutorials.figures.keypoint_detection.scalar_logs import read_scalar_values
+from tutorials.figures.keypoint_detection.scalar_logs import read_scalar_values, read_scalars
 from tutorials.figures.semantic_segmentation.segmentation_sources import (CHECKPOINT_ITERATION, EVALUATED_ITERATIONS,
                                                                          EVALUATION_FOLDER_NAME, SAMPLE_IMAGE_NAME)
 from tutorial_builder.layout import CARD_COLOUR, NAMED_COLOURS
 from vision_training.evaluation.report_formatting import format_percentage_tick
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name
 
 # Gap between the two sample images stacked in the samples figure
 SAMPLE_GAP = 24
 
-# Headline metrics of the evaluations, as logged in Checkpoint_Evaluation/Tensorboard/Test, and their labels in the grid
+# Global headline metrics logged in Checkpoint_Evaluation/Tensorboard/Test, and their labels in the grid
 HEADLINE_METRICS = {"Mean IoU": "Mean IoU", "Mean Dice": "Mean Dice", "Mean Boundary IoU": "Boundary IoU",
                     "Mean Boundary F1": "Boundary F1", "Pixel Accuracy": "Pixel accuracy",
-                    "Frequency Weighted IoU": "Freq. weighted IoU", "Macro ROC AUC": "Macro ROC AUC",
-                    "Macro Average Precision": "Macro AP"}
+                    "Frequency Weighted IoU": "Freq. weighted IoU"}
+
+# Per-class curve metrics averaged over the classes (the segmentation report logs ROC AUC and Average Precision per
+# class only, without global macro scalars), mapped to their plain scalar prefix and grid label
+CURVE_MEAN_METRICS = {"Macro ROC AUC": ("ROC AUC/", "Macro ROC AUC"),
+                      "Macro Average Precision": ("Average Precision/", "Macro AP")}
 
 # Pairs of true and predicted classes whose share of the pixels the narration quotes
 CONFUSION_PAIRS = [("hexagon", "pentagon"), ("hexagon", "hexagon"), ("octagon", "hexagon"), ("octagon", "circle"),
@@ -205,10 +210,45 @@ def read_intersection_over_union(row: Dict[str, str]) -> float:
     return float(row["iou"])
 
 
+def read_class_mean_scalars(log_folder: Path, prefix: str) -> Dict[int, float]:
+    """
+    Averages the per-class scalars of a TensorBoard test folder whose plain name starts with a prefix (e.g. 'ROC AUC/'
+    or 'Average Precision/', matching both legacy and 'Test <group>/' tags through read_test_scalar_name), for each
+    evaluated checkpoint of the segmentation run, so that the macro curve averages quoted by the evaluation chapter do
+    not depend on the removed macro scalars.
+
+    Args:
+        log_folder (Path): The Checkpoint_Evaluation/Tensorboard/Test folder of the run.
+        prefix (str): The plain scalar prefix, ending with '/'.
+
+    Returns:
+        Dict[int, float]: The rounded mean over all logged classes for every iteration in EVALUATED_ITERATIONS.
+
+    Raises:
+        KeyError: If no per-class scalar matching the prefix is found in the log folder.
+    """
+    accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
+    accumulator.Reload()
+    class_names = sorted({read_test_scalar_name(tag=logged_tag) for logged_tag in accumulator.Tags()["scalars"]
+                          if read_test_scalar_name(tag=logged_tag).startswith(prefix)})
+    if not class_names:
+        raise KeyError(f"No per-class scalar starting with {prefix!r} in {log_folder}.")
+
+    # Read each per-class scalar series, then average the classes at every evaluated iteration
+    class_series = {}
+    for class_tag in class_names:
+        iterations, tag_values = read_scalars(log_folder=log_folder, tag=class_tag)
+        class_series[class_tag] = {int(iteration): float(value) for iteration, value in zip(iterations, tag_values)}
+    return {iteration: round_fact(value=float(numpy.mean([class_series[class_tag][iteration]
+                                                          for class_tag in class_names])))
+            for iteration in EVALUATED_ITERATIONS}
+
+
 def describe_headline_metrics(run_folder: Path) -> Dict[str, Any]:
     """
-    Reads the headline metrics of both evaluated checkpoints of the run from Checkpoint_Evaluation/Tensorboard/Test, the
-    grid of the storyboard and the values the narration quotes.
+    Reads the headline metrics of both evaluated checkpoints of the run from Checkpoint_Evaluation/Tensorboard/Test,
+    with the class means of ROC AUC and Average Precision computed from the per-class scalars (read_class_mean_scalars),
+    giving the values the narration quotes.
 
     Args:
         run_folder (Path): The folder of the segmentation run.
@@ -216,13 +256,17 @@ def describe_headline_metrics(run_folder: Path) -> Dict[str, Any]:
     Returns:
         Dict[str, Any]: The facts of the headline metrics.
     """
-    values = read_scalar_values(log_folder=run_folder / EVALUATION_FOLDER_NAME / "Tensorboard" / "Test",
-                                tags=list(HEADLINE_METRICS))
+    test_log_folder = run_folder / EVALUATION_FOLDER_NAME / "Tensorboard" / "Test"
+    values = read_scalar_values(log_folder=test_log_folder, tags=list(HEADLINE_METRICS))
+    all_labels = dict(HEADLINE_METRICS)
+    for metric_name, (prefix, label) in CURVE_MEAN_METRICS.items():
+        values[metric_name] = read_class_mean_scalars(log_folder=test_log_folder, prefix=prefix)
+        all_labels[metric_name] = label
     facts = {"headline_values": [[round(values[tag][iteration], 4) for iteration in EVALUATED_ITERATIONS]
-                                 for tag in HEADLINE_METRICS],
-             "headline_row_labels": list(HEADLINE_METRICS.values()),
+                                 for tag in all_labels],
+             "headline_row_labels": list(all_labels.values()),
              "headline_column_labels": [f"iteration {iteration}" for iteration in EVALUATED_ITERATIONS]}
-    for tag in HEADLINE_METRICS:
+    for tag in all_labels:
         name = tag.lower().replace(" ", "_")
         for iteration in EVALUATED_ITERATIONS:
             facts[f"headline_{name}_{iteration}"] = values[tag][iteration]

@@ -55,8 +55,9 @@ scenes:
       - {type: box, box: [20, 60, 1740, 220], fill: null, outline: border, highlight: [4]}
       - {type: text, position: [50, 72], text: "the two-stage detector of the object detection series", font: diagram_bold, colour: dim}
       - {type: text, position: [50, 112], text: "backbone · blocks {{instance_segmentation.geometry.level_names}} · region proposals · proposal filter · RoI heads · post-processing", font: diagram_text, colour: dim}
-      # The settings of the shared detector that the instance segmentation configurations keep apart from the detection
-      - {type: text, position: [50, 150], text: "neck, proposal selection, NMS criterion · instance segmentation: {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Neck.type}}, {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#RegionProposal.proposal_selection}}, {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.nms_criterion}} · object detection: {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Neck.type}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.proposal_selection}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_criterion}}", font: diagram_small, appear: 4, highlight: [4]}
+      # The settings of the shared detector that the synthetic instance segmentation configuration keeps apart from the
+      # detection and example configurations
+      - {type: text, position: [50, 150], text: "neck, proposal selection, NMS criterion · synthetic INS: {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Neck.type}}, {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#RegionProposal.proposal_selection}}, {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.nms_criterion}} · example INS & DET: {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Neck.type}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.proposal_selection}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Detector.nms_criterion}}", font: diagram_small, appear: 4, highlight: [4]}
       - {type: text, position: [50, 180], text: "run shown: {{instance_segmentation.run.neck_type}}, {{instance_segmentation.run.proposal_selection}}, {{instance_segmentation.run.nms_criterion}}", font: diagram_small, appear: 4, highlight: [0, 4]}
       - {type: arrow, points: [[400, 220], [400, 300]], colour: blue, appear: 1}
       - {type: box, box: [130, 305, 670, 425], text: "training: the positive sampled proposals\nwith their level and matched object", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
@@ -75,7 +76,7 @@ scenes:
       - "In training, every level runs its mask head on its own positive sampled proposals, which gives the mask loss."
       - "In the test evaluation, the mask heads run on the final boxes refined by the detection heads, each at the level of its proposal, which gives {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#Detector.inference.maximum_detections:words}} masks of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} by {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.mask_resolution}} per image; the validation batches stop at the losses."
       - "A head predicts one mask per class, and only the channel of the ground truth class, or of the detected class, is used."
-      - "Its configurations keep their own neck, proposal selection and final suppression criterion, written here next to those of the detection configurations, which ship the winners of the detection benchmark; the run shown took those winners."
+      - "Its synthetic configuration keeps its own neck, proposal selection and final suppression criterion, written here next to those of the detection configurations and the example configuration, which ship the winners of the detection benchmark; the run shown took those winners."
 
   - kind: html
     page: diagram
@@ -128,13 +129,16 @@ scenes:
       keys: [DetectionLevels.5.mask_head, MaskHead.mask_resolution, MaskHead.upsampling, MaskHead.skip_blocks_at_pool_size, MaskHead.image_branch_convolutions, MaskHead.skip_blocks_at_mask_resolution, MaskHead.fusion_convolutions, MaskHead.shared, MaskHead.normalization, MaskHead.modules, MaskHead.inference]
       comments: false
     highlights:
-      - {match: "mask_head:", sentences: [0]}
-      - {match: "^ *mask_resolution:|upsampling:|normalization:|residual_nets|squeeze_and_excite", sentences: [1]}
-      - {match: "^ *mask_resolution:", sentences: [2]}
-      - {match: "mask_threshold", sentences: [3]}
-      - {match: "skip_blocks_at_pool_size:|image_branch_convolutions:|skip_blocks_at_mask_resolution:|fusion_convolutions:", sentences: [4]}
-      - {key: MaskHead.skip_blocks_at_pool_size, sentences: [5]}
-      - {key: MaskHead.skip_blocks_at_mask_resolution, sentences: [5]}
+      - {key: DetectionLevels.5.mask_head, sentences: [0]}
+      - {key: MaskHead.mask_resolution, sentences: [1, 2]}
+      - {key: MaskHead.upsampling, sentences: [1]}
+      - {key: MaskHead.normalization, sentences: [1]}
+      - {key: MaskHead.modules, sentences: [1]}
+      - {key: MaskHead.inference.mask_threshold, sentences: [3]}
+      - {key: MaskHead.skip_blocks_at_pool_size, sentences: [4, 5]}
+      - {key: MaskHead.image_branch_convolutions, sentences: [4]}
+      - {key: MaskHead.skip_blocks_at_mask_resolution, sentences: [4, 5]}
+      - {key: MaskHead.fusion_convolutions, sentences: [4]}
       - {key: MaskHead.shared, sentences: [6]}
     # The pool size, doubled size and mask resolution of the scenario, not of the configuration
     literal_numbers: ["10", "20", "28"]
@@ -223,14 +227,14 @@ scenes:
       - heading: "Different here"
         lines:
           - "feature pyramid of the run: strides {{instance_segmentation.geometry.strides_text}}, not 4 to 32"
-          - "one mask head per level by default"
+          - "one mask head per level in the run (shared option)"
           - "full-size ground truth masks, no mini masks"
           - "ground truth boxes added to the proposals"
           - "unscaled box targets, smooth L1 beta {{instance_segmentation.geometry.box_loss_beta}}"
           - "or plain L1: Detector.box_loss"
     narration:
       - "The mask branch is the design of that reference: ROI Align of 14, small convolutions, a transposed convolution to 28, one sigmoid mask per class, the loss on the ground truth class, and masks on the refined boxes."
-      - "What feeds it differs: the feature pyramid of the run shown gives the masks strides of {{instance_segmentation.geometry.strides_text}}, coarser than the 4 to 32 of the reference, with one head per level by default, full-size ground truth masks, and the box choices of the detector."
+      - "What feeds it differs: the feature pyramid of the run shown gives the masks strides of {{instance_segmentation.geometry.strides_text}}, coarser than the 4 to 32 of the reference, with one head per level here and a shared option in the example configuration, full-size ground truth masks, and the box choices of the detector."
       - "Among them, the detection heads train their boxes with the smooth L1 by default, the plain L1 being an option of the box loss setting of the Detector section."
 
   - kind: image
@@ -254,7 +258,7 @@ scenes:
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation"}
       - {role: comment, text: "# {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations}} iterations as shipped; run shown: mask heads {{instance_segmentation.geometry.convolutions_text}}, anchors {{instance_segmentation.run.smallest_anchor}} to {{instance_segmentation.run.largest_anchor}}"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml\""}
-      - {role: comment, text: "# A checkpoint evaluated again: the run folder and the iteration as arguments"}
+      - {role: comment, text: "# Last checkpoint evaluated again into <run>/Checkpoint_Evaluation/ (--iteration for another)"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
       - "The task trains on its own synthetic data set, which the detection series reads too: given the instance segmentation task, the generator writes the visible part of every object as a compressed run length encoding."
