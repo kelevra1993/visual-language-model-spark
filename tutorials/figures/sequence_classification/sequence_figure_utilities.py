@@ -29,14 +29,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from tutorials.figures.figure_utilities import (CONSOLE_HEADER_PATTERN, POINTS_PER_PIXEL, TEXT_SECONDARY_COLOUR,
                                                 compute_pixel_box, parse_console_number,
-                                                read_console_header_iteration, read_tutorial_sources, round_fact)
+                                                read_console_header_iteration, read_run_configuration,
+                                                read_tutorial_sources, round_fact)
 from tutorial_builder.layout import (CARD_COLOUR, DIM_TEXT_COLOUR, MONOSPACE_FONT_PATH, NAMED_COLOURS,
                                      SANS_BOLD_FONT_PATH, SANS_FONT_PATH, TERMINAL_COLOUR, TEXT_COLOUR)
 from tutorial_builder.figure_context import find_sources_file, read_thread_count
-from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
+from vision_training.data.label_mapping import build_label_dictionary, read_run_label_dictionary
 from vision_training.models.model_loading import load_trained_model
 from vision_training.models.model_registry import MODEL_DTYPE, TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 from vision_training.trainers.base_trainer import EVALUATION_FOLDER_NAME
 from vision_training.trainers.checkpointing import get_checkpoint_file
 
@@ -121,12 +123,40 @@ def find_console_log(experiments_folder: Path, run_key: str, comparison_key: Opt
     return log_path
 
 
+def read_sequence_label_dictionary(run_folder: Path, run_configuration: Dict[str, Any]) -> Dict[int, int]:
+    """
+    Reads the label dictionary saved with a sequence run ('label_dictionary.json'), or builds it from the label
+    mapping file of the configuration already resolved by read_run_configuration (with recorded placeholders replaced
+    and snapshot dataset paths remapped), so that the sequence classification and sequence comparison figure scripts
+    never require a local '.env' file when reading snapshot runs whose saved configuration uses '${DATA_ROOT}'.
+
+    Args:
+        run_folder (Path): The run folder, holding label_dictionary.json for runs saved with it.
+        run_configuration (Dict[str, Any]): The resolved configuration returned by read_run_configuration.
+
+    Returns:
+        Dict[int, int]: The mapping from manifest category identifier to sequential class index.
+
+    Raises:
+        ValueError: If no label dictionary can be read or built for the run.
+    """
+    label_dictionary = read_run_label_dictionary(run_folder=run_folder)
+    if label_dictionary is None:
+        label_dictionary = build_label_dictionary(
+            label_mapping_configuration=run_configuration["Data"]["label_mapping"],
+            task=run_configuration["ExperimentConfiguration"]["task"])
+    if label_dictionary is None:
+        raise ValueError(f"Could not read or build a label dictionary for the run {run_folder}.")
+    return label_dictionary
+
+
 def build_untrained_model(run_folder: Path) -> TaskModel:
     """
     Builds the model of a run from its saved configuration without reading its checkpoint, on the CPU and in
     evaluation mode, which is enough for the facts that read its structure only (the parameters of its components,
     the shapes of its export): the flatten run at 512 pixels has a checkpoint of about 600 MB, and the runs read from
-    the committed snapshots have none.
+    the committed snapshots have none. Reads the configuration via read_run_configuration so snapshot builds do not
+    need a local '.env' file even when the saved configuration contains '${DATA_ROOT}' or '${EXPERIMENTS_ROOT}'.
 
     Args:
         run_folder (Path): The run folder.
@@ -134,9 +164,12 @@ def build_untrained_model(run_folder: Path) -> TaskModel:
     Returns:
         TaskModel: The model with random weights.
     """
-    experiment_configuration, model_configuration = load_experiment_configuration(
-        configuration_path=run_folder / "training_configuration.yaml")
-    model = TASK_MODEL_CLASSES[experiment_configuration["task"]](configuration=model_configuration,
+    run_configuration = read_run_configuration(run_folder=run_folder)
+    label_dictionary = read_sequence_label_dictionary(run_folder=run_folder, run_configuration=run_configuration)
+    experiment_configuration = run_configuration.pop("ExperimentConfiguration")
+    run_configuration["Data"]["label_mode"] = run_configuration["Data"]["label_mapping"]["mode"]
+    run_configuration["Data"]["label_dictionary"] = label_dictionary
+    model = TASK_MODEL_CLASSES[experiment_configuration["task"]](configuration=run_configuration,
                                                                 device=torch.device("cpu"), dtype=MODEL_DTYPE)
     return model.eval()
 
@@ -206,29 +239,41 @@ def read_checkpoint_bytes(run_folder: Path, iteration: int) -> int:
 def read_scalar_curve(run_folder: Path, split: str, tag: str) -> Tuple[numpy.ndarray, numpy.ndarray]:
     """
     Reads every value of one scalar of the TensorBoard logs of a run, the curve TensorBoard draws for it, for the
-    training loss figures and the evaluation metric facts of the sequence classification and comparison series.
+    training loss figures and the evaluation metric facts of the sequence classification and comparison series. Matches
+    both the current section tags ('Loss/Total', 'Test/Accuracy') and the plain tags of older runs ('Total Loss',
+    'Accuracy') through read_training_name and read_test_scalar_name.
 
     Args:
         run_folder (Path): The run folder, or the Checkpoint_Evaluation folder of a run evaluated again, whose
             TensorBoard logs hold the "Test" split of its evaluations.
         split (str): "Train", "Validation" or "Test".
-        tag (str): The scalar, e.g. "Total Loss".
+        tag (str): The scalar display name or exact TensorBoard tag, e.g. "Total Loss".
 
     Returns:
         Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the values.
 
     Raises:
         FileNotFoundError: If the log folder is missing.
-        KeyError: If the logs hold no such scalar.
+        KeyError: If no single scalar tag in the log folder matches the requested tag.
     """
     log_folder = run_folder / "Tensorboard" / split
     if not log_folder.is_dir():
         raise FileNotFoundError(f"No TensorBoard log folder {log_folder}.")
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    if tag not in accumulator.Tags()["scalars"]:
-        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {accumulator.Tags()['scalars']}.")
-    events = accumulator.Scalars(tag)
+
+    # Exact tag match first, then the Loss/ (Train/Validation) or Test/ section tags mapped back to their display names
+    scalar_tags = accumulator.Tags()["scalars"]
+    if tag in scalar_tags:
+        resolved_tag = tag
+    else:
+        name_reader = read_test_scalar_name if split == "Test" else read_training_name
+        matching_tags = [scalar_tag for scalar_tag in scalar_tags if name_reader(tag=scalar_tag) == tag]
+        if len(matching_tags) != 1:
+            raise KeyError(f"Expected one scalar matching {tag!r} in {log_folder}, found {matching_tags} among "
+                           f"{scalar_tags}.")
+        resolved_tag = matching_tags[0]
+    events = accumulator.Scalars(resolved_tag)
     return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
 
 

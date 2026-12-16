@@ -18,11 +18,11 @@ from typing import Any, Dict
 
 from tutorials.figures.figure_utilities import find_run_folder, merge_facts, read_run_configuration
 from tutorials.figures.sequence_classification.sequence_figure_utilities import (add_number_words, find_console_log,
-                                                                                 load_sequence_model)
+                                                                                 load_sequence_model,
+                                                                                 read_sequence_label_dictionary)
 from tutorials.figures.sequence_comparison.pair_batch_animation import make_pair_batch_animation
 from tutorials.figures.sequence_comparison.pair_dataset_figures import make_pair_dataset_figures
 from tutorials.figures.sequence_comparison.pair_evaluation_figures import make_pair_evaluation_figures
-from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.data.augmentations import GEOMETRIC_AUGMENTATION_TYPES
 from vision_training.data.synthetic.create_synthetic_dataset import (TASK_IMAGE_SIZES, TASK_MAXIMUM_FRAMES,
                                                                      TASK_MAXIMUM_OBJECTS, TASK_MINIMUM_FRAMES)
@@ -158,9 +158,7 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     run_configuration = read_run_configuration(run_folder=run_folder)
     experiment_configuration = run_configuration["ExperimentConfiguration"]
     evaluation_configuration = experiment_configuration["evaluation"]
-    _, model_configuration = load_experiment_configuration(configuration_path=run_folder /
-                                                           "training_configuration.yaml")
-    label_dictionary = model_configuration["Data"]["label_dictionary"]
+    label_dictionary = read_sequence_label_dictionary(run_folder=run_folder, run_configuration=run_configuration)
 
     # Comparator with its trained weights, or built from its configuration when the run is read from the committed
     # snapshots, its components having the same sizes and the animated batch being restored from the snapshots

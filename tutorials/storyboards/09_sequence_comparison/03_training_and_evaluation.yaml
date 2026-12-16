@@ -74,14 +74,16 @@ scenes:
       - {match: '^   loss_of_object .* 0\.\d{4} ', sentences: [1]}
       - {match: '^   same_number_of_objects .* 0\.\d{4} ', sentences: [2]}
       - {match: '^  Per Class Recall|^   loss_of_object +\d+( +[\d.]+ %){3}$|Clopper-Pearson', sentences: [3]}
+      - {match: "^Iteration 1000", sentences: [4]}
       # The rows of the older report that the current evaluation no longer writes: this highlight stops the
       # reference check once the run is evaluated again, so that the sentence describing them is rewritten
-      - {match: "Macro ROC AUC|Average", sentences: [4]}
+      - {match: "Macro ROC AUC|Average", sentences: [5]}
     narration:
       - "The results file gives the accuracy, the headline metric, then the balanced accuracy, the macro F1 and the top-{{constant:vision_training/evaluation/classification/classification_metrics.py#TOP_K_ACCURACY_CLASSES}} accuracy, always at its maximum with {{sequence_comparison.run.class_count_words}} classes, every rate as a percentage."
       - "The table of the classes puts the worst F1 first, here {{sequence_comparison.evaluation_class.worst_f1.class_words}}: a precision of {{sequence_comparison.evaluation_class.loss_precision:percent}}, but a recall of {{sequence_comparison.evaluation_class.loss_recall:percent}}."
       - "Same number of objects keeps a recall of {{sequence_comparison.evaluation_class.same_recall:percent}} with a precision of {{sequence_comparison.evaluation_class.same_precision:percent}}: every error is a missed loss."
       - "The Per Class Recall table gives every recall with its exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval, the pairs being independent: from {{sequence_comparison.evaluation_class.loss_recall_lower:percent}} to {{sequence_comparison.evaluation_class.loss_recall_upper:percent}} for loss of object, over its {{sequence_comparison.evaluation_class.loss_samples}} test pairs."
+      - "A new evaluation also opens every block with {{constant:vision_training/evaluation/report_formatting.py#BLOCK_RULE_COUNT:words}} rule lines, double for the trained weights and dashed for the averaged ones; this older report has its header line only."
       - "The current evaluation no longer writes the macro ROC AUC, the macro average precision and the average precision column of this older report; the ROC AUC of every class stays in the table."
 
   - kind: image

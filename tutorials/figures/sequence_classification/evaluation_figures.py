@@ -46,18 +46,15 @@ from tutorials.figures.sequence_classification.sequence_figure_utilities import 
                                                                                  read_predictions, read_scalar_curve,
                                                                                  write_text_lines)
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
-from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
 from vision_training.evaluation.report_formatting import format_percentage, format_percentage_tick
 from vision_training.trainers.sequence_classification_trainer import SequenceClassificationTrainer
 
 # Smoothing of the training curves, the exponential moving average of TensorBoard
 SMOOTHING_WEIGHT = 0.95
 
-# Headline scalars of the test evaluations kept as facts, with the names of their facts, the k of the top-k accuracy
-# being the fixed one of the current evaluation
-TEST_SCALARS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1",
-                f"Top-{TOP_K_ACCURACY_CLASSES} Accuracy": f"top_{TOP_K_ACCURACY_CLASSES}_accuracy",
-                "Macro ROC AUC": "macro_roc_auc", "Macro Average Precision": "macro_average_precision"}
+# Headline scalars of the test evaluations logged to TensorBoard and kept as facts, with the names of their facts
+# (top-k accuracy is kept in Results.txt only, and macro ROC AUC and average precision are no longer computed)
+TEST_SCALARS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1"}
 
 # Runs whose evaluations the scenes show, evaluated again into their Checkpoint_Evaluation folder, and the flatten run
 # at 512 pixels, whose evaluations of its training give its accuracy

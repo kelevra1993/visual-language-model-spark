@@ -23,8 +23,8 @@ from tutorials.figures.sequence_classification.model_figures import (AVERAGE_RUN
 from tutorials.figures.sequence_classification.sequence_figure_utilities import (add_number_words,
                                                                                  find_comparison_run_folder,
                                                                                  find_console_log,
-                                                                                 load_sequence_model)
-from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
+                                                                                 load_sequence_model,
+                                                                                 read_sequence_label_dictionary)
 from vision_training.models.sequence.temporal_modules import ORDERED_TEMPORAL_TYPES, POOLING_TEMPORAL_TYPES
 from vision_training.trainers.checkpointing import get_checkpoint_file, get_last_checkpoint_iteration
 
@@ -93,9 +93,8 @@ def make_figures(output_folder: Path, experiments_folder: Path, force: bool) -> 
     # Settings of the main run: its splits, batch size, frame size, classes and sample sequences per evaluation
     run_configuration = run_configurations[MAIN_RUN_NAME]
     experiment_configuration = run_configuration["ExperimentConfiguration"]
-    _, model_configuration = load_experiment_configuration(
-        configuration_path=run_folders[MAIN_RUN_NAME] / "training_configuration.yaml")
-    label_dictionary = model_configuration["Data"]["label_dictionary"]
+    label_dictionary = read_sequence_label_dictionary(run_folder=run_folders[MAIN_RUN_NAME],
+                                                      run_configuration=run_configuration)
     image_size = run_configuration["Data"]["image_settings"]["size"]
 
     # Flatten run with its trained weights, or built from its configuration when the run is read from the committed

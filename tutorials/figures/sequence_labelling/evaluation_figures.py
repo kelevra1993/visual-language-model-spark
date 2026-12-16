@@ -345,7 +345,7 @@ def count_sequences_without_change(test_labels: Dict[str, Any], fact_prefix: str
 def compute_rank_roc_auc(scores: numpy.ndarray, positives: numpy.ndarray) -> float:
     """
     Computes the area under the ROC curve of one class from the ranks of its scores (the Mann-Whitney statistic,
-    ties sharing their mean rank), to check the macro ROC AUC of the report on a subset of the frames.
+    ties sharing their mean rank), to compute the macro ROC AUC from predictions.csv on all frames or a subset of them.
 
     Args:
         scores (numpy.ndarray): The probability of the class for every frame.
@@ -365,7 +365,8 @@ def compute_macro_roc_auc(predictions: pandas.DataFrame, class_names: List[str],
                           frame_selection: numpy.ndarray) -> float:
     """
     Averages the ROC AUC of every class over the selected frames of predictions.csv, a class needing frames of its
-    own and of the others among them, as the macro ROC AUC of the report does on all the frames.
+    own and of the others among them, to compare all frames against later frames only (the current evaluation report
+    keeping the per-class ROC AUC in its table without a macro average).
 
     Args:
         predictions (pandas.DataFrame): The rows of predictions.csv.
@@ -751,11 +752,10 @@ def compute_model_facts(run_folder: Path, iteration: int) -> Dict[str, Any]:
     parameters = count_model_parameters(model=model)
     padding_zero_vectors = (frame_features.abs().sum(dim=2) == 0).sum(dim=1).tolist()
 
-    # Blocks of the backbone closing at least one residual pair, with the condition of ConvolutionBlock.forward: a
-    # block whose first layer changes the channel count shifts its pairs by one layer and closes none with two layers
+    # Blocks of the backbone holding at least one residual addition (works for ConvolutionBlock, residual projections
+    # and ConvNeXtBlock alike via count_residual_additions)
     residual_blocks = [block_index + 1 for block_index, block in enumerate(model.backbone.convolution_blocks)
-                       if block.residual and any(layer_index % 2 == 1 - block.residual_parity and layer_index != 0
-                                                 for layer_index in range(len(block.layer_module_indices)))]
+                       if block.count_residual_additions() > 0]
     return {"model.backbone_channels": int(backbone_maps.shape[1]),
             "model.backbone_map_size": int(backbone_maps.shape[2]),
             "model.flatten_features": int(backbone_maps[0].numel()),

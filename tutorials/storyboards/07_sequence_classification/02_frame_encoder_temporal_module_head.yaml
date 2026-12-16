@@ -47,7 +47,7 @@ scenes:
     # The zero vectors of the padding frames, made by new_zeros in the excerpt
     literal_numbers: [zero]
     narration:
-      - "The encoder of the frames is one function, shared by the classifier, the labeller and the comparator."
+      - "The encoder of the frames is one function, shared by the classifier, the labeller, the comparator and the frame selector."
       - "With a mask, the real frames of all the sequences are gathered into one batch of images, so the padding costs no backbone computation and stays out of the batch normalization statistics."
       - "Their vectors are then scattered back to their frame positions, the padding frames getting zero vectors."
       - "Without a mask, in the exported model, every frame is real, and the whole tensor runs as one fixed-shape batch."

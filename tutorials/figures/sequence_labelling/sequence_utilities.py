@@ -30,8 +30,10 @@ from tutorial_builder.layout import (CARD_COLOUR, DIM_TEXT_COLOUR, MONOSPACE_FON
                                      SANS_SEMIBOLD_FONT_PATH)
 from tutorial_builder.figure_context import read_thread_count
 from tutorials.figures.figure_utilities import (compute_file_fingerprint, find_snapshot_root, is_snapshot_folder,
-                                                read_reused_facts, remap_recorded_dataset_paths, resolve_dataset_path)
-from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
+                                                read_reused_facts, read_run_configuration,
+                                                remap_recorded_dataset_paths, resolve_dataset_path)
+from vision_training.configuration_processing.configuration_values import convert_integral_count
+from vision_training.data.label_mapping import build_label_dictionary, read_run_label_dictionary
 from vision_training.data.sequence.sequence_dataset import SequenceDataset, collate_padded_sequences
 from vision_training.evaluation.report_formatting import (AVERAGED_WEIGHTS_RULE_CHARACTERS, ITERATION_RULE_CHARACTERS,
                                                            PERCENT_DECIMALS, PERCENT_SIGN)
@@ -90,9 +92,10 @@ def reads_committed_dataset(run_folder: Path) -> bool:
     """
     Tells whether the figures of a sequence run read the committed dataset files (datasets/ of tutorials/run_snapshots)
     instead of its dataset folders: always for a run read from the snapshots, and for a real run whose training or
-    test labels.json differs from the SHA-256 its data.json recorded, its dataset folder having been generated again
-    after the training (the generator draws without a seed), so that the figures never show sequences the run was not
-    trained or evaluated on. Computed once per folder and build (the run and its Checkpoint_Evaluation folder).
+    test labels.json is missing or differs from the SHA-256 its data.json recorded (for example when its dataset folder
+    was removed or generated again after the training, the generator drawing without a seed), so that the figures never
+    crash on a missing dataset or show sequences the run was not trained or evaluated on. Computed once per folder and
+    build (the run and its Checkpoint_Evaluation folder).
 
     Args:
         run_folder (Path): The run folder, or its Checkpoint_Evaluation folder, holding training_configuration.yaml and
@@ -103,66 +106,96 @@ def reads_committed_dataset(run_folder: Path) -> bool:
 
     Raises:
         ValueError: If the data.json of a real run records no digest of a split the figures read, or if the committed
-            test labels.json of a run whose dataset folder changed differs from the one the run recorded.
+            test labels.json of a run whose dataset folder is missing or changed differs from the one the run recorded.
     """
     if is_snapshot_folder(folder=run_folder):
         return True
 
     # Digests the trainer recorded for the labels files the run read, against the labels files of its folders
-    experiment_configuration, _ = load_experiment_configuration(
-        configuration_path=run_folder / "training_configuration.yaml")
+    experiment_configuration = read_run_configuration(run_folder=run_folder)["ExperimentConfiguration"]
     split_records = json.loads((run_folder / "data.json").read_text(encoding="utf-8"))["splits"]
     missing_splits = [split_name for split_name in READ_SPLIT_FOLDER_KEYS
                       if split_name not in split_records or "labels_sha256" not in split_records[split_name]]
     if missing_splits:
         raise ValueError(f"The data.json of {run_folder} records no labels_sha256 for the splits {missing_splits}.")
-    changed_splits = [split_name for split_name, folder_key in READ_SPLIT_FOLDER_KEYS.items()
-                      if compute_labels_digest(labels_path=Path(experiment_configuration[folder_key]) / "labels.json")
-                      != split_records[split_name]["labels_sha256"]]
+    changed_splits = []
+    for split_name, folder_key in READ_SPLIT_FOLDER_KEYS.items():
+        labels_path = Path(experiment_configuration[folder_key]) / "labels.json"
+        if not labels_path.is_file() or compute_labels_digest(labels_path=labels_path) != \
+                split_records[split_name]["labels_sha256"]:
+            changed_splits.append(split_name)
     if not changed_splits:
         return False
 
-    # Dataset folder generated again after the training: its committed test labels must be those the run read
+    # Dataset folder missing or generated again after the training: its committed test labels must match the run record
     committed_folder = resolve_dataset_path(path=experiment_configuration[READ_SPLIT_FOLDER_KEYS[COMMITTED_SPLIT_NAME]],
                                             snapshot_mode=True)
     committed_labels_path = committed_folder / "labels.json"
     recorded_digest = split_records[COMMITTED_SPLIT_NAME]["labels_sha256"]
     if not committed_labels_path.is_file() or compute_labels_digest(labels_path=committed_labels_path) != \
             recorded_digest:
-        raise ValueError(f"The {', '.join(changed_splits)} labels of the dataset folders of {run_folder} differ "
-                         f"from those its data.json recorded, and so does their committed copy "
-                         f"{committed_labels_path}: restore the dataset files of tutorials/run_snapshots/datasets from "
-                         f"git.")
-    print(f"The {', '.join(changed_splits)} labels of the dataset folders of {run_folder} differ from those its "
-          f"data.json recorded (a dataset generated again after the training): its figures read the committed dataset "
-          f"files of tutorials/run_snapshots instead.")
+        raise ValueError(f"The {', '.join(changed_splits)} labels of the dataset folders of {run_folder} are missing "
+                         f"or differ from those its data.json recorded, and their committed copy "
+                         f"{committed_labels_path} does not match: restore the dataset files of "
+                         f"tutorials/run_snapshots/datasets from git.")
+    print(f"The {', '.join(changed_splits)} labels of the dataset folders of {run_folder} are missing or differ from "
+          f"those its data.json recorded: its figures read the committed dataset files of tutorials/run_snapshots "
+          f"instead.")
     return True
 
 
 def read_run_sections(run_folder: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    Reads the saved training configuration of a sequence run with the loader of the trainers, which also builds its
-    label dictionary from the mapping file, so that the figures read the data and the model exactly as the run did.
-    For a run read from the committed snapshots, or a real run whose dataset folder was generated again after its
-    training (reads_committed_dataset), its dataset folders and mapping file point at the committed dataset files
-    (resolve_dataset_path), so that the figures read the sequences of the run and never the datasets of the machine.
+    Reads the saved training configuration of a sequence run via read_run_configuration (so '${DATA_ROOT}' and
+    '${EXPERIMENTS_ROOT}' placeholders are replaced from tutorial_sources.yaml without needing a local '.env' file),
+    applies the path, count, learning rate and label dictionary conversions of load_experiment_configuration, and
+    points the dataset folders and mapping file at the committed dataset files when reading from snapshots or when a
+    real run's dataset folder is missing or regenerated (reads_committed_dataset).
 
     Args:
         run_folder (Path): The run folder, holding training_configuration.yaml.
 
     Returns:
         Tuple[Dict[str, Any], Dict[str, Any]]: The experiment configuration and the model sections of the run.
-    """
-    experiment_configuration, model_configuration = load_experiment_configuration(
-        configuration_path=run_folder / "training_configuration.yaml")
-    if not reads_committed_dataset(run_folder=run_folder):
-        return experiment_configuration, model_configuration
 
-    # Dataset paths replaced by their copies under datasets/ of the snapshot folder
-    for key in DATASET_FOLDER_KEYS:
+    Raises:
+        ValueError: If no label dictionary can be read or built for the run.
+    """
+    run_configuration = read_run_configuration(run_folder=run_folder)
+    experiment_configuration = run_configuration.pop("ExperimentConfiguration")
+    model_configuration = run_configuration
+
+    # Dataset paths replaced by their copies under datasets/ of the snapshot folder (read_run_configuration already
+    # remaps snapshot runs; this also covers a real run whose dataset folder is missing or regenerated)
+    if reads_committed_dataset(run_folder=run_folder) and not is_snapshot_folder(folder=run_folder):
+        for key in DATASET_FOLDER_KEYS:
+            if key in experiment_configuration:
+                experiment_configuration[key] = resolve_dataset_path(path=experiment_configuration[key],
+                                                                     snapshot_mode=True)
+        model_configuration = remap_recorded_dataset_paths(value=model_configuration)
+
+    # Path, count and learning rate conversions matching load_experiment_configuration
+    for key in ["experiment_folder"] + DATASET_FOLDER_KEYS:
         if key in experiment_configuration:
-            experiment_configuration[key] = resolve_dataset_path(path=experiment_configuration[key], snapshot_mode=True)
-    return experiment_configuration, remap_recorded_dataset_paths(value=model_configuration)
+            experiment_configuration[key] = Path(experiment_configuration[key])
+    for key in ["information_dump", "weight_saving_iterations", "intermediate_weight_saving_iterations",
+                "number_iterations"]:
+        if key in experiment_configuration:
+            experiment_configuration[key] = convert_integral_count(value=experiment_configuration[key])
+    if "learning_rate" in experiment_configuration:
+        experiment_configuration["learning_rate"] = float(experiment_configuration["learning_rate"])
+
+    # Label dictionary saved with the run, or built from the resolved mapping file for an older run without one
+    label_mapping = model_configuration["Data"]["label_mapping"]
+    model_configuration["Data"]["label_mode"] = label_mapping["mode"]
+    label_dictionary = read_run_label_dictionary(run_folder=run_folder)
+    if label_dictionary is None:
+        label_dictionary = build_label_dictionary(label_mapping_configuration=label_mapping,
+                                                  task=experiment_configuration["task"])
+    if label_dictionary is None:
+        raise ValueError(f"Could not read or build a label dictionary for the run {run_folder}.")
+    model_configuration["Data"]["label_dictionary"] = label_dictionary
+    return experiment_configuration, model_configuration
 
 
 def build_test_dataset(run_folder: Path, label_type: str) -> SequenceDataset:

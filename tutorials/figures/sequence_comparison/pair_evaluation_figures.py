@@ -61,9 +61,9 @@ SMOOTHING_WEIGHT = 0.95
 # per-class report), whatever iterations the training evaluated itself in its Evaluation folder
 EVALUATION_FOLDER_NAME = CHECKPOINT_EVALUATION_FOLDER_NAME
 
-# Headline scalars of the test evaluations kept as facts, with the names of their facts
-TEST_SCALARS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1",
-                "Macro ROC AUC": "macro_roc_auc", "Macro Average Precision": "macro_average_precision"}
+# Headline scalars of the test evaluations logged to TensorBoard and kept as facts, with the names of their facts
+# (macro ROC AUC and average precision are no longer computed)
+TEST_SCALARS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1"}
 
 # Pairs whose sample images the scene compares: the loss pair of the first chapter, which the run gets wrong and which
 # is not one of the fixed test samples of the evaluation (none of them is wrong), drawn by the code of the sample
