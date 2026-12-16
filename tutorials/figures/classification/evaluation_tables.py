@@ -7,17 +7,20 @@ involve as row percentages, the largest confusions of the last checkpoint and th
 named by their role so that another run names other classes without any edit, the per-class metrics and the thresholds
 at the target precision of the last checkpoint (class_metrics.csv, class_thresholds.json) as the values and labels of
 the bars of its worst and best classes, the headline metrics of every evaluation read from the Test logs of
-TensorBoard, those of the standalone evaluation of the last checkpoint (classification_evaluation of
-tutorial_sources.yaml, written by scripts/evaluation/evaluate_checkpoint.py), whose report block the report scene
-shows, the size of the predictions file, and the temperatures of the slider of the temperature explorer page with the
-default port of the script serving it (DEFAULT_PORT). Nothing is drawn: the scenes draw these values with the grid and
-bars elements of the diagram engine. The labels of the bars write the F1 and recalls as the percentages of the reports
-of the repository ("94.03 %"), the facts keeping every rate between 0 and 1. A build from the run snapshots reads the
-reduced copy of the predictions file, the size of the original coming from the manifest of the series.
+TensorBoard (through read_test_curves, which reads both the current 'Test/' tags and the plain tags of older runs),
+those of the standalone evaluation of the last checkpoint (classification_evaluation of tutorial_sources.yaml, written
+by scripts/evaluation/evaluate_checkpoint.py, its top-k accuracy taken from TensorBoard when logged or from its
+Results.txt block as the current trainer writes it), whose report block the report scene shows, the size of the
+predictions file, and the temperatures of the slider of the temperature explorer page with the default port of the
+script serving it (DEFAULT_PORT). Nothing is drawn: the scenes draw these values with the grid and bars elements of
+the diagram engine. The labels of the bars write the F1 and recalls as the percentages of the reports of the repository
+("94.03 %"), the facts keeping every rate between 0 and 1. A build from the run snapshots reads the reduced copy of the
+predictions file, the size of the original coming from the manifest of the series.
 """
 
 import csv
 import json
+import re
 
 import numpy
 
@@ -27,10 +30,10 @@ from typing import Any, Dict, List, Tuple
 from scripts.evaluation.serve_temperature_explorer import DEFAULT_PORT
 from tutorials.figures.classification.snapshot_helpers import measure_predictions_bytes, open_predictions_file
 from tutorials.figures.figure_utilities import round_fact
-from tutorials.figures.foundations.training_curves import read_scalars
 from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
 from vision_training.evaluation.classification.temperature_explorer import TEMPERATURE_GRID
-from vision_training.evaluation.report_formatting import format_percentage
+from vision_training.evaluation.evaluation_curves import read_test_curves
+from vision_training.evaluation.report_formatting import PERCENT_DECIMALS, PERCENT_SIGN, format_percentage
 
 # Evaluated checkpoints of the classification run whose confusion matrices the scene shows (the first, one in the
 # middle and the last), and the last one, whose per-class metrics, thresholds, predictions and standalone evaluation the
@@ -38,11 +41,17 @@ from vision_training.evaluation.report_formatting import format_percentage
 CONFUSION_ITERATIONS = [500, 1000, 2000]
 LAST_ITERATION = 2000
 
-# Headline metrics of the Test logs of TensorBoard, in the order of the report block, with the names of their facts:
-# the top-k accuracy counts the TOP_K_ACCURACY_CLASSES most probable classes
-HEADLINE_METRICS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1",
-                    f"Top-{TOP_K_ACCURACY_CLASSES} Accuracy": "top_k_accuracy", "Macro ROC AUC": "macro_roc_auc",
-                    "Macro Average Precision": "macro_average_precision"}
+# Headline metrics logged in the Test logs of TensorBoard by ClassificationTrainer, in the order of the report block,
+# with the names of their facts (Macro ROC AUC and Macro Average Precision left the classification report, and the
+# top-k accuracy is printed in Results.txt without a TensorBoard scalar)
+HEADLINE_METRICS = {"Accuracy": "accuracy", "Balanced Accuracy": "balanced_accuracy", "Macro F1": "macro_f1"}
+TOP_K_ACCURACY_NAME = f"Top-{TOP_K_ACCURACY_CLASSES} Accuracy"
+
+# Header of a checkpoint block in Results.txt and the top-k accuracy entry inside it, read when the Test TensorBoard
+# logs of a current standalone evaluation hold no top-k scalar
+REPORT_BLOCK_PATTERN = re.compile(pattern=r"^Iteration (?P<iteration>\d+) · ", flags=re.MULTILINE)
+TOP_K_REPORT_PATTERN = re.compile(pattern=rf"{re.escape(TOP_K_ACCURACY_NAME)}\s+(?P<value>[\d.]+)"
+                                          rf"(?P<percent>{re.escape(PERCENT_SIGN)})?")
 
 # Largest confusions of the last checkpoint named by the facts (pairs of a true and a predicted class, the largest
 # first), weakest classes of the first checkpoint (lowest recall first), and the most classes of the confusion grids,
@@ -177,7 +186,7 @@ def read_class_metrics(evaluation_folder: Path) -> List[Dict[str, Any]]:
     """
     with open(file=evaluation_folder / "class_metrics.csv", encoding="utf-8", newline="") as table_file:
         rows = list(csv.DictReader(table_file))
-    numeric_columns = ["precision", "recall", "f1", "roc_auc", "average_precision", "threshold_at_target_precision",
+    numeric_columns = ["precision", "recall", "f1", "roc_auc", "threshold_at_target_precision",
                        "recall_at_target_precision"]
     return [{**row, **{column: float(row[column]) if row[column] != "" else None for column in numeric_columns}}
             for row in rows]
@@ -371,7 +380,6 @@ def describe_class_metrics(run_folder: Path) -> Dict[str, Any]:
         facts.update({f"class_metrics.{rank_name}.class_name": format_class_name(class_name=row["class"]),
                       f"class_metrics.{rank_name}.report_name": row["class"],
                       f"class_metrics.{rank_name}.f1": round_fact(value=row["f1"]),
-                      f"class_metrics.{rank_name}.average_precision": round_fact(value=row["average_precision"]),
                       f"class_metrics.{rank_name}.recall_at_target_precision": round_fact(
                           value=row["recall_at_target_precision"]) if row["recall_at_target_precision"] is not None
                       else None})
@@ -387,8 +395,8 @@ def describe_class_metrics(run_folder: Path) -> Dict[str, Any]:
                              f"threshold of {row['class']}.")
         if class_threshold is None:
             never_reaching.append(format_class_name(class_name=row["class"]))
-        for column in ["samples", "precision", "recall", "f1", "roc_auc", "average_precision",
-                       "threshold_at_target_precision", "recall_at_target_precision"]:
+        for column in ["samples", "precision", "recall", "f1", "roc_auc", "threshold_at_target_precision",
+                       "recall_at_target_precision"]:
             value = row[column]
             facts[f"class_metrics.{row['class']}.{column}"] = int(value) if column == "samples" else (
                 round_fact(value=value) if value is not None else None)
@@ -415,22 +423,66 @@ def describe_class_metrics(run_folder: Path) -> Dict[str, Any]:
     return facts
 
 
+def read_top_k_accuracy_from_report(results_path: Path, iteration: int) -> float:
+    """
+    Reads the top-k accuracy of an evaluated checkpoint from its block in Results.txt, used by
+    describe_checkpoint_evaluation when the Test logs of TensorBoard hold no top-k scalar (the current
+    ClassificationTrainer prints top-k accuracy in Results.txt without logging it to TensorBoard).
+
+    Args:
+        results_path (Path): The Results.txt of the standalone evaluation.
+        iteration (int): The evaluated checkpoint iteration.
+
+    Returns:
+        float: The top-k accuracy as a rate between 0 and 1.
+
+    Raises:
+        ValueError: If Results.txt has no block for the iteration or no top-k accuracy inside that block.
+    """
+    report_text = results_path.read_text(encoding="utf-8")
+    matches = list(REPORT_BLOCK_PATTERN.finditer(string=report_text))
+    matching_positions = [match_index for match_index, match in enumerate(matches)
+                          if int(match.group("iteration")) == iteration]
+    if not matching_positions:
+        raise ValueError(f"{results_path} has no block of iteration {iteration}.")
+
+    # Last block of the iteration, matching the latest standalone evaluation of that checkpoint
+    block_position = matching_positions[-1]
+    block_start = matches[block_position].start()
+    block_end = matches[block_position + 1].start() if block_position + 1 < len(matches) else len(report_text)
+    metric_match = TOP_K_REPORT_PATTERN.search(string=report_text[block_start:block_end])
+    if metric_match is None:
+        raise ValueError(f"The block of iteration {iteration} in {results_path} holds no {TOP_K_ACCURACY_NAME}.")
+    value = float(metric_match.group("value"))
+    return round(value / 100.0, PERCENT_DECIMALS + 2) if metric_match.group("percent") is not None else value
+
+
 def describe_headline_metrics(run_folder: Path) -> Dict[str, Any]:
     """
     Gives the headline metrics of every evaluated checkpoint, read from the Test logs of TensorBoard (the values of
-    the report blocks of Results.txt), and the size of the predictions file of the last checkpoint (its rows and the
-    megabytes of the CSV, whose reduced copy in the snapshots gives the same numbers).
+    the report blocks of Results.txt, decoded across both the current 'Test/' tags and the plain tags of older runs),
+    and the size of the predictions file of the last checkpoint (its rows and the megabytes of the CSV, whose reduced
+    copy in the snapshots gives the same numbers).
 
     Args:
         run_folder (Path): The folder of the classification run.
 
     Returns:
         Dict[str, Any]: The facts, named headline.* and predictions_file.*.
+
+    Raises:
+        FileNotFoundError: If the Tensorboard/Test folder is missing.
+        KeyError: If a headline metric is missing from the Test logs.
     """
+    test_folder = run_folder / "Tensorboard" / "Test"
+    if not test_folder.is_dir():
+        raise FileNotFoundError(f"Missing TensorBoard Test folder {test_folder}.")
+    test_curves = read_test_curves(test_folder=test_folder)
     facts = {}
-    for metric_tag, fact_name in HEADLINE_METRICS.items():
-        iterations, values = read_scalars(log_folder=run_folder / "Tensorboard" / "Test", tag=metric_tag)
-        for iteration, value in zip(iterations, values):
+    for metric_name, fact_name in HEADLINE_METRICS.items():
+        if metric_name not in test_curves:
+            raise KeyError(f"No scalar {metric_name!r} in {test_folder}, whose curves are {sorted(test_curves)}.")
+        for iteration, value in sorted(test_curves[metric_name].items()):
             facts[f"headline.iteration_{int(iteration)}.{fact_name}"] = round_fact(value=value)
 
     # Rows of the predictions file: one per test image under its header line
@@ -445,7 +497,9 @@ def describe_headline_metrics(run_folder: Path) -> Dict[str, Any]:
 def describe_checkpoint_evaluation(evaluation_folder: Path) -> Dict[str, Any]:
     """
     Gives the headline metrics of the standalone evaluation of the last checkpoint, read from its Test logs of
-    TensorBoard, the values of the report block of its Results.txt that the report scene shows.
+    TensorBoard (with its top-k accuracy read from TensorBoard when present, or from Results.txt when evaluated by the
+    current trainer that omits top-k from TensorBoard scalars), the values of the report block of its Results.txt that
+    the report scene shows.
 
     Args:
         evaluation_folder (Path): The '<run>/Checkpoint_Evaluation' folder of the classification run.
@@ -454,15 +508,32 @@ def describe_checkpoint_evaluation(evaluation_folder: Path) -> Dict[str, Any]:
         Dict[str, Any]: The facts, named checkpoint_evaluation.*, with the evaluated iteration.
 
     Raises:
+        FileNotFoundError: If the Tensorboard/Test folder is missing.
+        KeyError: If a headline metric is missing from the Test logs.
         ValueError: If the evaluation does not hold LAST_ITERATION alone.
     """
+    test_folder = evaluation_folder / "Tensorboard" / "Test"
+    if not test_folder.is_dir():
+        raise FileNotFoundError(f"Missing TensorBoard Test folder {test_folder}.")
+    test_curves = read_test_curves(test_folder=test_folder)
     facts = {"checkpoint_evaluation.iteration": LAST_ITERATION}
-    for metric_tag, fact_name in HEADLINE_METRICS.items():
-        iterations, values = read_scalars(log_folder=evaluation_folder / "Tensorboard" / "Test", tag=metric_tag)
-        if iterations.tolist() != [LAST_ITERATION]:
-            raise ValueError(f"The standalone evaluation {evaluation_folder} logs {metric_tag} at the iterations "
-                             f"{iterations.tolist()}, expected [{LAST_ITERATION}] alone.")
-        facts[f"checkpoint_evaluation.{fact_name}"] = round_fact(value=values[0])
+    for metric_name, fact_name in HEADLINE_METRICS.items():
+        if metric_name not in test_curves:
+            raise KeyError(f"No scalar {metric_name!r} in {test_folder}, whose curves are {sorted(test_curves)}.")
+        iterations = sorted(test_curves[metric_name])
+        if iterations != [LAST_ITERATION]:
+            raise ValueError(f"The standalone evaluation {evaluation_folder} logs {metric_name} at the iterations "
+                             f"{iterations}, expected [{LAST_ITERATION}] alone.")
+        facts[f"checkpoint_evaluation.{fact_name}"] = round_fact(value=test_curves[metric_name][LAST_ITERATION])
+
+    # Top-k accuracy: exact TensorBoard scalar when logged by older runs, otherwise parsed from Results.txt
+    if TOP_K_ACCURACY_NAME in test_curves and LAST_ITERATION in test_curves[TOP_K_ACCURACY_NAME]:
+        facts["checkpoint_evaluation.top_k_accuracy"] = round_fact(
+            value=test_curves[TOP_K_ACCURACY_NAME][LAST_ITERATION])
+    else:
+        facts["checkpoint_evaluation.top_k_accuracy"] = round_fact(
+            value=read_top_k_accuracy_from_report(results_path=evaluation_folder / "Results.txt",
+                                                  iteration=LAST_ITERATION))
     return facts
 
 

@@ -27,6 +27,7 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
                                                 read_tutorial_sources, register_fonts, round_fact, save_figure,
                                                 style_chart_panel)
 from tutorials.figures.foundations.training_curves import read_scalars, smooth_values
+from vision_training.evaluation.evaluation_curves import read_test_curves
 from vision_training.evaluation.report_formatting import format_percentage, format_percentage_tick
 
 # Iterations compared: the length of the variants, and the window of the last iterations averaged
@@ -104,20 +105,30 @@ def describe_run(run_folder: Path) -> Dict[str, Any]:
             and 'test_accuracy' of the first evaluation.
 
     Raises:
-        ValueError: If the run stops before COMPARED_ITERATIONS.
+        FileNotFoundError: If the Tensorboard/Test folder is missing.
+        KeyError: If the Test logs hold no Accuracy curve.
+        ValueError: If the run stops before COMPARED_ITERATIONS or has no test evaluation.
     """
     iterations, accuracies = read_scalars(log_folder=run_folder / "Tensorboard" / "Validation", tag="Accuracy")
     kept = iterations <= COMPARED_ITERATIONS
     if iterations[kept].max() < COMPARED_ITERATIONS:
         raise ValueError(f"The validation logs of {run_folder} stop at iteration {iterations.max()}, before "
                          f"{COMPARED_ITERATIONS}.")
-    test_iterations, test_accuracies = read_scalars(log_folder=run_folder / "Tensorboard" / "Test", tag="Accuracy")
+
+    # Test accuracy read through read_test_curves, which accepts both current 'Test/Accuracy' and legacy 'Accuracy'
+    test_folder = run_folder / "Tensorboard" / "Test"
+    if not test_folder.is_dir():
+        raise FileNotFoundError(f"Missing TensorBoard Test folder {test_folder}.")
+    test_curves = read_test_curves(test_folder=test_folder)
+    if "Accuracy" not in test_curves or not test_curves["Accuracy"]:
+        raise KeyError(f"No Accuracy curve in {test_folder}, whose curves are {sorted(test_curves)}.")
+    first_test_iteration = min(test_curves["Accuracy"])
     last_window = kept & (iterations > COMPARED_ITERATIONS - AVERAGED_LAST_ITERATIONS)
     return {"learning_rate": float(read_run_configuration(run_folder=run_folder)["ExperimentConfiguration"]
                                    ["learning_rate"]),
             "iterations": iterations[kept], "accuracies": accuracies[kept],
-            "last_mean": float(accuracies[last_window].mean()), "test_iteration": int(test_iterations[0]),
-            "test_accuracy": float(test_accuracies[0])}
+            "last_mean": float(accuracies[last_window].mean()), "test_iteration": int(first_test_iteration),
+            "test_accuracy": float(test_curves["Accuracy"][first_test_iteration])}
 
 
 def make_learning_rate_figure(output_folder: Path, experiments_folder: Path, run_folder: Path) -> Dict[str, Any]:

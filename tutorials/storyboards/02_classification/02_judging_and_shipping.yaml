@@ -11,7 +11,8 @@
 # the synthetic shapes run of tutorial_sources.yaml (35 classes, evaluated at 500, 1000, 1500 and 2000), the classes
 # named by their role (the worst F1, the largest confusions, the weakest recalls), and the images under runs: are the
 # files its standalone evaluation of checkpoint 2000 wrote (the report block, the confusion matrix image and the
-# precision-recall curves), their boxes measured on these files.
+# precision-recall curves, evaluated before macro ROC AUC and average precision left the classification reports, which
+# the narration notes), their boxes measured on these files.
 series: classification
 series_title: "Image Classification (CLS)"
 chapter: 2
@@ -88,6 +89,9 @@ scenes:
           - {match: "Top-", sentences: [1]}
           - {match: "^   ({{classification.class_metrics.worst_1.report_name}}|{{classification.class_metrics.worst_2.report_name}}|{{classification.class_metrics.worst_3.report_name}}) ", sentences: [3]}
           - {match: "Threshold|@ P99 %|^   {{classification.class_metrics.first_never_reaching.report_name}} ", sentences: [4]}
+          # The rows of the older report that the current evaluation no longer writes: this highlight stops the
+          # reference check once the run is evaluated again, so that the sentence describing them is removed
+          - {match: "Macro ROC AUC|Average", sentences: [6]}
       - {type: text, position: [880, 660], text: "Checkpoint_Evaluation/Results.txt: one block per evaluated checkpoint · in the console, the same block with the headline rates as badges, red to green", font: diagram_small, colour: dim, anchor: mm, highlight: [2]}
       - {type: text, position: [880, 705], text: "rates in percent · next in the block: a Per Class Recall table with every {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval (Clopper-Pearson)", font: diagram_small, colour: dim, anchor: mm, appear: 5, highlight: [5]}
     narration:
@@ -97,6 +101,7 @@ scenes:
       - "With the per class report, every class gets its row, its precision, recall, F1 and ROC AUC written in the colour of their rate, the worst F1 first: {{classification.class_metrics.worst_1.class_name}}, {{classification.class_metrics.worst_2.class_name}} and {{classification.class_metrics.worst_3.class_name}}."
       - "The last two columns give the threshold reaching a precision of {{classification.class_metrics.target_precision:percent_label}} and the recall it keeps, a dash when that precision is never reached, as for {{classification.class_metrics.first_never_reaching.class_name}}."
       - "Every rate is written as a percentage, and a per class recall table follows in the block, the worst recall first, with the exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} confidence interval of every recall over the test images of its class."
+      - "A new evaluation no longer writes the macro ROC AUC, the macro average precision and the average precision column of this older report; the ROC AUC of every class stays in the table."
 
   - kind: html
     page: diagram
@@ -190,7 +195,7 @@ scenes:
       - "The precision recall curve of every class sweeps that threshold; the dotted line is the target precision, and every dot the threshold reaching it."
       - "The curves of the quadrilaterals, {{classification.class_metrics.worst_1.class_name}} among them, stay low whatever the threshold, since the other quadrilaterals get high probabilities of their class; the ROC curves, saved next to them, read the same way."
       - "The axes and the target precision are written as percentages, and precision recall thresholds png, saved next to these curves, zooms on these dots and writes every threshold in the colour of its curve."
-      - "These curve images stay in the evaluation folder, out of TensorBoard, whose sections they would crowd."
+      - "These curve images stay in the evaluation folder, out of TensorBoard, whose sections they would crowd; the average precision above each panel of this older image is no longer drawn by the current evaluation."
 
   - kind: image
     title: "Probabilities of right and wrong predictions"

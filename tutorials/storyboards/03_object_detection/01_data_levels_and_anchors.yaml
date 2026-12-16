@@ -496,13 +496,13 @@ scenes:
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation"}
       - {role: comment, text: "# {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations}} iterations as shipped; run shown: block {{object_detection.run.added_level}} added, anchors {{object_detection.run.smallest_anchor}} to {{object_detection.run.largest_anchor}}"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml\""}
-      - {role: comment, text: "# A checkpoint evaluated again: the run folder and the iteration as arguments"}
+      - {role: comment, text: "# The last checkpoint evaluated again (or --iteration <n> / all)"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
       - "Assuming you would like to reproduce the run, generate the data set of the instance masks with the synthetic data set script, given the instance segmentation task as an argument."
       - "The training takes the synthetic detection configuration, which stops at {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations:words}} iterations; the run shown adds block {{object_detection.run.added_level}} and the {{object_detection.run.added_scale}} pixel scale to it."
       - "Planned for {{object_detection.run.planned_iterations:words}} iterations, it was stopped after its evaluation at {{object_detection.run.checkpoint_iteration:words}}."
-      - "The evaluation script evaluates any checkpoint again, given the run folder and the iteration as arguments."
+      - "The evaluation script evaluates the last checkpoint again from the run folder alone, or another iteration with its iteration argument."
 
   - kind: summary
     title: "Recap"
@@ -514,7 +514,7 @@ scenes:
       - {text: "COCO bbox [x, y, w, h] to corners; background added as class {{object_detection.data.background_class}}", sentences: [1]}
       - {text: "Blocks {{object_detection.run.level_names_text}}: strides {{object_detection.inference.level_4.stride}}, {{object_detection.inference.level_5.stride}}, {{object_detection.inference.level_6.stride}}, {{object_detection.inference.level_7.stride}}", sentences: [2]}
       - {text: "{{object_detection.inference.level_5.anchors_per_cell}} or {{object_detection.inference.level_7.anchors_per_cell}} anchors per cell, {{object_detection.inference.anchor_total:,}} in all, centred on the cell corners", sentences: [3]}
-      - {text: "anchor_recall.csv: {{object_detection.anchor_recall.all.recall_all_levels:percent}} of the objects, {{object_detection.anchor_recall.under_1_16.recall_all_levels:percent}} {{object_detection.anchor_recall.under_1_16.name}} of the side", sentences: [4]}
+      - {text: "anchor_recall.csv: {{object_detection.anchor_recall.all.recall_all_levels:percent}} of the objects, {{object_detection.anchor_recall.under_1_16.recall_all_levels:percent}} {{object_detection.anchor_recall.under_1_16.name}}", sentences: [4]}
       - {text: "Proposals ({{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.proposal_selection}}): top-k and NMS {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.nms_iou_threshold}}, then {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.training.post_nms_proposals}} or {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.inference.post_nms_proposals}} kept", sentences: [5]}
       - {text: "Per level against joint on the benchmark: every slot real, {{object_detection.proposal_selection.lead:points}} of mAP", sentences: [6]}
     narration:

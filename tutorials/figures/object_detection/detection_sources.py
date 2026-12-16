@@ -17,6 +17,8 @@ series show the same image and objects.
 import functools
 import json
 import re
+import shutil
+import tempfile
 
 import numpy
 import torch
@@ -28,14 +30,16 @@ from typing import Any, Dict, List, Tuple
 
 from tutorial_builder.layout import MONOSPACE_FONT_PATH, SANS_SEMIBOLD_FONT_PATH
 from tutorial_builder.figure_context import read_thread_count
+from tutorials.figures.figure_utilities import is_snapshot_folder, replace_recorded_placeholders
+from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.data.preprocessing import compute_image_window, read_image
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
 from vision_training.evaluation.detection.object_sizes import OBJECT_SIZE_NAMES
 from vision_training.evaluation.report_formatting import CONFUSION_MATRIX_NOTE_TITLE, PERCENT_SIGN
-from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.models.model_loading import load_trained_model
 from vision_training.models.model_registry import MODEL_DTYPE, TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
+from vision_training.tracking.tensorboard_tags import read_test_scalar_name, read_training_name
 from vision_training.trainers.checkpointing import get_checkpoint_path
 
 # Test image followed by both series, the first of the eight sample images of every evaluation of both runs (both
@@ -290,8 +294,25 @@ def load_untrained_run_model(run_folder: Path) -> TaskModel:
         TaskModel: The TwoStageDetector or InstanceSegmenter of the run, with randomly initialised weights.
     """
     torch.set_num_threads(read_thread_count())
-    experiment_configuration, model_configuration = load_experiment_configuration(
-        configuration_path=run_folder / "training_configuration.yaml")
+    configuration_path = run_folder / "training_configuration.yaml"
+    configuration_text = configuration_path.read_text(encoding="utf-8")
+
+    # Replace recorded path placeholders when reading a snapshot saved with ${DATA_ROOT}/${EXPERIMENTS_ROOT}, so that
+    # snapshot builds need no .env on the build machine
+    if is_snapshot_folder(folder=run_folder) and "${" in configuration_text:
+        with tempfile.TemporaryDirectory(prefix="snapshot_model_config_") as temporary_folder:
+            temporary_directory = Path(temporary_folder)
+            temporary_configuration_path = temporary_directory / configuration_path.name
+            temporary_configuration_path.write_text(data=replace_recorded_placeholders(value=configuration_text),
+                                                    encoding="utf-8")
+            label_dictionary_path = run_folder / "label_dictionary.json"
+            if label_dictionary_path.is_file():
+                shutil.copyfile(src=label_dictionary_path, dst=temporary_directory / label_dictionary_path.name)
+            experiment_configuration, model_configuration = load_experiment_configuration(
+                configuration_path=temporary_configuration_path)
+    else:
+        experiment_configuration, model_configuration = load_experiment_configuration(
+            configuration_path=configuration_path)
 
     # Model class of the task of the run, built as load_trained_model builds it, without loading any weights
     model_class = TASK_MODEL_CLASSES[experiment_configuration["task"]]
@@ -302,26 +323,38 @@ def load_untrained_run_model(run_folder: Path) -> TaskModel:
 def read_scalar_series(log_folder: Path, tag: str) -> Tuple[numpy.ndarray, numpy.ndarray]:
     """
     Reads every value of one scalar of a TensorBoard log folder of a run (Train, Test or Test_EMA), the curve
-    TensorBoard draws.
+    TensorBoard draws, accepting both the plain names of older snapshots ('Total Loss', 'mAP@0.5/area') and the
+    sectioned tags written by the current code ('Loss/Total', 'Test mAP@0.5/area') through read_training_name and
+    read_test_scalar_name.
 
     Args:
         log_folder (Path): The log folder.
-        tag (str): The scalar, e.g. "Total Loss" or "mAP@0.5/area".
+        tag (str): The plain scalar name, e.g. "Total Loss" or "mAP@0.5/area".
 
     Returns:
         Tuple[numpy.ndarray, numpy.ndarray]: The iterations and the values.
 
     Raises:
         FileNotFoundError: If the log folder is missing.
-        KeyError: If the folder has no such scalar.
+        KeyError: If the folder has no matching scalar.
     """
     if not log_folder.is_dir():
         raise FileNotFoundError(f"No TensorBoard log folder {log_folder}.")
     accumulator = EventAccumulator(path=str(log_folder), size_guidance={"scalars": 0})
     accumulator.Reload()
-    if tag not in accumulator.Tags()["scalars"]:
-        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {accumulator.Tags()['scalars']}.")
-    events = accumulator.Scalars(tag)
+
+    # Match exact tags and current sectioned tags ('Loss/...', 'Test/...', 'Test <group>/...'), keeping the later event
+    # if a resumed run wrote both names for the same iteration
+    available_tags = accumulator.Tags()["scalars"]
+    matching_tags = [scalar_tag for scalar_tag in available_tags if tag in {
+        scalar_tag, read_training_name(tag=scalar_tag), read_test_scalar_name(tag=scalar_tag)}]
+    if not matching_tags:
+        raise KeyError(f"No scalar {tag!r} in {log_folder}, whose scalars are {available_tags}.")
+    events = [event for scalar_tag in matching_tags for event in accumulator.Scalars(tag=scalar_tag)]
+    if len(matching_tags) > 1:
+        values_by_step = {event.step: event.value for event in sorted(events, key=lambda event: event.wall_time)}
+        steps = sorted(values_by_step)
+        return numpy.array(steps), numpy.array([values_by_step[step] for step in steps])
     return numpy.array([event.step for event in events]), numpy.array([event.value for event in events])
 
 

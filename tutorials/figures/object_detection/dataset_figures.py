@@ -208,7 +208,7 @@ def read_anchor_recall(run_folder: Path, image_size: int) -> Dict[str, Any]:
         for column in columns:
             facts[f"anchor_recall.{row_key}.{column}"] = round_fact(value=float(rows[row_key][column]))
 
-    # Name of every size and its sides in pixels at the network input of the run, e.g. "1/16 to 1/8" and "32 to 64",
+    # Name of every size and its sides in pixels at the network input of the run, e.g. "Small" and "32-64",
     # with the side below which an object is in the size, none for the last size, open above
     for size_key, size_name in OBJECT_SIZE_NAMES.items():
         facts[f"anchor_recall.{size_key}.name"] = size_name

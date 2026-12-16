@@ -104,14 +104,14 @@ scenes:
     lines:
       - {role: comment, text: "# One shape per {{classification.generator.image_size}} pixel image: its task as argument, its folder under DATA_ROOT"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification"}
-      - {role: comment, text: "# Training on the folders and mapping file under DATA_ROOT, then any checkpoint scored again"}
+      - {role: comment, text: "# Training on the folders and mapping file under DATA_ROOT, then the last checkpoint scored again"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_shapes.yaml\""}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
       - {role: comment, text: "# Several shapes per image, multi_label: generated with --task=multi_label_classification"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_counted_shapes.yaml\""}
     narration:
       - "With classification as its task argument, the synthetic data set script draws one shape per {{classification.generator.image_size}} pixel image, and this run trains on {{classification.data.train_images:,}} of them, of {{classification.data.class_count:words}} classes, with {{classification.data.validation_images:,}} for validation and {{classification.data.test_images:,}} for test."
-      - "The training takes the synthetic configuration, whose folders and mapping file are those the generator wrote under the data root, and the evaluate checkpoint script scores any checkpoint again, saving its error images by default."
+      - "The training takes the synthetic configuration, whose folders and mapping file are those the generator wrote under the data root, and the evaluate checkpoint script scores the last checkpoint again from the run folder alone, or a chosen iteration, saving its error images by default."
       - "To try the multi label mode, the generator given the multi label classification task draws {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#LABELLING_MINIMUM_OBJECTS:words}} to {{classification.generator.multi_label_maximum_objects:words}} shapes per image, each labelled with the distinct classes of its shapes, for the counted shapes configuration."
 
   - kind: html
@@ -308,12 +308,12 @@ scenes:
       - {type: box, box: [960, 40, 1740, 180], text: "teacher: a trained run, null for none\nthe student learns its probabilities\nas well as the labels", font: diagram_small, outline: blue, appear: 0, highlight: [0]}
       - {type: box, box: [960, 210, 1740, 350], text: "frozen, in evaluation mode\nthe same augmented images as the student\nresized to its own input size", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [960, 380, 1740, 520], text: "the same task and classes, in the same order\nthe same keep_ratio · any architecture\nany image size · refused otherwise", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
-      - {type: box, box: [960, 550, 1740, 690], text: "run name: the KD section · other settings: no token\nteacher folder read at every launch\nolder files: convert_fixed_settings.py", font: diagram_small, outline: violet, appear: 3, highlight: [3, 4]}
+      - {type: box, box: [960, 550, 1740, 690], text: "run name: KD (or KD-U) · other settings: no token\nteacher folder read at every launch\nolder files: convert_fixed_settings.py", font: diagram_small, outline: violet, appear: 3, highlight: [3, 4]}
     narration:
       - "Suppose a small classifier must work nearly as well as a large trained run: the Distillation section names that run as the teacher, and the student learns the probabilities it gives as well as the labels."
       - "The teacher runs frozen, in evaluation mode, on the same augmented images as the student, resized to its own input size, so its architecture and image size may differ."
       - "It must predict the same classes at the same indices, read from the data json of both runs, and resize its images the same way, with the same keep ratio; the launch refuses any other teacher."
-      - "The run name gets the KD section, while the teacher, the temperature, the weight and the unlabelled folder give no token, so they can change when a run resumes; the teacher folder is read at every launch, so keep it."
+      - "The run name gets the KD section, or KD-U when only the images without labels are distilled, while the teacher, the temperature, the weight and the unlabelled folder give no token, so they can change when a run resumes; the teacher folder is read at every launch, so keep it."
       - "Every classification file must hold this section, null without teacher, and the convert fixed settings script adds it to the files written before it."
 
   # The excerpt as a listing of a diagram: its 27 lines are more than a code card holds at its smallest font
