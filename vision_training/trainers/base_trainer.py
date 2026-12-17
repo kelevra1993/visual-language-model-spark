@@ -198,10 +198,10 @@ def split_weight_decay_groups(parameter_groups: List[Dict[str, Any]], model: nn.
     """
     Splits every parameter group of the optimizer (BaseTrainer.create_optimizer) into its weights, decayed by the
     weight decay of the run, and its parameters left without decay: the vectors (biases, scales and shifts of the
-    normalization layers, layer scales of the ConvNeXt layers) and the positional embeddings of the transformer
-    temporal module, whose decay pulls the feature scales and the position codes towards zero instead of regularizing.
-    Each part keeps the options of its group (its learning rate), the parameters without decay at a weight decay of 0,
-    and a part without parameters is left out.
+    normalization layers) and the positional embeddings of the transformer temporal module, whose decay pulls the
+    feature scales and the position codes towards zero instead of regularizing. Each part keeps the options of its
+    group (its learning rate), the parameters without decay at a weight decay of 0, and a part without parameters is
+    left out.
 
     Args:
         parameter_groups (List[Dict[str, Any]]): The parameter groups, each with its 'params' and optionally its own

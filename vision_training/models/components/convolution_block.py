@@ -21,9 +21,6 @@ from vision_training.models.components.squeeze_and_excitation import SqueezeAndE
 # batches being followed
 BATCH_NORMALIZATION_MOMENTUM = 0.1
 
-# Value added to the variance by the layer normalization of the "layer" feature map normalization, the PyTorch default
-LAYER_NORMALIZATION_EPSILON = 1e-5
-
 
 class ChannelLayerNormalizer(nn.Module):
     """
@@ -34,22 +31,18 @@ class ChannelLayerNormalizer(nn.Module):
     the tensor so normalization is applied across the channel dimension correctly.
     """
 
-    def __init__(self, channels: int, device: torch.device, dtype: torch.dtype,
-                 epsilon: float = LAYER_NORMALIZATION_EPSILON) -> None:
+    def __init__(self, channels: int, device: torch.device, dtype: torch.dtype) -> None:
         """
         Builds the layer normalization over the channels of a feature map, the "layer" choice of
-        'feature_map_normalization' used by every convolution block of the backbones, decoders and heads, and the
-        normalization of the ConvNeXt blocks of the backbone (models/components/convnext.py), at a smaller epsilon.
+        'feature_map_normalization' used by every convolution block of the backbones, decoders and heads.
 
         Args:
             channels (int): The number of channels in the input tensor.
             device (torch.device): The device on which to allocate the parameters.
             dtype (torch.dtype): The desired data type of returned parameters.
-            epsilon (float): The value added to the variance before its square root, LAYER_NORMALIZATION_EPSILON (the
-                PyTorch default) for the convolution blocks.
         """
         super().__init__()
-        self.normalizer = nn.LayerNorm(normalized_shape=channels, eps=epsilon, device=device, dtype=dtype)
+        self.normalizer = nn.LayerNorm(normalized_shape=channels, device=device, dtype=dtype)
 
     def forward(self, input_tensor: torch.Tensor) -> torch.Tensor:
         """

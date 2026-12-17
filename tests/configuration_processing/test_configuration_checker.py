@@ -1016,8 +1016,8 @@ def test_image_size_must_keep_every_pooled_feature_map_even(tmp_path: Path, caps
 def keep_the_fixed_settings(configuration: Dict[str, Any]) -> None:
     """
     Keeps every setting removed from the configuration files for its fixed value (top-k, artifacts, resumption,
-    diagnosis modes, mixed precision, gradient clipping norm, loaders, inception start, batch normalization
-    momentums), next to an unknown pooling of the classification head.
+    diagnosis modes, mixed precision, gradient clipping norm, loaders, inception start, ConvNeXt blocks, batch
+    normalization momentums), next to an unknown pooling of the classification head.
 
     Args:
         configuration (Dict[str, Any]): The raw classification configuration, modified in place.
@@ -1030,7 +1030,8 @@ def keep_the_fixed_settings(configuration: Dict[str, Any]) -> None:
     configuration["Optimization"]["mixed_precision"] = True
     configuration["Optimization"]["gradient_clipping_norm"] = None
     configuration["Data"]["loading"] = {"number_workers": 4, "prefetch_batches": 2}
-    configuration["Backbone"]["modules"]["inception_starting_block"] = 3
+    configuration["Backbone"]["modules"].update({"inception_starting_block": 3, "convnext": False,
+                                                 "drop_path_rate": 0.0})
     configuration["Backbone"]["normalization"]["batch_normalization_momentum"] = 0.1
     configuration["ClassificationHead"]["batch_normalization_momentum"] = 0.1
     configuration["ClassificationHead"]["global_pooling"] = "median"
@@ -1089,6 +1090,7 @@ def keep_the_former_class_layers_name(configuration: Dict[str, Any]) -> None:
       "ExperimentConfiguration.resume_training", "ExperimentConfiguration.diagnosis_modes.compute_model_size",
       "ExperimentConfiguration.diagnosis_modes.verbose", "Optimization.mixed_precision",
       "Optimization.gradient_clipping_norm", "Data.loading", "Backbone.modules.inception_starting_block",
+      "Backbone.modules.convnext", "Backbone.modules.drop_path_rate",
       "Backbone.normalization.batch_normalization_momentum",
       "ClassificationHead.batch_normalization_momentum"], "'ClassificationHead.global_pooling' must be one of"),
     ("instance_segmentation", keep_the_fixed_head_settings,
@@ -3125,143 +3127,3 @@ def test_projection_shortcuts_need_the_original_residual_placement(
     with pytest.raises(expected_exception=SystemExit):
         load_experiment_configuration(configuration_path=configuration_path)
     assert "'Backbone.modules.residual_projections' must be False when" in " ".join(capsys.readouterr().out.split())
-
-
-def set_convnext_with_inception(configuration: Dict[str, Any]) -> None:
-    """
-    Turns on the ConvNeXt blocks of the backbone with its inception modules.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": True, "inception": True})
-
-
-def set_convnext_with_pre_activation(configuration: Dict[str, Any]) -> None:
-    """
-    Turns on the ConvNeXt blocks of the backbone with the pre-activation placement of its residual shortcuts.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": True, "residual_nets": True, "residual_nets_v2": True})
-
-
-def set_convnext_with_projections(configuration: Dict[str, Any]) -> None:
-    """
-    Turns on the ConvNeXt blocks of the backbone with the projection shortcuts of its residual shortcuts.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": True, "residual_nets": True, "residual_nets_v2": False,
-                                                 "residual_projections": True})
-
-
-@pytest.mark.parametrize(argnames=("modify_function", "refused_module"),
-                         argvalues=[(set_convnext_with_inception, "inception"),
-                                    (set_convnext_with_pre_activation, "residual_nets_v2"),
-                                    (set_convnext_with_projections, "residual_projections")])
-def test_convnext_refuses_the_modules_of_the_blocks_it_replaces(tmp_path: Path, capsys: pytest.CaptureFixture,
-                                                                modify_function: Callable[[Dict[str, Any]], None],
-                                                                refused_module: str) -> None:
-    """
-    Verifies that 'Backbone.modules.convnext' is refused with the inception modules, which would start at the same
-    block, and with the pre-activation and projection variants of the residual shortcuts.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
-        modify_function (Callable[[Dict[str, Any]], None]): Function setting the refused modules.
-        refused_module (str): The module the error message names.
-    """
-    configuration_path = write_modified_configuration(temporary_directory=tmp_path, modify_function=modify_function)
-
-    with pytest.raises(expected_exception=SystemExit):
-        load_experiment_configuration(configuration_path=configuration_path)
-    assert (f"'Backbone.modules.{refused_module}' must be False when 'Backbone.modules.convnext' is True" in
-            " ".join(capsys.readouterr().out.split()))
-
-
-def set_convnext_with_two_blocks(configuration: Dict[str, Any]) -> None:
-    """
-    Turns on the ConvNeXt blocks of a backbone of two blocks, which never reaches their starting block.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [2, 32]}
-    configuration["Backbone"]["modules"]["convnext"] = True
-
-
-def set_drop_path_without_convnext(configuration: Dict[str, Any]) -> None:
-    """
-    Sets a stochastic depth in a backbone without ConvNeXt blocks.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": False, "drop_path_rate": 0.1})
-
-
-def set_drop_path_of_one(configuration: Dict[str, Any]) -> None:
-    """
-    Sets a stochastic depth dropping every branch of the last ConvNeXt layer.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 1.0})
-
-
-@pytest.mark.parametrize(argnames=("modify_function", "expected_message"), argvalues=[
-    (set_convnext_with_two_blocks, "'Backbone.modules.convnext' needs at least 3 blocks in 'Backbone.convolutions'"),
-    (set_drop_path_without_convnext, "'Backbone.modules.drop_path_rate' must be 0.0 when 'Backbone.modules.convnext' "
-                                     "is False"),
-    (set_drop_path_of_one, "'Backbone.modules.drop_path_rate' must be a number within [0, 1), got 1.0.")])
-def test_convnext_needs_its_starting_block_and_a_drop_path_rate_below_one(
-        tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None],
-        expected_message: str) -> None:
-    """
-    Verifies that the ConvNeXt blocks need a backbone reaching CONVNEXT_STARTING_BLOCK, and that the stochastic depth
-    is refused without them and at a rate of 1, which would drop every branch of the last layer.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
-        modify_function (Callable[[Dict[str, Any]], None]): Function setting the refused backbone.
-        expected_message (str): The expected error message.
-    """
-    configuration_path = write_modified_configuration(temporary_directory=tmp_path, modify_function=modify_function)
-
-    with pytest.raises(expected_exception=SystemExit):
-        load_experiment_configuration(configuration_path=configuration_path)
-    assert expected_message in " ".join(capsys.readouterr().out.split())
-
-
-def set_convnext_with_drop_path(configuration: Dict[str, Any]) -> None:
-    """
-    Turns on the ConvNeXt blocks of the backbone with a stochastic depth, the residual shortcuts and the squeeze and
-    excitation of the blocks before them kept.
-
-    Args:
-        configuration (Dict[str, Any]): The raw example configuration, modified in place.
-    """
-    configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 0.2, "residual_nets": True,
-                                                 "residual_nets_v2": False, "residual_projections": False,
-                                                 "inception": False, "squeeze_and_excite": True})
-
-
-def test_convnext_backbone_with_stochastic_depth_is_accepted(tmp_path: Path) -> None:
-    """
-    Verifies that a backbone with ConvNeXt blocks and a stochastic depth, the residual shortcuts and the squeeze and
-    excitation acting on the blocks before them, passes the configuration check.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-    """
-    configuration_path = write_modified_configuration(temporary_directory=tmp_path,
-                                                      modify_function=set_convnext_with_drop_path)
-    _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
-    assert model_configuration["Backbone"]["modules"]["convnext"] is True
-    assert model_configuration["Backbone"]["modules"]["drop_path_rate"] == 0.2

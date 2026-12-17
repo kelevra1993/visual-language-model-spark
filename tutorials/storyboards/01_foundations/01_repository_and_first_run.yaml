@@ -55,7 +55,7 @@ scenes:
       - {type: cuboid, box: [770, 330, 805, 420], depth: 42, fill: blue}
       - {type: cuboid, box: [845, 345, 870, 405], depth: 52, fill: blue}
       - {type: text, position: [665, 530], text: "One backbone design", font: diagram_bold, anchor: ma}
-      - {type: text, position: [665, 572], text: "convolution or ConvNeXt blocks,\noptional squeeze-and-excitation,\nresidual and inception modules", font: diagram_small, colour: dim, anchor: ma, align: center}
+      - {type: text, position: [665, 572], text: "convolution blocks with optional\nsqueeze-and-excitation, residual\nand inception modules", font: diagram_small, colour: dim, anchor: ma, align: center}
       - {type: arrow, points: [[330, 145], [420, 320]], colour: blue}
       - {type: arrow, points: [[330, 375], [420, 375]], colour: aqua, appear: 2}
       - {type: arrow, points: [[330, 605], [420, 430]], colour: aqua, appear: 2}

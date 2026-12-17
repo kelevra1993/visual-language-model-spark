@@ -1176,19 +1176,3 @@ def test_residual_placement_tokens(residual_nets_v2: bool, residual_projections:
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == REFERENCE_RUN_NAME.replace(
         "_SE-RES-BN-", f"_SE-{expected_token}-BN-")
-
-
-def test_convnext_token_names_the_starting_block_and_not_the_drop_path_rate() -> None:
-    """
-    Verifies the backbone token of the ConvNeXt blocks, CNX3 after the residual token, so that runs with and without
-    them never train in the same folder, and that the stochastic depth gives no token, as the dropout, so that it can
-    change between two trainings of a run.
-    """
-    experiment_configuration, model_configuration = get_reference_configurations()
-    model_configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 0.0})
-    convnext_run_name = build_run_name(experiment_configuration=experiment_configuration,
-                                       model_configuration=model_configuration)
-    assert convnext_run_name == REFERENCE_RUN_NAME.replace("_SE-RES-BN-", "_SE-RES-CNX3-BN-")
-    model_configuration["Backbone"]["modules"]["drop_path_rate"] = 0.2
-    assert build_run_name(experiment_configuration=experiment_configuration,
-                          model_configuration=model_configuration) == convnext_run_name

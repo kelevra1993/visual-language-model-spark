@@ -100,7 +100,7 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
         "input_channels", "convolutions", "last_max_pooling", "normalization.input_normalization",
         "normalization.per_sample_normalization", "normalization.feature_map_normalization", "modules.residual_nets",
         "modules.residual_nets_v2", "modules.residual_projections", "modules.inception", "modules.squeeze_and_excite",
-        "modules.convnext", "modules.drop_path_rate", "pretrained.freeze_normalization_parameters"]},
+        "pretrained.freeze_normalization_parameters"]},
 
     # 'pretrained' settings of every transferable section, with the class layer flag of the sections with class layers
     **{f"{section_name}.pretrained.{key_name}": section_tasks

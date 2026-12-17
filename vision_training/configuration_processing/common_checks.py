@@ -21,7 +21,7 @@ from vision_training.data.augmentations import (AUGMENTATION_TYPES, IMAGE_ONLY_A
                                                 SUPERVISED_AUGMENTATION_STRENGTHS)
 from vision_training.data.loaders import NUMBER_LOADER_WORKERS, PREFETCH_BATCHES
 from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
-from vision_training.models.backbones.backbone import CONVNEXT_STARTING_BLOCK, INCEPTION_STARTING_BLOCK
+from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.weight_initialization import WEIGHT_INITIALIZATIONS
 
@@ -87,6 +87,11 @@ REMOVED_SETTINGS = {
     "Backbone.modules.inception_starting_block": (f"inception modules start at block {INCEPTION_STARTING_BLOCK} "
                                                   f"(INCEPTION_STARTING_BLOCK of "
                                                   f"vision_training/models/backbones/backbone.py)", []),
+    "Backbone.modules.convnext": ("the ConvNeXt blocks were removed, far behind the residual convolution blocks when "
+                                  "trained from scratch (stage 15 of documentation/architecture_benchmarking/"
+                                  "experiment_plan.md)", []),
+    "Backbone.modules.drop_path_rate": ("the stochastic depth only acted on the ConvNeXt blocks, removed with them",
+                                        []),
     **{key_path: (f"the batch normalization of the {component_name} follows its batch statistics with a momentum of "
                   f"{BATCH_NORMALIZATION_MOMENTUM} (BATCH_NORMALIZATION_MOMENTUM)", [])
        for key_path, component_name in FIXED_MOMENTUM_COMPONENTS.items()},
@@ -419,8 +424,7 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
                                              "Backbone.normalization.per_sample_normalization",
                                              "Backbone.modules.squeeze_and_excite", "Backbone.modules.residual_nets",
                                              "Backbone.modules.residual_nets_v2",
-                                             "Backbone.modules.residual_projections", "Backbone.modules.inception",
-                                             "Backbone.modules.convnext"])
+                                             "Backbone.modules.residual_projections", "Backbone.modules.inception"])
 
     # The pre-activation placement is a placement of the residual shortcuts
     residual_nets = get_configuration_value(configuration=model_configuration,
@@ -438,33 +442,6 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
         errors.append("'Backbone.modules.residual_projections' must be False when 'Backbone.modules.residual_nets' is "
                       "False or 'Backbone.modules.residual_nets_v2' is True: the projection shortcuts are made for "
                       "the residual shortcuts of the original placement.")
-
-    # The ConvNeXt blocks replace the blocks from CONVNEXT_STARTING_BLOCK, where the inception modules would start,
-    # the blocks before them keeping the original residual shortcuts only
-    convnext = get_configuration_value(configuration=model_configuration, key_path="Backbone.modules.convnext")
-    inception = get_configuration_value(configuration=model_configuration, key_path="Backbone.modules.inception")
-    if convnext is True:
-        for key_name, key_value in [("inception", inception), ("residual_nets_v2", residual_nets_v2),
-                                    ("residual_projections", residual_projections)]:
-            if key_value is True:
-                errors.append(f"'Backbone.modules.{key_name}' must be False when 'Backbone.modules.convnext' is True: "
-                              f"the ConvNeXt blocks replace the convolution blocks from block "
-                              f"{CONVNEXT_STARTING_BLOCK}, the blocks before them keeping the plain or original "
-                              f"residual layers.")
-        if number_blocks < CONVNEXT_STARTING_BLOCK:
-            errors.append(f"'Backbone.modules.convnext' needs at least {CONVNEXT_STARTING_BLOCK} blocks in "
-                          f"'Backbone.convolutions', the ConvNeXt blocks starting at block {CONVNEXT_STARTING_BLOCK}, "
-                          f"got {number_blocks}.")
-
-    # Stochastic depth of the ConvNeXt layers, the drop probability of the last one, without effect on other blocks
-    drop_path_rate = get_configuration_value(configuration=model_configuration,
-                                             key_path="Backbone.modules.drop_path_rate")
-    if isinstance(drop_path_rate, bool) or not isinstance(drop_path_rate, (int, float)) or \
-            not 0.0 <= drop_path_rate < 1.0:
-        errors.append(f"'Backbone.modules.drop_path_rate' must be a number within [0, 1), got {drop_path_rate!r}.")
-    elif drop_path_rate > 0.0 and convnext is False:
-        errors.append(f"'Backbone.modules.drop_path_rate' must be 0.0 when 'Backbone.modules.convnext' is False: the "
-                      f"stochastic depth only drops the branches of the ConvNeXt layers, got {drop_path_rate!r}.")
 
     # Feature map normalization strategy of the convolution blocks
     feature_map_normalization = get_configuration_value(configuration=model_configuration,
@@ -491,6 +468,7 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
 
     # Inception modules start at block INCEPTION_STARTING_BLOCK, which the backbone must reach, and need output
     # channels that are multiples of 8
+    inception = get_configuration_value(configuration=model_configuration, key_path="Backbone.modules.inception")
     if inception is True and not malformed_blocks and list(convolutions.keys()) == expected_block_keys:
         if number_blocks < INCEPTION_STARTING_BLOCK:
             errors.append(f"'Backbone.modules.inception' needs at least {INCEPTION_STARTING_BLOCK} blocks in "
@@ -609,11 +587,10 @@ def check_pretrained_configuration(model_configuration: Dict[str, Any], section_
             errors.append("'Backbone.pretrained.freeze_normalization_parameters' must be False when "
                           "'Backbone.pretrained.freeze' is True: a frozen backbone already keeps every parameter "
                           "fixed.")
-        convnext = get_configuration_value(configuration=model_configuration, key_path="Backbone.modules.convnext")
-        if feature_map_normalization == "none" and convnext is not True:
+        if feature_map_normalization == "none":
             errors.append("'Backbone.pretrained.freeze_normalization_parameters' must be False when "
-                          "'Backbone.normalization.feature_map_normalization' is 'none' without "
-                          "'Backbone.modules.convnext': the backbone has no normalization layer.")
+                          "'Backbone.normalization.feature_map_normalization' is 'none': the backbone has no "
+                          "normalization layer.")
     return errors
 
 

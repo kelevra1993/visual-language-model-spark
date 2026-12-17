@@ -28,8 +28,7 @@ from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
-    BACKBONE_RESIDUAL_PROJECTIONS_LINES, DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES,
-    BACKBONE_CONVNEXT_LINES, BACKBONE_DROP_PATH_RATE_LINES)
+    BACKBONE_RESIDUAL_PROJECTIONS_LINES, DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -72,8 +71,6 @@ Backbone:
   modules:
     residual_projections: False
     inception: False
-    convnext: False
-    drop_path_rate: 0.0
 
     # Block from which inception modules replace the plain convolutions
     inception_starting_block: 3
@@ -99,8 +96,6 @@ Backbone:
   modules:
     residual_projections: False
     inception: False
-    convnext: False
-    drop_path_rate: 0.0
 
     squeeze_and_excite: True
 """
@@ -1519,8 +1514,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'Backbone.modules.convnext' of every task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_convnext"
+    # The default names the latest conversion, the removal of the 'Backbone.modules.convnext' of every task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_convnext_removal"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1783,8 +1778,7 @@ def test_conversion_adds_the_residual_projections_to_the_backbone_modules(tmp_pa
     configuration_path = tmp_path / "configuration.yaml"
     original_text = add_distillation_section(configuration_text=(
         f"ExperimentConfiguration:\n  task: {task}\nBackbone:\n  modules:\n    residual_nets: True\n"
-        f"    residual_nets_v2: False\n\n    inception: False\n    convnext: False\n    drop_path_rate: 0.0\n") +
-        NECK_SECTION_TEXT * (task == "object_detection"),
+        f"    residual_nets_v2: False\n\n    inception: False\n") + NECK_SECTION_TEXT * (task == "object_detection"),
         task=task)
     converted_text = add_required_settings(configuration_text=original_text, task=task,
                                            configuration_path=configuration_path)
@@ -1798,29 +1792,36 @@ def test_conversion_adds_the_residual_projections_to_the_backbone_modules(tmp_pa
                          configuration_path=configuration_path)
 
 
-@pytest.mark.parametrize(argnames="task", argvalues=["classification", "object_detection"])
-def test_conversion_adds_the_convnext_settings_to_the_backbone_modules(tmp_path: Path, task: str) -> None:
+# Lines of the two removed ConvNeXt settings, off, as the configuration files held them from 2026-12-13 to 2026-12-17
+BACKBONE_CONVNEXT_TEXT = (
+    "    # ConvNeXt blocks (https://arxiv.org/abs/2201.03545) from block 3: 7x7 depthwise convolution, layer norm,\n"
+    "    # 4x inverted bottleneck, GELU, layer scale. No inception, residual_nets_v2 or residual_projections; CNX3 "
+    "token.\n"
+    "    convnext: False\n\n"
+    "    # Stochastic depth of the ConvNeXt layers, ramped from 0 to this rate at the last layer; 0.0 without "
+    "convnext.\n"
+    "    drop_path_rate: 0.0\n\n")
+
+
+def test_conversion_removes_the_convnext_settings(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies that the conversion writes 'convnext: False' then 'drop_path_rate: 0.0', with their comment lines, right
-    after 'inception' in the backbone modules of a file of any task written before them, its runs having convolution
-    blocks only, and that the check refuses a converted file lacking them.
+    Verifies that the conversion removes 'convnext' and 'drop_path_rate', off, with their comment lines, from the
+    files holding them, so that their runs load again, and that a file of a run with ConvNeXt blocks, which the code
+    no longer builds, is reported and left as it was.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
-        task (str): The task of the converted file.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
     """
-    configuration_path = tmp_path / "configuration.yaml"
-    original_text = add_distillation_section(configuration_text=(
-        f"ExperimentConfiguration:\n  task: {task}\nBackbone:\n  modules:\n    residual_nets: True\n"
-        f"    residual_nets_v2: False\n    residual_projections: False\n    inception: False\n\n"
-        f"    squeeze_and_excite: True\n") + NECK_SECTION_TEXT * (task == "object_detection"), task=task)
-    converted_text = add_required_settings(configuration_text=original_text, task=task,
-                                           configuration_path=configuration_path)
-    added_text = "".join(f"    {line}\n" for line in BACKBONE_CONVNEXT_LINES + BACKBONE_DROP_PATH_RATE_LINES)
-    assert converted_text == original_text.replace("inception: False\n", "inception: False\n" + added_text)
-    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
-                            configuration_path=configuration_path) == []
-    with pytest.raises(expected_exception=ValueError,
-                       match=r"Backbone\.modules\.convnext, Backbone\.modules\.drop_path_rate\.$"):
-        check_conversion(original_text=original_text, converted_text=original_text, task=task,
-                         configuration_path=configuration_path)
+    expected_text = CONVERTED_CLASSIFICATION_TEXT
+    original_text = expected_text.replace("    squeeze_and_excite: True\n",
+                                          f"{BACKBONE_CONVNEXT_TEXT}    squeeze_and_excite: True\n")
+    convnext_text = original_text.replace("convnext: False\n", "convnext: True\n")
+    (tmp_path / "run-1.yaml").write_text(data=convnext_text, encoding="utf-8")
+    (tmp_path / "run-2.yaml").write_text(data=original_text, encoding="utf-8")
+    converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[tmp_path], write_files=True,
+                                             backup_suffix=DEFAULT_BACKUP_SUFFIX)
+    assert converted_paths == [tmp_path / "run-2.yaml"]
+    assert (tmp_path / "run-2.yaml").read_text(encoding="utf-8") == expected_text
+    assert (tmp_path / "run-1.yaml").read_text(encoding="utf-8") == convnext_text
+    assert "Backbone.modules.convnext True" in capsys.readouterr().out

@@ -752,8 +752,7 @@ def compute_model_facts(run_folder: Path, iteration: int) -> Dict[str, Any]:
     parameters = count_model_parameters(model=model)
     padding_zero_vectors = (frame_features.abs().sum(dim=2) == 0).sum(dim=1).tolist()
 
-    # Blocks of the backbone holding at least one residual addition (works for ConvolutionBlock, residual projections
-    # and ConvNeXtBlock alike via count_residual_additions)
+    # Blocks of the backbone holding at least one residual addition, with or without residual projections
     residual_blocks = [block_index + 1 for block_index, block in enumerate(model.backbone.convolution_blocks)
                        if block.count_residual_additions() > 0]
     return {"model.backbone_channels": int(backbone_maps.shape[1]),

@@ -37,7 +37,6 @@ from vision_training.deployment.export_specifications import (FRAME_OUTPUT_TASKS
                                                               convert_outputs_to_numpy, create_random_inputs,
                                                               get_export_specification, match_detections)
 from vision_training.deployment.input_contract import write_onnx_input_contract
-from vision_training.models.components.convnext import ConvNeXtBlock
 from vision_training.models.model_registry import TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
 from tests.models.instance_segmentation.test_instance_segmenter import MIXED_MASK_HEAD_SETTINGS
@@ -70,12 +69,11 @@ HALF_PRECISION_TIED_CUT_TASKS = ["object_detection", "instance_segmentation"]
 
 
 def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optional[str], global_pooling: str,
-                     pre_activation: bool = False, convnext: bool = False) -> TaskModel:
+                     pre_activation: bool = False) -> TaskModel:
     """
     Builds a small untrained model of a task on the CPU, in evaluation mode, with seeded weights: bidirectional
     recurrent modules, a causal transformer for the sequence labeller, the selection settings of the frame selector,
-    and a keypoint head with its higher resolution branch giving heatmaps and tags of a trained scale, its backbone
-    with ConvNeXt blocks when asked.
+    and a keypoint head with its higher resolution branch giving heatmaps and tags of a trained scale.
 
     Args:
         task (str): "classification", "semantic_segmentation", "sequence_classification", "sequence_labelling",
@@ -87,8 +85,6 @@ def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optio
             classifier only.
         pre_activation (bool): Whether the residual shortcuts of the backbone of the classifier use the pre-activation
             placement (residual_nets_v2).
-        convnext (bool): Whether the backbone uses ConvNeXt blocks from CONVNEXT_STARTING_BLOCK, with a stochastic
-            depth, the identity of the evaluation mode the exports trace.
 
     Returns:
         TaskModel: The model of the task.
@@ -118,8 +114,6 @@ def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optio
         configuration["TemporalModel"]["causal"] = task == "sequence_labelling" and temporal_type == "transformer"
         configuration["Selection"] = {"unselected_category": "unselected", "decoding": "hungarian",
                                       "frames_per_class": 1, "selection_loss_weight": 1.0}
-    if convnext:
-        configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 0.1})
     # Build the model of the task in evaluation mode, so that the exports trace its inference behaviour
     model = TASK_MODEL_CLASSES[task](configuration=configuration, device=device, dtype=dtype).eval()
 
@@ -132,24 +126,16 @@ def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optio
     return model
 
 
-@pytest.mark.parametrize(argnames=("task", "temporal_type", "fusion_type", "global_pooling", "pre_activation",
-                                   "convnext"),
-                         argvalues=[("sequence_comparison", "gru", "cross_attention", "average", False, False),
-                                    ("classification", None, None, "flatten", False, True),
-                                    ("semantic_segmentation", None, None, "average", False, True),
-                                    ("sequence_labelling", "transformer", None, "average", False, True),
-                                    ("frame_selection", "gru", None, "average", False, True),
-                                    ("self_supervised", None, None, "average", False, True),
-                                    ("keypoint_detection", None, None, "average", False, True)])
+@pytest.mark.parametrize(argnames=("task", "temporal_type", "fusion_type", "global_pooling", "pre_activation"),
+                         argvalues=[("sequence_comparison", "gru", "cross_attention", "average", False)])
 def test_exports_match_the_eager_model(tmp_path: Path, task: str, temporal_type: Optional[str],
-                                       fusion_type: Optional[str], global_pooling: str, pre_activation: bool,
-                                       convnext: bool) -> None:
+                                       fusion_type: Optional[str], global_pooling: str, pre_activation: bool) -> None:
     """
     Verifies the TorchScript and ONNX exports of the inference model of the recurrent comparison model with cross
-    attention, and of the models of the other tasks with ConvNeXt blocks in their backbone: both keep the input names
-    of the specification and reproduce the eager outputs on a batch of another size than the traced one and with other
-    numbers of frames, so that Triton can batch requests and receive sequences of any length. The before and after
-    members of the comparison model are checked with different numbers of frames.
+    attention: both keep the input names of the specification and reproduce the eager class probabilities on a batch
+    of another size than the traced one and with other numbers of frames, so that Triton can batch requests and
+    receive sequences of any length. The before and after members of the comparison model are checked with different
+    numbers of frames.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -159,15 +145,12 @@ def test_exports_match_the_eager_model(tmp_path: Path, task: str, temporal_type:
         fusion_type (Optional[str]): The fusion of the members of the comparison model, None for the other tasks.
         global_pooling (str): The reduction of the final feature map of the model.
         pre_activation (bool): Whether the classifier uses pre-activation residual shortcuts.
-        convnext (bool): Whether the backbone uses ConvNeXt blocks.
     """
     hide_known_export_warnings()
     inference_model = build_inference_model(task=task, model=build_test_model(task=task, temporal_type=temporal_type,
                                                                               fusion_type=fusion_type,
                                                                               global_pooling=global_pooling,
-                                                                              pre_activation=pre_activation,
-                                                                              convnext=convnext))
-    assert any(isinstance(module, ConvNeXtBlock) for module in inference_model.modules()) == convnext
+                                                                              pre_activation=pre_activation))
     specification = get_export_specification(task=task, inference_model=inference_model)
     example_inputs = create_random_inputs(specification=specification, shape_name="example_shape",
                                           maximum_batch_size=TEST_MAXIMUM_BATCH_SIZE, device=torch.device("cpu"),
@@ -456,51 +439,6 @@ def test_exports_keep_the_region_proposal_and_detection_heads_shared_by_the_leve
     assert inference_model.shared_region_proposal and inference_model.shared_detector
     assert list(inference_model.region_proposer_dictionary) == list(inference_model.detector_heads_dictionary) == \
         ["shared"]
-    specification = get_export_specification(task=task, inference_model=inference_model)
-    example_inputs = create_random_inputs(specification=specification, shape_name="example_shape",
-                                          maximum_batch_size=TEST_MAXIMUM_BATCH_SIZE, device=torch.device("cpu"),
-                                          generator=torch.Generator().manual_seed(1))
-    check_inputs = create_random_inputs(specification=specification, shape_name="check_shape",
-                                        maximum_batch_size=TEST_MAXIMUM_BATCH_SIZE, device=torch.device("cpu"),
-                                        generator=torch.Generator().manual_seed(2))
-    with torch.no_grad():
-        reference_outputs = convert_outputs_to_numpy(outputs=inference_model(**check_inputs))
-    assert int(reference_outputs[3].sum()) > 0
-
-    # TorchScript export, traced on the example batch and run on the check batch
-    export_torchscript(inference_model=inference_model, example_inputs=example_inputs,
-                       output_path=tmp_path / "model.pt")
-    with torch.no_grad():
-        torchscript_outputs = convert_outputs_to_numpy(outputs=torch.jit.load(str(tmp_path / "model.pt"))(
-            **check_inputs))
-    assert specification["compare_outputs"](reference=reference_outputs, candidate=torchscript_outputs,
-                                            **specification["comparison_tolerances"]) == []
-
-    # Dynamo ONNX export with a dynamic batch, run by ONNX Runtime on the check batch
-    export_onnx(inference_model=inference_model, example_inputs=example_inputs, output_path=tmp_path / "model.onnx",
-                specification=specification, maximum_batch_size=TEST_MAXIMUM_BATCH_SIZE)
-    session = onnxruntime.InferenceSession(str(tmp_path / "model.onnx"), providers=["CPUExecutionProvider"])
-    onnx_outputs = session.run(None, {input_name: check_inputs[input_name].numpy() for input_name in check_inputs})
-    assert specification["compare_outputs"](reference=reference_outputs, candidate=onnx_outputs,
-                                            **specification["comparison_tolerances"]) == []
-
-
-@pytest.mark.parametrize(argnames="task", argvalues=["object_detection", "instance_segmentation"])
-def test_detector_exports_with_convnext_blocks_match_the_eager_model(tmp_path: Path, task: str) -> None:
-    """
-    Verifies the TorchScript and ONNX exports of the inference detector and instance segmenter whose backbone has
-    ConvNeXt blocks from CONVNEXT_STARTING_BLOCK, the detection levels and the mask heads reading their outputs: both
-    exports reproduce the detections (and masks) of the eager inference model on a batch of another size than the
-    traced one.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-        task (str): "object_detection" or "instance_segmentation".
-    """
-    hide_known_export_warnings()
-    inference_model = build_inference_model(task=task, model=build_test_detector(
-        dtype=torch.float32, instance_segmentation=task == "instance_segmentation", convnext=True))
-    assert any(isinstance(module, ConvNeXtBlock) for module in inference_model.modules())
     specification = get_export_specification(task=task, inference_model=inference_model)
     example_inputs = create_random_inputs(specification=specification, shape_name="example_shape",
                                           maximum_batch_size=TEST_MAXIMUM_BATCH_SIZE, device=torch.device("cpu"),

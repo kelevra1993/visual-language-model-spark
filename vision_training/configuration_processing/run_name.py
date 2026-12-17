@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List
 
 from vision_training.configuration_processing.common_checks import (CLASS_LAYER_OPTION_SECTIONS,
                                                                    PRETRAINED_CLASS_LAYER_KEYS)
-from vision_training.models.backbones.backbone import CONVNEXT_STARTING_BLOCK, INCEPTION_STARTING_BLOCK
+from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
 
 # Run name code of every feature map normalization strategy, also giving the HBN and HLN tokens of the normalized
 # hidden layers of the classification head
@@ -163,13 +163,11 @@ def build_pretrained_tokens(model_configuration: Dict[str, Any], section_name: s
 def build_backbone_tokens(model_configuration: Dict[str, Any]) -> List[str]:
     """
     Builds the backbone section of the run name, shared by every task: the modules (SE, RES, RES2 for the
-    pre-activation shortcuts or RESP for the projection shortcuts, INC<starting block>, CNX<starting block> for the
-    ConvNeXt blocks), the feature map normalization (BN, LN or NN), B<layers>x<filters> of every block in order, LMP
-    when a max pooling follows the last block ('last_max_pooling', which changes the size of the final feature map and
-    of a flattening head), then PT when the backbone is initialised by the one of another run, followed by FRZ when it
-    is frozen and FBN when its normalization parameters are kept fixed (see build_pretrained_tokens). The stochastic
-    depth of the ConvNeXt layers ('drop_path_rate') gives no token, as the dropout, so that it can change between two
-    resumptions of a run.
+    pre-activation shortcuts or RESP for the projection shortcuts, INC<starting block>), the feature map normalization
+    (BN, LN or NN), B<layers>x<filters> of every block in order, LMP when a max pooling follows the last block
+    ('last_max_pooling', which changes the size of the final feature map and of a flattening head), then PT when the
+    backbone is initialised by the one of another run, followed by FRZ when it is frozen and FBN when its
+    normalization parameters are kept fixed (see build_pretrained_tokens).
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration.
@@ -193,8 +191,6 @@ def build_backbone_tokens(model_configuration: Dict[str, Any]) -> List[str]:
         backbone_tokens.append(residual_token)
     if backbone_modules["inception"]:
         backbone_tokens.append(f"INC{INCEPTION_STARTING_BLOCK}")
-    if backbone_modules["convnext"]:
-        backbone_tokens.append(f"CNX{CONVNEXT_STARTING_BLOCK}")
     backbone_tokens.append(NORMALIZATION_CODES[
         str(backbone_configuration["normalization"]["feature_map_normalization"]).lower().strip()])
 

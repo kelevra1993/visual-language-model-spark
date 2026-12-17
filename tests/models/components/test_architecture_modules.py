@@ -19,7 +19,7 @@ DTYPE = torch.float32
 
 # Complete Backbone modules configuration with every module disabled, as every key must be explicitly set
 PLAIN_MODULES = {"squeeze_and_excite": False, "residual_nets": False, "residual_nets_v2": False,
-                 "residual_projections": False, "inception": False, "convnext": False, "drop_path_rate": 0.0}
+                 "residual_projections": False, "inception": False}
 
 
 def test_squeeze_and_excitation_rescales_channels() -> None:

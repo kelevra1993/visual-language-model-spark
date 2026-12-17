@@ -279,13 +279,6 @@ Backbone:
     # Inception modules (https://arxiv.org/abs/1409.4842), output channels multiples of 8.
     inception: False
 
-    # ConvNeXt blocks (https://arxiv.org/abs/2201.03545) from block 3: 7x7 depthwise convolution, layer norm,
-    # 4x inverted bottleneck, GELU, layer scale. No inception, residual_nets_v2 or residual_projections; CNX3 token.
-    convnext: False
-
-    # Stochastic depth of the ConvNeXt layers, ramped from 0 to this rate at the last layer; 0.0 without convnext.
-    drop_path_rate: 0.0
-
     # Squeeze and excitation (https://arxiv.org/abs/1709.01507).
     squeeze_and_excite: True
 

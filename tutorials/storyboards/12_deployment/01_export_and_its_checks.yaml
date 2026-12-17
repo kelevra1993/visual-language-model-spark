@@ -74,7 +74,7 @@ scenes:
       - "The largest batch size, {{deployment.export.maximum_batch_size}} here, is written twice: as the upper bound of the dynamic batch dimension of the ONNX graph, and as the max batch size of the Triton configuration."
       - "The TensorRT precision only changes the Triton configuration of the ONNX model: {{deployment.export.tensorrt_precision}} by default, FP16, or none for plain ONNX Runtime on CUDA; the file itself stays float32."
       - "The TorchScript precision, FP32 by default, can trace a half precision copy of the network instead, a model FP16 file of about half the size, checked against that copy within tolerances {{constant:vision_training/deployment/export_model.py#HALF_PRECISION_TOLERANCE_FACTOR}} times looser."
-      - "In that copy, only convolution, linear and attention weights move to FP16, while normalizations, recurrent layers, ConvNeXt layer scales and buffers stay FP32."
+      - "In that copy, only convolution, linear and attention weights move to FP16, while normalizations, recurrent layers and buffers stay FP32."
 
   - kind: html
     page: diagram

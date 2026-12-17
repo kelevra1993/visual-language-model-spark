@@ -4,8 +4,9 @@ the code (FIXED_SETTINGS, refused by check_removed_settings of
 vision_training/configuration_processing/common_checks.py: the settings of the first conversion, then the batch
 normalization momentums of the task heads, the strict fallback assignment, the localisation loss beta and the box loss
 of the region proposal network of the detection tasks, then the gradient clipping norm, then the anchor centres of the
-detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off), and adds the
-sections and the settings a task now requires with the values reproducing the runs written before them
+detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off, then the
+'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks), and adds
+the sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
 object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
@@ -25,8 +26,7 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
 image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
-PyTorch default starting weights; the 'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone'
-section of every task, False and 0.0, the convolution blocks without ConvNeXt blocks), and
+PyTorch default starting weights), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -38,11 +38,12 @@ tasks, the number of candidate frames of the frame selection). Every converted f
 conversion changing anything else than the removed, added and renamed settings and the added sections stops the
 script. A file holding another value than the fixed one is listed with the values its runs change
 to, except for the settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of
-the region proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks): such a
-file is reported and left as it is, its runs staying as records. A file whose backbone would change (inception modules
-starting at another block) is refused, the code no longer building its layers. Run as a script with the run roots and
-the configuration folders searched given as arguments (parse_conversion_arguments), at least one folder being needed,
-the files only listed unless --write_files is given, and its help printed when no argument is given.
+the region proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt
+blocks): such a file is reported and left as it is, its runs staying as records. A file whose backbone would change
+(inception modules starting at another block) is refused, the code no longer building its layers. Run as a script with
+the run roots and the configuration folders searched given as arguments (parse_conversion_arguments), at least one
+folder being needed, the files only listed unless --write_files is given, and its help printed when no argument is
+given.
 """
 
 import argparse
@@ -75,7 +76,8 @@ FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfigu
                   "Data.data_augmentation.independent_frames", "Data.data_augmentation.shuffle_frames",
                   "RegionProposal.strict_fallback_assignment", "RegionProposal.localisation_loss_beta",
                   "Detector.localisation_loss_beta", "RegionProposal.box_loss", "Optimization.gradient_clipping_norm",
-                  "RegionProposal.anchor_centres", "MaskHead.mask_scoring"]
+                  "RegionProposal.anchor_centres", "MaskHead.mask_scoring", "Backbone.modules.convnext",
+                  "Backbone.modules.drop_path_rate"]
 
 # Value the code always uses for every fixed setting, by the path of the setting in a file: a file holding another
 # value changes the behaviour of its runs once converted. The localisation loss beta is compared as the files write it,
@@ -92,7 +94,8 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
                 "RegionProposal.strict_fallback_assignment": False, "RegionProposal.localisation_loss_beta": "1/9",
                 "Detector.localisation_loss_beta": "1/9", "RegionProposal.box_loss": "smooth_l1",
                 "Optimization.gradient_clipping_norm": None, "RegionProposal.anchor_centres": "cell_corners",
-                "MaskHead.mask_scoring.activated": False}
+                "MaskHead.mask_scoring.activated": False, "Backbone.modules.convnext": False,
+                "Backbone.modules.drop_path_rate": 0.0}
 
 # Fixed settings whose other values trained otherwise than the code now can, with the reason: a file holding another
 # value than the one of FIXED_VALUES is not converted, its runs staying as records (their numbers kept in the results
@@ -104,7 +107,9 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                         "RegionProposal.anchor_centres": "the anchors centred on the cell centres were removed, the "
                                                          "anchors always lying on the cell corners",
                         "MaskHead.mask_scoring.activated": "the mask scoring of Mask Scoring R-CNN was removed, the "
-                                                           "masks always being ranked by their class scores"}
+                                                           "masks always being ranked by their class scores",
+                        "Backbone.modules.convnext": "the ConvNeXt blocks of the backbone were removed, its layers "
+                                                     "no longer being built"}
 
 # Lines of the 'pretrained' block added to the 'Neck' section of the detection runs written before the neck transfer,
 # whose neck started from random weights
@@ -176,16 +181,6 @@ BACKBONE_RESIDUAL_PROJECTIONS_LINES = [
     '# 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every',
     '# layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.',
     'residual_projections: False']
-
-# Lines of the ConvNeXt blocks and of their stochastic depth added to the backbone modules of the runs of every task
-# written before them, off: the comment lines, then the setting
-BACKBONE_CONVNEXT_LINES = [
-    '# ConvNeXt blocks (https://arxiv.org/abs/2201.03545) from block 3: 7x7 depthwise convolution, layer norm,',
-    '# 4x inverted bottleneck, GELU, layer scale. No inception, residual_nets_v2 or residual_projections; CNX3 token.',
-    'convnext: False']
-BACKBONE_DROP_PATH_RATE_LINES = [
-    '# Stochastic depth of the ConvNeXt layers, ramped from 0 to this rate at the last layer; 0.0 without convnext.',
-    'drop_path_rate: 0.0']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -421,13 +416,7 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": BACKBONE_RESIDUAL_PROJECTIONS_LINES},
                   "Optimization.weight_initialization": {
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Optimization.minimum_learning_rate_ratio",
-                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES},
-                  "Backbone.modules.convnext": {
-                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.inception",
-                      "lines": BACKBONE_CONVNEXT_LINES},
-                  "Backbone.modules.drop_path_rate": {
-                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.convnext",
-                      "lines": BACKBONE_DROP_PATH_RATE_LINES}}
+                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -467,8 +456,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'evaluation.size_report' of the detection tasks and of the keypoint detection, then '_before_distillation' for the
 # 'Distillation' section of the classification and the object detection added on 2026-12-05, then
 # '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10, then
-# '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13
-DEFAULT_BACKUP_SUFFIX = "_before_convnext"
+# '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13, then
+# '_before_convnext_removal' for their removal on 2026-12-17
+DEFAULT_BACKUP_SUFFIX = "_before_convnext_removal"
 
 
 def get_indentation(line: str) -> int:

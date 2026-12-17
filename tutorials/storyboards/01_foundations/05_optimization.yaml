@@ -19,7 +19,6 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.step_optimizer"
   - "vision_training/trainers/base_trainer.py · split_weight_decay_groups"
   - "vision_training/models/components/weight_initialization.py · initialize_weights"
-  - "vision_training/models/components/weight_initialization.py · initialize_truncated_normal"
   - "vision_training/trainers/weight_averaging.py · ExponentialMovingAverage"
   - "vision_training/configuration_processing/run_name.py · build_optimizer_tokens"
   - "documentation/architecture_benchmarking/experiment_plan.md"
@@ -50,16 +49,15 @@ scenes:
       - {key: Optimization.warmup_iterations, sentences: [2]}
       - {key: Optimization.decay_iterations, sentences: [2]}
       - {key: Optimization.minimum_learning_rate_ratio, sentences: [2]}
-      - {key: Optimization.weight_initialization, sentences: [3, 4, 5]}
-      - {key: Optimization.exponential_moving_average, sentences: [6]}
-      - {key: Optimization.exponential_moving_average.activated, sentences: [6]}
-      - {key: Optimization.exponential_moving_average.decay, sentences: [6]}
+      - {key: Optimization.weight_initialization, sentences: [3, 4]}
+      - {key: Optimization.exponential_moving_average, sentences: [5]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [5]}
+      - {key: Optimization.exponential_moving_average.decay, sentences: [5]}
     narration:
       - "The experiment section sets the batch size and the learning rate of the run."
       - "The Optimization section picks the optimizer, Adam, AdamW or SGD, with its weight decay."
       - "Then comes the schedule of the learning rate: an optional linear warm-up, followed by a constant learning rate or a cosine decay."
       - "The weight initialization draws the starting weights of the layers trained from scratch: pytorch keeps the default of every layer, while the value he, named after Kaiming He, draws the convolution and linear layers again for ReLU activations."
-      - "Layers that set their own weights, like the ConvNeXt blocks with their truncated normal law of standard deviation {{constant:vision_training/models/components/convnext.py#CONVNEXT_INITIALIZATION_STANDARD_DEVIATION}}, keep them with both choices."
       - "It acts once, before the components loaded from other runs and a resumed checkpoint replace their weights, so it gives no run name token."
       - "Last comes the moving average of the weights, the mixed precision needing no setting."
 
@@ -101,12 +99,12 @@ scenes:
       - {type: box, box: [605, 40, 1155, 560], text: "adamw\n\nthe steps of Adam\n\nweight decay applied to the weights,\napart from the gradient\n\nrun name token ADAMW", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [1190, 40, 1740, 560], text: "sgd\n\nsteps along the gradient,\nwith Nesterov momentum {{foundations.optimization.sgd_momentum}}\n\nweight decay added to the gradient\n\nrun name token SGD", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
       - {type: text, position: [880, 640], text: "weight_decay above 0: run name token WD<decay>", font: diagram_monospace, anchor: mm, appear: 2, highlight: [2]}
-      - {type: text, position: [880, 705], text: "decayed: weights only · biases, norms, ConvNeXt layer scales, positional embeddings: 0", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
+      - {type: text, position: [880, 705], text: "decayed: the weights only · biases, normalization layers, positional embeddings: 0", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
     narration:
       - "Adam, the one without a run name token, gives every weight its own step size, from running averages of its gradient and of its squared gradient, and adds the weight decay to the gradient."
       - "AdamW takes the same steps but applies the weight decay to the weights directly, apart from the gradient, and SGD steps along the gradient with a Nesterov momentum of {{foundations.optimization.sgd_momentum}}."
       - "Another optimizer adds its name to the run name, and a weight decay above zero adds W D and its value, since the state of one optimizer cannot be resumed by another."
-      - "Whatever the optimizer, the decay only shrinks the weights: the biases, the normalization layers, the ConvNeXt layer scales and the positional embeddings keep a decay of zero, so their scales and position codes are not pulled to zero."
+      - "Whatever the optimizer, the decay only shrinks the weights: the biases, the normalization layers and the positional embeddings keep a decay of zero, so their scales and position codes are not pulled to zero."
 
   - kind: image
     title: "The learning rate"
@@ -225,8 +223,8 @@ scenes:
       - {text: "The averaged weights were ahead at every evaluation of the benchmark", sentences: [6]}
     narration:
       - "To recap: every step takes the learning rate times the schedule factor, and the loaded weights also times their multiplier, then the optimizer steps and the moving average follows when on."
-      - "AdamW, SGD and a weight decay enter the run name, since the state of one optimizer cannot be resumed by another, and the decay only shrinks the weights, never the biases, the normalization layers or the layer scales."
-      - "The weight initialization draws the layers trained from scratch while keeping layers that set their own weights such as ConvNeXt, so it gives no token and a resumed run keeps its checkpoint."
+      - "AdamW, SGD and a weight decay enter the run name, since the state of one optimizer cannot be resumed by another, and the decay only shrinks the weights, never the biases or the normalization layers."
+      - "The weight initialization draws the layers trained from scratch while keeping the layers that set their own weights, so it gives no token and a resumed run keeps its checkpoint."
       - "The learning rate decides whether a run learns at all: in the benchmark, the larger values stalled near chance, and the synthetic shapes classifier trains at {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#ExperimentConfiguration.learning_rate}}."
       - "An optional linear warm-up leads to a constant learning rate or a cosine decay, and since the factor depends on the iteration alone, a stopped run resumes the schedule exactly."
       - "Mixed precision is always on: the forward passes run in {{foundations.optimization.mixed_precision_dtype}}, and float32 launches of the benchmark took about one and a half times longer and nearly twice the memory."

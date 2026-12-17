@@ -313,9 +313,10 @@ def test_temporal_module_and_head_initialise_another_sequence_classifier(tmp_pat
 def test_components_of_a_run_holding_the_fixed_settings_are_transferred(tmp_path: Path) -> None:
     """
     Verifies that a source run written before the backbone and head settings were fixed, still holding their batch
-    normalization momentums and the inception starting block, initialises a run with exactly the weights and batch
-    statistics of its backbone and normalized classification head, the momentums changing no tensor, while a source
-    run whose inception modules started at another block than the fixed one is refused.
+    normalization momentums, the inception starting block and the ConvNeXt settings, off, initialises a run with
+    exactly the weights and batch statistics of its backbone and normalized classification head, the momentums
+    changing no tensor, while a source run whose inception modules started at another block than the fixed one is
+    refused.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -324,10 +325,12 @@ def test_components_of_a_run_holding_the_fixed_settings_are_transferred(tmp_path
     configuration["ClassificationHead"]["fully_connected_normalization"] = "batch"
     source_model = build_task_model(task="sequence_classification", configuration=configuration, seed=0)
 
-    # Source run written before the settings were fixed, of other momentums and of the fixed inception starting block
+    # Source run written before the settings were fixed, of other momentums, of the fixed inception starting block and
+    # without ConvNeXt blocks
     old_configuration = copy.deepcopy(configuration)
     old_configuration["Backbone"]["normalization"]["batch_normalization_momentum"] = 0.01
-    old_configuration["Backbone"]["modules"]["inception_starting_block"] = INCEPTION_STARTING_BLOCK
+    old_configuration["Backbone"]["modules"].update({"inception_starting_block": INCEPTION_STARTING_BLOCK,
+                                                     "convnext": False, "drop_path_rate": 0.0})
     old_configuration["ClassificationHead"]["batch_normalization_momentum"] = 0.01
     write_source_run(run_folder=tmp_path / "source_run", configuration=old_configuration, model=source_model)
 
@@ -420,55 +423,6 @@ def test_shorter_backbone_initialises_the_first_blocks_of_a_deeper_backbone(tmp_
                      model=target_classifier)
     assert count_loaded_backbone_blocks(model_configuration=point_to_source_run(
         configuration=target_configuration, section_name="Backbone", source_folder=tmp_path / "same_depth_run")) is None
-
-
-def test_convnext_backbone_transfers_between_depths_and_stochastic_depths(tmp_path: Path) -> None:
-    """
-    Verifies the transfer of a backbone with ConvNeXt blocks: a shorter source backbone initialises the first blocks of
-    a deeper one exactly, its ConvNeXt layers included, the stochastic depths of the two runs differing (no tensor),
-    and a source run written before the ConvNeXt setting counts as a run without ConvNeXt blocks, refused by a
-    backbone with them and accepted by one without them.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-    """
-    source_configuration, target_configuration = build_deeper_backbone_configurations()
-    source_configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 0.1})
-    target_configuration["Backbone"]["modules"].update({"convnext": True, "drop_path_rate": 0.3})
-    device, dtype = torch.device("cpu"), torch.float32
-    torch.manual_seed(seed=0)
-    source_classifier = ImageClassifier(configuration=source_configuration, device=device, dtype=dtype)
-    write_source_run(run_folder=tmp_path / "shorter_run", configuration=source_configuration, model=source_classifier)
-    torch.manual_seed(seed=1)
-    target_classifier = ImageClassifier(configuration=target_configuration, device=device, dtype=dtype)
-    target_backbone_before = copy.deepcopy(target_classifier.backbone.state_dict())
-    load_pretrained_component(component=target_classifier.backbone, section_name="Backbone", device=device,
-                              model_configuration=point_to_source_run(configuration=target_configuration,
-                                                                      section_name="Backbone",
-                                                                      source_folder=tmp_path / "shorter_run"))
-
-    # The loaded blocks hold the source tensors, layer scales included, the next blocks their own random tensors
-    source_backbone_state = source_classifier.backbone.state_dict()
-    target_backbone_state = target_classifier.backbone.state_dict()
-    assert any(tensor_name.endswith("layer_scale") for tensor_name in target_backbone_state)
-    for tensor_name, tensor_value in target_backbone_state.items():
-        block_index = find_backbone_block_index(tensor_name=tensor_name)
-        expected_value = (source_backbone_state[tensor_name] if block_index < SHORTER_SOURCE_BLOCKS
-                          else target_backbone_before[tensor_name])
-        assert torch.equal(input=tensor_value, other=expected_value), tensor_name
-
-    # A source run written before the ConvNeXt setting had convolution blocks only
-    old_backbone = copy.deepcopy(source_configuration["Backbone"])
-    for module_name in ["convnext", "drop_path_rate"]:
-        del old_backbone["modules"][module_name]
-    plain_backbone = copy.deepcopy(source_configuration["Backbone"])
-    plain_backbone["modules"].update({"convnext": False, "drop_path_rate": 0.0})
-    assert compare_component_configurations(section_name="Backbone", source_configuration={"Backbone": old_backbone},
-                                            target_configuration={"Backbone": plain_backbone}) == []
-    differences = compare_component_configurations(section_name="Backbone",
-                                                   source_configuration={"Backbone": old_backbone},
-                                                   target_configuration={"Backbone": source_configuration["Backbone"]})
-    assert any(difference.startswith("'Backbone.modules' is") for difference in differences), differences
 
 
 @pytest.mark.parametrize(argnames=["source_blocks", "target_blocks", "changed_setting", "expected_shared_blocks",

@@ -279,9 +279,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 5284,
+      "snapshot_bytes": 5549,
       "snapshot_path": "readme_screenshots/SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32.2x32.1x16_MC9/training_configuration.yaml",
-      "snapshot_sha256": "2b0394b87a3dfdadac71340ccef9443752faa8c23e17c47becdfe98379c8a3e0",
+      "snapshot_sha256": "c385c25773b2e9cf4d872279bd34a7fbfe430e9db4c3c41fe76f14015518f11a",
       "source_bytes": 5284,
       "source_kind": "run",
       "source_path": "readme_screenshots/SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32.2x32.1x16_MC9/training_configuration.yaml",

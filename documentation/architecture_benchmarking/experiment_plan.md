@@ -28,6 +28,8 @@ If one compares a value of these tables with a figure, the scale differs. The ta
   - [Stage 13: Moving Average Of The Weights (2 launches)](#stage-13-moving-average-of-the-weights-2-launches)
 - [Class Extension Stage](#class-extension-stage)
   - [Stage 14: Adding Classes (6 launches)](#stage-14-adding-classes-6-launches)
+- [ConvNeXt Stage](#convnext-stage)
+  - [Stage 15: ConvNeXt Blocks (7 launches)](#stage-15-convnext-blocks-7-launches)
 - [Total](#total)
 - [Notes](#notes)
 
@@ -431,9 +433,44 @@ run_43 and run_44 copy the same hidden layers and 9 class rows as run_41 and run
 
 ![Classification, stage 14: Adding Classes](figures/classification/stage_14_adding_classes.png)
 
+## ConvNeXt Stage
+
+### Stage 15: ConvNeXt Blocks (7 launches)
+
+In case you consider ConvNeXt blocks ("A ConvNet for the 2020s") for the backbone, they were built, tested on 2026-12-16, then removed from the code.
+
+- **Change:** `Backbone.modules.convnext` replaced blocks 3 to 6 by ConvNeXt blocks (7.91 M backbone parameters against 8.36 M), every other setting being the one of run_37.
+- **Dataset:** the synthetic shapes now have 35 classes, so these accuracies are not comparable with the earlier stages (chance is 0.0286).
+- **Training:** batch 128 for 4,000 iterations, the same 512,000 images as the other stages.
+- **Launch folders:** `hyperparameter_experiments/convnext_comparison/`. These launches are not in `results.csv` and have no figure.
+
+Test accuracy of the trained weights, and of the averaged weights (EMA) for the means:
+
+| Blocks 3 to 6 | Launch | 500 | 1000 | 1500 | 2000 | 2500 | 3000 | 3500 | 4000 | Mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| residual | best_a | 0.1047 | 0.2268 | 0.3460 | 0.5402 | 0.6212 | 0.6742 | 0.6850 | 0.8484 | 0.5058 |
+| residual | best_b | 0.0836 | 0.2767 | 0.3500 | 0.4832 | 0.6970 | 0.7924 | 0.8122 | 0.8806 | 0.5470 |
+| residual | **Mean** | 0.0942 | 0.2517 | 0.3480 | 0.5117 | 0.6591 | 0.7333 | 0.7486 | 0.8645 | 0.5264 |
+| residual | **Mean, EMA** | 0.1196 | 0.2838 | 0.4222 | 0.6101 | 0.7393 | 0.8106 | 0.8636 | 0.9029 | 0.5940 |
+| ConvNeXt | convnext_a | 0.0341 | 0.0405 | 0.0473 | 0.0662 | 0.0870 | 0.1185 | 0.1621 | 0.1882 | 0.0930 |
+| ConvNeXt | convnext_b | 0.0327 | 0.0386 | 0.0510 | 0.0735 | 0.1008 | 0.1239 | 0.1683 | 0.2083 | 0.0996 |
+| ConvNeXt | **Mean** | 0.0334 | 0.0396 | 0.0491 | 0.0698 | 0.0939 | 0.1212 | 0.1652 | 0.1982 | 0.0963 |
+| ConvNeXt | **Mean, EMA** | 0.0349 | 0.0380 | 0.0495 | 0.0666 | 0.0875 | 0.1144 | 0.1483 | 0.1838 | 0.0904 |
+
+Three changes were then tried on the ConvNeXt launch, once each and stopped at iteration 2000:
+
+| Change | 500 | 1000 | 1500 | 2000 |
+|---|---|---|---|---|
+| none (mean of convnext_a and convnext_b) | 0.0334 | 0.0396 | 0.0491 | 0.0698 |
+| starting layer scale 1 instead of 1e-6 | 0.0341 | 0.0325 | 0.0317 | 0.0363 |
+| starting layer scale 0.1 instead of 1e-6 | 0.0309 | 0.0308 | 0.0340 | 0.0354 |
+| learning rate 1e-3 with a warm-up of 200 iterations, instead of 2e-4 | 0.0306 | 0.0344 | 0.0454 | 0.0657 |
+
+**Kept: residual blocks.** At iteration 4000 they reach 0.8645 against 0.1982, and 0.9029 against 0.1838 with the averaged weights. A ConvNeXt launch also took about 3 h 17 min against 2 h, next to another training. None of the three changes helped, and the cause of the slow start was not found. The ConvNeXt launches were still improving when they stopped: a long pretraining, AdamW and a shallower ConvNeXt backbone were not tested.
+
 ## Total
 
-18 settings, 36 launches (44 with the repeat launches), against 30720 combinations (61440 launches) for every combination.
+18 settings, 36 launches (44 with the repeat launches), against 30720 combinations (61440 launches) for every combination. The 7 launches of stage 15 come on top.
 
 ## Notes
 

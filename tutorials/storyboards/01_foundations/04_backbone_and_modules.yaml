@@ -1,7 +1,6 @@
 # Foundations, chapter 4: the backbone design of every task: its configuration section, the layers of a convolution
 # block, what the trained blocks compute, the modules (squeeze and excitation, residual shortcuts, their pairs and
-# projections, BN-Inception, ConvNeXt blocks and stochastic depth), the receptive field, where the parameters are, the
-# transfer of a trained backbone (into a
+# projections, BN-Inception), the receptive field, where the parameters are, the transfer of a trained backbone (into a
 # deeper backbone too), and what the benchmark measured. The model is the one of the classification run of
 # tutorial_sources.yaml, read by tutorials/figures/foundations (listings.py for its blocks and summaries,
 # backbone_activations.py for its feature maps and gates, backbone_transfer.py for the launch of a deeper backbone
@@ -22,9 +21,6 @@ references:
   - "vision_training/models/components/convolution_block.py · ConvolutionBlock.count_residual_additions"
   - "vision_training/models/components/squeeze_and_excitation.py · SqueezeAndExcitation"
   - "vision_training/models/components/inception.py · InceptionConvolution"
-  - "vision_training/models/components/convnext.py · ConvNeXtBlock"
-  - "vision_training/models/components/convnext.py · ConvNeXtLayer"
-  - "vision_training/models/components/convnext.py · DropPath"
   - "vision_training/models/model_transfer.py · compare_backbone_architectures"
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
   - "vision_training/models/pretrained_models.py · ensure_pretrained_models"
@@ -58,15 +54,12 @@ scenes:
       - {key: Backbone.modules.residual_nets_v2, sentences: [3]}
       - {key: Backbone.modules.residual_projections, sentences: [3]}
       - {key: Backbone.modules.inception, sentences: [3]}
-      - {key: Backbone.modules.convnext, sentences: [3]}
-      - {key: Backbone.modules.drop_path_rate, sentences: [4]}
       - {key: Backbone.modules.squeeze_and_excite, sentences: [3]}
     narration:
       - "The convolutions list the blocks in order: every entry gives the number of convolution layers of a block, then the filters of each of its layers."
       - "Every block ends with a {{foundations.listings.pooling_size:words}} by {{foundations.listings.pooling_size:words}} max pooling, but the last one while last max pooling is false, which gives this backbone a stride of {{foundations.listings.final_stride}}."
       - "The input normalization maps the pixels to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}}, and the feature map normalization follows every convolution: batch, layer or none, the batch statistics following the training batches at a fixed momentum of {{constant:vision_training/models/components/convolution_block.py#BATCH_NORMALIZATION_MOMENTUM}}."
-      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, ConvNeXt blocks from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK:words}}, and squeeze and excitation; each enters the run name."
-      - "The drop path rate, the stochastic depth of the ConvNeXt layers, gives no token, so a run can resume with another rate."
+      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, and squeeze and excitation; each enters the run name."
 
   - kind: html
     page: diagram
@@ -295,45 +288,6 @@ scenes:
       - "The double three by three branch sees the same five by five pixels as the single five by five convolution of the original inception, with fewer weights."
 
   - kind: html
-    page: diagram
-    title: "ConvNeXt blocks"
-    code_reference: "vision_training/models/components/convnext.py · ConvNeXtLayer"
-    # The 1x1 entry projection convolution (convnext.py:207), and 0 as the start of the drop path ramp (backbone.py:126)
-    # and the near-zero initial value of the layer scale (LAYER_SCALE_INITIAL_VALUE, convnext.py:30)
-    literal_numbers: [zero, "0", "1×1"]
-    elements:
-      - {type: text, position: [20, 44], text: "convnext: True · ConvNeXtLayer from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}}", font: diagram_bold, anchor: ls}
-      - {type: box, box: [10, 190, 140, 290], text: "layer\ninput", font: diagram_small}
-      - {type: arrow, points: [[148, 240], [192, 240]]}
-      - {type: box, box: [200, 190, 420, 290], text: "depthwise conv\n{{constant:vision_training/models/components/convnext.py#CONVNEXT_KERNEL_SIZE}}×{{constant:vision_training/models/components/convnext.py#CONVNEXT_KERNEL_SIZE}}", font: diagram_small, outline: blue, highlight: [0]}
-      - {type: arrow, points: [[428, 240], [472, 240]]}
-      - {type: box, box: [480, 190, 620, 290], text: "layer\nnorm", font: diagram_small, outline: yellow, highlight: [0]}
-      - {type: arrow, points: [[628, 240], [672, 240]], appear: 1}
-      - {type: box, box: [680, 190, 860, 290], text: "linear\nC → {{constant:vision_training/models/components/convnext.py#CONVNEXT_EXPANSION_RATIO}}C", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[868, 240], [912, 240]], appear: 1}
-      - {type: box, box: [920, 190, 1020, 290], text: "GELU", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1028, 240], [1072, 240]], appear: 1}
-      - {type: box, box: [1080, 190, 1260, 290], text: "linear\n{{constant:vision_training/models/components/convnext.py#CONVNEXT_EXPANSION_RATIO}}C → C", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[1268, 240], [1312, 240]], appear: 2}
-      - {type: box, box: [1320, 190, 1490, 290], text: "layer scale\n× drop path", font: diagram_small, outline: magenta, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[1498, 240], [1542, 240]], appear: 2}
-      - {type: box, box: [1550, 205, 1620, 275], text: "+", font: diagram_heading, outline: aqua, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[1628, 240], [1660, 240]], appear: 2}
-      - {type: box, box: [1668, 190, 1750, 290], text: "out", font: diagram_small, appear: 2}
-      - {type: arrow, points: [[75, 190], [75, 130], [1585, 130], [1585, 205]], colour: aqua, label: "residual shortcut", label_position: [830, 115], label_anchor: md, appear: 2, highlight: [2], flow: true}
-      - {type: box, box: [20, 390, 565, 620], text: "ConvNeXtBlock (block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}} on)\n\nchannel change: layer norm + 1×1 conv\nConvNeXt layers, output layer norm\nsame {{foundations.listings.pooling_size}}×{{foundations.listings.pooling_size}} max pooling", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
-      - {type: box, box: [598, 390, 1162, 620], text: "drop_path_rate\n\nramped linearly from 0 to drop_path_rate\nover all ConvNeXt layers\nno run name token · ignored by transfer", font: diagram_small, outline: magenta, appear: 4, highlight: [4]}
-      - {type: box, box: [1195, 390, 1740, 620], text: "Rules\n\nat least {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}} blocks · no inception,\nresidual_nets_v2 or residual_projections\nCNX{{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}} run name token", font: diagram_small, outline: yellow, appear: 5, highlight: [5]}
-      - {type: text, position: [880, 690], text: "blocks before block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}} keep their convolution layers · detection levels, skips and transfer work unchanged", font: diagram_small, colour: dim, anchor: mm, appear: 3}
-    narration:
-      - "With ConvNeXt on, every block from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK:words}} becomes a ConvNeXt block: each layer starts with a {{constant:vision_training/models/components/convnext.py#CONVNEXT_KERNEL_SIZE:words}} by {{constant:vision_training/models/components/convnext.py#CONVNEXT_KERNEL_SIZE:words}} depthwise convolution and a layer normalization."
-      - "An inverted bottleneck then widens the channels by {{constant:vision_training/models/components/convnext.py#CONVNEXT_EXPANSION_RATIO:words}} with a linear layer, a GELU activation and a second linear layer back to the block width."
-      - "Each channel is multiplied by a learnable layer scale starting near zero, never decayed and kept in float32 on half precision export, before the residual addition."
-      - "When a block changes channels, a layer normalization and a one by one convolution open it, and an output layer normalization and the same max pooling close it, so every head and skip connection works unchanged."
-      - "The drop path rate ramps stochastic depth linearly from zero to its configured rate at the last ConvNeXt layer; it leaves no run name token and is ignored by transfer, since it changes no weight tensor."
-      - "ConvNeXt needs at least {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK:words}} blocks, refuses inception, pre-activation and projection shortcuts so earlier blocks stay plain or original residual, and adds the token CNX{{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}} to the run name."
-
-  - kind: html
     page: 01_foundations/receptive_field
     title: "The receptive field"
     code_reference: "vision_training/models/backbones/backbone.py · Backbone.compute_receptive_field_information"
@@ -385,7 +339,7 @@ scenes:
     narration:
       - "Say you want to reuse another run: the backbone, like most other components, can start from its weights, the experiment folder naming that run folder, and the iteration the checkpoint, null taking the last one."
       - "It can also name a model shared by the repository, in its pre-trained models folder: a new training downloads it from the shared Google Drive folder when it is missing or older than the published one."
-      - "The backbone needs the same blocks, modules and normalization as its source, or the first blocks of a deeper one, like the stem of the keypoint detector; the drop path rate, the image size and the task may differ."
+      - "The backbone needs the same blocks, modules and normalization as its source, or the first blocks of a deeper one, like the stem of the keypoint detector; the image size and the task may differ."
       - "Freeze keeps the loaded weights and batch statistics fixed, freeze normalization parameters fixes only the scale and shift of their normalization layers, and the learning rate multiplier lets them learn at another speed than the new layers."
       - "The transfer adds PT to the run name, with FRZ when frozen and FBN for the fixed normalization; the multiplier gives no token, so it can change when the run resumes."
 
@@ -471,15 +425,13 @@ scenes:
       - {text: "A layer: convolution, normalization, ReLU, then squeeze and excitation", sentences: [1]}
       - {text: "Shortcuts add the input of a pair of layers, shifted or projected when the channels change", sentences: [2]}
       - {text: "Inception splits every layer into four branches from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", sentences: [3]}
-      - {text: "ConvNeXt replaces blocks from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK}}, with drop path ramped to the last layer", sentences: [4]}
-      - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [5]}
-      - {text: "A trained run or a published model starts the backbone, a deeper one keeping its extra blocks random", sentences: [6]}
+      - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [4]}
+      - {text: "A trained run or a published model starts the backbone, a deeper one keeping its extra blocks random", sentences: [5]}
     narration:
       - "To recap: the convolutions of the backbone section list the blocks with their layers and filters, and a max pooling ends every block but the last while last max pooling is false."
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
       - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels, unless residual projections bring the block input to the new channels."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
-      - "ConvNeXt replaces every block from block {{constant:vision_training/models/backbones/backbone.py#CONVNEXT_STARTING_BLOCK:words}} with depthwise convolutions, an inverted bottleneck and layer scales, with stochastic depth ramped to the drop path rate."
       - "{{foundations.listings.last_block_parameter_share:percent}} of the parameters of this backbone sit in its last block, and compute receptive field in the diagnosis modes prints what every block sees."
       - "The backbone of a trained run or of a model published by the repository can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."

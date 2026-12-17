@@ -317,9 +317,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 20203,
+      "snapshot_bytes": 20680,
       "snapshot_path": "readme_screenshots/SEL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1/training_configuration.yaml",
-      "snapshot_sha256": "c8c28dcb1f6908eb5e09cafeb911ea3472d645b3e9e859f6bab9102d4acf26ce",
+      "snapshot_sha256": "2239c2f2adac1554c3da1362d4a1ef8d3f8cd606c28991dae76fea3e2941f371",
       "source_bytes": 20203,
       "source_kind": "run",
       "source_path": "readme_screenshots/SEL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1/training_configuration.yaml",

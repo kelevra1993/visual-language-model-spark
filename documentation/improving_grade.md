@@ -1,13 +1,9 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the four areas that matter here: native ConvNeXt blocks inside the existing backbone, stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, and decoupling local machine paths for fast onboarding. Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the four areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, and decoupling local machine paths for fast onboarding. Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
-  - [Primary Sources And Line-By-Line Comparison](#primary-sources-and-line-by-line-comparison)
-  - [How ConvNeXt Fits The One Backbone Design](#how-convnext-fits-the-one-backbone-design)
-  - [ConvNeXt Files And Changes](#convnext-files-and-changes)
-  - [ConvNeXt Verification](#convnext-verification)
 - [2. Export And Numerical Parity](#2-export-and-numerical-parity)
   - [Gaps Left Open Today](#gaps-left-open-today)
   - [Planned Upgrades](#planned-upgrades)
@@ -33,66 +29,7 @@ In order to raise the repository from a single-workstation vision workbench to a
 
 ## 1. ConvNeXt Blocks In The Backbone
 
-If one wishes to upgrade the accuracy and receptive field of the backbone without giving up block-by-block expandability, prefix transfer, or export parity, a native ConvNeXt block belongs directly inside `vision_training/models/`. It uses standard convolutions, channel-wise `LayerNorm`, and `GELU`, keeping the one backbone design shared by all ten tasks intact.
-
-**Status (2026-12-13): implemented.** `Backbone.modules.convnext` (`CNX3`) and `Backbone.modules.drop_path_rate` are in every configuration file, built by `vision_training/models/components/convnext.py`. Differences from the plan below:
-- `drop_path_rate` gives no run name token, as the dropout, so that it can change between two resumptions of a run; it changes no weight, so the transfer ignores it.
-- Every ConvNeXt block ends with a layer normalization before its max pooling, as the output normalizations of the official detection and segmentation backbones, so that the heads and the next block read a normalized map.
-- The `LN + 2×2 stride-2` downsampling option and the synthetic ablation against `SE-RES-BN` were not built or run; the TensorRT FP32/FP16 check of a ConvNeXt export was not run (the TorchScript and ONNX Runtime parity tests and the FP16 TorchScript conversion pass).
-
-### Primary Sources And Line-By-Line Comparison
-
-Before writing any layer, check each detail against the published paper (*A ConvNet for the 2020s*, Liu et al., CVPR 2022, arXiv:2201.03545) and the official repository (`facebookresearch/ConvNeXt`, `models/convnext.py`).
-
-| Aspect | Paper (arXiv:2201.03545) | Official Code (`models/convnext.py`) | Common Reimplementations | Plan For This Repository |
-|---|---|---|---|---|
-| **Spatial mixing** | `7×7` depthwise conv moved to the top of the block (§2.5, Fig. 3c, Fig. 4) | `nn.Conv2d(dim, dim, kernel_size=7, padding=3, groups=dim)` (`lines 28, 39`) | Same | Exact match: `nn.Conv2d(..., kernel_size=7, padding=3, groups=channels)`. |
-| **Normalization** | One `LayerNorm` per block, after depthwise conv (§2.6, Fig. 4) | `LayerNorm(dim, eps=1e-6)` on `(N, H, W, C)` (`lines 29, 40-41, 119-143`) | `nn.LayerNorm` with `eps=1e-5` (PyTorch default) | Permute once to `(N, H, W, C)` and run `nn.LayerNorm(..., eps=1e-6)` so both pointwise linear layers stay channels-last; avoids double permute. |
-| **Inverted bottleneck** | `1×1` expand `4×`, single `GELU`, `1×1` project back (§2.4, §2.6, Fig. 4) | `nn.Linear(dim, 4 * dim)` → `nn.GELU()` → `nn.Linear(4 * dim, dim)` (`lines 30-32, 42-44`) | `1×1` `Conv2d` in NCHW (equivalent, slightly slower in PyTorch per `line 19`) | Follow official code (`nn.Linear` in channels-last) and verify ONNX/TensorRT FP16 graph speed and parity against `1×1` `Conv2d`. |
-| **Layer Scale** | Initial value `1e-6` (§3.2, p. 5) | `nn.Parameter(1e-6 * torch.ones((dim)))`, skipped when `<= 0` (`lines 33-34, 45-46`) | Sometimes omitted | Include `layer_scale_gamma` initialized to `1e-6` (`1D` tensor, so `split_weight_decay_groups` in `base_trainer.py:215-216` already leaves it undecayed). |
-| **Stochastic depth** | Linearly ramped `drop_path_rate` across all blocks (§2.1, §3.2) | `DropPath(drop_path)` inside residual branch before `input + ...` (`lines 35, 49, 86-94`) | Often omitted or constant rate | Add a small native `DropPath` module (zero external dependency), ramped linearly across ConvNeXt layers; disabled (`0.0`) by default and no-op in `eval()`. |
-| **Stem and downsampling** | `4×4` stride-4 patchify stem; separate `LN + 2×2` stride-2 conv between stages (§2.2, §2.6) | `stem` (`lines 73-76`) + 3 downsamplers (`lines 78-83`) | Same | Keep `Backbone`'s block-per-resolution layout: blocks 1–2 remain plain/residual conv blocks down to `1/4` (preserving SEG `1/1` & `1/2` skips, INS fine skips, and KPT `1/4` stem); ConvNeXt blocks start at block `CONVNEXT_STARTING_BLOCK` (default `3`, matching `INCEPTION_STARTING_BLOCK = 3`). On a channel change entering a ConvNeXt block, apply `ChannelLayerNormalizer` + `1×1` projection before the residual ConvNeXt layers (or `LN + 2×2 stride-2` downsampling option tested in an ablation). |
-| **Weight initialization** | Appendix A.1 Table 5 prints `trunc. normal (0.2)` (known paper typo) | `trunc_normal_(m.weight, std=.02)` and `bias = 0` (`lines 103-106`) | `std=0.02` | Add `"truncated_normal"` (`std=0.02`, biases `0`) to `weight_initialization.py` or mark ConvNeXt layers cleanly so He-ReLU init does not oversize GELU + LayerScale weights. |
-
-### How ConvNeXt Fits The One Backbone Design
-
-To be able to reuse a single pretrained backbone across all ten tasks, the ConvNeXt module must obey every existing contract in `vision_training/models/backbones/backbone.py` and `vision_training/models/model_transfer.py`:
-
-- **Multi-scale pyramid and skips**: Because blocks 1 and 2 stay standard `ConvolutionBlock`s and every block keeps `compute_layers()` followed by `apply_pooling()`, `return_pre_pooling_outputs=True` (SEG U-Net), `skip_block_indices` (INS mask heads), `detection_convolution_block_indices` (DET/INS), and the `1/4` stem (KPT HRNet) work without modifying a single task head.
-- **Expandable shorter↔deeper prefix transfer**: Every ConvNeXt stage still lives inside `self.convolution_blocks` under the same `convolution_blocks.<index>.*` state-dict prefix (`BACKBONE_BLOCK_TENSOR_PATTERN` in `model_transfer.py:68`). A shorter pretrained backbone can initialize the first blocks of a deeper one, and a deeper ImageNet ConvNeXt backbone can initialize a KPT stem.
-- **Resolution-agnostic and sequence-safe**: Neither depthwise `7×7` conv nor channel `LayerNorm` depends on `input_image_size` or batch size, so resolution changes and sequence tasks (M2O, M2M, CMP, SEL) work with no `SequenceBatchNormalization` dependency inside the ConvNeXt layers.
-- **FP16 export safety**: `nn.Linear` and `nn.Conv2d` are already in `HALF_PRECISION_MODULE_TYPES` (`export_formats.py:33-34`), while `nn.LayerNorm` stays FP32 under autocast. Check that `layer_scale_gamma` stays FP32 (not cast to FP16 where `1e-6` would underflow to subnormal/zero in FP16!).
-
-### ConvNeXt Files And Changes
-
-Whenever you start the implementation, touch these files in order:
-
-1. **`vision_training/models/components/convnext.py` (new)**:
-   - Implement `DropPath` (native stochastic depth, exact PyTorch tensor ops, zero `timm` dependency, clean no-op in `eval()` so TorchScript/ONNX trace only the identity).
-   - Implement `ConvNeXtLayer` (`dwconv 7×7` → permute → `LayerNorm(eps=1e-6)` → `pwconv1(4×)` → `GELU` → `pwconv2` → `layer_scale_gamma` → permute → `DropPath` → residual add).
-   - Implement `ConvNeXtBlock` (or integrate into `ConvolutionBlock`) handling channel transitions cleanly (`ChannelLayerNormalizer` + `1×1` projection when `input_channels != output_channels`), `compute_layers()` / `apply_pooling()` split, `get_active_module_names()`, and `get_receptive_field_layers()` (reporting `kernel_size=7, stride=1, padding=3` per layer).
-2. **`vision_training/models/backbones/backbone.py`**:
-   - Define `CONVNEXT_STARTING_BLOCK = 3` (parallel to `INCEPTION_STARTING_BLOCK = 3`).
-   - Read `modules["convnext"]` and optional `modules["drop_path_rate"]` (default `0.0`), linearly ramping stochastic depth rates across the ConvNeXt layers of the backbone.
-   - Keep `print_summary()`, `compute_detection_input_information()`, `compute_skip_output_information()`, and `compute_receptive_field_information()` working identically.
-3. **`vision_training/models/components/weight_initialization.py`**:
-   - Ensure `initialize_weights()` handles ConvNeXt cleanly: either add `"truncated_normal"` (`nn.init.trunc_normal_(..., std=0.02)`, biases `0`, preserving `layer_scale_gamma` at `1e-6`) or mark `ConvNeXtLayer` parameters with `keep_initialization` when `weight_initialization == "he"` so ReLU-calibrated He init does not disrupt LayerScale.
-4. **`vision_training/configuration_processing/` (`configuration_keys.py`, `common_checks.py`, `run_name.py`)**:
-   - Register `Backbone.modules.convnext` (bool) and `Backbone.modules.drop_path_rate` (float in `[0.0, 1.0)`).
-   - Reject mutually incompatible combinations in `common_checks.py` (e.g., `convnext: True` alongside `inception: True` or `residual_nets_v2: True` or `residual_projections: True`, and fewer than `CONVNEXT_STARTING_BLOCK` blocks; require `drop_path_rate == 0.0` when `convnext` is False).
-   - Add a run-name token in `run_name.py` (e.g., `CNX3` and `DP<rate>` when non-zero) so ConvNeXt runs never collide with ResNet/Inception run folders.
-5. **`vision_training/models/model_transfer.py`**:
-   - Add `"convnext": False` and `"drop_path_rate": 0.0` to `BACKBONE_MODULE_DEFAULTS` (and treat `drop_path_rate` as a non-weight key, like dropout, so fine-tuning can change stochastic depth without blocking transfer).
-6. **`vision_training/deployment/export_formats.py`**:
-   - Verify `convert_to_half_precision` keeps `layer_scale_gamma` (`1e-6`) in FP32 and runs `nn.Linear`/`nn.Conv2d` in FP16 cleanly; check ONNX opset 18 export of `nn.GELU()` and `groups=channels` depthwise `7×7` conv under TensorRT FP32 and FP16.
-
-### ConvNeXt Verification
-
-After a change to the backbone modules, prove correctness in three steps before launching any large pretraining:
-
-- **Unit & transfer tests**: Add tests under `tests/models/components/test_convnext.py` and `tests/models/test_model_transfer.py` verifying forward shapes, gradient flow, receptive field recursion, `eval()` determinism of `DropPath`, shorter↔deeper prefix transfer, and backward-compatible loading of older non-ConvNeXt configs.
-- **Export parity check**: Export a small synthetic ConvNeXt CLS and DET model to TorchScript (FP32/FP16) and ONNX + TensorRT (FP32/FP16), verifying zero FP16 underflow/overflow and numerical parity.
-- **Controlled ablation**: Compare the existing `SE-RES-BN` backbone against `CNX3` on one synthetic classification run and one synthetic detection run at matched parameter count and FLOPs before committing to an ImageNet-merged pretraining.
+**Status (2026-12-17): tested and removed.** The ConvNeXt blocks were built on 2026-12-13, fell far behind the residual blocks when trained from scratch, and were removed. The results are in stage 15 of the [classification experiment plan](architecture_benchmarking/experiment_plan.md#stage-15-convnext-blocks-7-launches).
 
 ---
 
@@ -186,7 +123,7 @@ Before editing `BaseTrainer` or the loaders, account for these real details veri
 
 1. **Keep single-process mode zero-overhead**: When launched normally (`python -m vision_training.main ...`, without `WORLD_SIZE` in the environment), `is_distributed` is `False`, no process group is initialized, and nothing changes.
 2. **Task trainer bypass of `forward()`**: Every task trainer calls `self.model(...)` in `forward_pass` **except** `detection_trainer.py:754` (`forward_distillation_pass`), which calls `self.model.forward_detection_stages(...)`. Under DDP, calling a custom method bypasses DDP's forward hook and skips gradient synchronization. Route it through `self.distributed_model(..., return_detection_stages=True)` while keeping `self.raw_model` for attributes, `state_dict()`, `print_summary()`, `EMA`, and `predict_batch()`.
-3. **`SyncBatchNorm` trap with custom subclasses**: `SequenceBatchNormalization` inherits from `nn.BatchNorm2d`, and `FeatureBatchNormalization` inherits from `nn.BatchNorm1d`. Calling `nn.SyncBatchNorm.convert_sync_batchnorm(model)` blindly replaces them and breaks sequence grouping and 3D tensor reshaping. Write a narrow helper that converts **only exact `type(module) is nn.BatchNorm2d`** (leaving `SequenceBatchNormalization`, `FeatureBatchNormalization`, and `LayerNorm`/ConvNeXt untouched).
+3. **`SyncBatchNorm` trap with custom subclasses**: `SequenceBatchNormalization` inherits from `nn.BatchNorm2d`, and `FeatureBatchNormalization` inherits from `nn.BatchNorm1d`. Calling `nn.SyncBatchNorm.convert_sync_batchnorm(model)` blindly replaces them and breaks sequence grouping and 3D tensor reshaping. Write a narrow helper that converts **only exact `type(module) is nn.BatchNorm2d`** (leaving `SequenceBatchNormalization`, `FeatureBatchNormalization`, and `LayerNorm` untouched).
 4. **Conditionally unused parameters in DET / INS / KPT**: A batch on one rank may have zero positive RoIs for a mask/detection head or zero keypoints, causing DDP to error unless handled. Check per-task whether `find_unused_parameters=True` is needed only for tasks with conditional heads (DET, INS, KPT), keeping it `False` for CLS/SEG/SSL/sequence tasks to avoid overhead.
 5. **Synchronized error and Ctrl+C handling (deadlock prevention)**: In `base_trainer.py:2840-2876`, if rank 0 hits `NonFiniteLossError` or `KeyboardInterrupt` while rank 1 proceeds to `backward()` or the next step, NCCL will hang until timeout. After computing the loss (before `step_optimizer`), all-reduce a 1-element `int8` flag across ranks for non-finite loss (so **both** ranks skip the optimizer step together) and install a SIGINT/SIGTERM handler that sets a flag all-reduced at the end of the iteration so **both** ranks exit cleanly and rank 0 saves the final checkpoint.
 6. **Data sharding across infinite iteration loops**:
@@ -414,11 +351,11 @@ After applying the changes, verify the fresh-machine path from a clean environme
 
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 1 ConvNeXt blocks and Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13):
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, and Section 1 ConvNeXt blocks tested and removed):
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
 | **1** | Onboarding & `.env` (Section 4, Steps 1–9) | `.env` + `.env.example`, loader expansion, synthetic defaults, leaner `uv sync`, `doctor.py`, control panel discovery | Smallest diff; immediately decouples all 29 tracked configs so both DGX Sparks and new teammates share one zero-edit workflow. |
 | **2** | Export & Parity (Section 2, Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Small diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
-| **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ConvNeXt ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
+| **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |

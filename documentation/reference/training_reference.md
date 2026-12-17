@@ -295,7 +295,7 @@ Suppose a run trains some of its layers from scratch: `Optimization.weight_initi
 - `"pytorch"` (every shipped configuration): the default weights each layer draws when it is built.
 - `"he"`: every convolution and linear layer is drawn again from a normal law of variance 2 / fan_in, the He initialization for ReLU (He et al., 2015), with biases at 0. It is 6 times the variance of the PyTorch default, which matters most for layers without normalization after them.
 - The base trainer applies it right after `build_model()`. The components loaded from another run (`pretrained`) then replace their weights, and a resumed run loads its checkpoint, so only the parts trained from scratch keep it.
-- Kept as built: the normalization layers (scale 1, shift 0), the attention layers, the last convolution of the keypoint heads, started at the prior probability, and the convolution and linear layers of the ConvNeXt blocks, drawn from the truncated normal law of standard deviation 0.02 of the ConvNeXt code (`keep_initialization`, `initialize_truncated_normal`).
+- Kept as built: the normalization layers (scale 1, shift 0), the attention layers, and the last convolution of the keypoint heads, started at the prior probability (`keep_initialization`).
 - It gives no run name token and changes nothing on resume.
 
 ## Transfer Between Runs

@@ -589,9 +589,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 20937,
+      "snapshot_bytes": 21414,
       "snapshot_path": "tutorials/M2M_IN-KAR-256_SE-RES-BN-B1x16.2x16.2x16.4x32.5x32.5x32-PT_T50_LSTM2x96-BI_HFLAT.96.96-HLN-CWB_MC71/Checkpoint_Evaluation/training_configuration.yaml",
-      "snapshot_sha256": "031c13bdd3d675a38190d81f7d423c2885aedac5c1527e5cd7e56aba4f2ec947",
+      "snapshot_sha256": "7693be7c871ca8e20fb2a3f0a97443d9bccce8e97b5490738260b22f2cf8280c",
       "source_bytes": 20937,
       "source_kind": "run",
       "source_path": "tutorials/M2M_IN-KAR-256_SE-RES-BN-B1x16.2x16.2x16.4x32.5x32.5x32-PT_T50_LSTM2x96-BI_HFLAT.96.96-HLN-CWB_MC71/Checkpoint_Evaluation/training_configuration.yaml",
@@ -622,9 +622,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 20937,
+      "snapshot_bytes": 21414,
       "snapshot_path": "tutorials/M2M_IN-KAR-256_SE-RES-BN-B1x16.2x16.2x16.4x32.5x32.5x32-PT_T50_LSTM2x96-BI_HFLAT.96.96-HLN-CWB_MC71/training_configuration.yaml",
-      "snapshot_sha256": "031c13bdd3d675a38190d81f7d423c2885aedac5c1527e5cd7e56aba4f2ec947",
+      "snapshot_sha256": "7693be7c871ca8e20fb2a3f0a97443d9bccce8e97b5490738260b22f2cf8280c",
       "source_bytes": 20937,
       "source_kind": "run",
       "source_path": "tutorials/M2M_IN-KAR-256_SE-RES-BN-B1x16.2x16.2x16.4x32.5x32.5x32-PT_T50_LSTM2x96-BI_HFLAT.96.96-HLN-CWB_MC71/training_configuration.yaml",

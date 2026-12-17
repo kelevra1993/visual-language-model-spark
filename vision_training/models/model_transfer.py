@@ -73,21 +73,17 @@ BACKBONE_BLOCK_TENSOR_PATTERN = r"convolution_blocks\.(\d+)\."
 LOADED_BACKBONE_BLOCKS_METADATA_KEY = "pretrained_backbone_blocks"
 
 # Backbone module settings added after the first runs, with the value of the runs written before them: a source run
-# without the pre-activation placement or the projection shortcuts used the original shortcuts without projection, and
-# a source run without the ConvNeXt setting used convolution blocks only
-BACKBONE_MODULE_DEFAULTS = {"residual_nets_v2": False, "residual_projections": False, "convnext": False,
-                            "drop_path_rate": 0.0}
-
-# Backbone module settings that change how the layers train but no tensor, so that a backbone moves between runs of
-# different stochastic depths, as the dropout of the heads
-NON_WEIGHT_BACKBONE_MODULE_KEYS = ["drop_path_rate"]
+# without the pre-activation placement or the projection shortcuts used the original shortcuts without projection
+BACKBONE_MODULE_DEFAULTS = {"residual_nets_v2": False, "residual_projections": False}
 
 # Neck section of the detection runs written before the neck existed, whose heads read the backbone blocks
 NECK_DEFAULTS = {"Neck": {"type": "none"}}
 
 # Backbone module settings removed from the configuration files, with the value the code always uses: a source run
-# written before their removal still holds them, and has the same layers when it used that value
-FIXED_BACKBONE_MODULE_SETTINGS = {"inception_starting_block": INCEPTION_STARTING_BLOCK}
+# written before their removal still holds them, and has the same layers when it used that value (a source run with
+# ConvNeXt blocks is refused, the code no longer building them)
+FIXED_BACKBONE_MODULE_SETTINGS = {"inception_starting_block": INCEPTION_STARTING_BLOCK, "convnext": False,
+                                  "drop_path_rate": 0.0}
 
 # Feature map normalizations holding the same tensors (scale, shift and running statistics), so that a backbone moves
 # between batch normalization and sequence normalization through the transfer
@@ -254,10 +250,9 @@ def compare_backbone_architectures(source_backbone_configuration: Dict[str, Any]
     transferred between runs whose backbones have exactly the same layers, or when one backbone is made of the first
     blocks of the other, shorter or deeper (see count_shared_backbone_blocks). Batch and sequence normalization count
     as the same layers, holding the same tensors, and the batch normalization momentum may differ. A source run
-    written before a module setting of BACKBONE_MODULE_DEFAULTS counts as having its default value, one written
+    written before a module setting of BACKBONE_MODULE_DEFAULTS counts as having its default value, and one written
     before the removal of a module setting of FIXED_BACKBONE_MODULE_SETTINGS has the same layers only when it used the
-    fixed value, and the module settings without tensors (NON_WEIGHT_BACKBONE_MODULE_KEYS, the stochastic depth) may
-    differ.
+    fixed value.
 
     Args:
         source_backbone_configuration (Dict[str, Any]): The 'Backbone' section of the source run.
@@ -279,18 +274,12 @@ def compare_backbone_architectures(source_backbone_configuration: Dict[str, Any]
         target_value = target_backbone_configuration[key_name]
 
         # Normalization layers compared by their tensors, batch and sequence normalization being the same, the modules
-        # of a source run written before a module setting completed with its default value, the fixed module
-        # settings, held only by the source runs written before their removal, compared with their fixed value, and
-        # the module settings without tensors left out
+        # of a source run written before a module setting completed with its default value, and the fixed module
+        # settings, held only by the source runs written before their removal, compared with their fixed value
         compared_source_value, compared_target_value = source_value, target_value
         if key_name == "modules" and source_value is not None:
-            compared_source_value = {module_name: module_value for module_name, module_value
-                                     in {**BACKBONE_MODULE_DEFAULTS, **FIXED_BACKBONE_MODULE_SETTINGS,
-                                         **source_value}.items()
-                                     if module_name not in NON_WEIGHT_BACKBONE_MODULE_KEYS}
-            compared_target_value = {module_name: module_value for module_name, module_value
-                                     in {**target_value, **FIXED_BACKBONE_MODULE_SETTINGS}.items()
-                                     if module_name not in NON_WEIGHT_BACKBONE_MODULE_KEYS}
+            compared_source_value = {**BACKBONE_MODULE_DEFAULTS, **FIXED_BACKBONE_MODULE_SETTINGS, **source_value}
+            compared_target_value = {**target_value, **FIXED_BACKBONE_MODULE_SETTINGS}
         if key_name == "normalization" and source_value is not None:
             compared_source_value = get_weight_normalization(normalization_configuration=source_value)
             compared_target_value = get_weight_normalization(normalization_configuration=target_value)
