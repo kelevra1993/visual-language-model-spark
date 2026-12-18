@@ -2,7 +2,8 @@
 Tests of the command line of the training entry point vision_training/main.py: the configuration file of a launch is
 given by its path (--configuration_path), a path relative to the current folder being made absolute, a missing file
 stops the launch before any training, and the configuration and the trainer are built with every manifest parsed once
-(read_manifests_once), the shared manifests being freed before the training starts.
+(read_manifests_once), the shared manifests being freed before the training starts. The process group of a distributed
+training is left whatever ends the training.
 """
 
 import sys
@@ -46,6 +47,21 @@ class LaunchRecordingTrainer:
         Records whether the manifests are still shared when the training starts.
         """
         LaunchRecordingTrainer.shared_while_training.append(manifest_cache.shared_manifests is not None)
+
+
+class FailingTrainer(LaunchRecordingTrainer):
+    """
+    Stands for the trainer of a task whose training fails, in the test of the end of the process group.
+    """
+
+    def run_training_loop(self) -> None:
+        """
+        Fails as a training raising an error would.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        raise RuntimeError("The training failed.")
 
 
 def test_relative_configuration_path_is_made_absolute(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,3 +123,28 @@ def test_launch_shares_the_manifests_until_the_trainer_is_built(monkeypatch: pyt
 
     assert configuration_states == [True] and LaunchRecordingTrainer.shared_while_built == [True]
     assert LaunchRecordingTrainer.shared_while_training == [False]
+
+
+def test_failing_training_leaves_the_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the entry point joins the process group of a distributed training before building the trainer and
+    leaves it even when the training fails, so that torchrun sees the process end and stops the others.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture replacing the command line, the configuration loader, the
+            trainer of the task and the start and end of the process group.
+    """
+    launch_steps = []
+    monkeypatch.setattr(target=sys, name="argv",
+                        value=["main.py", f"--configuration_path={REPOSITORY_FOLDER / CONFIGURATION_RELATIVE_PATH}"])
+    monkeypatch.setattr(target=main_module, name="enable_expandable_cuda_segments", value=lambda: None)
+    monkeypatch.setattr(target=main_module, name="initialize_distributed",
+                        value=lambda: launch_steps.append("initialize"))
+    monkeypatch.setattr(target=main_module, name="cleanup_distributed", value=lambda: launch_steps.append("cleanup"))
+    monkeypatch.setattr(target=main_module, name="load_experiment_configuration", value=lambda configuration_path: (
+        launch_steps.append("configuration") or ({"task": "classification"}, {})))
+    monkeypatch.setattr(target=main_module, name="get_trainer_class", value=lambda task: FailingTrainer)
+
+    with pytest.raises(expected_exception=RuntimeError, match="The training failed"):
+        main_module.main()
+    assert launch_steps == ["initialize", "configuration", "cleanup"]
