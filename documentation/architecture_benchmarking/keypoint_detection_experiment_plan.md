@@ -1,7 +1,7 @@
 # Keypoint Detection Experiment Plan
 
 - **Configurations:** `vision_training/configurations/keypoint_detection/run-<n>.yaml`, one per launch, `run-1.yaml` written before the first launch from `configuration_synthetic_shapes.yaml` and the architecture agreed with the user
-- **Dataset:** synthetic keypoint shapes, `/home/robert_kelevra/Data/keypoint_data/synthetic_shapes` (512 x 512 images, 250,000 train, 50,000 validation, 50,000 test, 2 to 5 objects per image, 3.5 on average, 37 shape types with 0 to 18 keypoints each, 33 of them in the label mapping)
+- **Dataset:** synthetic keypoint shapes, `${DATA_ROOT}/keypoint_data/synthetic_shapes`, generated with the seed 0 (`--seed`, 2026-12-18) so that it can be generated again file for file (512 x 512 images, 250,000 train, 50,000 validation, 20,000 test, 2 to 5 objects per image, 3.5 on average, 37 shape types with 0 to 18 keypoints each, 33 of them in the label mapping)
 - **Launch folders:** `hyperparameter_experiments/keypoint_detection/run_<n>` at the repository root
 
 ## Table Of Content
@@ -19,19 +19,20 @@
 So that the stages read like those of the detection and instance segmentation benchmarks, the method is the same:
 
 - one parameter changes at a time, and the best value of a stage is kept for all the following stages;
-- every value is trained twice, A and B, two launches side by side sharing the GPU through the MPS daemon, without random seed;
+- every value is trained twice, A and B, one launch after the other on the NVIDIA L4 (22 GiB), which cannot hold two launches at once, without random seed;
 - the score of a value is the test OKS mean average precision over the thresholds 0.5 to 0.95 of the averaged weights (`Test_EMA`, OKS `mAP@[0.5:0.95]`, area method) at the last iteration, averaged over its two launches; the mAP by object size, the mean keypoint error and the PCK@0.05 explain the gaps;
 - a challenger whose pair mean differs from the best value so far by less than the larger gap between the two launches of either value is a tie, which keeps the earlier value, except in the stages that only make the model cheaper (stages 4 and 5), where a tie keeps the cheaper value;
+- every launch is gathered, with its trained and averaged weights, in `hyperparameter_experiments/keypoint_detection/results.csv` by `uv run python -m scripts.evaluation.collect_experiment_results --task keypoint_detection`, one column per evaluation and per setting of the stages below and a mean row per pair;
 - a stage that needs code has its code merged right before its pair and reverted when it is not better, unless the user keeps it;
 - no stage starts before the user says so.
 
 ## Fixed Settings
 
-For every launch to see the same data and be judged the same way, these settings stay fixed (the user's choices of 2026-11-20):
+For every launch to see the same data and be judged the same way, these settings stay fixed (the user's choices of 2026-11-20, the image size, batch and iterations changed on 2026-12-18 to fit the L4):
 
-- `number_iterations` 10,000 with `batch_size` 64 images of 512 pixels (640,000 images, 2.6 passes over the 250,000 training images), the cosine decay over the 9,500 iterations after a warm-up of 500; stage 0 measures whether 64 images fit in memory next to a second launch;
+- `number_iterations` 20,000 with `batch_size` 32 images of 384 pixels (`Data.image_settings.size`, the 512 pixel images resized when loaded; 640,000 images, 2.6 passes over the 250,000 training images), the cosine decay over the 19,000 iterations after a warm-up of 1,000; measured on the L4 over 30 iterations and one evaluation: 8.2 GiB to train and 11.4 GiB at the evaluation, 58 images per second, while 64 images of 512 pixels ran out of memory in the first training step (19.5 GiB, then 3.8 GiB of heatmap targets), 64 images of 384 pixels in the evaluation (which uses the same batch) and 32 images of 512 pixels peaked at 19.9 GiB of the 22 GiB;
 - the channels capped by the user: at most 16 at the start, then 32 and 64, at most 128 anywhere and never 256, so `HRNet.base_width` 16 with four branches (16, 32, 64, 128 channels at strides 4, 8, 16, 32), not tested;
-- one evaluation every 1000 iterations (`weight_saving_iterations` 1000), 10 per launch, on the test split as fixed below;
+- one evaluation every 2000 iterations (`weight_saving_iterations` 2000, `intermediate_weight_saving_iterations` 0), 10 per launch, on the test split as fixed below;
 - Adam without weight decay, a moving average of the weights with a decay of 0.999;
 - the augmentation of `configuration_synthetic_shapes.yaml` (probability 0.4: crop, zoom-out, translation, rotation of at most 5 degrees and the photometric types), one loader worker per loader;
 - both flips off: a flip moves the keypoints but never renames them (`augmentations.py`), while the dataset names them on the upright shape (a square's `top_left`, the stick figure's `left_elbow`), so a flipped image would teach wrong names.
@@ -52,9 +53,9 @@ The head reads the stride 4 branch only, its `hidden_width` 3 x 3 convolution (1
 
 ### The Test Split
 
-So that an evaluation stays short without changing its score, the test split is reduced in two steps, keeping one folder named `test` (no `test_10000` or similar):
+So that an evaluation stays short without changing its score, the test split is kept small, in one folder named `test` (no `test_10000` or similar):
 
-- the `test` folder keeps its first 20,000 images, its other 30,000 deleted, before stage 0;
+- the `test` folder holds 20,000 images, generated at that size (the first 20,000 images of a test split of 50,000 with the same seed, every chunk of images being seeded from its first image);
 - the checkpoints of stage 0 are evaluated again on the first 10,000 of those images (from a temporary folder, removed afterwards); if the scores of the 10,000 and the 20,000 images differ by less than the gap between the two launches of stage 0 at every evaluation, the `test` folder keeps its first 10,000 images, the others deleted, and every later stage uses those.
 
 Before any deletion, the tutorials that read this `test` folder are checked, as the deleted images cannot come back without generating the dataset again: the keypoint figures (`tutorials/figures/keypoint_detection/snapshot_files.yaml`) read `test/data/test_000409.png`, which stays, and `test/labels.json`, whose snapshot then needs refreshing; the tutorial run evaluates on its own `test_first_1024` folder, left as it is.
@@ -66,7 +67,7 @@ Before stage 0 is launched, `run-1.yaml` takes the values of `configuration_synt
 | Parameter | Value |
 |---|---|
 | `learning_rate` | 1e-3 |
-| `HRNet` | `base_width` 16 (branches 16, 32, 64, 128), the stages and blocks agreed with the user |
+| `HRNet` | `base_width` 16 (branches 16, 32, 64, 128), `modules_per_stage` [1, 2, 2] and `blocks_per_branch` 2, those of `configuration_synthetic_shapes.yaml`, agreed with the user on 2026-12-18 |
 | `KeypointHead.higher_resolution` | True (heatmaps at stride 2 averaged with those at stride 4) |
 | `KeypointHead.hidden_width` | 128 |
 | `KeypointHead.heatmap_sigma` | 2 cells |
@@ -79,16 +80,16 @@ So that the order and the reason of every stage are seen at once, the table list
 
 | Stage | Short name | What changes, and why it may help |
 |---|---|---|
-| 0 | Reference and preflight | The agreed architecture with the starting values, one pair. Gives the score to beat, the gap between two launches of the same settings (the noise every later gap is judged against), the time of a pair and its memory at a batch of 64. |
+| 0 | Reference and preflight | The agreed architecture with the starting values, one pair. Gives the score to beat, the gap between two launches of the same settings (the noise every later gap is judged against), the time of a pair and its memory at a batch of 32. |
 | 0a | Test split size (evaluation only) | The checkpoints of stage 0 on the first 10,000 test images against the 20,000. Decides whether the test split is cut to 10,000 (see The Test Split). |
 | 0b | Grouping thresholds (evaluation only) | `keypoint_threshold` 0.05, 0.1, 0.2 and `tag_threshold` 0.5, 1.0, 2.0 on the checkpoints of stage 0, no training. They decide which heatmap peaks become keypoints and which keypoints join the same object; a bad pair of thresholds would hide what later trainings gain. |
-| 1 | Learning rate | 1e-3 against 1e-4, 5e-4 and 2e-3. The first stage of every benchmark: with 10,000 iterations, a higher rate may converge sooner, while a lower one may train the tags more steadily; 1e-4 covers the case where the batch of 64 trains better slowly. |
+| 1 | Learning rate | 1e-3 against 1e-4, 5e-4, 2e-3 and 4e-3, every value in pairs (the user's choice of 2026-12-18), the nearest values 5e-4 and 2e-3 first, then 4e-3 and 1e-4. The first stage of every benchmark: with 20,000 iterations, a higher rate may converge sooner, while a lower one may train the tags more steadily; the 1e-3 of the tutorial run trained a batch of 16, and the batch of 32 may want 1.4e-3 (square root scaling) to 2e-3 (linear scaling), 4e-3 testing beyond them with the warm-up of 1,000 iterations guarding it against an early divergence; 1e-4 covers the case where the batch of 32 trains better slowly. |
 | 2 | Heatmap sigma | 2 cells against 1.5 and 3. A narrower Gaussian marks the keypoint more sharply, which may lower the keypoint error (4.5 pixels in the tutorial run) and raise the mAP@0.95 (72.89 %); a wider one gives more positive cells per keypoint and an easier target, which may help the large objects. |
 | 3 | Tag loss weights | pull and push 0.1 against 0.5. The large objects score the lowest; their keypoints lie far apart, so their grouping relies most on the tags, which these weights train. A stronger tag loss may group them better, at the risk of a weaker heatmap loss. |
 | 4 | Higher-resolution branch | on against off. The HigherHRNet branch helps the small objects in its paper, but they already score 88.86 % here; turning it off saves its upsampling and refining blocks. A tie keeps it off. |
 | 5 | Head hidden width | 128 against 64 channels before the 1 x 1 heatmap and tag convolution. 128 is the channel cap; 64 is cheaper and may suffice for 243 heatmaps and tags. A tie keeps 64. |
 
-The time of a pair is measured by stage 0: the tutorial run trained about 8 images per second alone at a batch of 16, so the 640,000 images of a launch at a batch of 64 may take about a day, which stage 0 tells before the other stages are planned in time; stages 0a and 0b only evaluate saved checkpoints.
+The time of a pair is measured by stage 0: at the 58 images per second measured on the L4, the 640,000 images of a launch take about 3.1 hours of training, a pair about 6.5 hours with its evaluations, which stage 0 tells before the other stages are planned in time; stages 0a and 0b only evaluate saved checkpoints.
 
 ## Not Planned
 

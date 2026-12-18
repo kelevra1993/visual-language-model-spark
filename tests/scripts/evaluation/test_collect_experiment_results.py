@@ -6,7 +6,8 @@ launches by their values like the scalar settings, one mean row per setting, and
 in the configuration. The script prints its help when launched without arguments, reads the task, the experiment
 folder, the number of last evaluations and the results file from its command line, the folder of the task and its
 results.csv for those not given, refuses a missing task or an unknown value, and writes the results file its arguments
-name.
+name. The keypoint detection experiment reads its swept settings from the keys of the shipped keypoint configuration
+and writes the OKS mAP@[0.5:0.95] of the trained and averaged weights of every launch.
 """
 
 import csv
@@ -22,11 +23,16 @@ from typing import Any, Dict, List
 from scripts.evaluation import collect_experiment_results
 from scripts.evaluation.collect_experiment_results import (DEFAULT_NUMBER_LAST_EVALUATIONS, RESULTS_FILE_NAME,
                                                            TASK_EXPERIMENT_FOLDERS, TASK_METRIC_COLUMNS, TASK_METRICS,
-                                                           TASK_SWEPT_SETTINGS, build_result_rows, make_hashable,
-                                                           parse_collection_arguments, write_results)
+                                                           TASK_SWEPT_SETTINGS, TEST_FOLDERS, build_result_rows,
+                                                           make_hashable, parse_collection_arguments, read_setting,
+                                                           write_results)
 
 # Every argument of the collection script, which its help must describe
 COLLECTION_SCRIPT_ARGUMENTS = ["--task", "--experiment_folder", "--number_last_evaluations", "--output_path"]
+
+# Shipped keypoint detection configuration, the starting point of the launch files of the keypoint detection experiment
+KEYPOINT_CONFIGURATION_PATH = (Path(collect_experiment_results.__file__).absolute().parents[2] / "vision_training"
+                               / "configurations" / "keypoint_detection" / "configuration_synthetic_shapes.yaml")
 
 # Swept settings of the fake experiment: a scalar one, the convolutions of the mask heads and the skips of their
 # finer inputs, both lists, and the averaged weights flag every experiment reads
@@ -238,3 +244,66 @@ def test_collection_script_writes_the_results_file_of_its_arguments(tmp_path: Pa
     assert [row["map_50_95_last_1_mean"] for row in written_rows] == ["0.500000", "1.000000", "0.750000"]
     assert [row["finished"] for row in written_rows] == ["True", "True", "True"]
     assert not (experiment_folder / RESULTS_FILE_NAME).exists()
+
+
+def test_keypoint_swept_settings_are_read_from_the_keypoint_configuration() -> None:
+    """
+    Verifies that every swept setting of the keypoint detection experiment is found in the shipped keypoint detection
+    configuration, from which the launch files of the experiment are copied, so that the collection of a keypoint
+    launch never stops on a key the configurations do not have.
+    """
+    configuration = yaml.safe_load(stream=KEYPOINT_CONFIGURATION_PATH.read_text(encoding="utf-8"))
+    settings = {name: read_setting(configuration=configuration, keys=keys,
+                                   configuration_path=KEYPOINT_CONFIGURATION_PATH)
+                for name, keys in TASK_SWEPT_SETTINGS["keypoint_detection"].items()}
+    assert settings["learning_rate"] == configuration["ExperimentConfiguration"]["learning_rate"]
+    assert settings["heatmap_sigma"] == configuration["KeypointHead"]["heatmap_sigma"]
+    assert settings["exponential_moving_average"] is True
+
+
+def test_collection_script_writes_the_keypoint_launches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the collection script given the keypoint detection task reads the OKS mAP@[0.5:0.95] of the trained
+    and averaged weights of every launch, groups the two launches of one learning rate apart from the launch of another
+    learning rate, and writes them to the oks_map_50_95 columns, the launch at the other learning rate getting its own
+    mean row.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the experiment and the results file.
+        monkeypatch (pytest.MonkeyPatch): Sets the command line of the script.
+    """
+    # Two launches at the learning rate 1e-3 and one at 2e-3, each with the shipped keypoint configuration, a test
+    # curve of its trained weights and one of its averaged weights, 0.1 above
+    experiment_folder = tmp_path / "experiment"
+    shipped_configuration = yaml.safe_load(stream=KEYPOINT_CONFIGURATION_PATH.read_text(encoding="utf-8"))
+    for launch_name, learning_rate, value in [("run_1", 1.0e-3, 0.5), ("run_2", 1.0e-3, 0.6), ("run_3", 2.0e-3, 0.7)]:
+        run_folder = experiment_folder / launch_name / f"KPT_{launch_name}"
+        run_folder.mkdir(parents=True)
+        configuration = {**shipped_configuration, "ExperimentConfiguration": {
+            **shipped_configuration["ExperimentConfiguration"], "learning_rate": learning_rate,
+            "number_iterations": 1000}}
+        (run_folder / "training_configuration.yaml").write_text(data=yaml.safe_dump(data=configuration),
+                                                                encoding="utf-8")
+        for test_folder_name, folder_value in [(TEST_FOLDERS["trained"], value), (TEST_FOLDERS["ema"], value + 0.1)]:
+            writer = SummaryWriter(log_dir=str(run_folder / "Tensorboard" / test_folder_name))
+            writer.add_scalar(tag=TASK_METRICS["keypoint_detection"], scalar_value=folder_value, global_step=1000)
+            writer.close()
+
+    # The script run as a module would run it, on the keypoint detection experiment
+    output_path = tmp_path / "keypoint_results.csv"
+    monkeypatch.setattr(target=sys, name="argv", value=[
+        collect_experiment_results.__file__, "--task", "keypoint_detection", "--experiment_folder",
+        str(experiment_folder), "--output_path", str(output_path)])
+    runpy.run_path(path_name=collect_experiment_results.__file__, run_name="__main__")
+
+    # The launches of one learning rate share a mean row, the trained and averaged weights apart, the launch of the
+    # other learning rate getting its own
+    with output_path.open(encoding="utf-8", newline="") as results_file:
+        written_rows = list(csv.DictReader(f=results_file))
+    assert [(row["launch"], row["evaluated_weights"]) for row in written_rows] == [
+        ("run_1", "trained"), ("run_2", "trained"), ("mean", "trained"), ("run_1", "ema"), ("run_2", "ema"),
+        ("mean", "ema"), ("run_3", "trained"), ("mean", "trained"), ("run_3", "ema"), ("mean", "ema")]
+    assert [row["oks_map_50_95_1000"] for row in written_rows] == [
+        "0.500000", "0.600000", "0.550000", "0.600000", "0.700000", "0.650000", "0.700000", "0.700000", "0.800000",
+        "0.800000"]
+    assert [row["learning_rate"] for row in written_rows] == ["0.001"] * 6 + ["0.002"] * 4
