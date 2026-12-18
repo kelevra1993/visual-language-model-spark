@@ -153,11 +153,14 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 ## Training
 
 ### Launching A Run
-Once a dataset is ready, start from the example configuration of its task:
+Once a dataset is ready, start from the example configuration of its task ([several GPUs or two DGX Sparks](documentation/reference/training_reference.md#distributed-training)):
 
 ```bash
 # Copy vision_training/configurations/<task>/configuration_example.yaml, then set its folders
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
+
+# Several GPUs of one machine, one process per GPU
+uv run torchrun --nproc_per_node=2 --shutdown_timeout=3600 -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
 ```
 
 ### Configurations

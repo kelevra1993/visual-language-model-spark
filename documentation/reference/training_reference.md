@@ -8,6 +8,7 @@ To find your way in this reference, the sections are:
 - [Run Folder](#run-folder)
 - [Console Output](#console-output)
 - [Stopping And Resuming](#stopping-and-resuming)
+- [Distributed Training](#distributed-training)
 - [Data Augmentation](#data-augmentation)
 - [Viewing The Input Images](#viewing-the-input-images)
 - [Viewing The Training Targets](#viewing-the-training-targets)
@@ -147,6 +148,36 @@ In case a run has to stop, the rules below say what is saved.
 - A `labels.json` whose SHA-256 differs from `data.json` stops the resume, unless `ExperimentConfiguration.allow_data_change_on_resume: true`. The previous record is kept as `data_until_iteration_<n>.json`.
 
 **Restarting**: to train the same settings from scratch, set another `run_name_suffix` or `experiment_folder`, or move the run folder away.
+
+## Distributed Training
+Should you need to train one run on several GPUs, on one machine or on two DGX Sparks, launch it with `torchrun`. Every GPU runs one process (`vision_training/trainers/distributed.py`).
+
+```bash
+# One machine with 2 GPUs
+.venv/bin/torchrun --nproc_per_node=2 --shutdown_timeout=3600 -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
+
+# Two DGX Sparks: the same command on each, --node_rank=0 on the first Spark and --node_rank=1 on the second
+NCCL_SOCKET_IFNAME=<interface> .venv/bin/torchrun --nnodes=2 --nproc_per_node=1 --node_rank=0 --master_addr=<address of the first Spark> --master_port=29500 --shutdown_timeout=3600 -m vision_training.main --configuration_path="vision_training/configurations/classification/my_configuration.yaml"
+```
+
+**Batches**
+- Every GPU takes the whole `batch_size`. Two GPUs train 2 × `batch_size` samples per step.
+- The learning rate, the run name and `number_iterations` stay as configured.
+- Every process reads its own share of the training, validation and unlabelled samples, other at every pass. The first process evaluates the whole test split.
+- Batch normalization keeps its statistics per GPU, over the whole batch of the GPU. The statistics of the first process are the saved ones.
+
+**Machines**
+- Every machine needs the configuration file, the data, the pretrained runs, the teacher run and, to resume, the run folder at the same paths.
+- A process finding another checkpoint, other classes or another number of samples stops the launch with the differences.
+- The first process alone writes the run folder, TensorBoard, MLflow (`Derived.number_processes`), the console summaries and the checkpoints. The others wait for it.
+
+**Stopping**
+- Ctrl+C, or `kill -INT` of `torchrun`, stops every process at the end of the same iteration. The first one saves the last checkpoint.
+- `--shutdown_timeout` is the number of seconds `torchrun` waits before killing the processes (30 by default). Set it above the longest test evaluation.
+- A NaN or infinite loss in one process skips the step in every process.
+- Any other error of one process ends every process: `DistributedTrainingError`. The run resumes from its last checkpoint, which the first process saves when the error is its own.
+- A checkpoint resumes on any number of GPUs.
+- The diagnosis modes and `evaluate_checkpoint.py` run in a single process.
 
 ## Data Augmentation
 If one wishes to augment the training images, set `Data.data_augmentation.activated`. `probability` is the share of images augmented, and every type has its own `activated` and `probability`.

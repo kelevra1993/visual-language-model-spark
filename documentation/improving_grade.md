@@ -104,6 +104,14 @@ Before promoting any export change, confirm every invariant with real exports:
 
 Suppose you want to cut long training runs (such as ImageNet-merged pretraining or 1024-pixel DET/INS runs) roughly in half by pooling two DGX Sparks as one two-GPU cluster while keeping single-machine runs identical.
 
+**Status (2026-12-18): implemented, not yet run on two Sparks.** `vision_training/trainers/distributed.py`, `main.py`, `BaseTrainer`, the loaders and the forward passes of the trainers follow the plan below; the launch and the rules are in [Distributed Training](reference/training_reference.md#distributed-training). Checked here with two processes on the CPU (gloo): every task trains on disjoint shares with the same weights in both processes, and a single process trains exactly as before (same losses and weights over 6 steps of CLS, DET and M2M). This Spark has one GPU, so NCCL and the speed of two Sparks are not measured. Differences from the plan below:
+- `batch_size` is per GPU, not global (the user's choice): every GPU takes the whole batch, so two GPUs train twice the samples per step; the learning rate, the run name and `number_iterations` are unchanged.
+- No `SyncBatchNorm`: with the whole batch on every GPU, plain batch normalization already normalizes over the configured batch, and DistributedDataParallel copies the statistics of the first process at every forward pass. `convert_plain_batchnorm_to_sync` is not written.
+- The detection distillation reaches `forward_detection_stages` through `ModelMethodRouter`, the module DistributedDataParallel wraps (`self.training_model(method_name=...)`), instead of a `return_detection_stages` argument of `TwoStageDetector.forward`.
+- Every process reads the checkpoint at a resume (the run folder at the same path on both Sparks, shared or copied) instead of a broadcast from the first process; `check_processes_agree` stops the launch when the processes find another iteration, other classes, other trainable parameters or other batches.
+- `find_unused_parameters` is on for DET, INS and KPT. One step on the smoke configurations, also on a batch without objects, left no parameter without gradient in any task.
+- An error of one process other than a non-finite loss ends every process (`DistributedTrainingError`, then torchrun), instead of being skipped. Ctrl+C is a stop request shared with the step metrics, so `--shutdown_timeout` of torchrun must cover the longest test evaluation.
+
 ### DDP Versus FSDP For Two DGX Sparks
 
 So that you pick the simplest strategy that fits two DGX Sparks (each with one GB10 GPU and 128 GB unified memory), compare both options against this repository's models:
@@ -351,7 +359,7 @@ After applying the changes, verify the fresh-machine path from a clean environme
 
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, and Section 1 ConvNeXt blocks tested and removed):
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, and Section 1 ConvNeXt blocks tested and removed):
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
