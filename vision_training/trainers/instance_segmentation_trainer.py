@@ -172,9 +172,9 @@ class InstanceSegmentationTrainer(DetectionTrainer):
         Returns:
             Dict[str, Any]: The outputs of the instance segmenter, with its five losses.
         """
-        return self.model(input_tensor=batch["images"], image_windows=batch["image_windows"],
-                          ground_truth_bounding_boxes=batch["bounding_boxes"], ground_truth_labels=batch["labels"],
-                          ground_truth_masks=batch["instance_masks"])
+        return self.training_model(input_tensor=batch["images"], image_windows=batch["image_windows"],
+                                   ground_truth_bounding_boxes=batch["bounding_boxes"],
+                                   ground_truth_labels=batch["labels"], ground_truth_masks=batch["instance_masks"])
 
     def compute_training_targets(self, batch: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """

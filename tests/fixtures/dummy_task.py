@@ -269,7 +269,7 @@ class DummyTrainer(BaseTrainer):
         Returns:
             Dict[str, Any]: The model outputs.
         """
-        return self.model(input_tensor=batch["images"], labels=batch["labels"])
+        return self.training_model(input_tensor=batch["images"], labels=batch["labels"])
 
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """

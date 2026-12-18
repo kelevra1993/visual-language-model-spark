@@ -185,6 +185,10 @@ class DetectionTrainer(CocoSplitTrainer):
     # images, the one of the headline metric: the boxes, or the masks for the instance segmentation subclass
     MATCHING_OVERLAP_TYPE = "boxes"
 
+    # The losses of the detection heads depend on the objects of every batch: the wrapper of a distributed training
+    # looks for parameters left without gradient at every step, so that a batch leaving one out never stops the training
+    FINDS_UNUSED_PARAMETERS = True
+
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
                  configuration_path: str | Path) -> None:
         """
@@ -706,8 +710,9 @@ class DetectionTrainer(CocoSplitTrainer):
         """
         if self.teacher_model is not None:
             return self.forward_distillation_pass(batch=batch)
-        return self.model(input_tensor=batch["images"], image_windows=batch["image_windows"],
-                          ground_truth_bounding_boxes=batch["bounding_boxes"], ground_truth_labels=batch["labels"])
+        return self.training_model(input_tensor=batch["images"], image_windows=batch["image_windows"],
+                                   ground_truth_bounding_boxes=batch["bounding_boxes"],
+                                   ground_truth_labels=batch["labels"])
 
     def forward_distillation_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -750,10 +755,12 @@ class DetectionTrainer(CocoSplitTrainer):
                 labels[image_index] = teacher_outputs["final_detection_labels"][image_index, :number_detections][
                     kept_boxes].to(dtype=torch.int64)
 
-        # Detector trained on these boxes, keeping the proposals it sampled and their class logits
-        detection_stages = self.model.forward_detection_stages(
-            input_tensor=batch["images"], image_windows=batch["image_windows"],
-            ground_truth_bounding_boxes=bounding_boxes, ground_truth_labels=labels)
+        # Detector trained on these boxes, keeping the proposals it sampled and their class logits, called through
+        # the training model so that a distributed training averages the gradients of this method too
+        detection_stages = self.training_model(
+            method_name="forward_detection_stages", input_tensor=batch["images"],
+            image_windows=batch["image_windows"], ground_truth_bounding_boxes=bounding_boxes,
+            ground_truth_labels=labels)
         model_outputs = detection_stages["model_output_dictionary"]
         sampled_detections = detection_stages["aggregated_detections_dictionary"]
 

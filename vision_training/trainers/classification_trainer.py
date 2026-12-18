@@ -372,11 +372,12 @@ class ClassificationTrainer(BaseTrainer):
                 'distillation_loss' and the 'teacher_class_logits' of the images it classified.
         """
         if self.teacher_model is None:
-            return self.model(input_tensor=batch["images"], labels=batch["labels"])
+            return self.training_model(input_tensor=batch["images"], labels=batch["labels"])
 
         # Student on every image, its classification loss on the labelled ones
         labelled_mask = batch["labelled_mask"] if "labelled_mask" in batch else None
-        model_outputs = self.model(input_tensor=batch["images"], labels=batch["labels"], labelled_mask=labelled_mask)
+        model_outputs = self.training_model(input_tensor=batch["images"], labels=batch["labels"],
+                                            labelled_mask=labelled_mask)
 
         # Images the teacher classifies: every image, or those without labels of a training batch only
         distilled_mask = self.select_distilled_images(batch=batch)

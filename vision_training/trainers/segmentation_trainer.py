@@ -291,7 +291,7 @@ class SegmentationTrainer(BaseTrainer):
         Returns:
             Dict[str, Any]: The segmenter outputs, with its losses.
         """
-        return self.model(input_tensor=batch["images"], masks=batch["masks"])
+        return self.training_model(input_tensor=batch["images"], masks=batch["masks"])
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

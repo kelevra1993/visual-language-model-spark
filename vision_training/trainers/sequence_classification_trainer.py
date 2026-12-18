@@ -156,7 +156,8 @@ class SequenceClassificationTrainer(ClassificationTrainer):
         Returns:
             Dict[str, Any]: The model outputs, with its loss.
         """
-        return self.model(input_tensor=batch["images"], sequence_mask=batch["sequence_mask"], labels=batch["labels"])
+        return self.training_model(input_tensor=batch["images"], sequence_mask=batch["sequence_mask"],
+                                   labels=batch["labels"])
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

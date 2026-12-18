@@ -92,7 +92,7 @@ class SequenceComparisonTrainer(SequenceClassificationTrainer):
         Returns:
             Dict[str, Any]: The model outputs, with its loss.
         """
-        return self.model(**self.split_pair_batch(batch=batch), labels=batch["labels"])
+        return self.training_model(**self.split_pair_batch(batch=batch), labels=batch["labels"])
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

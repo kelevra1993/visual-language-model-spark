@@ -363,7 +363,7 @@ class SelfSupervisedTrainer(BaseTrainer):
         """
         first_views, second_views, _, _ = self.data_augmenter.create_views(images=batch["images"],
                                                                           image_windows=batch["image_windows"])
-        return self.model(input_tensor=first_views, second_view_tensor=second_views)
+        return self.training_model(input_tensor=first_views, second_view_tensor=second_views)
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

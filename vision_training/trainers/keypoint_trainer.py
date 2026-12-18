@@ -46,6 +46,10 @@ class KeypointTrainer(CocoSplitTrainer):
 
     TASK_NAME = "keypoint_detection"
 
+    # The losses of the keypoint head depend on the keypoints of every batch: the wrapper of a distributed training
+    # looks for parameters left without gradient at every step, so that a batch leaving one out never stops the training
+    FINDS_UNUSED_PARAMETERS = True
+
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
                  configuration_path: str | Path) -> None:
         """
@@ -226,9 +230,9 @@ class KeypointTrainer(CocoSplitTrainer):
         Returns:
             Dict[str, Any]: The detector outputs, with its 'heatmap_loss', 'tag_pull_loss' and 'tag_push_loss'.
         """
-        return self.model(input_tensor=batch["images"], ground_truth_keypoints=batch["keypoints"],
-                          ground_truth_labels=batch["labels"],
-                          ignored_regions=batch["ignored_regions"] if "ignored_regions" in batch else None)
+        return self.training_model(input_tensor=batch["images"], ground_truth_keypoints=batch["keypoints"],
+                                   ground_truth_labels=batch["labels"],
+                                   ignored_regions=batch["ignored_regions"] if "ignored_regions" in batch else None)
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

@@ -5,8 +5,9 @@ schedule, the moving average of the weights, the data augmentation with the stre
 the resume, the evaluation of the saved checkpoints on the test split (trained and averaged weights), the MLflow
 tracking of the run (vision_training/tracking), the input batch viewer and the input samples written at the start of
 every training launch (trainers/input_samples.py), and the teacher run and the images without labels of a knowledge
-distillation ('Distillation' section of the classification and object detection). The task trainers subclass it and
-implement its abstract hooks, and vision_training/main.py builds them through the task registry.
+distillation ('Distillation' section of the classification and object detection). Launched by torchrun, it trains in
+one process per GPU (trainers/distributed.py), the first process alone writing the run. The task trainers subclass it
+and implement its abstract hooks, and vision_training/main.py builds them through the task registry.
 """
 
 import json
@@ -73,13 +74,16 @@ from vision_training.models.pretrained_models import ensure_pretrained_models
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.checkpointing import (EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_last_checkpoint_iteration,
                                                     load_checkpoint, read_checkpoint_value, save_checkpoint)
-from vision_training.trainers.distributed import get_distributed_context, shared_python_random_state
+from vision_training.trainers.distributed import (StopRequest, average_metrics_across_processes,
+                                                  check_processes_agree, get_distributed_context, main_process_first,
+                                                  request_stop_on_signals, shared_python_random_state,
+                                                  sum_across_processes, wait_for_every_process, wrap_training_model)
 from vision_training.trainers.input_samples import (INPUT_SAMPLES_FOLDER_NAME, NUMBER_INPUT_SAMPLES,
                                                     list_input_sample_artifacts, prepare_input_samples_folder,
                                                     read_input_samples, write_input_sample_image,
                                                     write_input_samples_record)
 from vision_training.trainers.learning_rate_schedule import compute_learning_rate_factor
-from vision_training.trainers.metric_tracking import INTERVAL_BATCHES_KEY, MetricTracker
+from vision_training.trainers.metric_tracking import INTERVAL_BATCHES_KEY, INTERVAL_FRAMES_KEY, MetricTracker
 from vision_training.trainers.speed_benchmark import (BYTES_PER_GIGABYTE, FORMAT_FAILED_STATUS, INFERENCE_FORMATS,
                                                       MAXIMUM_BENCHMARK_BATCH_SIZE, MEASURED_STATUS,
                                                       NOT_AVAILABLE_STATUS, OUT_OF_MEMORY_STATUS,
@@ -173,6 +177,16 @@ class TrainingStopError(RuntimeError):
     """
 
 
+class DistributedTrainingError(RuntimeError):
+    """
+    Error ending a process of a distributed training after an error the other processes did not see (an error of its
+    data, a failed save or evaluation of the first process, an out of memory error...), raised from it by the training
+    loop once its last checkpoint is saved (run_training_iterations): skipping the step alone would leave the other
+    processes waiting for its gradients, so the process ends with an error and torchrun stops the others, the run
+    resuming from its last checkpoint.
+    """
+
+
 @contextmanager
 def stop_training_on_error(failure_description: str) -> Iterator[None]:
     """
@@ -261,6 +275,11 @@ class BaseTrainer(ABC):
     # Whether the real frames of the training batches are counted for a frame throughput, True for the sequence tasks
     COUNTS_FRAMES = False
 
+    # Whether the DistributedDataParallel wrapper of a distributed training looks for parameters left without gradient
+    # at every step, True for the detection tasks whose losses depend on the objects of every batch; the other tasks
+    # use every parameter at every step, the wrapper stopping at the second step otherwise
+    FINDS_UNUSED_PARAMETERS = False
+
     # Whether the data augmentation draws the views of the self-supervised task, with the stronger strengths of
     # SELF_SUPERVISED_AUGMENTATION_STRENGTHS, instead of augmenting the training batches of a supervised task
     SELF_SUPERVISED_AUGMENTATION = False
@@ -338,6 +357,12 @@ class BaseTrainer(ABC):
         # detection tasks): the run folder, its data record and the resume checks are then left untouched
         self.exits_after_diagnosis = self.uses_exiting_diagnosis_mode()
 
+        # A distributed training only trains: the diagnosis modes ending the program and the standalone evaluations
+        # run in a single process
+        if self.distributed_context.enabled and (self.exits_after_diagnosis or self.standalone_evaluation):
+            raise ValueError("The diagnosis modes ending the program and the standalone evaluations run in a single "
+                             "process: launch them without torchrun.")
+
         # The validation loader is built only when the training reads validation batches, or for a diagnosis mode
         # ending the program, which shows or measures the validation split: otherwise no validation batch is loaded
         # and no worker process holds validation samples (build_dataloaders gives None in its place)
@@ -392,9 +417,12 @@ class BaseTrainer(ABC):
         # Paths of the run folder, created with the copy of the configuration only for a training: the diagnosis modes
         # exit without training, so they leave no empty run folder and never overwrite the configuration of a run. A
         # resumed run also gets the settings changed since its last start, printed with the experiment information
+        # The first process of a distributed training alone writes the files of the run, the others only taking their
+        # paths
         (self.tensorboard_directory, self.weights_directory, self.configuration_path,
          self.configuration_changes) = self.setup_training_paths(
-            initial_configuration_path=Path(configuration_path), create_run_folder=not self.exits_after_diagnosis)
+            initial_configuration_path=Path(configuration_path),
+            create_run_folder=not self.exits_after_diagnosis and self.distributed_context.is_main_process)
 
         # We use lazy initialization for the tensorboard writers to avoid prematurely creating
         # empty log files on disk during the Trainer instantiation.
@@ -443,7 +471,7 @@ class BaseTrainer(ABC):
         # folder, a resumed run whose data changed keeping the record of its previous data
         self.data_record_path = self.experiment_folder / DATA_RECORD_FILE_NAME
         self.data_record_changes = None
-        if not self.exits_after_diagnosis:
+        if not self.exits_after_diagnosis and self.distributed_context.is_main_process:
             self.data_record_changes = self.save_data_record(data_record_path=self.data_record_path)
 
         # MLflow artifact folder of the input samples written by this launch (save_input_samples), None until they are
@@ -477,6 +505,12 @@ class BaseTrainer(ABC):
         # backbone deeper than its source backbone loaded from it are counted there (None for a whole backbone)
         self.loaded_backbone_blocks = None
         self.pretrained_checkpoint_paths = self.initialise_pretrained_components()
+
+        # Module of the training and validation forward passes (forward_pass): the model behind a router to its
+        # methods, wrapped in a distributed training by DistributedDataParallel, which copies the weights of the first
+        # process to the others and averages the gradients of every step; everything else reads self.model
+        self.training_model = wrap_training_model(model=self.model, distributed_context=self.distributed_context,
+                                                  finds_unused_parameters=self.FINDS_UNUSED_PARAMETERS)
         self.optimizer = self.build_optimizer()
 
         # Moving average of the weights, started from the weights of the model once the transferred components are
@@ -499,7 +533,7 @@ class BaseTrainer(ABC):
         # Metric tracking of the losses and batch metrics chosen by the task, its rates printed as percentages
         self.tracked_metrics_mapping = self.get_tracked_metrics()
         self.metric_tracker = MetricTracker(tracked_metrics_mapping=self.tracked_metrics_mapping,
-                                            batch_size=self.batch_size,
+                                            batch_size=self.batch_size * self.distributed_context.world_size,
                                             validation_iteration_ratio=self.validation_iteration_ratio,
                                             sample_name=self.SAMPLE_NAME, counts_frames=self.COUNTS_FRAMES,
                                             percent_metric_keys=self.get_percent_tracked_metrics())
@@ -518,7 +552,7 @@ class BaseTrainer(ABC):
         # parameters of the model and the size of every file it is exported to for the tasks Triton serves
         if self.diagnosis_modes["compute_receptive_field"]:
             self.model.print_receptive_field_summary()
-        if self.TASK_NAME in INFERENCE_MODEL_CLASSES:
+        if self.TASK_NAME in INFERENCE_MODEL_CLASSES and self.distributed_context.is_main_process:
             print_export_size_summary(export_sizes=estimate_export_sizes(
                 task=self.TASK_NAME, model=self.model, optimizer=self.optimizer,
                 keeps_moving_average=self.exponential_moving_average is not None))
@@ -538,11 +572,20 @@ class BaseTrainer(ABC):
 
         # Analysis of the training data against the model before the training (the anchor recall of the detection
         # tasks), its files written to the run folder at the first launch and sent to MLflow with the configuration
-        self.training_data_analysis_files = self.analyse_training_data()
+        self.training_data_analysis_files = (self.analyse_training_data() if self.distributed_context.is_main_process
+                                             else {})
 
         # Restoration of the last checkpoint of the run folder before starting any training or inference, the first
-        # iteration for a new run
+        # iteration for a new run, every process of a distributed training reading it
         self.start_iteration = self.restore_last_model()
+
+        # Stop of a distributed training asked in one of its processes, shared with the metrics of every step so that
+        # every process stops at the same iteration, and the values every process must share to train together
+        self.stop_request = StopRequest()
+        self.stop_requested_by_any_process = False
+        if self.distributed_context.enabled:
+            check_processes_agree(distributed_context=self.distributed_context,
+                                  launch_values=self.list_shared_launch_values())
 
         # Heap memory freed since the manifests were released (export size estimates, checkpoint loading) given back
         # before the loader workers are forked
@@ -636,6 +679,8 @@ class BaseTrainer(ABC):
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
         Runs the model on a prepared training or validation batch, with its targets, so that it returns its losses.
+        The model is called through self.training_model, the DistributedDataParallel wrapper of a distributed training
+        averaging the gradients of the step, a method other than forward being reached by its 'method_name'.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
@@ -1110,11 +1155,14 @@ class BaseTrainer(ABC):
         last_checkpoint_iteration = get_last_checkpoint_iteration(weights_directory=self.weights_directory)
 
         # The published models a new run loads, downloaded first when missing or older than the manifest of the
-        # repository ('pretrained_models/<name>'), so that a newcomer only launches the training
-        if not last_checkpoint_iteration:
-            ensure_pretrained_models(experiment_folders=[pretrained_configuration["experiment_folder"] for
-                                                         pretrained_configuration in
-                                                         self.pretrained_configurations.values()])
+        # repository ('pretrained_models/<name>'), so that a newcomer only launches the training. The first process of
+        # a distributed training downloads them before the others, every process entering the block even when it
+        # resumes, so that none waits for a process resuming from another checkpoint
+        with main_process_first(distributed_context=self.distributed_context):
+            if not last_checkpoint_iteration:
+                ensure_pretrained_models(experiment_folders=[pretrained_configuration["experiment_folder"] for
+                                                             pretrained_configuration in
+                                                             self.pretrained_configurations.values()])
         for section_name, pretrained_configuration in self.pretrained_configurations.items():
             pretrained_checkpoint_paths[section_name] = None
             if pretrained_configuration["experiment_folder"] is None:
@@ -1291,6 +1339,24 @@ class BaseTrainer(ABC):
         """
         return self.DROPS_LAST_TRAINING_BATCH
 
+    def list_shared_launch_values(self) -> Dict[str, Any]:
+        """
+        Lists the values every process of a distributed training must find at its launch to train the same run
+        together, compared by check_processes_agree once the checkpoint is restored: the run, the iteration it resumes
+        from (the optimizer states being read from the checkpoint by every process, never exchanged), its classes, its
+        trainable parameters, the backbone blocks loaded from another run, and the samples and batches of a pass.
+
+        Returns:
+            Dict[str, Any]: The values of this process, keyed by name.
+        """
+        return {"run_name": self.run_name, "start_iteration": self.start_iteration,
+                "label_dictionary": {str(key): class_index for key, class_index in self.label_dictionary.items()},
+                "number_trainable_parameters": sum(parameter.numel() for parameter in self.model.parameters()
+                                                   if parameter.requires_grad),
+                "loaded_backbone_blocks": self.loaded_backbone_blocks,
+                "number_training_samples": len(self.train_dataloader.dataset),
+                "training_batches_per_pass": len(self.train_dataloader)}
+
     def shard_loader(self, dataloader: Optional[Iterable]) -> Optional[Iterable]:
         """
         Gives a process of a distributed training its share of the samples of a training, validation or unlabelled
@@ -1341,12 +1407,16 @@ class BaseTrainer(ABC):
         if self.validation_iteration_ratio > 0:
             checked_loaders["validation_data_folder"] = self.validation_dataloader
 
-        # The number of batches of a pass, which counts the samples kept by the dataset after the label mapping
+        # The number of batches of a pass, which counts the samples kept by the dataset after the label mapping, the
+        # share of a process of a distributed training being one sample in number of processes
+        share_description = (f" (each of the {self.distributed_context.world_size} processes of the distributed "
+                             f"training reading its share of them)" if self.distributed_context.enabled else "")
         for split_key, loader in checked_loaders.items():
             if len(loader) == 0:
                 raise ValueError(f"The '{split_key}' split gives no batch: its dataset keeps {len(loader.dataset)} "
-                                 f"samples of {format_path_link(path=self.experiment_configuration[split_key])}, check "
-                                 f"the folder and the label mapping.")
+                                 f"samples{share_description} of "
+                                 f"{format_path_link(path=self.experiment_configuration[split_key])}, check the folder "
+                                 f"and the label mapping.")
 
     def restore_run_label_dictionary(self) -> None:
         """
@@ -1508,6 +1578,11 @@ class BaseTrainer(ABC):
         # The length of the run and the iterations at which it saves and evaluates its weights
         print_color(color="blue", output=f"- Iterations Per Epoch    : {self.iterations_per_epoch}")
         print_color(color="blue", output=f"- Batch Size              : {self.batch_size}")
+        if self.distributed_context.enabled:
+            samples_per_step = self.batch_size * self.distributed_context.world_size
+            print_color(color="blue", output=f"- Distributed Training    : Process {self.distributed_context.rank} Of "
+                                             f"{self.distributed_context.world_size}, One Per GPU, Each Taking The "
+                                             f"Whole Batch Size ({samples_per_step} Samples Per Step)")
         print_color(color="blue", output=f"- Total Iterations        : {self.training_iterations}")
         print_color(color="blue", output=f"- Save And Evaluate Every : {self.weight_saving_iterations} iterations")
         # An intermediate weight saving of 0 saves no checkpoint between the evaluated ones
@@ -2712,7 +2787,13 @@ class BaseTrainer(ABC):
         """
         run_status = FAILED_STATUS
         try:
-            run_status = self.run_training_iterations(maximum_consecutive_errors=maximum_consecutive_errors)
+            # Ctrl+C and the stop of torchrun recorded as a stop request in a distributed training, so that every
+            # process stops at the end of the same iteration instead of leaving the others waiting for its gradients
+            if self.distributed_context.enabled:
+                with request_stop_on_signals(stop_request=self.stop_request):
+                    run_status = self.run_training_iterations(maximum_consecutive_errors=maximum_consecutive_errors)
+            else:
+                run_status = self.run_training_iterations(maximum_consecutive_errors=maximum_consecutive_errors)
         except KeyboardInterrupt:
             run_status = KILLED_STATUS
             raise
@@ -2772,6 +2853,13 @@ class BaseTrainer(ABC):
         loop; a failed save or test evaluation (e.g. a full disk) and a split dropping too many batches end it at once,
         since the training would otherwise go on without checkpoints, evaluations or most of its data.
 
+        In a distributed training, every process runs the steps and the validation passes, while the first one alone
+        writes the input samples, TensorBoard, MLflow, the console summaries and the checkpoints and evaluates the test
+        split, the others waiting for it (wait_for_every_process). The non-finite losses and the stop requests are
+        shared with the metrics of every step, so that every process skips the same steps and stops at the same
+        iteration; any other error, met by one process alone, ends the training of every process: the process raises
+        it once its last checkpoint is saved (the first process) and torchrun stops the others.
+
         Args:
             maximum_consecutive_errors (int): The maximum number of consecutive exceptions allowed before the training
                 loop exits.
@@ -2780,7 +2868,13 @@ class BaseTrainer(ABC):
             str: The status of the MLflow run: FINISHED_STATUS, or KILLED_STATUS when the user stopped the training,
                 or FAILED_STATUS when it stopped after too many consecutive errors, a failed save or test evaluation,
                 or a split dropping too many batches.
+
+        Raises:
+            DistributedTrainingError: If one process of a distributed training met an error the others did not see.
         """
+        # Whether this process writes the files of the run, the only process of a training without distribution
+        is_main_process = self.distributed_context.is_main_process
+
         # A run resumed from a checkpoint at or beyond its total of iterations has nothing left to train
         if self.start_iteration > self.training_iterations:
             print_color(color="green",
@@ -2789,11 +2883,11 @@ class BaseTrainer(ABC):
                                f"Total Of The Run. Raise 'number_iterations' To Train It Further.", add_separators=True)
             return FINISHED_STATUS
 
-        # First samples of every split drawn as the network receives them, before the loader workers start
-        self.save_input_samples()
-
-        # Initialize tensorboard writers right before training starts
-        self.training_writer, self.validation_writer = self.setup_tensorboard_writers()
+        # First samples of every split drawn as the network receives them, before the loader workers start, and the
+        # TensorBoard writers right before training starts, by the process writing the files of the run
+        if is_main_process:
+            self.save_input_samples()
+            self.training_writer, self.validation_writer = self.setup_tensorboard_writers()
 
         # Initialize core loop state variables, dataloader iterators, and metric trackers
         (training_dataloader_iterator, validation_dataloader_iterator, validation_enabled,
@@ -2802,10 +2896,13 @@ class BaseTrainer(ABC):
         # MLflow run of the training, opened after the training and validation loaders fork their worker processes
         # (their iterators above) so that these never inherit the thread of the tracker; the test loader forks its
         # workers later, at the first test evaluation while the tracker runs, and keeps them for the next evaluations
-        self.start_experiment_tracking()
+        if is_main_process:
+            self.start_experiment_tracking()
 
-        # Status of the MLflow run set by a stop of the training before its last iteration
+        # Status of the MLflow run set by a stop of the training before its last iteration, and the error met by one
+        # process of a distributed training alone, raised once the loop is closed
         stopped_status = None
+        unshared_error = None
 
         # Last iteration whose step was taken, saved and evaluated: the checkpoint a resumed run starts from holds the
         # steps up to the iteration before its first one, so that a stop before the first step saves nothing again
@@ -2814,6 +2911,13 @@ class BaseTrainer(ABC):
         last_evaluated_iteration = None
 
         for training_iteration in range(self.start_iteration, self.training_iterations + 1, 1):
+            # A stop requested in any process of a distributed training, shared by the metrics of the previous step,
+            # stops every process before the same iteration
+            if self.stop_requested_by_any_process:
+                print_color(color="red", output=f"Training Stopped By A Stop Request Before Iteration "
+                                                f"{training_iteration}.", add_separators=True)
+                stopped_status = KILLED_STATUS
+                break
             try:
                 # Get next training elements
                 training_batch, training_dataloader_iterator = self.get_next_batch(
@@ -2835,10 +2939,11 @@ class BaseTrainer(ABC):
                 is_evaluated_iteration = training_iteration % self.weight_saving_iterations == 0
                 is_intermediate_iteration = self.intermediate_weight_saving_iterations > 0 and \
                     training_iteration % self.intermediate_weight_saving_iterations == 0
-                if is_evaluated_iteration or is_intermediate_iteration:
+                if (is_evaluated_iteration or is_intermediate_iteration) and is_main_process:
                     with stop_training_on_error(
                             failure_description=f"The checkpoint of iteration {training_iteration} could not be saved"):
                         self.save_model(iteration=training_iteration)
+                if is_evaluated_iteration or is_intermediate_iteration:
                     last_saved_iteration = training_iteration
 
                 # Validation phase gated by the configurable validation_iteration_ratio.
@@ -2858,19 +2963,27 @@ class BaseTrainer(ABC):
 
                 # Console log dump, on the multiples of information_dump
                 if training_iteration % self.information_dump == 0:
+                    # Real frames of the training batches of every process of a distributed training
+                    if self.distributed_context.enabled and self.COUNTS_FRAMES:
+                        training_trackers[INTERVAL_FRAMES_KEY] = int(sum_across_processes(
+                            value=training_trackers[INTERVAL_FRAMES_KEY], device=self.device))
+
                     # Divide the sums of both splits by the batches the interval really ran: fewer than
                     # information_dump training batches in the first interval of a run resumed between two summaries
                     self.metric_tracker.average_trackers(tracker_dictionary=training_trackers)
                     if validation_trackers is not None:
                         self.metric_tracker.average_trackers(tracker_dictionary=validation_trackers)
 
-                    # Interval averages sent to MLflow before the summary starts the trackers of the next interval
-                    self.log_interval_metrics(iteration=training_iteration, training_trackers=training_trackers,
-                                              validation_trackers=validation_trackers)
-
-                    training_trackers = self.metric_tracker.print_interval_summary(
-                        iterations=training_iteration, training_tracker_dictionary=training_trackers,
-                        validation_tracker_dictionary=validation_trackers)
+                    # Interval averages sent to MLflow before the summary starts the trackers of the next interval,
+                    # by the process writing the files of the run, the averages being those of every process
+                    if is_main_process:
+                        self.log_interval_metrics(iteration=training_iteration, training_trackers=training_trackers,
+                                                  validation_trackers=validation_trackers)
+                        training_trackers = self.metric_tracker.print_interval_summary(
+                            iterations=training_iteration, training_tracker_dictionary=training_trackers,
+                            validation_tracker_dictionary=validation_trackers)
+                    else:
+                        training_trackers = self.metric_tracker.create_trackers()
                     self.report_dropped_batches()
 
                     if validation_enabled:
@@ -2879,11 +2992,17 @@ class BaseTrainer(ABC):
                 # Evaluate the checkpoint of a weight saving iteration on the test split, last in the iteration so that
                 # a failing evaluation (e.g. an unreadable test image or a full disk) finds the rest of the iteration
                 # done; it stops the training instead of failing again at every later evaluation
-                if is_evaluated_iteration:
+                if is_evaluated_iteration and is_main_process:
                     with stop_training_on_error(failure_description=f"The evaluation of the checkpoint of iteration "
                                                                     f"{training_iteration} failed"):
                         self.run_test_evaluation(iteration=training_iteration)
+                if is_evaluated_iteration:
                     last_evaluated_iteration = training_iteration
+
+                # The other processes of a distributed training wait for the checkpoint and the evaluation of the first
+                # one, on the group whose timeout covers the longest test evaluations
+                if is_evaluated_iteration or is_intermediate_iteration:
+                    wait_for_every_process(distributed_context=self.distributed_context)
 
                 # Reset the consecutive errors counter after a fully successful iteration
                 consecutive_errors = 0
@@ -2900,8 +3019,21 @@ class BaseTrainer(ABC):
                             add_separators=True)
                 print("Last exception:\n" + "".join(traceback.format_exception(error)), end="")
                 stopped_status = FAILED_STATUS
+                if self.distributed_context.enabled:
+                    unshared_error = error
                 break
             except Exception as error:
+                # An error of one process of a distributed training, which the others never see, cannot be skipped:
+                # they would wait for its gradients, so it ends the training of every process (the non-finite losses
+                # are shared with the metrics of the step, every process skipping the same step)
+                if self.distributed_context.enabled and not isinstance(error, NonFiniteLossError):
+                    print_color(color="red", output=f"Error At Iteration {training_iteration} In Process "
+                                                    f"{self.distributed_context.rank}, Which Ends The Distributed "
+                                                    f"Training (Traceback Below): {error}", add_separators=True)
+                    stopped_status = FAILED_STATUS
+                    unshared_error = error
+                    break
+
                 # Increment error counter when an exception occurs inside the training iteration loop
                 consecutive_errors += 1
 
@@ -2930,18 +3062,22 @@ class BaseTrainer(ABC):
         # by the user, too many errors, a failed save, tried once more here, or a failed evaluation), a checkpoint
         # already saved after the last step being kept as it is
         if last_stepped_iteration > last_saved_iteration:
-            self.save_model(iteration=last_stepped_iteration)
+            if is_main_process:
+                self.save_model(iteration=last_stepped_iteration)
             last_saved_iteration = last_stepped_iteration
 
-        # A new run stopped before its first step has no checkpoint
+        # A new run stopped before its first step has no checkpoint; the other processes of a distributed training
+        # save none
         saved_checkpoint_text = f"Last Checkpoint Saved At Iteration {last_saved_iteration}" if last_saved_iteration \
             else "No Checkpoint Saved"
+        if not is_main_process:
+            saved_checkpoint_text = f"Process {self.distributed_context.rank} Stops, The First Process Saving The Run"
         print_color(color="green", output=f"{saved_checkpoint_text}. Exiting Training.", add_separators=True)
 
         # A last checkpoint of a weight saving iteration saved by this launch but left unevaluated by a stop is
         # announced, to be evaluated apart
         if last_saved_iteration >= self.start_iteration and last_saved_iteration % self.weight_saving_iterations == 0 \
-                and last_saved_iteration != last_evaluated_iteration:
+                and last_saved_iteration != last_evaluated_iteration and is_main_process:
             print_color(color="yellow",
                         output=f"The Checkpoint Of Iteration {last_saved_iteration} Was Not Evaluated: "
                                f"scripts/evaluation/evaluate_checkpoint.py Evaluates It.")
@@ -2950,6 +3086,14 @@ class BaseTrainer(ABC):
             self.training_writer.close()
         if validation_enabled and self.validation_writer is not None:
             self.validation_writer.close()
+
+        # The error of one process of a distributed training raised once its last checkpoint is saved, so that the
+        # process ends with an error and torchrun stops the others, which wait for it
+        if unshared_error is not None:
+            raise DistributedTrainingError(f"Process {self.distributed_context.rank} of the distributed training met "
+                                           f"an error the other processes did not see at iteration "
+                                           f"{last_stepped_iteration + 1}: the training of every process ends, to "
+                                           f"resume from its last checkpoint.") from unshared_error
         return FINISHED_STATUS if stopped_status is None else stopped_status
 
     def build_tracking_parameters(self) -> Dict[str, Any]:
@@ -2972,7 +3116,8 @@ class BaseTrainer(ABC):
                           "number_training_samples": self.number_samples_per_split["train_data_folder"],
                           "number_validation_samples": self.number_samples_per_split["validation_data_folder"],
                           "number_test_samples": self.number_samples_per_split["test_data_folder"],
-                          "iterations_per_epoch": self.iterations_per_epoch, "device": device_name,
+                          "iterations_per_epoch": self.iterations_per_epoch,
+                          "number_processes": self.distributed_context.world_size, "device": device_name,
                           "torch_version": torch.__version__, "cuda_version": torch.version.cuda}
         return {"ExperimentConfiguration": self.experiment_configuration, **self.model_configuration,
                 "Derived": derived_values}
@@ -3308,18 +3453,29 @@ class BaseTrainer(ABC):
             tracker_dictionary (Optional[Dict[str, Any]]): The trackers of the interval, summing the metrics and
                 counting the batches, or None to track nothing.
 
+        In a distributed training, the metrics are averaged over the processes in the same transfer, with their stop
+        requests (average_metrics_across_processes), so that every process tracks the same values and skips the same
+        batches, a non-finite loss in one process making the averaged loss non-finite in all of them.
+
         Raises:
             NonFiniteLossError: If the total loss of the batch is NaN or infinite, with the value of every loss.
         """
-        # The metrics on the device read at once as float32 values, those a task computed on the host (the pixel
-        # accuracy of the segmentation) read directly, in the order of the batch metrics
-        device_metrics = {metric_key: metric_value for metric_key, metric_value in metric_dictionary.items()
-                          if metric_value.device.type != "cpu"}
-        device_values = dict(zip(device_metrics.keys(), torch.stack(tensors=[
-            metric_value.detach().to(dtype=torch.float32).reshape(()) for metric_value in device_metrics.values()
-        ]).tolist())) if device_metrics else {}
-        metric_values = {metric_key: device_values[metric_key] if metric_key in device_metrics else float(metric_value)
-                         for metric_key, metric_value in metric_dictionary.items()}
+        if self.distributed_context.enabled:
+            # The tracked metrics averaged over the processes, the stop requests of every process shared with them
+            metric_values, self.stop_requested_by_any_process = average_metrics_across_processes(
+                metric_dictionary=metric_dictionary,
+                metric_keys=list(dict.fromkeys(["total_loss", *self.tracked_metrics_mapping.keys()])),
+                stop_requested=self.stop_request.requested, device=self.device)
+        else:
+            # The metrics on the device read at once as float32 values, those a task computed on the host (the pixel
+            # accuracy of the segmentation) read directly, in the order of the batch metrics
+            device_metrics = {metric_key: metric_value for metric_key, metric_value in metric_dictionary.items()
+                              if metric_value.device.type != "cpu"}
+            device_values = dict(zip(device_metrics.keys(), torch.stack(tensors=[
+                metric_value.detach().to(dtype=torch.float32).reshape(()) for metric_value in device_metrics.values()
+            ]).tolist())) if device_metrics else {}
+            metric_values = {metric_key: device_values[metric_key] if metric_key in device_metrics
+                             else float(metric_value) for metric_key, metric_value in metric_dictionary.items()}
 
         # A non-finite total loss stops the batch before it is tracked or its gradients are applied
         if not math.isfinite(metric_values["total_loss"]):
