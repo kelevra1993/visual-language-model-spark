@@ -14,8 +14,9 @@ filled shape with one hole cut inside it, and the regular polygons keep the size
 console describes every split in a panel with its class counts and generation time, and closes with a panel of the
 whole dataset. The command line takes the task (or every task of the synthetic configurations), the folder (by default
 the one the synthetic configurations read under the DATA_ROOT of .env), and optionally the split sizes (small ones with
---quick), the workers and the overlap settings, the other settings coming from the constants of the task, and prints its
-help without arguments.
+--quick), the workers, the overlap settings and the seed, the other settings coming from the constants of the task, and
+prints its help without arguments. The same seed writes the same dataset file for file whatever the number of workers,
+the first images of a split do not depend on its size, and a negative seed is refused.
 """
 
 import copy
@@ -43,23 +44,23 @@ from vision_training.data.segmentation.segmentation_dataset import SegmentationD
 from vision_training.data.sequence.sequence_dataset import SequenceDataset
 from vision_training.data.synthetic import create_synthetic_dataset as synthetic_dataset_module
 from vision_training.data.synthetic.create_synthetic_dataset import (
-    ALL_TASKS, CHANGE_CATEGORIES, DEFAULT_NUMBER_WORKERS, DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY, HOLLOW_CLASS_NAMES,
-    HOLLOW_DISTRACTOR_SHAPE_NAMES, HOLLOW_INNER_KEYPOINT_SHAPE_NAMES, HOLLOW_MINIMUM_SIZE, KEYPOINT_DRAWING_FUNCTIONS,
-    KEYPOINT_MINIMUM_OBJECTS, KEYPOINT_NAMES, KEYPOINT_OBJECT_MINIMUM_SIZE, LABELLING_MINIMUM_OBJECTS,
-    LOW_CONTRAST_DIFFERENCE_RANGE, MAXIMUM_OBJECT_INTERSECTION_OVER_UNION, MINIMUM_COLOUR_DIFFERENCE,
-    MINIMUM_OBJECTS_PER_IMAGE, MINIMUM_VISIBLE_OBJECT_PIXELS, MOVEMENT_CATEGORIES, MOVEMENT_DIRECTIONS,
-    OBJECT_MAXIMUM_SIZE_FRACTION, OBJECT_MINIMUM_SIZE, OBJECT_MINIMUM_VISIBLE_FRACTION, PAIR_CATEGORIES,
-    PAIR_MINIMUM_OBJECTS, QUICK_SPLIT_SIZES, SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION,
+    ALL_TASKS, CHANGE_CATEGORIES, DEFAULT_NUMBER_WORKERS, DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY, DEFAULT_SEED,
+    HOLLOW_CLASS_NAMES, HOLLOW_DISTRACTOR_SHAPE_NAMES, HOLLOW_INNER_KEYPOINT_SHAPE_NAMES, HOLLOW_MINIMUM_SIZE,
+    KEYPOINT_DRAWING_FUNCTIONS, KEYPOINT_MINIMUM_OBJECTS, KEYPOINT_NAMES, KEYPOINT_OBJECT_MINIMUM_SIZE,
+    LABELLING_MINIMUM_OBJECTS, LOW_CONTRAST_DIFFERENCE_RANGE, MAXIMUM_OBJECT_INTERSECTION_OVER_UNION,
+    MINIMUM_COLOUR_DIFFERENCE, MINIMUM_OBJECTS_PER_IMAGE, MINIMUM_VISIBLE_OBJECT_PIXELS, MOVEMENT_CATEGORIES,
+    MOVEMENT_DIRECTIONS, OBJECT_MAXIMUM_SIZE_FRACTION, OBJECT_MINIMUM_SIZE, OBJECT_MINIMUM_VISIBLE_FRACTION,
+    PAIR_CATEGORIES, PAIR_MINIMUM_OBJECTS, QUICK_SPLIT_SIZES, SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION,
     SAME_CLASS_NEIGHBOUR_SIZE_RATIO_RANGE, SELECTION_CATEGORIES, SELECTION_LARGEST_MINIMUM_SIZE,
     SELECTION_SMALLER_AREA_RATIO, SELECTION_SMALLER_SIZE_RATIO, SELECTION_WANTED_SHAPES, SHAPE_CATEGORIES,
     SHAPE_COLOUR_MINIMUM_DIFFERENCE, SHAPE_COUNT_CATEGORIES, SHAPE_DRAWING_FUNCTIONS, SHAPE_MINIMUM_SIZES,
     SHAPE_MINIMUM_VISIBLE_FRACTION, SPLIT_NAMES, SUMMARY_PANEL_WIDTH, TASK_DEFAULT_SUBFOLDERS, TASK_IMAGE_SIZES,
     TASK_MAXIMUM_FRAMES, TASK_MAXIMUM_OBJECTS, TASK_MINIMUM_FRAMES, TASK_SAMPLE_NAMES, TASK_SPLIT_SIZES,
-    TEXTURE_AMPLITUDE, build_class_count_table, create_synthetic_dataset, draw_background, draw_shape_descriptor,
-    draw_shape_descriptors, find_neighbour_centre_distance, format_generation_rate, generate_counted_shapes_image,
-    generate_image, generate_moving_shape_sequence, generate_object_loss_pair, generate_selection_sequence,
-    generate_shape_change_sequence, get_canvas_windows, get_intersection_over_union, get_mask_bounding_box,
-    keep_visible_objects, parse_synthetic_dataset_arguments)
+    TEXTURE_AMPLITUDE, build_chunk_seed, build_class_count_table, create_synthetic_dataset, draw_background,
+    draw_shape_descriptor, draw_shape_descriptors, find_neighbour_centre_distance, format_generation_rate,
+    generate_counted_shapes_image, generate_image, generate_moving_shape_sequence, generate_object_loss_pair,
+    generate_selection_sequence, generate_shape_change_sequence, get_canvas_windows, get_intersection_over_union,
+    get_mask_bounding_box, keep_visible_objects, parse_synthetic_dataset_arguments)
 from vision_training.utilities.os_utilities import INVISIBLE_SEQUENCE_PATTERN
 
 IMAGE_SIZE = 256
@@ -69,7 +70,8 @@ REPOSITORY_FOLDER = Path(__file__).absolute().parents[3]
 
 # Arguments of the command line of the generator, every one described by its help
 GENERATOR_SCRIPT_ARGUMENTS = ["--task", "--output_folder", "--split_sizes", "--quick", "--number_workers",
-                              "--maximum_object_intersection_over_union", "--same_class_neighbour_probability"]
+                              "--maximum_object_intersection_over_union", "--same_class_neighbour_probability",
+                              "--seed"]
 
 # Parameters of create_synthetic_dataset given by the constants of the task rather than by the command line
 TASK_CONSTANT_PARAMETERS = {"image_size": TASK_IMAGE_SIZES, "maximum_objects": TASK_MAXIMUM_OBJECTS,
@@ -768,6 +770,106 @@ def test_created_dataset_is_valid_coco_and_loads(tmp_path: Path) -> None:
     assert loaded_labels <= set(SHAPE_CATEGORIES.values())
 
 
+def read_dataset_files(dataset_folder: Path) -> Dict[str, bytes]:
+    """
+    Reads every file of a generated dataset, so that two generations can be compared byte for byte: the images, the
+    frames, the masks, the labels and the label mapping.
+
+    Args:
+        dataset_folder (Path): The root folder of the dataset.
+
+    Returns:
+        Dict[str, bytes]: The content of every file, keyed by its path relative to the root folder.
+    """
+    return {str(file_path.relative_to(dataset_folder)): file_path.read_bytes()
+            for file_path in sorted(dataset_folder.rglob(pattern="*")) if file_path.is_file()}
+
+
+@pytest.mark.parametrize(argnames=["task", "image_size", "split_sizes"],
+                         argvalues=[("object_detection", IMAGE_SIZE, {"train": 150, "test": 4}),
+                                    ("sequence_labelling", SAMPLE_IMAGE_SIZE, {"train": 25})])
+def test_same_seed_writes_the_same_dataset_whatever_the_workers(tmp_path: Path, task: str, image_size: int,
+                                                                split_sizes: Dict[str, int]) -> None:
+    """
+    Verifies that a dataset generated again with the same seed holds the same files byte for byte, its chunks drawn by
+    one worker or by three, so that a deleted dataset can be rebuilt exactly, and that another seed draws another
+    dataset. The train split spans two chunks of images (IMAGES_PER_TASK) or of sequences (SEQUENCES_PER_TASK).
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the three datasets.
+        task (str): The task of the datasets, one drawing images and one drawing sequences.
+        image_size (int): The side of the images and frames.
+        split_sizes (Dict[str, int]): The samples of every split.
+    """
+    # The same seed drawn by one and three workers, then another seed
+    dataset_files = {}
+    for dataset_name, number_workers, seed in [("one_worker", 1, 3), ("three_workers", 3, 3), ("other_seed", 3, 4)]:
+        create_synthetic_dataset(output_folder=str(tmp_path / dataset_name), image_size=image_size,
+                                 split_sizes=split_sizes, maximum_objects=TASK_MAXIMUM_OBJECTS[task],
+                                 minimum_frames=TASK_MINIMUM_FRAMES[task], maximum_frames=TASK_MAXIMUM_FRAMES[task],
+                                 number_workers=number_workers, task=task, seed=seed)
+        dataset_files[dataset_name] = read_dataset_files(dataset_folder=tmp_path / dataset_name)
+
+    # Every file is the same for the same seed, the labels differ for another seed (and so do the frames of every
+    # sequence, their number included)
+    assert len(dataset_files["one_worker"]) > sum(split_sizes.values())
+    assert dataset_files["one_worker"] == dataset_files["three_workers"]
+    assert dataset_files["other_seed"]["train/labels.json"] != dataset_files["one_worker"]["train/labels.json"]
+
+
+def test_first_images_of_a_split_do_not_depend_on_its_size(tmp_path: Path) -> None:
+    """
+    Verifies that the first chunk of a split holds the same images whatever the size of the split, the seed of a chunk
+    depending on its first image only, so that a smaller test split generated with the same seed is the start of the
+    larger one.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the two datasets.
+    """
+    # The same test split of 150 images and of the 100 images of its first chunk
+    for dataset_name, number_images in [("larger", 150), ("smaller", 100)]:
+        create_synthetic_dataset(output_folder=str(tmp_path / dataset_name), image_size=IMAGE_SIZE,
+                                 split_sizes={"test": number_images}, maximum_objects=4, minimum_frames=1,
+                                 maximum_frames=1, number_workers=2, task="object_detection", seed=0)
+
+    # The 100 images of the smaller split are those of the larger one, which holds 50 more
+    larger_images = sorted((tmp_path / "larger" / "test" / "data").iterdir())
+    smaller_images = sorted((tmp_path / "smaller" / "test" / "data").iterdir())
+    assert len(larger_images) == 150 and len(smaller_images) == 100
+    assert [image_path.read_bytes() for image_path in smaller_images] == \
+        [image_path.read_bytes() for image_path in larger_images[:100]]
+
+
+def test_chunk_seeds_separate_seeds_tasks_splits_and_chunks() -> None:
+    """
+    Verifies that the seed of a chunk is the same for the same seed, task, split and first sample, and differs when any
+    of them changes, so that every chunk of every split of every dataset draws its own samples.
+    """
+    reference_seed = build_chunk_seed(seed=0, task="keypoint_detection", split_name="train", first_index=100)
+    assert reference_seed == build_chunk_seed(seed=0, task="keypoint_detection", split_name="train", first_index=100)
+    other_seeds = [build_chunk_seed(seed=1, task="keypoint_detection", split_name="train", first_index=100),
+                   build_chunk_seed(seed=0, task="object_detection", split_name="train", first_index=100),
+                   build_chunk_seed(seed=0, task="keypoint_detection", split_name="test", first_index=100),
+                   build_chunk_seed(seed=0, task="keypoint_detection", split_name="train", first_index=200)]
+    assert all(other_seed != reference_seed for other_seed in other_seeds)
+    assert len({tuple(other_seed) for other_seed in other_seeds}) == len(other_seeds)
+
+
+def test_negative_seed_is_refused(tmp_path: Path) -> None:
+    """
+    Verifies that create_synthetic_dataset refuses a negative seed, which the seed sequence of numpy does not take,
+    before any file is written.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, left empty.
+    """
+    with pytest.raises(expected_exception=ValueError, match="seed must be at least 0"):
+        create_synthetic_dataset(output_folder=str(tmp_path), image_size=IMAGE_SIZE, split_sizes={"test": 2},
+                                 maximum_objects=4, minimum_frames=1, maximum_frames=1, number_workers=1,
+                                 task="object_detection", seed=-1)
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("task, maximum_objects, maximum_frames, sample_name, count_name",
                          [("classification", 1, 1, "Images", None), ("object_detection", 4, 1, "Images", "Objects"),
                           ("sequence_labelling", 5, 4, "Sequences", "Frames")])
@@ -872,9 +974,9 @@ def test_generator_without_arguments_prints_its_help(capsys: pytest.CaptureFixtu
 def test_generator_arguments_default_to_the_task_constants() -> None:
     """
     Verifies that the generator given only the task and the folder writes the splits of the task in TASK_SPLIT_SIZES
-    with DEFAULT_NUMBER_WORKERS and the overlap defaults of create_synthetic_dataset, that every parsed setting is a
-    parameter of create_synthetic_dataset, the other parameters coming from the constants of the task that every task
-    has an entry in, so that the main block passes them all.
+    with DEFAULT_NUMBER_WORKERS, the overlap defaults of create_synthetic_dataset and DEFAULT_SEED, that every parsed
+    setting is a parameter of create_synthetic_dataset, the other parameters coming from the constants of the task that
+    every task has an entry in, so that the main block passes them all.
     """
     parsed_arguments = parse_synthetic_dataset_arguments(arguments=["--task=keypoint_detection",
                                                                     "--output_folder=dataset"])
@@ -883,14 +985,14 @@ def test_generator_arguments_default_to_the_task_constants() -> None:
                       "split_sizes": TASK_SPLIT_SIZES["keypoint_detection"]}],
         "number_workers": DEFAULT_NUMBER_WORKERS,
         "maximum_object_intersection_over_union": MAXIMUM_OBJECT_INTERSECTION_OVER_UNION,
-        "same_class_neighbour_probability": DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY}
+        "same_class_neighbour_probability": DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY, "seed": DEFAULT_SEED}
 
     # Command line and task constants together give every parameter of the generator, with its defaults
     generator_parameters = inspect.signature(create_synthetic_dataset).parameters
     parsed_settings = (set(vars(parsed_arguments)) - {"datasets"}) | set(parsed_arguments.datasets[0])
     assert parsed_settings | set(TASK_CONSTANT_PARAMETERS) == set(generator_parameters)
     assert not parsed_settings & set(TASK_CONSTANT_PARAMETERS)
-    for parameter_name in ["maximum_object_intersection_over_union", "same_class_neighbour_probability"]:
+    for parameter_name in ["maximum_object_intersection_over_union", "same_class_neighbour_probability", "seed"]:
         assert getattr(parsed_arguments, parameter_name) == generator_parameters[parameter_name].default
     for task_constants in [TASK_SPLIT_SIZES, *TASK_CONSTANT_PARAMETERS.values()]:
         assert list(task_constants) == list(TASK_SAMPLE_NAMES)
@@ -900,9 +1002,9 @@ def test_generator_arguments_default_to_the_task_constants() -> None:
 def test_generator_arguments_reach_every_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Verifies that every setting the command line of the generator takes reaches its parsed value: a test split alone
-    for the occlusion test split of the detection benchmark with its overlap settings, the workers, a folder starting
-    with a '~' the shell leaves after '=' expanded to the home folder, and several splits given in any order kept in
-    the order of SPLIT_NAMES.
+    for the occlusion test split of the detection benchmark with its overlap settings, the workers, the seed, a folder
+    starting with a '~' the shell leaves after '=' expanded to the home folder, and several splits given in any order
+    kept in the order of SPLIT_NAMES.
 
     Args:
         tmp_path (Path): The pytest temporary directory, standing for the home folder.
@@ -912,11 +1014,11 @@ def test_generator_arguments_reach_every_setting(tmp_path: Path, monkeypatch: py
     parsed_arguments = parse_synthetic_dataset_arguments(arguments=[
         "--task", "object_detection", "--output_folder=~/occlusion", "--split_sizes", "test=5000",
         "--number_workers", "2", "--maximum_object_intersection_over_union", "0.6",
-        "--same_class_neighbour_probability", "0.5"])
+        "--same_class_neighbour_probability", "0.5", "--seed", "7"])
     assert vars(parsed_arguments) == {"datasets": [{"task": "object_detection", "output_folder": tmp_path / "occlusion",
                                                     "split_sizes": {"test": 5000}}],
                                       "number_workers": 2, "maximum_object_intersection_over_union": 0.6,
-                                      "same_class_neighbour_probability": 0.5}
+                                      "same_class_neighbour_probability": 0.5, "seed": 7}
 
     # Every split given, in another order than the one they are generated in
     parsed_arguments = parse_synthetic_dataset_arguments(arguments=[
@@ -1006,13 +1108,15 @@ def test_default_folders_are_those_of_the_synthetic_configurations() -> None:
     ["--task", "classification", "--output_folder", "dataset", "--split_sizes", "train=300", "train=30"],
     ["--task", "classification", "--output_folder", "dataset", "--split_sizes"],
     ["--task", "classification", "--output_folder", "dataset", "--number_workers", "eight"],
-    ["--task", "classification", "--output_folder", "dataset", "--same_class_neighbour_probability", "half"]])
+    ["--task", "classification", "--output_folder", "dataset", "--same_class_neighbour_probability", "half"],
+    ["--task", "classification", "--output_folder", "dataset", "--seed", "zero"],
+    ["--task", "classification", "--output_folder", "dataset", "--seed", "-1"]])
 def test_generator_refuses_missing_or_malformed_arguments(arguments: List[str], capsys: pytest.CaptureFixture) -> None:
     """
     Verifies that the generator stops with its usage and the error, before anything is drawn, when the task is missing,
     the folder is missing for a task without default folder or given with every task, a split pair names an unknown
     split, has no '=', a count that is not a whole number of at least one sample or a split given twice, --split_sizes
-    has no pair, or a number is not a number.
+    has no pair, a number is not a number, or the seed is negative.
 
     Args:
         arguments (List[str]): The command line arguments.

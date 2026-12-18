@@ -13,10 +13,10 @@ can initialise the sequence labelling model, and the occlusion test split of the
 objects more, partly in overlapping pairs of a class. Run as a script with the required --task (or 'all' for every
 synthetic configuration), the root folder of the dataset (by default its folder under the DATA_ROOT of .env, the one its
 synthetic configurations read, TASK_DEFAULT_SUBFOLDERS), the optional split sizes (small ones with --quick), worker
-processes and overlap settings, the help being printed when no argument is given; the image size, default split
-sizes, shapes per image and frames of every task are the TASK_* constants of the file. The console describes every
-split in a rich panel (its samples, the count of every class, its generation time) and closes with a panel of the whole
-dataset.
+processes, overlap settings and seed (DEFAULT_SEED, the same seed writing the same dataset again), the help being
+printed when no argument is given; the image size, default split sizes, shapes per image and frames of every task are
+the TASK_* constants of the file. The console describes every split in a rich panel (its samples, the count of every
+class, its generation time) and closes with a panel of the whole dataset.
 """
 
 import argparse
@@ -25,6 +25,7 @@ import math
 import os
 import sys
 import time
+import zlib
 import cv2
 import numpy as np
 
@@ -512,6 +513,10 @@ TASK_MAXIMUM_FRAMES = {"object_detection": 1, "instance_segmentation": 1, "keypo
 # occlusion test split of the detection benchmark, whose largest IoU is 0.6
 DEFAULT_NUMBER_WORKERS = 8
 DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY = 0.0
+
+# Seed of the random generators drawing the samples, the default of create_synthetic_dataset and of --seed, so that
+# every generation of a dataset with the same seed, task and split sizes writes the same images and labels
+DEFAULT_SEED = 0
 
 # Width of the console panels describing the splits and the dataset, whose class table lays the classes out in up to
 # three columns of class and count, indented under the lines of the panel
@@ -2320,11 +2325,13 @@ def generate_image_chunk(chunk: Dict[str, Any]) -> List[Dict[str, Any]]:
     instance segmentation and keypoint detection tasks, the visible part of every object for the instance segmentation
     task and the keypoints of every object for the keypoint detection task, every shape of the classification and
     semantic segmentation images being kept visible instead. Each chunk draws its images with its own random generator,
-    seeded from the operating system, so every generation creates a different dataset.
+    seeded from the 'seed' of the chunk (build_chunk_seed), so that the same seed gives the same images whatever the
+    number of worker processes.
 
     Args:
         chunk (Dict[str, Any]): The chunk description: 'data_folder', 'masks_folder' (None without masks),
-            'split_name', 'first_index', 'number_images', 'image_size', 'maximum_objects', 'remove_covered_objects'
+            'split_name', 'first_index', 'seed' (the seed of its random generator, build_chunk_seed),
+            'number_images', 'image_size', 'maximum_objects', 'remove_covered_objects'
             (whether the objects mostly hidden are left out, keep_visible_objects), 'instance_segmentation' (whether
             the visible parts of the objects are kept), 'keypoints' (whether the images are keypoint detection
             images), 'counted_shapes' (whether the images are self-supervised or multi-label classification images,
@@ -2342,7 +2349,7 @@ def generate_image_chunk(chunk: Dict[str, Any]) -> List[Dict[str, Any]]:
             the box of every object being the box of that part (see keep_visible_objects). The self-supervised and
             multi-label classification images give the 'shape_names' of their shapes instead of 'objects'.
     """
-    random_generator = np.random.default_rng()
+    random_generator = np.random.default_rng(seed=chunk["seed"])
     image_records = []
 
     for image_index in range(chunk["first_index"], chunk["first_index"] + chunk["number_images"]):
@@ -3198,18 +3205,20 @@ def generate_sequence_chunk(chunk: Dict[str, Any]) -> List[Dict[str, Any]]:
     of every sequence in its own folder '<data folder>/<split>_<index>/', and those of a pair in its member folders
     '<data folder>/<split>_<index>/before/' and '.../after/'. Every sequence, and every member of a pair, has its own
     number of frames between 'minimum_frames' and 'maximum_frames'. Each chunk draws its samples with its own random
-    generator, seeded from the operating system, so every generation creates a different dataset.
+    generator, seeded from the 'seed' of the chunk (build_chunk_seed), so that the same seed gives the same samples
+    whatever the number of worker processes.
 
     Args:
-        chunk (Dict[str, Any]): The chunk description: 'data_folder', 'split_name', 'first_index',
-            'number_sequences', 'image_size', 'minimum_frames', 'maximum_frames', 'maximum_objects' and 'task'.
+        chunk (Dict[str, Any]): The chunk description: 'data_folder', 'split_name', 'first_index', 'seed' (the seed
+            of its random generator, build_chunk_seed), 'number_sequences', 'image_size', 'minimum_frames',
+            'maximum_frames', 'maximum_objects' and 'task'.
 
     Returns:
         List[Dict[str, Any]]: For every sample, its 'index', 'name', its 'frames' (or the frames of its 'before' and
             'after' members, paths relative to the data folder) and 'category_id' (sequence classification and
             comparison) or 'frame_category_ids' (sequence labelling and frame selection).
     """
-    random_generator = np.random.default_rng()
+    random_generator = np.random.default_rng(seed=chunk["seed"])
     sequence_records = []
 
     for sequence_index in range(chunk["first_index"], chunk["first_index"] + chunk["number_sequences"]):
@@ -3296,6 +3305,28 @@ def build_sequence_labels(sequence_records: List[Dict[str, Any]], split_name: st
     return labels, class_counts
 
 
+def build_chunk_seed(seed: int, task: str, split_name: str, first_index: int) -> List[int]:
+    """
+    Gives the seed of the random generator of one chunk of a split (generate_image_chunk, generate_sequence_chunk), so
+    that a dataset generated again with the same seed holds the same samples: the chunks being cut at fixed sizes, the
+    seed of a chunk depends on its first sample only, not on the worker process drawing it, and the task and split
+    names give every split of every dataset its own random draws, the first chunks of a split being the same whatever
+    its size.
+
+    Args:
+        seed (int): The seed of the dataset, at least 0 (--seed of the generator).
+        task (str): The task of the dataset, e.g. "keypoint_detection".
+        split_name (str): The name of the split, e.g. "test".
+        first_index (int): The index of the first sample of the chunk in its split.
+
+    Returns:
+        List[int]: The entropy of the random generator of the chunk, read by numpy.random.default_rng.
+    """
+    # The checksum of the task and split names turns them into the integer the seed sequence of numpy takes
+    split_identifier = zlib.crc32(f"{task}/{split_name}".encode(encoding="utf-8"))
+    return [seed, split_identifier, first_index]
+
+
 def generate_chunks_with_progress(chunk_function: Callable[[Dict[str, Any]], List[Dict[str, Any]]],
                                   chunks: List[Dict[str, Any]], number_workers: int, number_samples: int,
                                   split_name: str, sample_name: str) -> List[Dict[str, Any]]:
@@ -3331,8 +3362,8 @@ def generate_chunks_with_progress(chunk_function: Callable[[Dict[str, Any]], Lis
 def generate_split(split_folder: str, split_name: str, number_samples: int, image_size: int, maximum_objects: int,
                    minimum_frames: int, maximum_frames: int, number_workers: int, task: str,
                    maximum_object_intersection_over_union: float = MAXIMUM_OBJECT_INTERSECTION_OVER_UNION,
-                   same_class_neighbour_probability: float = DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY
-                   ) -> Dict[str, int]:
+                   same_class_neighbour_probability: float = DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY,
+                   seed: int = DEFAULT_SEED) -> Dict[str, int]:
     """
     Generates one split of the synthetic dataset in the folder layout the loaders of the task read: the images (or
     the frame folders of the sequences) in '<split_folder>/data', the class masks of the segmentation images in
@@ -3366,6 +3397,8 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
             generate_image. Defaults to MAXIMUM_OBJECT_INTERSECTION_OVER_UNION (0.3).
         same_class_neighbour_probability (float): The probability that an object of an image drawn by generate_image
             is placed next to the object placed before it, with its class. Defaults to 0.
+        seed (int): The seed of the dataset, from which every chunk seeds its random generator (build_chunk_seed).
+            Defaults to DEFAULT_SEED (0).
 
     Returns:
         Dict[str, int]: The number of labels (objects, images, sequences, frames or pairs) of every class in the split.
@@ -3373,10 +3406,11 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
     data_folder = os.path.join(split_folder, "data")
     os.makedirs(name=data_folder, exist_ok=True)
 
-    # Sequences and pairs: split them into fixed-size chunks shared among the worker processes, then assemble their
-    # manifest
+    # Sequences and pairs: split them into fixed-size chunks shared among the worker processes, each seeded from its
+    # first sequence, then assemble their manifest
     if task in SEQUENCE_TASKS:
         chunks = [{"data_folder": data_folder, "split_name": split_name, "first_index": first_index,
+                   "seed": build_chunk_seed(seed=seed, task=task, split_name=split_name, first_index=first_index),
                    "number_sequences": min(SEQUENCES_PER_TASK, number_samples - first_index),
                    "image_size": image_size, "minimum_frames": minimum_frames, "maximum_frames": maximum_frames,
                    "maximum_objects": maximum_objects, "task": task}
@@ -3395,10 +3429,12 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
         if masks_folder is not None:
             os.makedirs(name=masks_folder, exist_ok=True)
 
-        # Every chunk carries the settings of the task that generate_image_chunk reads, then the worker processes
-        # generate the chunks
+        # Every chunk carries the settings of the task that generate_image_chunk reads and the seed of its first image,
+        # then the worker processes generate the chunks
         chunks = [{"data_folder": data_folder, "masks_folder": masks_folder, "split_name": split_name,
-                   "first_index": first_index, "number_images": min(IMAGES_PER_TASK, number_samples - first_index),
+                   "first_index": first_index,
+                   "seed": build_chunk_seed(seed=seed, task=task, split_name=split_name, first_index=first_index),
+                   "number_images": min(IMAGES_PER_TASK, number_samples - first_index),
                    "image_size": image_size,
                    "maximum_objects": (maximum_objects if task in TASKS_WITH_BACKGROUND_CLASS + COUNTED_SHAPES_TASKS
                                        else 1),
@@ -3583,18 +3619,20 @@ def print_split_summary(split_name: str, split_folder: str, number_samples: int,
     create_terminal_console(width=SUMMARY_PANEL_WIDTH).print(panel)
 
 
-def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str, image_size: int,
+def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str, image_size: int, seed: int,
                           split_summaries: List[Dict[str, Any]], sample_name: str, count_name: str) -> None:
     """
     Prints the closing console panel of create_synthetic_dataset: the task, the folder of the dataset, its
-    'label_mapping.json' (the files the synthetic configuration of the task points to), the image size, then the
-    samples, labels and generation time of every split and of the whole dataset, the total time in the subtitle.
+    'label_mapping.json' (the files the synthetic configuration of the task points to), the image size, the seed that
+    generates the same dataset again, then the samples, labels and generation time of every split and of the whole
+    dataset, the total time in the subtitle.
 
     Args:
         task (str): The task of the dataset.
         output_folder (str): The root folder of the dataset.
         label_mapping_path (str): The path of its 'label_mapping.json'.
         image_size (int): The height and width of the images in pixels.
+        seed (int): The seed of the dataset.
         split_summaries (List[Dict[str, Any]]): The 'split_name', 'number_samples', 'labelled_count' and
             'duration_seconds' of every split, in the order they were generated.
         sample_name (str): The name of the samples of the task ('images', 'sequences' or 'pairs').
@@ -3602,7 +3640,7 @@ def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str
     """
     entries = [("Task", Text(text=task)), ("Folder", Text.from_ansi(text=format_path_link(path=output_folder))),
                ("Label Mapping File", Text.from_ansi(text=format_path_link(path=label_mapping_path))),
-               ("Image Size", Text(text=f"{image_size} pixels"))]
+               ("Image Size", Text(text=f"{image_size} pixels")), ("Seed", Text(text=str(seed)))]
 
     # One row per split and a total row, the labels shown only when they are not the samples themselves
     table = Table(box=None, show_header=True, header_style="bold", pad_edge=False, padding=(0, 3, 0, 0))
@@ -3637,8 +3675,8 @@ def print_dataset_summary(task: str, output_folder: str, label_mapping_path: str
 def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: Dict[str, int], maximum_objects: int,
                              minimum_frames: int, maximum_frames: int, number_workers: int, task: str,
                              maximum_object_intersection_over_union: float = MAXIMUM_OBJECT_INTERSECTION_OVER_UNION,
-                             same_class_neighbour_probability: float = DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY
-                             ) -> None:
+                             same_class_neighbour_probability: float = DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY,
+                             seed: int = DEFAULT_SEED) -> None:
     """
     Creates the whole synthetic shapes dataset of a task: the train, validation and test splits, all labelled, and the
     'label_mapping.json' file used by the 'multi_class' label mapping mode of the configuration. The shapes of every
@@ -3683,14 +3721,20 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
             from SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION (0.5) to 'maximum_object_intersection_over_union',
             which must then be 0.5 at least: the pairs the greedy NMS of a detector merges, for the occlusion test split
             of stage 5b. Defaults to 0, every dataset being drawn without it.
+        seed (int): The seed of the random generators drawing the samples, at least 0, the same seed, task and split
+            sizes giving the same dataset whatever the number of workers. Defaults to DEFAULT_SEED (0).
 
     Raises:
         ValueError: If the frame range of a sequence task starts below 2 (below the number of wanted shapes for the
             frame selection) or is empty, if the largest IoU between two objects is not within [0, 1] or is changed for
-            a task whose images are not drawn by generate_image, or if the same-class neighbour probability is not
+            a task whose images are not drawn by generate_image, if the same-class neighbour probability is not
             within [0, 1], is set for another task than the object detection and the instance segmentation, or is set
-            with a largest IoU below 0.5.
+            with a largest IoU below 0.5, or if the seed is negative.
     """
+    # The seed sequence of numpy takes non-negative integers only
+    if seed < 0:
+        raise ValueError(f"seed must be at least 0, got {seed!r}.")
+
     # The overlap cap is an IoU, which only the images of generate_image take, the sequence frames and the counted
     # shapes images keeping the default cap
     if not 0.0 <= maximum_object_intersection_over_union <= 1.0:
@@ -3739,7 +3783,7 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
                                       minimum_frames=minimum_frames, maximum_frames=maximum_frames,
                                       number_workers=number_workers, task=task,
                                       maximum_object_intersection_over_union=maximum_object_intersection_over_union,
-                                      same_class_neighbour_probability=same_class_neighbour_probability)
+                                      same_class_neighbour_probability=same_class_neighbour_probability, seed=seed)
         duration_seconds = time.perf_counter() - start_time
         print_split_summary(split_name=split_name, split_folder=split_folder, number_samples=number_samples,
                             sample_name=sample_name, class_counts=class_counts, count_name=count_name,
@@ -3755,7 +3799,7 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
 
     # Closing panel: the files the synthetic configuration points to, and the samples and time of every split
     print_dataset_summary(task=task, output_folder=os.path.abspath(output_folder),
-                          label_mapping_path=label_mapping_path, image_size=image_size,
+                          label_mapping_path=label_mapping_path, image_size=image_size, seed=seed,
                           split_summaries=split_summaries, sample_name=sample_name, count_name=count_name)
 
 
@@ -3831,7 +3875,8 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     TASK_DEFAULT_SUBFOLDERS; the root folder of the dataset defaults to its folder under the DATA_ROOT of '.env'
     (find_default_output_folder), the folder its synthetic configurations read; the split sizes default to the entry
     of the task in TASK_SPLIT_SIZES, or to QUICK_SPLIT_SIZES with --quick (only the splits given being written); the
-    worker processes to DEFAULT_NUMBER_WORKERS and the overlap settings to the defaults of create_synthetic_dataset.
+    worker processes to DEFAULT_NUMBER_WORKERS, the overlap settings to the defaults of create_synthetic_dataset and
+    the seed to DEFAULT_SEED.
     The image size, the shapes per image and the frames of every task stay the TASK_* constants of the file. Launched
     without any argument, the script prints the help of every argument and stops. A '~' left by the shell at the start
     of the folder ('--output_folder=~/Data/...') is expanded to the home folder.
@@ -3842,12 +3887,12 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     Returns:
         argparse.Namespace: 'datasets', the task, output folder and split sizes (a dictionary in the order of
             SPLIT_NAMES) of every dataset to generate, in the order of TASK_DEFAULT_SUBFOLDERS for 'all', then the
-            number of workers and the overlap settings, every name a parameter of create_synthetic_dataset.
+            number of workers, the overlap settings and the seed, every name a parameter of create_synthetic_dataset.
 
     Raises:
         SystemExit: After printing the help when no argument is given, or the usage and the error when the task is
             missing, the folder is missing and cannot be taken from '.env' (or is given with 'all'), a split pair is
-            malformed or names a split twice, or a value is not a number.
+            malformed or names a split twice, a value is not a number, or the seed is negative.
     """
     # The description and the example keep their line breaks, argparse wrapping the help of every argument
     parser = argparse.ArgumentParser(
@@ -3905,6 +3950,11 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
                         help="Probability that an object of an object detection or instance segmentation image is "
                              "placed next to the object placed before it, with its class, at an IoU from 0.5 to the "
                              "largest IoU, above 0 for the occlusion test split (default: %(default)s).")
+    # Seed of the random draws, the same seed, task and split sizes writing the same dataset again
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
+                        help="Seed of the random generators drawing the samples, at least 0: the same seed, task and "
+                             "split sizes give the same dataset whatever the number of workers (default: "
+                             "%(default)s).")
 
     # Without any argument, the script describes its arguments instead of failing on the missing task
     if not arguments:
@@ -3914,6 +3964,8 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     if parsed_arguments.task == ALL_TASKS and parsed_arguments.output_folder is not None:
         parser.error(message=f"argument --output_folder: a single folder cannot hold the dataset of every task, leave "
                              f"it out with --task {ALL_TASKS}")
+    if parsed_arguments.seed < 0:
+        parser.error(message=f"argument --seed: the seed must be at least 0, got {parsed_arguments.seed}")
 
     # The splits given, each once, in the order of SPLIT_NAMES
     given_split_sizes = None
@@ -3949,7 +4001,8 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     return argparse.Namespace(datasets=datasets, number_workers=parsed_arguments.number_workers,
                               maximum_object_intersection_over_union=(
                                   parsed_arguments.maximum_object_intersection_over_union),
-                              same_class_neighbour_probability=parsed_arguments.same_class_neighbour_probability)
+                              same_class_neighbour_probability=parsed_arguments.same_class_neighbour_probability,
+                              seed=parsed_arguments.seed)
 
 
 if __name__ == "__main__":
@@ -3966,4 +4019,5 @@ if __name__ == "__main__":
                                  number_workers=generator_arguments.number_workers, task=task,
                                  maximum_object_intersection_over_union=(
                                      generator_arguments.maximum_object_intersection_over_union),
-                                 same_class_neighbour_probability=generator_arguments.same_class_neighbour_probability)
+                                 same_class_neighbour_probability=generator_arguments.same_class_neighbour_probability,
+                                 seed=generator_arguments.seed)
