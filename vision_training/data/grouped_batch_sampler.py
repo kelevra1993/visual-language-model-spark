@@ -5,7 +5,8 @@ sharing its nuisance attributes: the same camera, scene or device type. The grou
 dictionary of every sample of the 'labels.json' manifests, kept in its sample record by ClassificationDataset, and the
 keys from the 'Data.grouped_batches' section. Built by get_classification_dataloaders of data/loaders.py for the
 training and validation splits of the self-supervised task and given to their DataLoader as its batch sampler, the
-batches staying random when the section is off or when no sample of the split holds its keys. The input viewer of the
+batches staying random when the section is off or when no sample of the split holds its keys. A distributed training
+shares the batches of every pass out between its processes (shard_across_processes). The input viewer of the
 self-supervised trainer reads which batches of a pass are grouped, for its batch mosaic.
 """
 
@@ -33,7 +34,9 @@ class GroupedBatchSampler(Sampler[List[int]]):
     the images of the groups smaller than a block at every pass, and all of them when the pool cannot fill one batch.
     The images left out can break a block, so a pass may give a few grouped batches less than
     number_grouped_batches_at_most, the others being random. The draws of every pass use a PyTorch generator seeded
-    from the global PyTorch generator, like the shuffling of the DataLoader, so that a seed reproduces the batches.
+    from the global PyTorch generator, like the shuffling of the DataLoader, so that a seed reproduces the batches. A
+    process of a distributed training seeds it with the seed shared by the processes and the index of the pass instead,
+    so that every process draws the same batches, and keeps one batch in number_processes of them.
     Whether every batch of the current pass is grouped is kept, in the order of the pass, for the batch mosaic of the
     input viewer ('view_input_images'), with the grouped and leftover batches of the pass.
     """
@@ -81,14 +84,48 @@ class GroupedBatchSampler(Sampler[List[int]]):
         self.number_leftover_batches = self.number_samples // batch_size - self.number_grouped_batches
         self.grouped_batch_flags: List[bool] = []
 
+        # Share of a process of a distributed training (shard_across_processes), all the batches without it, and the
+        # index of the pass, which gives the seed of its draws with the seed shared by the processes
+        self.number_processes = 1
+        self.process_index = 0
+        self.shared_seed: Optional[int] = None
+        self.epoch = 0
+
+    def shard_across_processes(self, number_processes: int, process_index: int, seed: int) -> None:
+        """
+        Shares the batches of every pass out between the processes of a distributed training
+        (data/loaders.py, shard_loader_across_processes): every process draws the batches of a pass from the seed shared
+        by the processes and the index of the pass, then keeps one batch in number_processes, so that the processes
+        never train on the same images within a pass and all have the same number of batches.
+
+        Args:
+            number_processes (int): The number of processes of the training.
+            process_index (int): The rank of this process.
+            seed (int): The seed shared by the processes.
+        """
+        self.number_processes = number_processes
+        self.process_index = process_index
+        self.shared_seed = seed
+
+    def set_epoch(self, epoch: int) -> None:
+        """
+        Sets the index of the next pass, which gives the draws of the batches of a process of a distributed training
+        with the shared seed, called by the training loop when it restarts the loader (start_next_loader_pass).
+
+        Args:
+            epoch (int): The index of the next pass.
+        """
+        self.epoch = epoch
+
     def __len__(self) -> int:
         """
         Gives the number of batches of every pass, read by the DataLoader for its length.
 
         Returns:
-            int: The batches of a pass, floor(N / batch_size), grouped or leftover.
+            int: The batches of a pass, floor(N / batch_size), grouped or leftover, divided by the number of processes
+                of a distributed training without remainder.
         """
-        return self.number_grouped_batches + self.number_leftover_batches
+        return (self.number_grouped_batches + self.number_leftover_batches) // self.number_processes
 
     def __iter__(self) -> Iterator[List[int]]:
         """
@@ -97,9 +134,13 @@ class GroupedBatchSampler(Sampler[List[int]]):
         Returns:
             Iterator[List[int]]: The dataset indices of every batch of the pass, in a random order.
         """
-        # Generator of the pass, seeded from the global PyTorch generator so that a seed reproduces every pass
+        # Generator of the pass, seeded from the global PyTorch generator so that a seed reproduces every pass, or from
+        # the seed shared by the processes of a distributed training and the index of the pass
         generator = torch.Generator()
-        generator.manual_seed(int(torch.empty(size=(), dtype=torch.int64).random_().item()))
+        if self.shared_seed is None:
+            generator.manual_seed(int(torch.empty(size=(), dtype=torch.int64).random_().item()))
+        else:
+            generator.manual_seed(self.shared_seed + self.epoch)
 
         # Images left out of the pass, the remainder of floor(N / batch_size) full batches, drawn over the whole split
         kept_samples = [True] * self.number_samples
@@ -144,8 +185,10 @@ class GroupedBatchSampler(Sampler[List[int]]):
                     for batch_index in range(len(shuffled_leftover_indices) // self.batch_size)]
         self.number_leftover_batches = len(batches) - self.number_grouped_batches
 
-        # Grouped and random batches in a random order, the grouped ones being the first of the list
+        # Grouped and random batches in a random order, the grouped ones being the first of the list, a process of a
+        # distributed training keeping one batch in number_processes, as many in every process
         batch_order = torch.randperm(n=len(batches), generator=generator).tolist()
+        batch_order = batch_order[self.process_index::self.number_processes][:len(self)]
         self.grouped_batch_flags = [position < self.number_grouped_batches for position in batch_order]
         for position in batch_order:
             yield batches[position]

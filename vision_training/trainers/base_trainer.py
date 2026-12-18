@@ -46,7 +46,8 @@ from vision_training.data.data_record import (CLASSES_RECORD_KEY, COMPARED_SPLIT
                                               build_class_records, build_split_record, find_changed_splits)
 from vision_training.data.label_mapping import (RUN_LABEL_DICTIONARY_FILE_NAME, read_run_label_dictionary,
                                                 write_run_label_dictionary)
-from vision_training.data.loaders import get_unlabelled_dataloader, uses_pinned_memory
+from vision_training.data.loaders import (get_unlabelled_dataloader, shard_loader_across_processes,
+                                           start_next_loader_pass, uses_pinned_memory)
 from vision_training.data.manifest_cache import release_shared_manifests
 from vision_training.deployment.export_size_estimates import estimate_export_sizes, print_export_size_summary
 from vision_training.deployment.export_specifications import (INFERENCE_MODEL_CLASSES, build_inference_model,
@@ -72,6 +73,7 @@ from vision_training.models.pretrained_models import ensure_pretrained_models
 from vision_training.models.task_model import TaskModel
 from vision_training.trainers.checkpointing import (EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_last_checkpoint_iteration,
                                                     load_checkpoint, read_checkpoint_value, save_checkpoint)
+from vision_training.trainers.distributed import get_distributed_context, shared_python_random_state
 from vision_training.trainers.input_samples import (INPUT_SAMPLES_FOLDER_NAME, NUMBER_INPUT_SAMPLES,
                                                     list_input_sample_artifacts, prepare_input_samples_folder,
                                                     read_input_samples, write_input_sample_image,
@@ -299,6 +301,10 @@ class BaseTrainer(ABC):
         self.device = get_device()
         self.dtype = MODEL_DTYPE
 
+        # Process of a distributed training launched by torchrun (vision_training/trainers/distributed.py), or the only
+        # process of the training
+        self.distributed_context = get_distributed_context()
+
         print(f"For Training We Will Be Using device: {self.device}")
 
         # Every run trains in a folder named after its settings and its run name suffix, inside the experiments root
@@ -413,7 +419,13 @@ class BaseTrainer(ABC):
         # Setting up dataloaders
         print_color(color="blue",
                     output="Initializing Training, Validation And Test DataLoaders...", add_separators=True)
-        self.train_dataloader, self.validation_dataloader, self.test_dataloader = self.build_dataloaders()
+        # The datasets of a distributed training built in the same order by every process, which share the training
+        # and validation samples out, every process training on its own part of every pass; the first process alone
+        # evaluates the whole test split
+        with shared_python_random_state(distributed_context=self.distributed_context):
+            self.train_dataloader, self.validation_dataloader, self.test_dataloader = self.build_dataloaders()
+        self.train_dataloader = self.shard_loader(dataloader=self.train_dataloader)
+        self.validation_dataloader = self.shard_loader(dataloader=self.validation_dataloader)
         if not self.builds_validation_loader:
             print_color(color="blue", output="- Validation Loader Not Built : 'validation_iteration_ratio' Is 0, No "
                                              "Validation Batch Is Loaded")
@@ -422,10 +434,10 @@ class BaseTrainer(ABC):
         # Images without labels of the distillation, read with the image settings of the run, a batch of them being
         # added to every training batch and labelled by the teacher
         if self.distills and self.distillation_configuration["unlabelled_data_folder"] is not None:
-            self.unlabelled_dataloader = get_unlabelled_dataloader(
+            self.unlabelled_dataloader = self.shard_loader(dataloader=get_unlabelled_dataloader(
                 image_folder=Path(self.distillation_configuration["unlabelled_data_folder"]),
                 model_configuration=self.model_configuration,
-                batch_size=self.distillation_configuration["unlabelled_batch_size"])
+                batch_size=self.distillation_configuration["unlabelled_batch_size"]))
 
         # Record of the images of every split next to the configuration, written for a training only like the run
         # folder, a resumed run whose data changed keeping the record of its previous data
@@ -1279,6 +1291,32 @@ class BaseTrainer(ABC):
         """
         return self.DROPS_LAST_TRAINING_BATCH
 
+    def shard_loader(self, dataloader: Optional[Iterable]) -> Optional[Iterable]:
+        """
+        Gives a process of a distributed training its share of the samples of a training, validation or unlabelled
+        loader (shard_loader_across_processes), with the seed shared by the processes, so that the GPUs never train on
+        the same samples within a pass. The loader is kept as it is without distribution, and None stays None.
+
+        Args:
+            dataloader (Optional[Iterable]): The loader built by the task, None for a loader that is not built.
+
+        Returns:
+            Optional[Iterable]: The loader of the share of this process.
+
+        Raises:
+            TypeError: If a distributed training gets a loader that is not a DataLoader, whose samples cannot be shared
+                out.
+        """
+        if not self.distributed_context.enabled or dataloader is None:
+            return dataloader
+        if not isinstance(dataloader, DataLoader):
+            raise TypeError(f"A distributed training shares the samples of DataLoader loaders out between its "
+                            f"processes, {type(self).__name__}.build_dataloaders gave a {type(dataloader).__name__}.")
+        return shard_loader_across_processes(dataloader=dataloader,
+                                             number_processes=self.distributed_context.world_size,
+                                             process_index=self.distributed_context.rank,
+                                             seed=self.distributed_context.shared_seed)
+
     def check_loaders_give_batches(self) -> None:
         """
         Refuses a run whose training or test loader, or validation loader when the validation is on, gives no batch,
@@ -1461,10 +1499,12 @@ class BaseTrainer(ABC):
         self.print_distillation_settings()
 
         # One epoch is a full pass over the training samples, without the last incomplete batch when the training
-        # loader leaves it out
-        self.iterations_per_epoch = math.ceil(self.number_samples_per_split["train_data_folder"] / self.batch_size)
+        # loader leaves it out, the processes of a distributed training each reading their share of the samples
+        process_training_samples = math.ceil(self.number_samples_per_split["train_data_folder"] /
+                                             self.distributed_context.world_size)
+        self.iterations_per_epoch = math.ceil(process_training_samples / self.batch_size)
         if self.drops_last_training_batch():
-            self.iterations_per_epoch = self.number_samples_per_split["train_data_folder"] // self.batch_size
+            self.iterations_per_epoch = process_training_samples // self.batch_size
         # The length of the run and the iterations at which it saves and evaluates its weights
         print_color(color="blue", output=f"- Iterations Per Epoch    : {self.iterations_per_epoch}")
         print_color(color="blue", output=f"- Batch Size              : {self.batch_size}")
@@ -2536,6 +2576,9 @@ class BaseTrainer(ABC):
                 if empty_passes >= MAXIMUM_EMPTY_PASSES:
                     raise RuntimeError(f"The {split_name} loader gives no batch: {empty_passes} passes over its split "
                                        f"ended without any.")
+                # The next pass of a loader shared out between the processes of a distributed training takes another
+                # order, the same in every process
+                start_next_loader_pass(dataloader=dataloader)
                 dataloader_iterator = iter(dataloader)
             except Exception as exception:
                 # The batch is dropped and counted for the next console summary, its error printed the first time

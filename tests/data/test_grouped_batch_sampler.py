@@ -5,8 +5,8 @@ is full, the images of a block share their block value and a grouped batch its b
 pass, the images left over form random batches, the sampler marks which batches of a pass are grouped, the length is
 the number of batches yielded, the images of a group smaller than a block are used like the others instead of being
 left out at every pass, a seed reproduces the batches, which are rebuilt at every pass, the split stays random
-without groups and stops with groups in some samples only, and ClassificationDataset keeps the groups of its
-samples.
+without groups and stops with groups in some samples only, ClassificationDataset keeps the groups of its samples, and
+the processes of a distributed training share the batches of every pass out.
 """
 
 import pytest
@@ -173,6 +173,37 @@ def test_same_seed_gives_the_same_batches_rebuilt_at_every_pass() -> None:
     second_passes = [list(sampler) for _ in range(2)]
     assert first_passes == second_passes
     assert first_passes[0] != first_passes[1]
+
+
+def test_processes_share_the_batches_of_every_pass_out() -> None:
+    """
+    Verifies that the processes of a distributed training draw the same batches of a pass from the shared seed and the
+    index of the pass, whatever their PyTorch generator, and keep one batch in two each: as many batches in both, no
+    image in two of them, the grouped batches still grouped, and another order at the next pass.
+    """
+    samples = build_samples()
+    samplers = [build_sampler(samples=samples, batch_key="site") for _ in range(2)]
+    for process_index, sampler in enumerate(samplers):
+        sampler.shard_across_processes(number_processes=2, process_index=process_index, seed=21)
+
+    # Different generators of the processes, the shared seed alone giving the batches
+    passes = []
+    for process_index, sampler in enumerate(samplers):
+        torch.manual_seed(seed=process_index)
+        passes.append(list(sampler))
+        assert len(passes[-1]) == len(sampler) == 2 and len(sampler.grouped_batch_flags) == 2
+        for batch_indices, grouped in zip(passes[-1], sampler.grouped_batch_flags):
+            assert len(batch_indices) == BATCH_SIZE
+            if grouped:
+                assert len({samples[sample_index]["groups"]["site"] for sample_index in batch_indices}) == 1
+    shared_indices = [sample_index for process_batches in passes for batch_indices in process_batches
+                      for sample_index in batch_indices]
+    assert len(shared_indices) == len(set(shared_indices)) == 4 * BATCH_SIZE
+
+    # The same pass index gives the same batches, the next one other batches
+    assert list(samplers[0]) == passes[0]
+    samplers[0].set_epoch(epoch=1)
+    assert list(samplers[0]) != passes[0]
 
 
 def test_builder_keeps_random_batches_without_groups_and_stops_with_some(capsys: pytest.CaptureFixture) -> None:

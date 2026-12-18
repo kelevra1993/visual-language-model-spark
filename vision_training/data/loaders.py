@@ -4,7 +4,8 @@ COCO detection and keypoint detection (one sample per image), classification and
 layout), semantic segmentation, and the sequence and sequence comparison tasks, every one with a PyTorch DataLoader over
 its dataset, and the images without labels of a knowledge distillation. Called by the task trainers, which ask for
 the validation loader only when the training reads validation batches (BaseTrainer.builds_validation_loader), None
-being given in its place otherwise, without any validation dataset, batch or worker process.
+being given in its place otherwise, without any validation dataset, batch or worker process. A distributed training
+shares the samples of its training and validation loaders out between its processes (shard_loader_across_processes).
 """
 
 import os
@@ -13,12 +14,12 @@ import torch
 
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
-from torch.utils.data import DataLoader, Dataset, Sampler
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from torch.utils.data import DataLoader, Dataset, DistributedSampler, RandomSampler, Sampler
 
 from vision_training.data.classification.classification_dataset import ClassificationDataset
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset, collate_function
-from vision_training.data.grouped_batch_sampler import build_grouped_batch_sampler
+from vision_training.data.grouped_batch_sampler import GroupedBatchSampler, build_grouped_batch_sampler
 from vision_training.data.segmentation.segmentation_dataset import SegmentationDataset
 from vision_training.data.sequence.sequence_dataset import SequenceDataset, collate_padded_sequences
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS, SequencePairDataset
@@ -52,11 +53,13 @@ def uses_pinned_memory() -> bool:
 def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Optional[Callable] = None,
                         drop_last: bool = False, shuffle: bool = True,
                         batch_sampler: Optional[Sampler[List[int]]] = None,
-                        number_workers: int = NUMBER_LOADER_WORKERS) -> DataLoader:
+                        number_workers: int = NUMBER_LOADER_WORKERS,
+                        sampler: Optional[Sampler[int]] = None) -> DataLoader:
     """
     Builds the DataLoader of a Native dataset, shared by the loaders of every task: shuffled samples (in their order
     for the embedding extraction of scripts/embedding/cluster_image_embeddings.py, which writes every batch to its
-    rows), or the batches of a batch sampler (the grouped batches of the self-supervised task), NUMBER_LOADER_WORKERS
+    rows), the samples of a sampler (the share of a process of a distributed training), or the batches of a batch
+    sampler (the grouped batches of the self-supervised task), NUMBER_LOADER_WORKERS
     worker processes each preparing PREFETCH_BATCHES batches in advance and kept alive between epochs and evaluations
     (no restart at every pass) until the end of the training (BaseTrainer.shutdown_loader_workers), each decoding with
     a single OpenCV thread, and batches copied to pinned memory for faster transfers to a discrete GPU only
@@ -78,6 +81,9 @@ def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Opt
         number_workers (int): The number of worker processes, 0 loading in the main process, for the embedding
             extraction of scripts/embedding/cluster_image_embeddings.py and the tests. Defaults to
             NUMBER_LOADER_WORKERS, the number of every training.
+        sampler (Optional[Sampler[int]]): The sampler giving the dataset indices of every pass, which replaces the
+            shuffling (shard_loader_across_processes), or None for the samples of the split shuffled or in their order.
+            Defaults to None.
 
     Returns:
         DataLoader: The loader of the split.
@@ -91,15 +97,71 @@ def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Opt
         cv2.setNumThreads(nthreads=1)
 
     # The batches of a batch sampler replace the batch size, the shuffling and the last incomplete batch setting, which
-    # the DataLoader refuses next to it
-    batching_arguments = {"batch_sampler": batch_sampler} if batch_sampler is not None else {
-        "batch_size": batch_size, "shuffle": shuffle, "drop_last": drop_last}
+    # the DataLoader refuses next to it, and the samples of a sampler replace the shuffling
+    if batch_sampler is not None:
+        batching_arguments = {"batch_sampler": batch_sampler}
+    elif sampler is not None:
+        batching_arguments = {"batch_size": batch_size, "sampler": sampler, "drop_last": drop_last}
+    else:
+        batching_arguments = {"batch_size": batch_size, "shuffle": shuffle, "drop_last": drop_last}
 
     # Batches pinned for a discrete GPU only, an integrated one sharing the host memory
     return DataLoader(dataset=dataset, num_workers=number_workers, collate_fn=collate_function,
                       pin_memory=uses_pinned_memory(), persistent_workers=use_workers,
                       prefetch_factor=PREFETCH_BATCHES if use_workers else None,
                       **batching_arguments)
+
+
+def shard_loader_across_processes(dataloader: DataLoader, number_processes: int, process_index: int,
+                                  seed: int) -> DataLoader:
+    """
+    Shares the samples of a training or validation loader out between the processes of a distributed training
+    (BaseTrainer), every process reading its own part of every pass, so that the GPUs never train on the same samples
+    within a pass: a loader of random or ordered samples is built again with a DistributedSampler, which gives every
+    process one sample in number_processes of the same order (the dataset being built in the same order by every
+    process, see shared_python_random_state), and the grouped batches of the self-supervised task give every process
+    one batch in number_processes (GroupedBatchSampler.shard_across_processes). The order of every pass comes from the
+    seed shared by the processes and the index of the pass (start_next_loader_pass), the batch size and the other
+    settings of the loader being kept: every GPU takes the whole batch.
+
+    Args:
+        dataloader (DataLoader): The loader of the split, built by build_native_loader.
+        number_processes (int): The number of processes of the training.
+        process_index (int): The rank of this process.
+        seed (int): The seed shared by the processes.
+
+    Returns:
+        DataLoader: The loader of the share of this process.
+    """
+    # The grouped batches shared out by their sampler, which the loader keeps
+    if isinstance(dataloader.batch_sampler, GroupedBatchSampler):
+        dataloader.batch_sampler.shard_across_processes(number_processes=number_processes, process_index=process_index,
+                                                        seed=seed)
+        return dataloader
+
+    # The samples of the split, shuffled when the loader shuffled them, shared out by a sampler
+    sampler = DistributedSampler(dataset=dataloader.dataset, num_replicas=number_processes, rank=process_index,
+                                 shuffle=isinstance(dataloader.sampler, RandomSampler), seed=seed)
+    return build_native_loader(dataset=dataloader.dataset, batch_size=dataloader.batch_size,
+                               collate_function=dataloader.collate_fn, drop_last=dataloader.drop_last,
+                               number_workers=dataloader.num_workers, sampler=sampler)
+
+
+def start_next_loader_pass(dataloader: Iterable) -> None:
+    """
+    Moves a loader shared out between the processes of a distributed training to the order of its next pass, when the
+    training loop restarts it (BaseTrainer.get_next_batch), so that every pass gives every process other samples,
+    the same pass index giving the same order in every process. Nothing changes for a loader that is not shared out.
+
+    Args:
+        dataloader (Iterable): The loader of the split restarted by the training loop.
+    """
+    if not isinstance(dataloader, DataLoader):
+        return
+    if isinstance(dataloader.sampler, DistributedSampler):
+        dataloader.sampler.set_epoch(epoch=dataloader.sampler.epoch + 1)
+    if isinstance(dataloader.batch_sampler, GroupedBatchSampler):
+        dataloader.batch_sampler.set_epoch(epoch=dataloader.batch_sampler.epoch + 1)
 
 
 def get_detection_dataloader(split_name: str, split_data_folder: str, model_configuration: Dict[str, Any],
