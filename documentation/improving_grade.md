@@ -1,6 +1,6 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the four areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, and decoupling local machine paths for fast onboarding. Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the five areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, and hybrid attention blocks in the backbone (designed). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
@@ -23,6 +23,17 @@ In order to raise the repository from a single-workstation vision workbench to a
   - [Fresh-Machine CI And End-To-End Smoke Script](#fresh-machine-ci-and-end-to-end-smoke-script)
   - [Onboarding Files And Changes](#onboarding-files-and-changes)
   - [Onboarding Verification](#onboarding-verification)
+- [5. Hybrid Attention Blocks In The Backbone](#5-hybrid-attention-blocks-in-the-backbone)
+  - [Why Convolutions First](#why-convolutions-first)
+  - [Block Design](#block-design)
+  - [Where Attention Starts](#where-attention-starts)
+  - [What Changes And What It Breaks](#what-changes-and-what-it-breaks)
+  - [Transfer From The ImageNet Pretrainers](#transfer-from-the-imagenet-pretrainers)
+  - [Training Recipe](#training-recipe)
+  - [Attention Files And Changes](#attention-files-and-changes)
+  - [Attention Verification](#attention-verification)
+  - [Benchmark Protocol](#benchmark-protocol)
+  - [Left Out For Now](#left-out-for-now)
 - [Recommended Implementation Order](#recommended-implementation-order)
 
 ---
@@ -357,9 +368,189 @@ After applying the changes, verify the fresh-machine path from a clean environme
 
 ---
 
+## 5. Hybrid Attention Blocks In The Backbone
+
+Suppose you want transformer layers in the backbone of every task. You also want to keep the convolutions that turn the image into tokens, the published ImageNet backbones and the heads that read the blocks.
+
+**Status (2026-12-19): designed, not implemented.** On 2026-12-19 the user chose three things. First, the hybrid design below: convolution blocks, then attention blocks from block `k`. Second, weights trained in this repository only: the convolution blocks load from the published `imagenet-classification-*` runs, and no external ViT weights are used. Third, this design comes before any code. Plain ViT and `timm` stay out.
+
+### Why Convolutions First
+
+In case you wonder whether plain ViT is still the norm: it is, for large pretrained backbones such as DINOv3 and the SAM 3 Perception Encoder, trained on hundreds of millions of images. Models trained from scratch or on mid-size data put convolutions first and attention at stride 16 to 32. This repository mostly trains from scratch on mid-size data, where ConvNeXt already failed.
+
+| Finding | Source |
+|---|---|
+| "hybrids slightly outperform ViT at small computational budgets, but the difference vanishes for larger models" | ViT ([2010.11929](https://arxiv.org/abs/2010.11929)), §4.4, Fig. 5 |
+| Trained on ImageNet-1k alone, ViT gives "modest accuracies of a few percentage points below ResNets of comparable size" | ViT, §1 |
+| A stem of 3x3 stride-2 convolutions "converges faster", trains with AdamW or SGD and "shows greater stability to learning rate and weight decay choice". At 4 GFLOPs and 50 epochs, the top-1 error goes from 27.7 to 24.0 with AdamW, and from 33.0 to 24.7 with SGD | Xiao et al. ([2106.14881](https://arxiv.org/abs/2106.14881)), Fig. 1, Table 3 |
+| Generalisation on ImageNet-1k: C-C-C-C ≈ C-C-C-T ≥ C-C-T-T > C-T-T-T ≫ ViT. Capacity: C-C-T-T ≈ C-T-T-T > ViT. C-C-T-T is kept, with "convolution stages must appear before Transformer stages" | CoAtNet ([2106.04803](https://arxiv.org/abs/2106.04803)), §2.2 |
+| Two ResNet-50 stages under six DeiT-S layers reach 80.9 %, against 79.9 % for DeiT-S and 78.4 % for ResNet-50. The grafted models converge "similar to a convnet during the early epochs" | LeViT ([2104.01136](https://arxiv.org/abs/2104.01136)), §3.2, Table 1 |
+| One attention layer on the stride-32 map only: 46.8 AP at 7.9 ms, against 46.4 AP at 12.2 ms on every scale | RT-DETR ([2304.08069](https://arxiv.org/abs/2304.08069)), Table 3 |
+| ViT-B in Mask R-CNN from random weights: 48.1 box AP, against 51.2 after MAE pretraining | ViTDet ([2203.16527](https://arxiv.org/abs/2203.16527)), Table 4 |
+| ConvNeXt blocks trained from scratch here: 19.82 %, against 86.45 % for the residual blocks | [Stage 15](architecture_benchmarking/experiment_plan.md#stage-15-convnext-blocks-7-launches) |
+
+The design is the hybrid of the ViT paper: "the input sequence is obtained by simply flattening the spatial dimensions of the feature map and projecting to the Transformer dimension" (ViT §3.1). The convolution blocks act as the patch embedding.
+
+### Block Design
+
+Should you need the layout: blocks `1` to `k-1` stay `ConvolutionBlock`s, with their residual, squeeze-and-excitation and inception settings. Blocks `k` to the last become `AttentionBlock`s. Every attention block runs these steps:
+1. A 1x1 convolution projects the channels when the input and output channels differ (ViT §3.1, 1x1 patches).
+2. The map is flattened into `H x W` tokens.
+3. Every layer computes `x = x + Attention(LayerNorm(x))`, then `x = x + MLP(LayerNorm(x))`.
+4. The position convolution is added after the first layer.
+5. A LayerNorm normalizes the block output. The tokens are folded back into a map, and the same 2x2 max pooling as a convolution block ends the block.
+
+| Part | Paper | Official code | Here |
+|---|---|---|---|
+| Layer order | Pre-norm encoder (ViT §3.1, Eq. 2-3) | `Encoder1DBlock`: LayerNorm, attention, residual, LayerNorm, MLP, residual (google-research/vision_transformer `vit_jax/models_vit.py:138-156`, commit 64801f1b). timm `Block.forward` (`timm/models/vision_transformer.py:215`, commit 70962d05) | Same |
+| Attention | Multi-head self-attention | timm `Attention`: one `qkv` linear, `scaled_dot_product_attention`, one `proj` linear (`timm/layers/attention.py:102-124`). DeiT uses `qkv_bias=True` (facebookresearch/deit `models.py:65`, commit 7e160fe4) | `nn.Linear(C, 3C)` with bias, `F.scaled_dot_product_attention`, `nn.Linear(C, C)` |
+| Heads | "we set the size of each attention head to 32". Going from 32 to 64 "can slightly hurt performance" (CoAtNet Table 3, Table 8) | | `C / 32` heads (`ATTENTION_HEAD_CHANNELS = 32`): 4 heads at 128 channels, 8 at 256 |
+| MLP | Hidden width of 4 times the channels, GELU | `mlp_ratio=4` (`deit/models.py:65`) | `Linear(C, 4C)`, GELU, `Linear(4C, C)` |
+| Normalization | LayerNorm | `partial(nn.LayerNorm, eps=1e-6)` (`deit/models.py:66`) | LayerNorm with epsilon 1e-6. `feature_map_normalization` still applies to the convolution blocks only |
+| Position | PEG: "a 2-D convolution with kernel k (k≥3) and (k−1)/2 zero paddings", where "the zero paddings here are important to make the model be aware of the absolute positions". Placed after the first encoder: 72.4 %, against 70.6 % before it and 68.2 % without (CPVT [2102.10882](https://arxiv.org/abs/2102.10882), §3.2, Table 6) | `PosCNN`: 3x3 depthwise `Conv2d` with bias and padding 1, added to its input (Meituan-AutoML/Twins `gvt.py:305-320`, commit c1ff6714), after layer 0 of every stage (`gvt.py:377-378`) | Same, once per attention block, after its first layer |
+| Class token | CPVT-GAP replaces it with global average pooling (CPVT §3.3) | `return x.mean(dim=1)` (`gvt.py:384`) | None: the heads read the map, as today |
+| Block output | | A LayerNorm on every output stage of Swin (`norm{i}`, SwinTransformer/Swin-Transformer-Object-Detection `mmdet/models/backbones/swin_transformer.py:550-553`, commit c7b20110). `encoder_norm` of ViT (`models_vit.py:206`) | A LayerNorm at the end of every attention block, read by the pooling, the detection levels and the decoder |
+| Downsampling | "the standard max pooling of stride 2 is directly applied to the input states of both branches" (CoAtNet App. A.1, Eq. 4) | | 2x2 max pooling after the block, as in every convolution block |
+| Initialization | Truncated normal (DeiT §6) | Linear `trunc_normal_(std=.02)`, biases at 0 (timm `init_weights_vit_timm`, `vision_transformer.py:1347-1358`). `PosCNN` normal with variance 2 / fan-out (`gvt.py:356-359`) | Same, with every layer marked by `keep_initialization`, so that `weight_initialization: "he"` leaves them unchanged |
+| Weight decay | | Twins leaves the `PosCNN` weights undecayed (`no_weight_decay`, `gvt.py:366-367`) | The position convolution weight joins `UNDECAYED_PARAMETER_NAMES`. LayerNorms and biases are 1-D, so they are already undecayed |
+
+Deviations from the sources:
+- CoAtNet pools inside the first layer of a stage (`Pool(Norm(x))`). Here the map is pooled after the block, as in every convolution block, so that the outputs before pooling keep their meaning.
+- The first version has no dropout, layer scale or stochastic depth. ViT, DeiT and CoAtNet use no layer scale, and layer scale changed nothing for ConvNeXt in stage 15. `Backbone.modules.drop_path_rate` is a removed setting, so stochastic depth would need a new key.
+
+### Where Attention Starts
+
+So that every task picks its own trade-off, `Backbone.modules.attention_starting_block` sets `k`. `null` keeps every block convolutional, as today. The table gives the backbone cost in multiply-accumulates, from the layer formulas, with 20 attention layers per block unless noted:
+
+| Backbone | Image | Tokens at the inputs of blocks 4 / 5 / 6 / 7 | k = 4 | k = 5 | k = 6 |
+|---|---|---|---|---|---|
+| CLS medium (B1x64.2x64.2x64.16x128.20x128.20x128), 4.9 G | 256 | 32x32 / 16x16 / 8x8 / - | x2.21 | x1.14 (x1.06 with 15 layers) | x1.02 |
+| CLS large (128 and 256 channels), 19.4 G | 256 | 32x32 / 16x16 / 8x8 / - | x1.74 | x1.10 | x1.02 |
+| DET medium (with block 7), 79.3 G | 1024 | 128x128 / 64x64 / 32x32 / 16x16 | x16.29 | x2.22 (x1.16 with 16x16 windows) | x1.09 (x1.05 with 15 layers) |
+
+Rules:
+- `k` is at least 4 (`ATTENTION_MINIMUM_STARTING_BLOCK`). Block 4 starts at 1/8 of the image, where the search space of CoAtNet starts attention. Its S1 stage, at 1/4, "always employs MBConv blocks [...] as the spatial size is too large for global attention" (§2.2). Blocks 1 to 3 stay convolutional: the mask heads and the first skips of the segmentation decoder read them. The keypoint stem has 2 blocks, so it never holds attention blocks.
+- Block `k` takes at most 4,096 tokens (64x64, `MAXIMUM_GLOBAL_ATTENTION_TOKENS`). 1024-pixel DET and INS can start at block 5 at the earliest, and block 6 is recommended.
+- The channels of attention blocks are multiples of 32.
+- An attention layer holds 12C² + 13C parameters, against 9C² + 3C for a 3x3 convolution with its batch normalization. At 128 channels, 15 attention layers (2.98 M) match 20 convolution layers (2.96 M).
+- In attention blocks, the `[layers, channels]` of `Backbone.convolutions` counts attention layers.
+
+### What Changes And What It Breaks
+
+To find your way in what the attention blocks touch, every consumer of the backbone blocks is listed below with what it reads. The attention block keeps the interface of `ConvolutionBlock` that they call:
+
+| Consumer | What it reads | With attention blocks |
+|---|---|---|
+| `Backbone.forward` (`backbone.py:146-192`) | `compute_layers`, `apply_pooling`, detection levels, skips | Unchanged. Attention blocks ignore `sequence_grouping`: their LayerNorm normalizes every token on its own, with no batch statistics |
+| Semantic segmenter (`semantic_segmenter.py:68-69, 194-203`) | `output_channels` and `add_pooling` of every block | Unchanged |
+| Instance segmentation skips (`compute_skip_output_information`, `backbone.py:297-322`) | `apply_pooling`, `output_channels` | Unchanged. The skips sit in blocks 0 to 3 |
+| Size of the classification head input (`compute_pooled_features`, `classification_head.py:68`) | Last entry of the receptive field | Needs the attention entries of the next row |
+| Receptive field (`backbone.py:324-364`, `diagnosis_modes.compute_receptive_field`) | `kernel_size`, `stride` and `padding` of every layer | A global attention layer over a map of side `s` is entered as kernel `2s - 1` with padding `s - 1`. The output size stays the same, and the receptive field covers the image |
+| Summaries (`print_summary`, `get_active_module_names`, `count_residual_additions`) | Module names, shortcut count | "Self-Attention (4 Heads)" and "Position Convolution"; 2 additions per layer |
+| Block transfer (`BACKBONE_BLOCK_TENSOR_PATTERN`, `model_transfer.py:68`) | `convolution_blocks.<i>.` tensor names | Attention blocks stay in `convolution_blocks`. Renaming it would break every saved run |
+| Architecture comparison (`count_shared_backbone_blocks`, `compare_backbone_architectures`, `model_transfer.py:218-289`) | `[layers, channels]` and `modules` | Must compare the block kind (see the transfer below) |
+| Weight initialization (`initialize_weights`, `weight_initialization.py:35-63`) | He initialization of every convolution and linear layer, except `nn.MultiheadAttention` and marked layers | Attention layers marked with `keep_initialization` |
+| Weight decay (`split_weight_decay_groups`, `base_trainer.py:157-247`) | `ndim <= 1` and `positional_embedding` left undecayed | Position convolution weight name added |
+| Mixed precision (`base_trainer.py:3425`) | bfloat16 autocast | `scaled_dot_product_attention` runs in bfloat16, LayerNorm in float32 |
+| ONNX export (`export_formats.py:536-539`, dynamo, opset 18) | | `scaled_dot_product_attention` becomes MatMul, Softmax, MatMul. TensorRT 10 fuses that pattern in FP16 on SM120/SM121 for head sizes of 16 to 256 that are multiples of 8 (32 here) |
+| FP16 TorchScript export (`HALF_PRECISION_MODULE_TYPES`, `export_formats.py:31-32`) | `nn.Linear` and `nn.Conv2d` in FP16, normalizations in FP32 | Covered as is. The FP16 overflow scan of `tensorrt_check.py` checks the softmax under FP16 autocast |
+| Configuration keys, checks, run name, older files | `KNOWN_KEY_PATHS` (`configuration_keys.py:99-103`), `check_backbone_configuration` (`common_checks.py:382`), `build_backbone_tokens` (`run_name.py:163`), `convert_fixed_settings.py` | New key, new checks, `ATT<k>` token, `null` added to older files |
+
+Unchanged: the heads and losses of every task, the distillation, the self-supervised losses, the distributed training, the speed benchmark and the export size estimates. They read the backbone outputs only.
+
+### Transfer From The ImageNet Pretrainers
+
+If one wishes to start blocks `1` to `k-1` from `pretrained_models/imagenet-classification-medium`, the transfer must load the first source blocks into a backbone of the same depth. That run is SE-RES-BN with blocks B1x64.2x64.2x64.16x128.20x128.20x128, trained at 256 pixels. Today `count_shared_backbone_blocks` (`model_transfer.py:218-243`) only shares blocks between backbones of different depths. `compare_backbone_architectures` also refuses different `modules`.
+
+Planned rule:
+- Every block gets a kind, convolution or attention. The kind is compared along with the block key, layers and channels.
+- The loaded blocks are the leading blocks that match on all four.
+- A partial load is allowed in two cases. Either the depths differ, as today, or every target block after the loaded ones is an attention block, while the source has convolution blocks or none there. Any other difference is refused, as today.
+- In the second case, the `modules` comparison ignores `modules.attention_starting_block`. `BACKBONE_MODULE_DEFAULTS` gets `attention_starting_block: None`, so that older source runs count as convolutional.
+- The rest follows the deeper-backbone transfer of 2026-11-17. `freeze`, `freeze_normalization_parameters` and `learning_rate_multiplier` act on the loaded blocks only. The attention blocks start random and learn at the run learning rate. The checkpoint stores the loaded count (`pretrained_backbone_blocks`) for resumes.
+
+A hybrid source loads fully into the same hybrid. Loading a hybrid source into a convolutional target is refused.
+
+### Training Recipe
+
+Before benchmarking, note that every published from-scratch transformer recipe differs from the one of stage 15 (Adam, constant 2e-4, no weight decay, about one epoch):
+
+| Setting | DeiT (`deit/main.py`, commit 7e160fe4) | Here, for attention blocks | Supported today |
+|---|---|---|---|
+| Optimizer | AdamW (`:56`) | `optimizer: "adamw"` | Yes (`base_trainer.py:990-1001`) |
+| Learning rate | 5e-4 × batch / 512 (`:71`, `:350`) | Peak 2e-4, the stage 1 best at batch 128 (the DeiT rule gives 1.25e-4) | Yes |
+| Warm-up | 5 of 300 epochs (`:86`) | `warmup_iterations: 200`, 5 % of 4,000 | Yes (`learning_rate_schedule.py`) |
+| Schedule | Cosine down to 1e-5 (`:69`, `:81`) | `learning_rate_schedule: "cosine"`, `decay_iterations: 3800`, `minimum_learning_rate_ratio: 0.01` | Yes |
+| Weight decay | 0.05 (`:66`) | 0.05 | Yes, with the undecayed groups split |
+| Stochastic depth | 0.1 (`:46`). Without it, DeiT-B "did not train well" (Table 8) | None at first | No: removed with ConvNeXt |
+| Mixup and CutMix | 0.8 and 1.0 (`:128-130`). Without both, 75.8 % against 81.8 % (Table 8) | None at first | No |
+| Random erasing | 0.25 (`:118`) | `random_erasing` type | Yes |
+| Gradient clipping | None (`:62`) | None | Removed setting |
+
+AugReg ([2106.10270](https://arxiv.org/abs/2106.10270), §7) warns "not to apply AugReg to a model that is too small, or when pre-training for too short". The first stage therefore runs without stochastic depth, Mixup or CutMix.
+
+### Attention Files And Changes
+
+To keep the change in the places that build and check the backbone, edit these files:
+
+1. **`vision_training/models/components/attention_block.py` (new)**: `PositionConvolution` (PEG), `AttentionLayer` (pre-norm attention and MLP) and `AttentionBlock`. The block offers `forward`, `compute_layers(input_tensor, sequence_grouping)`, `apply_pooling`, `output_channels`, `add_pooling`, `count_residual_additions`, `get_active_module_names` and `get_receptive_field_layers`.
+2. **`vision_training/models/backbones/backbone.py`**: read `modules["attention_starting_block"]`, add the constants `ATTENTION_MINIMUM_STARTING_BLOCK`, `ATTENTION_HEAD_CHANNELS` and `MAXIMUM_GLOBAL_ATTENTION_TOKENS`, build `AttentionBlock`s from block `k`, show them in `print_summary`, and handle the global attention entries in `compute_receptive_field_information`.
+3. **`vision_training/trainers/base_trainer.py`**: add the position convolution weight to `UNDECAYED_PARAMETER_NAMES`.
+4. **`vision_training/models/model_transfer.py`**: add block kinds and the attention case to `count_shared_backbone_blocks` and `compare_backbone_architectures`, and `attention_starting_block: None` to `BACKBONE_MODULE_DEFAULTS`.
+5. **`vision_training/configuration_processing/`**: `common_checks.py` checks the range, the multiples of 32 and the token limit. `configuration_keys.py` lists `modules.attention_starting_block`. `run_name.py` adds `ATT<k>` after `INC3`.
+6. **`scripts/configuration_processing/convert_fixed_settings.py`**: write `attention_starting_block: null` into older files, with the backup suffix `_before_attention_blocks`.
+7. **Configuration files**: the 29 tracked configurations, the workflow and tutorial run files, and the run snapshots with their manifests get `attention_starting_block: null` with a comment of at most 2 lines.
+8. **Tests**: `tests/models/components/test_attention_block.py` (new), `test_configuration_checker.py`, `test_run_name.py`, `test_model_transfer.py`, `test_export_specifications.py`, `test_convert_fixed_settings.py`, `tests/fixtures/configuration_fixtures.py` and `tests/testing_utilities.py`.
+9. **Documentation**: `configuration_reference.md` (the key and its rules), `training_reference.md` (the recipe), and later stage 16 of `experiment_plan.md` and the status of this section. The storyboard `01_foundations/04_backbone_and_modules.yaml` changes only when the user asks, since it needs a rebuild.
+
+### Attention Verification
+
+After the implementation, check each point below on a small input before any benchmark:
+
+- **Layer parity**: an `AttentionLayer` matches a reference layer written in the test from `models_vit.py:138-156`, with an explicit softmax instead of `scaled_dot_product_attention` and the same weights. `timm` is not a dependency.
+- **Shapes for every task**: with `k` set, CLS, SEG, DET, INS, sequence, SSL and frame selection models give the same output shapes. The keypoint detector is refused by the range check.
+- **Receptive field**: a global attention layer gives a receptive field that covers the image, and the flattened head size is unchanged.
+- **Transfer**: the first blocks load into a hybrid, the refused cases are refused, and a resume reads `pretrained_backbone_blocks`.
+- **Export**: ONNX and TorchScript (FP32 and FP16) parity for CLS, SEG and DET with attention blocks, then the TensorRT check on CLS once the GPU is free. A looser FP16 parity, like the one of the M2M model, would be reported, not hidden.
+- **Attention kernel on the GB10**: log which `scaled_dot_product_attention` backend runs at 64x64 tokens, and the memory of one DET step at 1024 pixels with `k = 5` and `k = 6`.
+- **Smoke training**: a tiny hybrid on synthetic shapes lowers its loss within 200 iterations.
+- **Full suite**: compared with the baseline taken before the change.
+
+### Benchmark Protocol
+
+In order to separate the effect of the recipe from that of the blocks, the first stage reuses the stage 15 setup: 35-class synthetic shapes, batch 128, 4,000 iterations, test at every 500, two launches A and B per setting, and the mean of the 8 test accuracies of the trained and averaged weights. The 15-layer attention blocks match the parameters of the 20-layer convolution blocks.
+
+| Setting | Blocks 1 to 4 | Blocks 5 and 6 | Start | Recipe | Launches |
+|---|---|---|---|---|---|
+| R0 | RES-BN convolutions | Convolutions, 20 and 20 layers | Scratch | Stage 15 (Adam, constant 2e-4) | 0: stage 15 best_a and best_b (86.45 %, 90.29 % EMA at 4,000) |
+| H5-Adam | RES-BN convolutions | Attention, 15 and 15 layers | Scratch | Stage 15 | 2 |
+| R1 | RES-BN convolutions | Convolutions, 20 and 20 layers | Scratch | AdamW recipe above | 2 |
+| H5 | RES-BN convolutions | Attention, 15 and 15 layers | Scratch | AdamW recipe | 2 |
+| P0 | SE-RES-BN convolutions | Convolutions, 20 and 20 layers | All 6 blocks from `imagenet-classification-medium` | AdamW recipe | 2 |
+| P5 | SE-RES-BN convolutions | Attention, 15 and 15 layers | Blocks 1 to 4 from `imagenet-classification-medium` | AdamW recipe | 2 |
+
+The pairs read: H5-Adam against R0 (the direct swap that ConvNeXt failed), H5 against R1 (from scratch with the AdamW recipe), and P5 against P0 (with ImageNet blocks). The head starts random in every launch. A stage 15 run took about 2 hours next to another training, so the 10 launches take about 20 hours, or about 10 hours in two lanes if memory allows.
+
+Next stages, each only if the previous one gains:
+- DET at 1024 pixels with `k = 6` on the DET medium layout (blocks 6 and 7 as attention), blocks 1 to 5 from `imagenet-classification-medium`, against the current DET medium configuration.
+- An ImageNet-merged pretraining of the best hybrid, published as a new pretrained model.
+
+Nothing is launched until the user says so.
+
+### Left Out For Now
+
+So that the first version stays small, these options are left for later:
+- **Window attention for `k = 5` at 1024 pixels** (x1.16 instead of x2.22). ViTDet keeps a few global blocks: window attention alone gives 52.9 box AP, and 54.6 with 4 global blocks (Table 2a).
+- **Stochastic depth, Mixup and CutMix**: they come after the first stage, because of the AugReg warning above.
+- **BatchNorm in the attention blocks**: at 100 epochs, LeViT-128S drops from 71.9 % to 66.6 % with LayerNorm instead of BatchNorm (Table 5). It is a candidate if the LayerNorm blocks learn slowly.
+- **2D RoPE** (RoPE-ViT [2403.13298](https://arxiv.org/abs/2403.13298), DINOv3): it needs `RotaryEmbedding` (ONNX opset 23, TensorRT 10.15) or a decomposed graph. The position convolution exports as a plain convolution. It also handles new input sizes: trained at 224 pixels, CPVT-Ti keeps 70.3 % at 512 pixels, against 65.9 % for DeiT-Ti (CPVT Table 2).
+- **Plain ViT and external weights** (DINOv2, DINOv3): left out by the user's choice.
+
+---
+
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, and Section 1 ConvNeXt blocks tested and removed):
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, Section 1 ConvNeXt blocks tested and removed, and Section 5 hybrid attention blocks designed on 2026-12-19):
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
@@ -367,3 +558,4 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 | **2** | Export & Parity (Section 2, Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Small diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
 | **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
+| **5** | Hybrid attention blocks (Section 5) | `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind, then the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
