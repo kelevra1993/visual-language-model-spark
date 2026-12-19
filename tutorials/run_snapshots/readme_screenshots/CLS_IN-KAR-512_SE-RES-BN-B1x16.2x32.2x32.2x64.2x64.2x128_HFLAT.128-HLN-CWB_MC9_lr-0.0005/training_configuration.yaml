@@ -197,6 +197,9 @@ Backbone:
     residual_projections: false
     inception: false
     squeeze_and_excite: true
+    # First attention block, replacing the convolution blocks up to the last one: from block 4, channels in
+    # multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.
+    attention_starting_block: null
   pretrained:
     experiment_folder: null
     iteration: null

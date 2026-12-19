@@ -155,7 +155,8 @@ def build_test_model(dtype: torch.dtype, instance_segmentation: bool = False,
                      mask_head_settings: Optional[Dict[str, Any]] = None, neck_type: str = "none",
                      box_loss: str = "smooth_l1", nms_criterion: str = "iou",
                      nms_distance_exponent: float = 1.0, proposal_selection: str = "joint",
-                     shared_region_proposal: bool = False, shared_detector: bool = False) -> TwoStageDetector:
+                     shared_region_proposal: bool = False, shared_detector: bool = False,
+                     attention_starting_block: Optional[int] = None) -> TwoStageDetector:
     """
     Builds a small untrained detector from the debug configuration, shared by the detector tests (export path and
     behaviour baseline), with 512 pixel inputs (the smallest size fitting its 9 pooling blocks) and a score threshold
@@ -184,6 +185,8 @@ def build_test_model(dtype: torch.dtype, instance_segmentation: bool = False,
             Defaults to False, one head per level as in the behaviour baseline.
         shared_detector (bool): The 'Detector.shared', one detection head reading the proposals of every level.
             Defaults to False, one head per level as in the behaviour baseline.
+        attention_starting_block (Optional[int]): The 'Backbone.modules.attention_starting_block', the first of the
+            attention blocks of the backbone. Defaults to None, the convolution blocks of the behaviour baseline.
 
     Returns:
         TwoStageDetector: The detector (or instance segmenter) in evaluation mode, on the CPU.
@@ -198,6 +201,7 @@ def build_test_model(dtype: torch.dtype, instance_segmentation: bool = False,
     configuration["RegionProposal"].update({"proposal_selection": proposal_selection,
                                             "shared": shared_region_proposal})
     configuration["Detector"]["shared"] = shared_detector
+    configuration["Backbone"]["modules"]["attention_starting_block"] = attention_starting_block
     # Replace the mask geometry of the fixture: the settings shared by the levels and the mask head of every level
     if mask_head_settings is not None:
         configuration["MaskHead"].update(mask_head_settings["MaskHead"])

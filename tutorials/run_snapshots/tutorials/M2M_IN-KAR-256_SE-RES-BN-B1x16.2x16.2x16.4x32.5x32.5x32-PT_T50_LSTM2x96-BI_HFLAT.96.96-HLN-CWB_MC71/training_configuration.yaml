@@ -268,6 +268,10 @@ Backbone:
     # Squeeze and excitation (https://arxiv.org/abs/1709.01507).
     squeeze_and_excite: True
 
+    # First attention block, replacing the convolution blocks up to the last one: from block 4, channels in
+    # multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.
+    attention_starting_block: null
+
   # Backbone of another run (any task) initialising this one. The layer settings (input_channels, convolutions, modules,
   # normalization, last_max_pooling) must match; detection levels and image size may differ.
   pretrained:

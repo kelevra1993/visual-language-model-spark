@@ -17,6 +17,7 @@ To find your way in this reference, the sections are:
 - [TensorBoard Monitoring](#tensorboard-monitoring)
 - [Moving Average Of The Weights](#moving-average-of-the-weights)
 - [Starting Weights](#starting-weights)
+- [Attention Blocks](#attention-blocks)
 - [Transfer Between Runs](#transfer-between-runs)
   - [Adding Classes](#adding-classes)
 - [Knowledge Distillation](#knowledge-distillation)
@@ -329,6 +330,19 @@ Suppose a run trains some of its layers from scratch: `Optimization.weight_initi
 - Kept as built: the normalization layers (scale 1, shift 0), the attention layers, and the last convolution of the keypoint heads, started at the prior probability (`keep_initialization`).
 - It gives no run name token and changes nothing on resume.
 
+## Attention Blocks
+Should a backbone mix convolutions and transformer layers, `Backbone.modules.attention_starting_block: k` turns blocks `k` to N into attention blocks. Blocks 1 to `k-1` stay convolution blocks and give the tokens. The design is section 5 of [improving_grade.md](../improving_grade.md#5-hybrid-attention-blocks-in-the-backbone).
+- Each block of `[layers, channels]` holds `layers` pre-norm layers: `x + Attention(LayerNorm(x))`, then `x + MLP(LayerNorm(x))`.
+- Heads have 32 channels (`ATTENTION_HEAD_CHANNELS`). The MLP is 4 times wider, with GELU.
+- A 3×3 depthwise position convolution follows the first layer, so the block reads any image size.
+- A layer normalization closes the block, then the same 2×2 max pooling as a convolution block.
+- A 1×1 convolution changes the channel count when the block starts with another one.
+- Every token attends to every token of its map. The first attention block takes at most 4,096 tokens (`MAXIMUM_GLOBAL_ATTENTION_TOKENS`), a 64×64 map.
+- `k` is at least 4 (`ATTENTION_MINIMUM_STARTING_BLOCK`). The finer blocks, read by the mask heads and the first decoder levels, stay convolutional.
+- The attention layers draw their weights from a truncated normal of standard deviation 0.02 and keep them whatever `weight_initialization`.
+- The weight decay leaves out the position convolutions, as it leaves out the positional embeddings (`UNDECAYED_PARAMETER_NAMES`).
+- `null` keeps convolution blocks only, as in every shipped configuration. The run name gets `ATT<k>`.
+
 ## Transfer Between Runs
 If one wishes to start a component from a trained run, set the `pretrained` block of its section. The table lists the sections that accept one.
 
@@ -361,6 +375,7 @@ The transfer follows these rules:
 - A detection run can initialise an instance segmentation run, whose mask heads train alone with the rest frozen.
 - Heads trained behind a neck read its outputs. Load the neck from the same run and iteration (`Neck.pretrained`); otherwise the launch warns that the heads read another neck.
 - A deeper backbone starts with the source blocks; its next blocks stay random. `freeze`, `freeze_normalization_parameters` and `learning_rate_multiplier` apply to the loaded blocks only, stored as `pretrained_backbone_blocks` in every checkpoint.
+- A backbone with [attention blocks](#attention-blocks) loads its convolution blocks from a convolutional source of any depth. Its attention blocks stay random, as the next blocks of a deeper backbone. A source with attention blocks loads whole into the same backbone and gives its first convolution blocks to a shorter backbone. Other block kind differences are refused.
 - A resumed run does not load the pretrained component again.
 - The averaged weights of the source are loaded when it kept a [moving average](#moving-average-of-the-weights) and the new run has one on.
 - `experiment_folder: pretrained_models/<name>` names a [published model](../../README.md#pretrained-models), taken from the root of the repository and downloaded by a new run when missing or outdated. It holds one set of weights, the averaged ones when its run kept a moving average, loaded whatever the new run keeps ([details](tools_reference.md#pretrained-models)).

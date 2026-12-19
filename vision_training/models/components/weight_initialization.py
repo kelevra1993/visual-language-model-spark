@@ -32,14 +32,33 @@ def keep_initialization(layer: nn.Module) -> None:
     setattr(layer, KEPT_INITIALIZATION_ATTRIBUTE, True)
 
 
+def initialize_truncated_normal(layer: nn.Module, standard_deviation: float) -> None:
+    """
+    Draws the weights of a linear layer or 1x1 convolution of the attention blocks of the backbone
+    (models/components/attention_block.py) from a normal law of the given standard deviation truncated to [-2, 2], and
+    sets its bias to 0, as init_weights_vit_timm of timm (trunc_normal_ with std 0.02), then marks the layer with
+    keep_initialization, so that the He initialisation, calibrated for ReLU convolutions, leaves it.
+
+    Args:
+        layer (nn.Module): The linear or convolution layer, just built.
+        standard_deviation (float): The standard deviation of the normal law before truncation.
+    """
+    with torch.no_grad():
+        nn.init.trunc_normal_(tensor=layer.weight, mean=0.0, std=standard_deviation, a=-2.0, b=2.0)
+        if layer.bias is not None:
+            nn.init.zeros_(tensor=layer.bias)
+    keep_initialization(layer=layer)
+
+
 def initialize_weights(model: nn.Module, weight_initialization: str) -> None:
     """
     Draws the starting weights of a newly built model with the initialisation of 'Optimization.weight_initialization',
     called once by the base trainer right after build_model, whatever the task. "pytorch" keeps the weights drawn when
     the layers were built. "he" draws the weights of every convolution and linear layer from a normal law of variance
     2 / (number of inputs of an output), the He initialisation for ReLU activations, and sets their biases to 0. The
-    layers marked by keep_initialization and the projections of the attention layers, which set their own starting
-    weights, keep them, and the normalization layers keep their scale of 1 and shift of 0.
+    layers marked by keep_initialization (the layers of the attention blocks of the backbone among them) and the
+    projections of the attention layers of the temporal modules, which set their own starting weights, keep them, and
+    the normalization layers keep their scale of 1 and shift of 0.
 
     Args:
         model (nn.Module): The model just built, before any transferred component or checkpoint is loaded.

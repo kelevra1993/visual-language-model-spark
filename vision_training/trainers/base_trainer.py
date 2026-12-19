@@ -152,9 +152,10 @@ NON_FINITE_BENCHMARK_LOSS_MESSAGE = ("Training measurements stopped: the loss be
                                      "learning rate and the losses of the configuration, then run the benchmark "
                                      "again.")
 
-# Names of the parameters of more than one dimension never decayed by the weight decay (split_weight_decay_groups): the
-# learned positional embedding of the transformer temporal module
-UNDECAYED_PARAMETER_NAMES = ("positional_embedding",)
+# Names within the parameter names of the parameters of more than one dimension never decayed by the weight decay
+# (split_weight_decay_groups): the learned positional embedding of the transformer temporal module, and the position
+# convolution of the attention blocks of the backbone, left undecayed as in the official Twins code
+UNDECAYED_PARAMETER_NAMES = ("positional_embedding", "position_convolution")
 
 
 class NonFiniteLossError(RuntimeError):
@@ -214,23 +215,27 @@ def split_weight_decay_groups(parameter_groups: List[Dict[str, Any]], model: nn.
     """
     Splits every parameter group of the optimizer (BaseTrainer.create_optimizer) into its weights, decayed by the
     weight decay of the run, and its parameters left without decay: the vectors (biases, scales and shifts of the
-    normalization layers) and the positional embeddings of the transformer temporal module, whose decay pulls the
-    feature scales and the position codes towards zero instead of regularizing. Each part keeps the options of its
+    normalization layers), the positional embeddings of the transformer temporal module and the position convolutions
+    of the attention blocks of the backbone, whose decay pulls the feature scales and the position codes towards zero
+    instead of regularizing. Each part keeps the options of its
     group (its learning rate), the parameters without decay at a weight decay of 0, and a part without parameters is
     left out.
 
     Args:
         parameter_groups (List[Dict[str, Any]]): The parameter groups, each with its 'params' and optionally its own
             'lr'.
-        model (nn.Module): The model holding the parameters, whose parameter names give the positional embeddings.
+        model (nn.Module): The model holding the parameters, whose parameter names give the positional embeddings
+            and the position convolutions.
 
     Returns:
         List[Dict[str, Any]]: The groups of the decayed weights and of the parameters without decay, in the order of
             the given groups.
     """
-    # Parameters never decayed: the vectors and the positional embeddings
+    # Parameters never decayed: the vectors, and the parameters whose name holds one of UNDECAYED_PARAMETER_NAMES, the
+    # positional embeddings and the weights of the position convolutions
     undecayed_identifiers = {id(parameter) for parameter_name, parameter in model.named_parameters()
-                             if parameter.ndim <= 1 or parameter_name.split(".")[-1] in UNDECAYED_PARAMETER_NAMES}
+                             if parameter.ndim <= 1 or any(name_part in UNDECAYED_PARAMETER_NAMES
+                                                           for name_part in parameter_name.split("."))}
 
     # Every group split in two, its decayed weights first, its other options kept
     split_groups = []
@@ -1135,8 +1140,9 @@ class BaseTrainer(ABC):
         other indices under the same names, and the class layers of the semantic segmentation are loaded with its
         decoder when 'SegmentationDecoder.pretrained.class_layers' is True (they are never frozen, the new classes
         having to learn). A run resuming from its own checkpoints does not load them, its checkpoint holding the
-        components it was training, but keeps them frozen. A backbone deeper than its source backbone loads its
-        first blocks only, counted in loaded_backbone_blocks (from the configuration of the source run for a new run,
+        components it was training, but keeps them frozen. A backbone deeper than its source backbone, or starting
+        attention blocks where its source backbone has convolution blocks, loads its first blocks only, counted in
+        loaded_backbone_blocks (from the configuration of the source run for a new run,
         from the 'pretrained_backbone_blocks' of its last checkpoint for a resumed run, whose source run may be gone):
         only these blocks are frozen, their next blocks learning (see get_transferred_part). A classification,
         detection, mask or keypoint head loaded without its class layers ('pretrained.class_layer' or 'class_layers'
@@ -1212,7 +1218,8 @@ class BaseTrainer(ABC):
         """
         Gives the part of a transferred component holding the weights of its source run, which is frozen, keeps its
         batch statistics and learns at the learning rate multiplier of the transfer: the whole component, the loaded
-        blocks of a backbone deeper than its source backbone (loaded_backbone_blocks), whose next blocks start random
+        blocks of a backbone deeper than its source backbone or starting attention blocks after them
+        (loaded_backbone_blocks), whose next blocks start random
         and learn at the learning rate of the run as the other new layers, or the layers of a classification,
         detection, mask or keypoint head loaded without its class layers ('pretrained.class_layer' or 'class_layers'
         False), whose class layers do the same.
@@ -3758,8 +3765,9 @@ class BaseTrainer(ABC):
         'pretrained_classification_head', 'pretrained_segmentation_decoder', 'pretrained_region_proposer_dictionary',
         'pretrained_detector_heads_dictionary', 'pretrained_mask_heads_dictionary',
         'pretrained_high_resolution_network', 'pretrained_keypoint_head', 'pretrained_neck', None without transfer), the
-        backbone blocks loaded from a shorter source backbone ('pretrained_backbone_blocks', None when the whole
-        backbone or none of it comes from another run, read back when the run resumes) and the moving average of the
+        backbone blocks loaded from a source backbone giving the first blocks only, shorter or without the attention
+        blocks of the run ('pretrained_backbone_blocks', None when the whole backbone or none of it comes from another
+        run, read back when the run resumes) and the moving average of the
         weights of a run keeping one, and records it in the checkpoint registry of the run used to resume the training.
 
         Args:
@@ -3773,7 +3781,7 @@ class BaseTrainer(ABC):
             metadata[f"pretrained_{TRANSFERABLE_COMPONENTS[section_name]}"] = pretrained_configuration[
                 "experiment_folder"]
 
-        # Backbone blocks loaded from a shorter source backbone, read back when the run resumes
+        # Backbone blocks loaded from a source backbone giving the first blocks only, read back when the run resumes
         metadata[LOADED_BACKBONE_BLOCKS_METADATA_KEY] = self.loaded_backbone_blocks
         exponential_moving_average_state = None
         if self.exponential_moving_average is not None:

@@ -56,6 +56,7 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `Data.data_augmentation.activated`: `True` for SSL, with `random_crop.probability` at `1.0`.
 - `random_perspective` and `random_jigsaw`, which move the image without its targets: off for DET, INS, SEG and KPT.
 - `Backbone.normalization.feature_map_normalization: sequence`: M2O, M2M, CMP and SEL only.
+- `Backbone.modules.attention_starting_block`: `null`, or a block from 4 to the last one. Blocks from it need channels in multiples of 32. Its input map holds at most 4,096 tokens: block 5 or later at 1024 pixels, block 4 or later at 512 ([Attention Blocks](training_reference.md#attention-blocks)).
 
 **Classification heads and temporal modules**
 - `ClassificationHead.global_pooling`: `average`, `max` or `flatten`.
@@ -238,7 +239,7 @@ The table lists every token, the setting it comes from and its tasks.
 |---|---|---|---|
 | Task | `DET`, `INS`, `CLS`, `M2O`, `M2M`, `CMP`, `SEG`, `SEL`, `SSL`, `KPT` | `ExperimentConfiguration.task` | all |
 | Input | `IN`, `PSN`, `KAR`, `<size>` | `input_normalization`, `per_sample_normalization`, `keep_ratio`, `Data.image_settings.size` | all |
-| Backbone | `SE`, `RES`, `RES2` (pre-activation), `RESP` (projection shortcuts), `INC3` | `Backbone.modules` | all |
+| Backbone | `SE`, `RES`, `RES2` (pre-activation), `RESP` (projection shortcuts), `INC3`, `ATT<block>` (attention blocks) | `Backbone.modules` | all |
 | Backbone | `BN`, `LN`, `NN`, `SN` | `feature_map_normalization`: batch, layer, none, sequence | all (`SN`: M2O, M2M, CMP, SEL) |
 | Backbone | `B<layers>x<filters>.…`, `LMP` | `Backbone.convolutions`, `last_max_pooling` | all |
 | Backbone | `PT`, `FRZ`, `FBN` | `Backbone.pretrained`, `freeze`, `freeze_normalization_parameters` | all |

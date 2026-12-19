@@ -21,7 +21,9 @@ from vision_training.data.augmentations import (AUGMENTATION_TYPES, IMAGE_ONLY_A
                                                 SUPERVISED_AUGMENTATION_STRENGTHS)
 from vision_training.data.loaders import NUMBER_LOADER_WORKERS, PREFETCH_BATCHES
 from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
-from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
+from vision_training.models.backbones.backbone import (ATTENTION_MINIMUM_STARTING_BLOCK, INCEPTION_STARTING_BLOCK,
+                                                       MAXIMUM_GLOBAL_ATTENTION_TOKENS)
+from vision_training.models.components.attention_block import ATTENTION_HEAD_CHANNELS
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.weight_initialization import WEIGHT_INITIALIZATIONS
 
@@ -480,7 +482,71 @@ def check_backbone_configuration(model_configuration: Dict[str, Any]) -> List[st
                 errors.append(f"'Backbone.convolutions.{block_number}' has {output_channels} output channels, "
                               f"inception modules require a multiple of 8.")
 
+    # Attention blocks from 'attention_starting_block' (section 5 of documentation/improving_grade.md)
+    errors += check_attention_blocks(model_configuration=model_configuration,
+                                     well_formed_blocks=not malformed_blocks and
+                                     list(convolutions.keys()) == expected_block_keys)
+
     errors += check_pretrained_configuration(model_configuration=model_configuration, section_name="Backbone")
+    return errors
+
+
+def check_attention_blocks(model_configuration: Dict[str, Any], well_formed_blocks: bool) -> List[str]:
+    """
+    Verifies 'Backbone.modules.attention_starting_block', the first of the attention blocks replacing the convolution
+    blocks of the backbone up to the last block: null for convolution blocks only, otherwise a block from
+    ATTENTION_MINIMUM_STARTING_BLOCK to the last one, every attention block having channels split into heads of
+    ATTENTION_HEAD_CHANNELS, and the first one receiving at most MAXIMUM_GLOBAL_ATTENTION_TOKENS tokens at the image
+    size, every token attending to every token of its map. Called by check_backbone_configuration, so that a file is
+    refused before the Backbone raises the same errors while the model is built.
+
+    Args:
+        model_configuration (Dict[str, Any]): The model configuration containing the 'Backbone' section.
+        well_formed_blocks (bool): Whether 'Backbone.convolutions' holds the blocks "1" to "N" as [layers, channels],
+            so that their channels can be read.
+
+    Returns:
+        List[str]: The description of every inconsistency found.
+    """
+    attention_starting_block = get_configuration_value(configuration=model_configuration,
+                                                       key_path="Backbone.modules.attention_starting_block")
+    if attention_starting_block is None:
+        return []
+    convolutions = get_configuration_value(configuration=model_configuration, key_path="Backbone.convolutions")
+    number_blocks = len(convolutions)
+    if isinstance(attention_starting_block, bool) or not isinstance(attention_starting_block, int) or \
+            not ATTENTION_MINIMUM_STARTING_BLOCK <= attention_starting_block <= number_blocks:
+        return [f"'Backbone.modules.attention_starting_block' must be null or a block from "
+                f"{ATTENTION_MINIMUM_STARTING_BLOCK} to the last block {number_blocks}, got "
+                f"{attention_starting_block!r}: the blocks before {ATTENTION_MINIMUM_STARTING_BLOCK} receive maps too "
+                f"large for global attention and stay convolution blocks."]
+    errors = []
+
+    # Channels of every attention block, split into heads of ATTENTION_HEAD_CHANNELS channels
+    if well_formed_blocks:
+        for block_number in range(attention_starting_block, number_blocks + 1):
+            output_channels = convolutions[str(block_number)][1]
+            if output_channels % ATTENTION_HEAD_CHANNELS != 0:
+                errors.append(f"'Backbone.convolutions.{block_number}' has {output_channels} output channels, the "
+                              f"attention blocks from 'Backbone.modules.attention_starting_block' "
+                              f"({attention_starting_block}) require a multiple of {ATTENTION_HEAD_CHANNELS}, the "
+                              f"channels of an attention head.")
+
+    # Tokens of the map the first attention block receives, the image halved by the pooling of every block before it
+    image_size = get_configuration_value(configuration=model_configuration, key_path="Data.image_settings.size")
+    if isinstance(image_size, int) and not isinstance(image_size, bool) and image_size >= 1:
+        input_sizes = {block_number: image_size // 2 ** (block_number - 1)
+                       for block_number in range(1, number_blocks + 1)}
+        number_tokens = input_sizes[attention_starting_block] ** 2
+        if number_tokens > MAXIMUM_GLOBAL_ATTENTION_TOKENS:
+            allowed_blocks = [block_number
+                              for block_number in range(ATTENTION_MINIMUM_STARTING_BLOCK, number_blocks + 1)
+                              if input_sizes[block_number] ** 2 <= MAXIMUM_GLOBAL_ATTENTION_TOKENS]
+            advice = f"start at block {allowed_blocks[0]} or later" if allowed_blocks else "use smaller images"
+            errors.append(f"'Backbone.modules.attention_starting_block' ({attention_starting_block}) gives the first "
+                          f"attention block a {input_sizes[attention_starting_block]}x"
+                          f"{input_sizes[attention_starting_block]} map at {image_size} pixels, {number_tokens} "
+                          f"tokens, more than the {MAXIMUM_GLOBAL_ATTENTION_TOKENS} of global attention: {advice}.")
     return errors
 
 
