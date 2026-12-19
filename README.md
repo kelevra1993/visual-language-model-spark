@@ -19,6 +19,7 @@
   - [MLflow Tracking](#mlflow-tracking)
   - [Augmentation And Diagnosis Modes](#augmentation-and-diagnosis-modes)
   - [Moving Average Of The Weights](#moving-average-of-the-weights)
+  - [Attention Blocks](#attention-blocks)
   - [Transfer Between Runs](#transfer-between-runs)
   - [Pretrained Models](#pretrained-models)
   - [Knowledge Distillation](#knowledge-distillation)
@@ -53,7 +54,7 @@ If you are new to the repository, start from its tasks: it trains, evaluates and
 | SEL | `frame_selection` | a sequence of frames | the frames of every wanted class |
 | SSL | `self_supervised` | one unlabelled image (two random views of it) | a representation whose backbone initialises the other tasks |
 
-The figure below shows the architecture of every task, all built on one backbone design:
+The figure below shows the architecture of every task, all built on one backbone design: convolution blocks, whose deeper blocks can be [attention blocks](#attention-blocks):
 
 <p align="center">
   <img src="README/architectures.png" width="100%" />
@@ -69,6 +70,8 @@ If this README is not enough, see `documentation/`:
 | check a new machine, evaluate, compare, export or serve a model | [Tools reference](documentation/reference/tools_reference.md) |
 | pre-train backbones on ImageNet-22k and Open Images V7 | [Pretraining reference](documentation/reference/pretraining_reference.md) |
 | understand a metric of the evaluation reports | [Metrics reference](documentation/reference/metrics_reference.md) |
+| follow the larger upgrades (attention blocks, distributed training, export parity, machine paths) and their status | [Improving grade](documentation/improving_grade.md) |
+| follow the coding rules of the repository | [Coding standards](documentation/coding_standards.md) |
 
 ## Prerequisites
 To start on a new machine:
@@ -251,6 +254,18 @@ If one wishes to score a smoothed model, `Optimization.exponential_moving_averag
   <img src="README/moving_average_of_the_weights.png" width="100%" />
 </p>
 <p align="center"><em>The reference pair of the object detection benchmark: the averaged weights lead the trained ones at every evaluation.</em></p>
+
+### Attention Blocks
+Should the deeper blocks of a backbone be transformer layers, give the first of them. The blocks before it stay convolution blocks and give the tokens ([rules and transfer](documentation/reference/training_reference.md#attention-blocks)):
+
+```yaml
+Backbone:
+  modules:
+    # Blocks 5 to the last become attention blocks (ATT5 in the run name), null for convolution blocks only
+    attention_starting_block: 5
+```
+
+A published ImageNet model with the same blocks still initialises the convolution blocks. The attention blocks start random. No benchmark has compared them with convolution blocks yet ([plan](documentation/improving_grade.md#benchmark-protocol)).
 
 ### Transfer Between Runs
 To start from a trained component, such as an ImageNet backbone for a detector, give its run in the `pretrained` block of the section ([components and rules](documentation/reference/training_reference.md#transfer-between-runs)):
@@ -636,6 +651,8 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it
 │   ├── reference/                     # Training, tasks, configurations, tools, control panel and pretraining (ImageNet-22k, Open Images V7, order of the S, M and L sizes) in detail
 │   ├── task workflows/                # One run of every task followed function by function
+│   ├── improving_grade.md             # Plan and status of the larger upgrades: attention blocks, distributed training, export parity, machine paths
+│   ├── coding_standards.md            # Coding rules of the repository
 │   └── suggestions.md                 # Proposed improvements not implemented yet
 ├── vision_training/                   # Training framework
 │   ├── main.py                        # Entry point of the trainings
@@ -645,7 +662,7 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── configuration_processing/      # Loading, checks, run names and comparison of the configurations
 │   ├── core/                          # Task registry and contracts shared by the tasks
 │   ├── data/                          # Datasets of every task, loaders, preprocessing, augmentation, synthetic datasets
-│   ├── models/                        # Backbone, task models, components, transfer between runs and published pretrained models
+│   ├── models/                        # Backbone (convolution and attention blocks), task models, components, transfer between runs and published pretrained models
 │   ├── losses/                        # Losses of every task
 │   ├── trainers/                      # Base trainer, trainer of every task, checkpoints, moving average, speed benchmark
 │   ├── evaluation/                    # Metrics, reports and checkpoint evaluation
