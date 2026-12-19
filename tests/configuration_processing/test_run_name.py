@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from vision_training.configuration_processing.run_name import (DISTILLATION_TOKEN, UNLABELLED_IMAGES_ONLY_TOKEN,
                                                               build_run_name)
@@ -1176,3 +1176,22 @@ def test_residual_placement_tokens(residual_nets_v2: bool, residual_projections:
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == REFERENCE_RUN_NAME.replace(
         "_SE-RES-BN-", f"_SE-{expected_token}-BN-")
+
+
+@pytest.mark.parametrize(argnames=("attention_starting_block", "expected_modules"),
+                         argvalues=[(None, "SE-RES"), (5, "SE-RES-ATT5"), (6, "SE-RES-ATT6")])
+def test_attention_blocks_token(attention_starting_block: Optional[int], expected_modules: str) -> None:
+    """
+    Verifies the backbone token of the attention blocks: ATT followed by the first attention block after the other
+    module tokens, none for a backbone of convolution blocks only, so that a hybrid run never trains in the folder of
+    a convolutional run nor of a hybrid run starting attention at another block.
+
+    Args:
+        attention_starting_block (Optional[int]): The 'Backbone.modules.attention_starting_block' setting.
+        expected_modules (str): The expected module tokens of the backbone in the reference run name.
+    """
+    experiment_configuration, model_configuration = get_reference_configurations()
+    model_configuration["Backbone"]["modules"]["attention_starting_block"] = attention_starting_block
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == REFERENCE_RUN_NAME.replace(
+        "_SE-RES-BN-", f"_{expected_modules}-BN-")

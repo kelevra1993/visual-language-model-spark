@@ -26,7 +26,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'unlabelled_images_only' setting of the 'Distillation' section of the classification, False, the teacher on every
 image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
-PyTorch default starting weights), and
+PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
+every task, null, convolution blocks only), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -181,6 +182,13 @@ BACKBONE_RESIDUAL_PROJECTIONS_LINES = [
     '# 1x1 convolution and normalization on the shortcut of a block changing its channel count, so that every',
     '# layer is in a pair. Requires residual_nets without residual_nets_v2; RESP token instead of RES.',
     'residual_projections: False']
+
+# Lines of the attention blocks added to the backbone modules of the runs of every task written before them, none: the
+# comment lines, then the setting
+BACKBONE_ATTENTION_STARTING_BLOCK_LINES = [
+    '# First attention block, replacing the convolution blocks up to the last one: from block 4, channels in',
+    '# multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.',
+    'attention_starting_block: null']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -416,7 +424,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": BACKBONE_RESIDUAL_PROJECTIONS_LINES},
                   "Optimization.weight_initialization": {
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Optimization.minimum_learning_rate_ratio",
-                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES}}
+                      "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES},
+                  "Backbone.modules.attention_starting_block": {
+                      "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.squeeze_and_excite",
+                      "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -457,8 +468,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'Distillation' section of the classification and the object detection added on 2026-12-05, then
 # '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10, then
 # '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13, then
-# '_before_convnext_removal' for their removal on 2026-12-17
-DEFAULT_BACKUP_SUFFIX = "_before_convnext_removal"
+# '_before_convnext_removal' for their removal on 2026-12-17, then '_before_attention_blocks' for the
+# 'Backbone.modules.attention_starting_block' added on 2026-12-19
+DEFAULT_BACKUP_SUFFIX = "_before_attention_blocks"
 
 
 def get_indentation(line: str) -> int:

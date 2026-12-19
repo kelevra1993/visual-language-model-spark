@@ -18,6 +18,7 @@ of its folder.
 """
 
 import copy
+import functools
 import json
 import pytest
 import yaml
@@ -3127,3 +3128,98 @@ def test_projection_shortcuts_need_the_original_residual_placement(
     with pytest.raises(expected_exception=SystemExit):
         load_experiment_configuration(configuration_path=configuration_path)
     assert "'Backbone.modules.residual_projections' must be False when" in " ".join(capsys.readouterr().out.split())
+
+
+def set_attention_starting_block(configuration: Dict[str, Any], attention_starting_block: Any) -> None:
+    """
+    Sets the first attention block of the backbone of the detection example, bound to a value by functools.partial.
+
+    Args:
+        configuration (Dict[str, Any]): The raw example configuration, modified in place.
+        attention_starting_block (Any): The value of 'Backbone.modules.attention_starting_block'.
+    """
+    configuration["Backbone"]["modules"]["attention_starting_block"] = attention_starting_block
+
+
+# Attention starting blocks refused by the check of the 7-block backbone of the detection example on 1024-pixel images,
+# with the message of each: a block before ATTENTION_MINIMUM_STARTING_BLOCK, past the last block, a flag, then block 4,
+# whose 128x128 map holds more than MAXIMUM_GLOBAL_ATTENTION_TOKENS tokens
+ATTENTION_STARTING_BLOCK_REFUSALS = [
+    (3, "'Backbone.modules.attention_starting_block' must be null or a block from 4 to the last block 7, got 3"),
+    (8, "'Backbone.modules.attention_starting_block' must be null or a block from 4 to the last block 7, got 8"),
+    (True, "'Backbone.modules.attention_starting_block' must be null or a block from 4 to the last block 7, got True"),
+    (4, "'Backbone.modules.attention_starting_block' (4) gives the first attention block a 128x128 map at 1024 pixels, "
+        "16384 tokens, more than the 4096 of global attention: start at block 5 or later.")]
+
+
+@pytest.mark.parametrize(argnames=("attention_starting_block", "expected_message"),
+                         argvalues=ATTENTION_STARTING_BLOCK_REFUSALS)
+def test_attention_starting_block_is_refused_outside_its_blocks(tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                                attention_starting_block: Any,
+                                                                expected_message: str) -> None:
+    """
+    Verifies that 'Backbone.modules.attention_starting_block' is refused before block 4, past the last block, as a
+    flag, and on a block whose map holds more tokens than global attention takes at the image size, before the backbone
+    is built.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+        attention_starting_block (Any): The refused starting block.
+        expected_message (str): The message of the refusal.
+    """
+    configuration_path = write_modified_configuration(
+        temporary_directory=tmp_path, modify_function=functools.partial(
+            set_attention_starting_block, attention_starting_block=attention_starting_block))
+
+    with pytest.raises(expected_exception=SystemExit):
+        load_experiment_configuration(configuration_path=configuration_path)
+    assert expected_message in " ".join(capsys.readouterr().out.split())
+
+
+def set_attention_blocks_of_uneven_heads(configuration: Dict[str, Any]) -> None:
+    """
+    Starts the attention blocks at block 5 of the detection example, block 6 having 112 channels, not a multiple of the
+    32 channels of an attention head.
+
+    Args:
+        configuration (Dict[str, Any]): The raw example configuration, modified in place.
+    """
+    configuration["Backbone"]["modules"]["attention_starting_block"] = 5
+    configuration["Backbone"]["convolutions"]["6"] = [6, 112]
+
+
+def test_attention_blocks_need_channels_in_whole_heads(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that every block from 'Backbone.modules.attention_starting_block' must have a channel count that is a
+    multiple of the 32 channels of an attention head, the blocks before it being free.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+    """
+    configuration_path = write_modified_configuration(temporary_directory=tmp_path,
+                                                      modify_function=set_attention_blocks_of_uneven_heads)
+
+    with pytest.raises(expected_exception=SystemExit):
+        load_experiment_configuration(configuration_path=configuration_path)
+    printed_text = " ".join(capsys.readouterr().out.split())
+    assert ("'Backbone.convolutions.6' has 112 output channels, the attention blocks from "
+            "'Backbone.modules.attention_starting_block' (5) require a multiple of 32") in printed_text
+    assert "'Backbone.convolutions.1'" not in printed_text
+
+
+def test_attention_blocks_from_block_5_load_on_1024_pixel_images(tmp_path: Path) -> None:
+    """
+    Verifies that the detection example loads with attention blocks from block 5, whose 64x64 map is the largest one
+    global attention takes, the value reaching the model configuration.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = write_modified_configuration(
+        temporary_directory=tmp_path, modify_function=functools.partial(set_attention_starting_block,
+                                                                        attention_starting_block=5))
+
+    _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
+    assert model_configuration["Backbone"]["modules"]["attention_starting_block"] == 5

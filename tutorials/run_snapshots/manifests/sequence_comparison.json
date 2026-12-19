@@ -1676,9 +1676,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 20314,
+      "snapshot_bytes": 20567,
       "snapshot_path": "readme_screenshots/CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2/training_configuration.yaml",
-      "snapshot_sha256": "925ef96ce0476b20d63703591faf500790762112eb69077d5c6f6776c2637591",
+      "snapshot_sha256": "a3a2ab19e84377efe12c2f123e26ba8864809ad84a5afa68bddc35fd5e481188",
       "source_bytes": 19837,
       "source_kind": "run",
       "source_path": "readme_screenshots/CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2/training_configuration.yaml",

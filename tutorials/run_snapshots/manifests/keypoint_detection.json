@@ -153,9 +153,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 20465,
+      "snapshot_bytes": 20718,
       "snapshot_path": "keypoint_focal_synthetic/experiments/KPT_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x64_HRSE-HRRES-HRBN-HR16.1.2.2x2_K243-KH256-HH_MC33/training_configuration.yaml",
-      "snapshot_sha256": "367535be3786e64409ee85198312563d02da7372b2731175a2799b96a6e9ed04",
+      "snapshot_sha256": "066ea4a1c5cc0559192e80bab96caa458079a7c536721a4477795bf1429ed395",
       "source_bytes": 19747,
       "source_kind": "run",
       "source_path": "keypoint_focal_synthetic/experiments/KPT_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x64_HRSE-HRRES-HRBN-HR16.1.2.2x2_K243-KH256-HH_MC33/training_configuration.yaml",

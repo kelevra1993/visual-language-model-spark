@@ -1,6 +1,6 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the five areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, and hybrid attention blocks in the backbone (designed). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the five areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, and hybrid attention blocks in the backbone (implemented, not benchmarked). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
@@ -32,6 +32,7 @@ In order to raise the repository from a single-workstation vision workbench to a
   - [Training Recipe](#training-recipe)
   - [Attention Files And Changes](#attention-files-and-changes)
   - [Attention Verification](#attention-verification)
+  - [Implementation Notes](#implementation-notes)
   - [Benchmark Protocol](#benchmark-protocol)
   - [Left Out For Now](#left-out-for-now)
 - [Recommended Implementation Order](#recommended-implementation-order)
@@ -372,7 +373,7 @@ After applying the changes, verify the fresh-machine path from a clean environme
 
 Suppose you want transformer layers in the backbone of every task. You also want to keep the convolutions that turn the image into tokens, the published ImageNet backbones and the heads that read the blocks.
 
-**Status (2026-12-19): designed, not implemented.** On 2026-12-19 the user chose three things. First, the hybrid design below: convolution blocks, then attention blocks from block `k`. Second, weights trained in this repository only: the convolution blocks load from the published `imagenet-classification-*` runs, and no external ViT weights are used. Third, this design comes before any code. Plain ViT and `timm` stay out.
+**Status (2026-12-19): implemented, not benchmarked.** On 2026-12-19 the user chose three things. First, the hybrid design below: convolution blocks, then attention blocks from block `k`. Second, weights trained in this repository only: the convolution blocks load from the published `imagenet-classification-*` runs, and no external ViT weights are used. Third, this design comes before any code. Plain ViT and `timm` stay out. The code followed the same day, as planned below except for the points of [Implementation Notes](#implementation-notes). The benchmark is not launched.
 
 ### Why Convolutions First
 
@@ -516,6 +517,23 @@ After the implementation, check each point below on a small input before any ben
 - **Smoke training**: a tiny hybrid on synthetic shapes lowers its loss within 200 iterations.
 - **Full suite**: compared with the baseline taken before the change.
 
+### Implementation Notes
+
+In case you compare the code with the plan above, it differs on these points:
+- `ATTENTION_HEAD_CHANNELS` sits in `attention_block.py`, with the other attention constants. `backbone.py` holds `ATTENTION_MINIMUM_STARTING_BLOCK` and `MAXIMUM_GLOBAL_ATTENTION_TOKENS`.
+- `count_residual_additions` counts 2 additions per layer plus 1 for the position convolution, which adds its output to the tokens.
+- `UNDECAYED_PARAMETER_NAMES` now matches any part of a parameter name, since the weight is `position_convolution.convolution.weight`.
+- A hybrid source gives its first convolution blocks to a shorter convolutional backbone, such as a keypoint stem. A convolutional backbone of the same depth still refuses it.
+
+The checks of [Attention Verification](#attention-verification) gave:
+- Layer parity, shapes, receptive field, transfer and refusals: covered by `tests/models/components/test_attention_block.py` and the new cases of the checker, run name, transfer and conversion tests.
+- Export: TorchScript and ONNX Runtime match the eager model for CLS, SEG, M2M, SEL, SSL, DET and INS with attention blocks (`test_export_specifications.py`). The FP16 conversion keeps the layer normalizations in FP32 and matches FP32 within 3e-2 on the GPU.
+- TensorRT: a tiny hybrid classifier exported with `--tensorrt_precision FP16` passed the overflow scan and the Triton engine check.
+- Attention kernel: on the GB10 (PyTorch 2.14), flash attention runs in bfloat16 and the memory-efficient kernel in FP32, on 4 heads of 32 channels and 1,024 tokens.
+- Smoke training: on 2,000 synthetic images at 128 pixels, a tiny hybrid from block 4 went from 3.70 to 3.52 training loss in 400 iterations, and the convolutional twin from 3.64 to 3.45. Both stay near chance (ln 35 = 3.56) at that size, so this only shows that the blocks train.
+- Transfer: the hybrid loaded 3 of the 5 blocks of a convolutional run and stored `pretrained_backbone_blocks: 3`.
+- Not measured: the memory of one DET step at 1024 pixels with `k = 5` and `k = 6`, left for when the GPU is free.
+
 ### Benchmark Protocol
 
 In order to separate the effect of the recipe from that of the blocks, the first stage reuses the stage 15 setup: 35-class synthetic shapes, batch 128, 4,000 iterations, test at every 500, two launches A and B per setting, and the mean of the 8 test accuracies of the trained and averaged weights. The 15-layer attention blocks match the parameters of the 20-layer convolution blocks.
@@ -550,7 +568,7 @@ So that the first version stays small, these options are left for later:
 
 ## Recommended Implementation Order
 
-To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, Section 1 ConvNeXt blocks tested and removed, and Section 5 hybrid attention blocks designed on 2026-12-19):
+To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, Section 1 ConvNeXt blocks tested and removed, and Section 5 hybrid attention blocks designed and implemented on 2026-12-19, benchmark not launched):
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
@@ -558,4 +576,4 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 | **2** | Export & Parity (Section 2, Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Small diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
 | **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
-| **5** | Hybrid attention blocks (Section 5) | `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind, then the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
+| **5** | Hybrid attention blocks (Section 5) | Implemented 2026-12-19: `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind. Next: the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |

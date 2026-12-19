@@ -1,9 +1,10 @@
 """
-Shared convolutional feature extractor of every task model: the Backbone class (stacked ConvolutionBlocks, input
-normalization, detection block outputs, block outputs before pooling for the segmentation decoder, skip outputs for the
-mask heads of the instance segmentation, summaries and receptive field), build_backbone, called by the detector, the
-image classifier, the sequence models and the semantic segmenter so that a backbone trained for one task can initialise
-another one, and split_skip_outputs, which separates the skip outputs from the detection block outputs before the neck.
+Feature extractor of every task model: the Backbone class (stacked ConvolutionBlocks, then AttentionBlocks from
+'modules.attention_starting_block' when it is set, input normalization, detection block outputs, block outputs before
+pooling for the segmentation decoder, skip outputs for the mask heads of the instance segmentation, summaries and
+receptive field), build_backbone, called by the detector, the image classifier, the sequence models and the semantic
+segmenter so that a backbone trained for one task can initialise another one, and split_skip_outputs, which separates
+the skip outputs from the detection block outputs before the neck.
 """
 
 import torch
@@ -12,12 +13,23 @@ from typing import Dict, Any, List, Optional, Tuple
 from rich.panel import Panel
 
 from vision_training.core.contracts import SequenceGrouping
+from vision_training.models.components.attention_block import AttentionBlock
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM, ConvolutionBlock
 from vision_training.models.components.input_normalization import InputNormalizer
 from vision_training.utilities.os_utilities import create_terminal_console, print_color
 
 # Convolution block (1-indexed) from which inception modules replace the plain convolutions of a backbone using them
 INCEPTION_STARTING_BLOCK = 3
+
+# Smallest block (1-indexed) from which attention blocks may replace the convolution blocks of a backbone using them
+# ('modules.attention_starting_block'): block 4 receives 1/8 of the image, where the search space of CoAtNet starts
+# attention, and the blocks before it, read by the mask heads and the first skips of the segmentation decoder, stay
+# convolutional
+ATTENTION_MINIMUM_STARTING_BLOCK = 4
+
+# Largest number of tokens in the map the first attention block receives (64 x 64), every token attending to every
+# token of its map: 1024-pixel images start attention at block 5 at the earliest
+MAXIMUM_GLOBAL_ATTENTION_TOKENS = 4096
 
 # Prefix of the keys of the skip outputs among the backbone outputs, 'skip_0' being the normalized input image and
 # 'skip_<b>' the output of block b before its pooling, so that they never mix with the detection block keys
@@ -26,7 +38,9 @@ SKIP_OUTPUT_PREFIX = "skip_"
 
 class Backbone(nn.Module):
     """
-    Constructs the foundational feature extractor backbone consisting of multiple stacked ConvolutionBlocks.
+    Constructs the foundational feature extractor backbone consisting of multiple stacked ConvolutionBlocks, replaced by
+    AttentionBlocks from 'modules.attention_starting_block' when it is set (the hybrid design of section 5 of
+    documentation/improving_grade.md, the convolution blocks giving the tokens of the attention blocks).
 
     In the context of the visual language model pipeline, this module is responsible for ingesting the raw input
     images and iteratively downsampling their spatial dimensions while expanding their channel capacity. The resulting
@@ -48,7 +62,9 @@ class Backbone(nn.Module):
             modules (Dict[str, Any]): Dictionary specifying which advanced modules to use ('squeeze_and_excite',
                 'residual_nets', 'residual_nets_v2' for the pre-activation placement of the shortcuts,
                 'residual_projections' for the 1x1 projection shortcuts of the blocks changing their channel count,
-                'inception' from block INCEPTION_STARTING_BLOCK).
+                'inception' from block INCEPTION_STARTING_BLOCK, 'attention_starting_block', the first of the
+                AttentionBlocks replacing the convolution blocks up to the last block, or None for convolution blocks
+                only).
             last_max_pooling (bool): Whether to apply max pooling at the very end of the last convolution block.
             normalization (Dict[str, Any]): Dictionary containing the 'feature_map_normalization' strategy, whose
                 batch statistics follow BATCH_NORMALIZATION_MOMENTUM, and the 'input_normalization' /
@@ -62,6 +78,11 @@ class Backbone(nn.Module):
             skip_block_indices (Optional[List[int]]): The blocks whose output before pooling is also returned, under
                 the key 'skip_<block>', 0 standing for the normalized input image, for the mask heads of the instance
                 segmentation reading finer maps than the detection levels. None or empty for none.
+
+        Raises:
+            ValueError: If a skip block lies outside the backbone, or if 'attention_starting_block' is not None nor a
+                block from ATTENTION_MINIMUM_STARTING_BLOCK to the last one, or gives its first attention block more
+                than MAXIMUM_GLOBAL_ATTENTION_TOKENS tokens at the input image size.
         """
         super(Backbone, self).__init__()
 
@@ -107,6 +128,29 @@ class Backbone(nn.Module):
         # Count total blocks to identify the last block during iteration
         number_of_blocks = len(convolutions)
 
+        # First attention block, None for a backbone of convolution blocks only, within the blocks that may hold one
+        self.attention_starting_block = modules["attention_starting_block"]
+        if self.attention_starting_block is not None:
+            if isinstance(self.attention_starting_block, bool) or not isinstance(self.attention_starting_block, int) \
+                    or not ATTENTION_MINIMUM_STARTING_BLOCK <= self.attention_starting_block <= number_of_blocks:
+                raise ValueError(f"'attention_starting_block' must be None or a block from "
+                                 f"{ATTENTION_MINIMUM_STARTING_BLOCK} (ATTENTION_MINIMUM_STARTING_BLOCK) to the last "
+                                 f"block {number_of_blocks}, got {self.attention_starting_block!r}.")
+
+            # Side of the map the first attention block receives, halved by the pooling of every block before it
+            attention_input_size = input_image_size
+            for _ in range(self.attention_starting_block - 1):
+                attention_input_size //= 2
+            if attention_input_size * attention_input_size > MAXIMUM_GLOBAL_ATTENTION_TOKENS:
+                raise ValueError(f"The first attention block (block {self.attention_starting_block}) would receive a "
+                                 f"{attention_input_size}x{attention_input_size} map, "
+                                 f"{attention_input_size * attention_input_size} tokens at {input_image_size} pixels, "
+                                 f"more than the {MAXIMUM_GLOBAL_ATTENTION_TOKENS} tokens of global attention "
+                                 f"(MAXIMUM_GLOBAL_ATTENTION_TOKENS): start the attention blocks at a later block.")
+
+        # Side of the map the next block receives, halved by the pooling of every block
+        current_feature_map_size = input_image_size
+
         # Iterate through the convolution blocks configuration to build the feature extraction path
         # In current Python implementations, dictionary items maintain their insertion order
         for index, (convolution_block_index, convolution_block_information) in enumerate(convolutions.items()):
@@ -125,23 +169,33 @@ class Backbone(nn.Module):
             use_projection_shortcut = use_residual and self.residual_projections
             use_inception = self.inception and block_number >= INCEPTION_STARTING_BLOCK
 
+            # Attention block from the starting block, the layers reading the tokens of the map the block receives
+            if self.attention_starting_block is not None and block_number >= self.attention_starting_block:
+                backbone_block = AttentionBlock(input_channels=current_input_channels, output_channels=output_channels,
+                                                number_layers=number_layers, input_size=current_feature_map_size,
+                                                add_pooling=add_pooling, device=device, dtype=dtype)
+
             # Instantiate the convolution block with the explicitly provided parameters
-            convolution_block = ConvolutionBlock(input_channels=current_input_channels, output_channels=output_channels,
-                                                 bias=True, number_layers=number_layers,
-                                                 kernel_size=3, stride=1, padding=1,
-                                                 feature_map_normalization=self.feature_map_normalization,
-                                                 batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM,
-                                                 activation=True, dropout_rate=0.0,
-                                                 add_pooling=add_pooling, device=device, dtype=dtype,
-                                                 squeeze_and_excite=self.squeeze_and_excite, residual=use_residual,
-                                                 pre_activation=use_pre_activation,
-                                                 projection_shortcut=use_projection_shortcut, inception=use_inception)
+            else:
+                backbone_block = ConvolutionBlock(input_channels=current_input_channels,
+                                                  output_channels=output_channels, bias=True,
+                                                  number_layers=number_layers, kernel_size=3, stride=1, padding=1,
+                                                  feature_map_normalization=self.feature_map_normalization,
+                                                  batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM,
+                                                  activation=True, dropout_rate=0.0,
+                                                  add_pooling=add_pooling, device=device, dtype=dtype,
+                                                  squeeze_and_excite=self.squeeze_and_excite, residual=use_residual,
+                                                  pre_activation=use_pre_activation,
+                                                  projection_shortcut=use_projection_shortcut,
+                                                  inception=use_inception)
 
-            # Append the constructed convolution block to the sequential module list
-            self.convolution_blocks.append(convolution_block)
+            # Append the constructed block to the module list read block by block by the forward pass and the transfer
+            self.convolution_blocks.append(backbone_block)
 
-            # Update the input channels for the subsequent convolution block
+            # Update the input channels and the map size for the subsequent block
             current_input_channels = output_channels
+            if add_pooling:
+                current_feature_map_size //= 2
 
     def forward(self, input_tensor: torch.Tensor, sequence_grouping: Optional[SequenceGrouping] = None,
                 return_pre_pooling_outputs: bool = False) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
@@ -215,7 +269,10 @@ class Backbone(nn.Module):
         # Initialize the textual representation of the architecture,
         # including the applied normalization strategy prominently
         architecture_text = (f"[bold]Normalization Strategy:[/bold]"
-                             f" {str(object=self.feature_map_normalization).capitalize()}\n\n")
+                             f" {str(object=self.feature_map_normalization).capitalize()}")
+        if self.attention_starting_block is not None:
+            architecture_text += f", Layer In The Attention Blocks From Block {self.attention_starting_block}"
+        architecture_text += "\n\n"
 
         # Trace the shapes in evaluation mode and without gradients, so that the summary leaves the batch normalization
         # statistics untouched (they may be those of a backbone transferred from another run), then restore the mode
@@ -225,7 +282,8 @@ class Backbone(nn.Module):
         # Iterate through each block to sequentially simulate the forward pass and thoroughly record spatial mutations
         for index, block in enumerate(self.convolution_blocks):
             # Append the precise structural dimension information of the current block to the visual text summary
-            architecture_text += f"[bold] - Convolution Block {index + 1}[/bold]\n"
+            block_kind = "Attention" if isinstance(block, AttentionBlock) else "Convolution"
+            architecture_text += f"[bold] - {block_kind} Block {index + 1}[/bold]\n"
 
             # Show the convolution modules used by this block, only when it is not a plain convolution block
             active_module_names = block.get_active_module_names()

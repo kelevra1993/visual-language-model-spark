@@ -28,7 +28,8 @@ from typing import List
 
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
-    BACKBONE_RESIDUAL_PROJECTIONS_LINES, DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
+    BACKBONE_ATTENTION_STARTING_BLOCK_LINES, BACKBONE_RESIDUAL_PROJECTIONS_LINES,
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -76,6 +77,7 @@ Backbone:
     inception_starting_block: 3
 
     squeeze_and_excite: True
+    attention_starting_block: null
 """
 
 # 'Distillation' sections without teacher the conversion writes before the data section of the classification and
@@ -98,6 +100,7 @@ Backbone:
     inception: False
 
     squeeze_and_excite: True
+    attention_starting_block: null
 """
 
 
@@ -1514,8 +1517,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the removal of the 'Backbone.modules.convnext' of every task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_convnext_removal"
+    # The default names the latest conversion, the 'Backbone.modules.attention_starting_block' of every task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_attention_blocks"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1778,7 +1781,8 @@ def test_conversion_adds_the_residual_projections_to_the_backbone_modules(tmp_pa
     configuration_path = tmp_path / "configuration.yaml"
     original_text = add_distillation_section(configuration_text=(
         f"ExperimentConfiguration:\n  task: {task}\nBackbone:\n  modules:\n    residual_nets: True\n"
-        f"    residual_nets_v2: False\n\n    inception: False\n") + NECK_SECTION_TEXT * (task == "object_detection"),
+        f"    residual_nets_v2: False\n\n    inception: False\n    squeeze_and_excite: True\n"
+        f"    attention_starting_block: null\n") + NECK_SECTION_TEXT * (task == "object_detection"),
         task=task)
     converted_text = add_required_settings(configuration_text=original_text, task=task,
                                            configuration_path=configuration_path)
@@ -1790,6 +1794,41 @@ def test_conversion_adds_the_residual_projections_to_the_backbone_modules(tmp_pa
     with pytest.raises(expected_exception=ValueError, match=r"Backbone\.modules\.residual_projections\.$"):
         check_conversion(original_text=original_text, converted_text=original_text, task=task,
                          configuration_path=configuration_path)
+
+
+@pytest.mark.parametrize(argnames="task", argvalues=["classification", "object_detection", "keypoint_detection",
+                                                     "sequence_labelling", "self_supervised"])
+def test_conversion_adds_the_attention_starting_block_to_the_backbone_modules(tmp_path: Path, task: str) -> None:
+    """
+    Verifies that the conversion writes 'attention_starting_block: null', with its comment lines, right after
+    'squeeze_and_excite' in the backbone modules of a file of any task written before the attention blocks, whose
+    backbones hold convolution blocks only, and that the check refuses a converted file lacking the setting or starting
+    attention blocks, which would change its runs.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        task (str): The task of the converted file.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    original_text = add_distillation_section(configuration_text=(
+        f"ExperimentConfiguration:\n  task: {task}\nBackbone:\n  modules:\n    residual_nets_v2: False\n"
+        f"    residual_projections: False\n    inception: False\n\n"
+        f"    # Squeeze and excitation.\n    squeeze_and_excite: True\n\n  last_max_pooling: False\n")
+        + NECK_SECTION_TEXT * (task == "object_detection"), task=task)
+    converted_text = add_required_settings(configuration_text=original_text, task=task,
+                                           configuration_path=configuration_path)
+    added_text = "".join(f"    {line}\n" for line in BACKBONE_ATTENTION_STARTING_BLOCK_LINES)
+    assert converted_text == original_text.replace("squeeze_and_excite: True\n",
+                                                   "squeeze_and_excite: True\n" + added_text)
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
+                            configuration_path=configuration_path) == []
+
+    # Conversions without the setting, or starting attention blocks, are refused
+    for wrong_text in [original_text, converted_text.replace("attention_starting_block: null",
+                                                             "attention_starting_block: 5")]:
+        with pytest.raises(expected_exception=ValueError, match=r"Backbone\.modules\.attention_starting_block\.$"):
+            check_conversion(original_text=original_text, converted_text=wrong_text, task=task,
+                             configuration_path=configuration_path)
 
 
 # Lines of the two removed ConvNeXt settings, off, as the configuration files held them from 2026-12-13 to 2026-12-17
