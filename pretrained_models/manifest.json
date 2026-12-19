@@ -6,34 +6,34 @@
             "task": "classification",
             "run_name": "CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
             "source_experiment_folder": "${EXPERIMENTS_ROOT}/imagenet_experiments/large/CLS_IN-KAR-256_SE-RES-BN-B1x128.2x128.2x128.16x256.20x256.20x256_HFLAT.512.256-HLN_MC21842",
-            "iteration": 250000,
+            "iteration": 350000,
             "weights": "averaged",
-            "published": "2026-12-15",
+            "published": "2026-12-19",
             "files": {
-                "Weights/Iteration_250000/model_250000.pt": {
+                "Weights/Iteration_350000/model_350000.pt": {
                     "bytes": 205855341,
-                    "sha256": "dad952796be6b80797680ef84dd0edc89ec3404b60574427fc84fb42c6aaaee1",
-                    "drive_file_id": "16_XValEHQaNE7OSb74gN0cEWYaKWyQo0"
+                    "sha256": "6074186bbafc1200d384bb31bddf530130363dc3408fb4b63baa7a4559ba5c9a",
+                    "drive_file_id": "17hvh_J4sp4TdaecV9ws4MNrWeSzsvxhN"
                 },
                 "Weights/full-checkpoint": {
                     "bytes": 89,
-                    "sha256": "b43e3d7cbd60867365004b241eb7e27f47e2372d8a5655a04cb209c4d72681b7",
-                    "drive_file_id": "1jxsLiDKPqlK_kSl2NIt8L5AI5z6LS_X2"
+                    "sha256": "d37ac1e3def4d4246e80c7b9648e8db1a215f50fbfbb27d425a3efee4b08676b",
+                    "drive_file_id": "1ISwJh-yG-7m1Sh4O9JWHmktJvKYqDGsu"
                 },
                 "data.json": {
                     "bytes": 4618645,
                     "sha256": "6eef87c470ded4fcdfb197ce0b877d9a8626cf7d03f66c548ea52f39c7b4ec46",
-                    "drive_file_id": "1Q8yoe1bGmpMd8sYPutqE5NTp3db77rDR"
+                    "drive_file_id": "1gZx6NuPTdJaTgK2cMRMwzIMZk4sBByFj"
                 },
                 "label_dictionary.json": {
                     "bytes": 414626,
                     "sha256": "ec0b36c389fb3ef6b9f9c67b6c6c337fe44f4f930d6ea17cc40b314c24d3bac6",
-                    "drive_file_id": "1AyHAaQlgnVaaV2olA_PBGLnVVuvQCmc1"
+                    "drive_file_id": "1R6kM24hz07E3GXCftkdeRVwzbBIjmCUc"
                 },
                 "training_configuration.yaml": {
-                    "bytes": 18322,
-                    "sha256": "588d05e258b0b84739e64b19fe523c1a32c1cb7dd775719f98fe9821c5dae58f",
-                    "drive_file_id": "1Vz3e_-jn6iZ8lMvl6pqLyXiMhJ3So8_C"
+                    "bytes": 18574,
+                    "sha256": "1aa08c0c671b70aba99c62252f8de61adc461e87c20fa88ec674a350e514dba1",
+                    "drive_file_id": "1Ns8aLN4wNRkCf4SQE-LrnGFGOnCHtQv3"
                 }
             }
         },
