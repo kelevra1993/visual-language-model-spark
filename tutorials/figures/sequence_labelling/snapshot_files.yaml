@@ -30,8 +30,8 @@ runs:
 # Changing shapes data set: labels of the test subset and the frames of the test sequences drawn by the data figures
 # (the label mapping and the training labels are read only by the committed dataset family). The frames of
 # test_10000/data are those of test/data (a symbolic link on the machine of the runs, kept as the relative link
-# datasets/sequence_data/synthetic_changing_shapes/test_10000/data -> ../test/data), and the generator seeds its chunks
-# from the system, so the data set cannot be made again identically
+# datasets/sequence_data/synthetic_changing_shapes/test_10000/data -> ../test/data), and the data set was drawn before
+# the generator took a seed, so it cannot be made again identically
 datasets:
   - path: sequence_data/synthetic_changing_shapes/test_10000/labels.json
   - path: sequence_data/synthetic_changing_shapes/test/data/test_000001/*.png

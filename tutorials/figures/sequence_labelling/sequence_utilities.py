@@ -93,9 +93,10 @@ def reads_committed_dataset(run_folder: Path) -> bool:
     Tells whether the figures of a sequence run read the committed dataset files (datasets/ of tutorials/run_snapshots)
     instead of its dataset folders: always for a run read from the snapshots, and for a real run whose training or
     test labels.json is missing or differs from the SHA-256 its data.json recorded (for example when its dataset folder
-    was removed or generated again after the training, the generator drawing without a seed), so that the figures never
-    crash on a missing dataset or show sequences the run was not trained or evaluated on. Computed once per folder and
-    build (the run and its Checkpoint_Evaluation folder).
+    was removed or generated again after the training with another seed, or with any seed for a run whose dataset was
+    drawn before the generator took one), so that the figures never crash on a missing dataset or show sequences the
+    run was not trained or evaluated on. Computed once per folder and build (the run and its Checkpoint_Evaluation
+    folder).
 
     Args:
         run_folder (Path): The run folder, or its Checkpoint_Evaluation folder, holding training_configuration.yaml and

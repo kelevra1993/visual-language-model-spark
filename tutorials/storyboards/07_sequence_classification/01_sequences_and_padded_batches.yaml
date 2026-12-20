@@ -91,14 +91,15 @@ scenes:
     title: "Generate, train, evaluate"
     code_reference: "vision_training/data/synthetic/create_synthetic_dataset.py · create_synthetic_dataset"
     lines:
-      - {role: comment, text: "# A moving shapes dataset: task as an argument, its folder under DATA_ROOT"}
+      - {role: comment, text: "# A moving shapes dataset: task as an argument, its folder under DATA_ROOT, --seed for the draws"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=sequence_classification"}
       - {role: comment, text: "# The training: data folders and label mapping set in the configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/sequence_classification/configuration_synthetic_sequences.yaml\""}
       - {role: comment, text: "# The evaluation of checkpoints into <run>/Checkpoint_Evaluation/, its run folder an argument"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
-      - "The synthetic generator writes such a data set given its task as an argument, into the folder its configuration reads under the data root, its recipe for each task fixed in the script, the split sizes an option."
+      - "The synthetic generator writes such a data set given its task as an argument, into the folder its configuration reads under the data root, its recipe for each task fixed in the script, the split sizes and the seed options."
+      - "The same seed writes the same files again; the data set of this run was drawn before the generator took a seed, so it cannot be drawn again file for file."
       - "It draws {{sequence_classification.dataset.generator_minimum_frames_words}} to {{sequence_classification.dataset.generator_maximum_frames_words}} frames of {{sequence_classification.dataset.generator_image_size}} pixels per sequence, one shape of {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#OBJECT_MINIMUM_SIZE}} pixels or more crossing them in a straight line over a background shared by the frames."
       - "{{constant:vision_training/data/synthetic/create_synthetic_dataset.py#TEXTURED_BACKGROUND_PROBABILITY:percent_label}} of the sequences have a textured background, {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#LOW_CONTRAST_PROBABILITY:percent_label}} of the others a shape color close to their flat background, and the border may cut the shape, which keeps at least {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#SHAPE_MINIMUM_VISIBLE_FRACTION:percent_label}} of its pixels in every frame."
       - "The training takes the synthetic configuration, and the standalone evaluation script scores a checkpoint of the run again, given the run folder as an argument: the last one by default, or the one of a given iteration."
@@ -159,7 +160,7 @@ scenes:
       - {box: "{{sequence_classification.launch.epoch_box}}", sentences: [1]}
     narration:
       - "At launch, every split is described from its labels file: its sequences, its frames, and the sequences short enough for the maximum length."
-      - "An epoch is the kept training sequences over the batch size, {{sequence_classification.launch.iterations_per_epoch}} iterations here; the count is made before the label mapping, so a mapping that leaves categories out makes it too high."
+      - "On one GPU, an epoch is the kept training sequences over the batch size, {{sequence_classification.launch.iterations_per_epoch}} iterations here; the count is made before the label mapping, so a mapping that leaves categories out makes it too high."
 
   - kind: code
     title: "Padding to the longest sequence"
@@ -189,7 +190,7 @@ scenes:
     elements:
       - {type: text, position: [330, 560], text: "labels [{{sequence_classification.batch.sequence_count}}] int64 · sample_identifiers [{{sequence_classification.batch.sequence_count}}] int64", font: diagram_monospace_small, colour: key, appear: 2}
       - {type: text, position: [330, 610], text: "prepare_batch: images in the precision of the model, still BGR in [0, 255], on the device with the mask and the labels", font: diagram_small, appear: 3}
-      - {type: text, position: [330, 690], text: "{{sequence_classification.batch.sequence_count}} sequences drawn by the synthetic generator (seed {{sequence_classification.batch.seed}}), read at {{sequence_classification.run.image_size}} pixels like the run reads its dataset", font: diagram_small, colour: dim}
+      - {type: text, position: [330, 690], text: "{{sequence_classification.batch.sequence_count}} sequences drawn by generate_moving_shape_sequence (seed {{sequence_classification.batch.seed}}), read at {{sequence_classification.run.image_size}} pixels as the run reads its data", font: diagram_small, colour: dim}
     # The range of the unsigned byte values of the frames
     literal_numbers: [zero, "0", "255"]
     narration:

@@ -205,7 +205,7 @@ scenes:
       - {role: comment, text: "# The network, the decoder and the ensembles into the Triton repository"}
       - {role: command, text: "uv run python -m vision_training.deployment.export_model --experiment_folder=<run folder>"}
     narration:
-      - "The synthetic data set script writes the data set under the data root, given frame selection as its task argument."
+      - "The synthetic data set script writes the data set under the data root, given frame selection as its task argument, and writes the same files again given the same seed."
       - "The training takes the synthetic configuration alone; the README run of this series trained it for {{frame_selection.training.last_iteration}} iterations at about {{frame_selection.training.median_sequences_per_second:.0f}} sequences per second."
       - "The evaluation script evaluates any checkpoint again, both decodings scored."
       - "And the export script writes the network, the decoder and the ensembles into the Triton model repository, the subject of the third chapter."

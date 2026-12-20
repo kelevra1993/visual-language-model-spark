@@ -34,7 +34,7 @@ scenes:
       - {box: "{{sequence_comparison.launch.epoch_box}}", sentences: [1]}
     narration:
       - "At launch, every split is described with its pairs, the frames of both members, and the pairs whose members fit the maximum length."
-      - "An epoch is the kept training pairs over the batch size, counted before the label mapping, like the sequences of the classifier."
+      - "On one GPU, an epoch is the kept training pairs over the batch size, counted before the label mapping, like the sequences of the classifier."
 
   - kind: image
     title: "The console summary"

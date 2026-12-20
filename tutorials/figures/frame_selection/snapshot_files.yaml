@@ -22,8 +22,8 @@ runs:
       - path: Checkpoint_Evaluation/Iteration_2000/class_thresholds.json
       - path: Checkpoint_Evaluation/Iteration_2000/selections.csv
 # Selected shapes data set: label mapping, training and test labels, and the frames of the test sequence drawn by the
-# data figures, those of the wrong picks being committed with their outputs (the generator seeds its chunks from the
-# system, so the data set cannot be made again identically)
+# data figures, those of the wrong picks being committed with their outputs (the data set was drawn before the
+# generator took a seed, so it cannot be made again identically)
 datasets:
   - path: sequence_data/synthetic_selected_shapes/label_mapping.json
   - path: sequence_data/synthetic_selected_shapes/train/labels.json

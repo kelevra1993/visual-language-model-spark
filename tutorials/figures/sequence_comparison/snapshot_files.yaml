@@ -31,8 +31,8 @@ runs:
 # Object loss pairs data set: label mapping and labels of every split, the first two frames of every member of the shown
 # training pair (SHOWN_PAIRS and SHOWN_FRAMES_PER_MEMBER of pair_dataset_figures.py), and every frame of the shown test
 # pair and of the right pair, whose sample images the evaluation chapter draws (WRONG_SAMPLE and RIGHT_SAMPLE of
-# pair_evaluation_figures.py), those of the animated pair batch being committed with its outputs (the generator seeds
-# its chunks from the system, so the data set cannot be made again identically)
+# pair_evaluation_figures.py), those of the animated pair batch being committed with its outputs (the data set was drawn
+# before the generator took a seed, so it cannot be made again identically)
 datasets:
   - path: sequence_data/synthetic_object_loss_pairs/label_mapping.json
   - path: sequence_data/synthetic_object_loss_pairs/train/labels.json

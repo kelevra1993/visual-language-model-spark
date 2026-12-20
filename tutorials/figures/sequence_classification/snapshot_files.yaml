@@ -64,7 +64,7 @@ runs:
       - path: ../sequence_classification_flatten_512.log
 # Moving shapes data set: label mapping and labels of every split (the lengths of the sequences, the classes of the
 # splits and of the test sequences by length), and the frames of the first training sequence drawn by the data figures
-# (the generator seeds its chunks from the system, so the data set cannot be made again identically)
+# (drawn before the generator took a seed, so the data set cannot be made again identically)
 datasets:
   - path: sequence_data/synthetic_moving_shapes/label_mapping.json
   - path: sequence_data/synthetic_moving_shapes/train/labels.json
