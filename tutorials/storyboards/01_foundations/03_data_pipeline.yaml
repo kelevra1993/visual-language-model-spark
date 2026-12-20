@@ -62,6 +62,7 @@ scenes:
       - "Every worker keeps {{constant:vision_training/data/loaders.py#PREFETCH_BATCHES:words}} batches ready in advance, and each loader has workers of its own, alive for the whole run; a run without validation builds no validation loader."
       - "The batches go through pinned memory only for a discrete GPU; on the GPU, a training batch is augmented, then normalized by the first layer of the model, and only then reaches the backbone."
       - "The number of workers and the batches each one keeps in advance are fixed in the code, the same for every task, so no configuration file sets them."
+      - "Under torchrun, every process builds these loaders for its own share of the training and validation samples, each GPU taking the batch size of the file."
 
   - kind: yaml
     title: "Image size and pixel range"
