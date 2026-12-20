@@ -283,4 +283,4 @@ scenes:
       - "The strengths are fixed in the code, a stronger set for the self-supervised views, so a configuration file only switches the types on and sets their probabilities."
       - "The validation and test images are never augmented, so that their curves and metrics measure the model on the real images."
       - "View input images shows the training images as the network receives them, then stops without training, and every launch writes its first samples to the input samples folder."
-      - "The next chapter opens the model: the convolution blocks of the backbone and the modules that can be switched on."
+      - "The next chapter opens the model: the convolution blocks of the backbone, the modules that can be switched on and the attention blocks."

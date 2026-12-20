@@ -1,11 +1,11 @@
 # Foundations, chapter 4: the backbone design of every task: its configuration section, the layers of a convolution
 # block, what the trained blocks compute, the modules (squeeze and excitation, residual shortcuts, their pairs and
-# projections, BN-Inception), the receptive field, where the parameters are, the transfer of a trained backbone (into a
-# deeper backbone too), and what the benchmark measured. The model is the one of the classification run of
-# tutorial_sources.yaml, read by tutorials/figures/foundations (listings.py for its blocks and summaries,
-# backbone_activations.py for its feature maps and gates, backbone_transfer.py for the launch of a deeper backbone
-# started from it, benchmark.py for the benchmark charts); the block drawn layer by layer is its third block
-# (listings.example_block).
+# projections, BN-Inception), the attention blocks, the receptive field, where the parameters are, the transfer of a
+# trained backbone (into a deeper backbone too), and what the benchmark measured. The model is the one of the
+# classification run of tutorial_sources.yaml, read by tutorials/figures/foundations (listings.py for its blocks and
+# summaries, its hybrid version included, backbone_activations.py for its feature maps and gates, backbone_transfer.py
+# for the launch of a deeper backbone started from it, benchmark.py for the benchmark charts); the block drawn layer by
+# layer is its third block (listings.example_block).
 series: foundations
 series_title: "Foundations"
 chapter: 4
@@ -21,6 +21,7 @@ references:
   - "vision_training/models/components/convolution_block.py · ConvolutionBlock.count_residual_additions"
   - "vision_training/models/components/squeeze_and_excitation.py · SqueezeAndExcitation"
   - "vision_training/models/components/inception.py · InceptionConvolution"
+  - "vision_training/models/components/attention_block.py · AttentionLayer"
   - "vision_training/models/model_transfer.py · compare_backbone_architectures"
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
   - "vision_training/models/pretrained_models.py · ensure_pretrained_models"
@@ -30,13 +31,13 @@ references:
 scenes:
   - kind: title_card
     heading: "The backbone and its modules"
-    subheading: "Blocks, gates, shortcuts, receptive field"
+    subheading: "Blocks, gates, shortcuts, attention, receptive field"
     footnote: "Foundations · chapter 4"
     # The number of the chapter, the chapter key of this storyboard
     literal_numbers: ["4"]
     narration:
       - "Every task of the repository builds its feature extractor from the same backbone section, so a backbone trained for one task can start another."
-      - "This chapter opens it: the blocks, the modules that can be switched on, what the trained blocks compute, and what the benchmark measured for each setting."
+      - "This chapter opens it: the blocks, the modules that can be switched on, the attention blocks, what the trained blocks compute, and what the benchmark measured for each setting."
 
   - kind: yaml
     title: "The backbone section"
@@ -55,11 +56,12 @@ scenes:
       - {key: Backbone.modules.residual_projections, sentences: [3]}
       - {key: Backbone.modules.inception, sentences: [3]}
       - {key: Backbone.modules.squeeze_and_excite, sentences: [3]}
+      - {key: Backbone.modules.attention_starting_block, sentences: [3]}
     narration:
       - "The convolutions list the blocks in order: every entry gives the number of convolution layers of a block, then the filters of each of its layers."
       - "Every block ends with a {{foundations.listings.pooling_size:words}} by {{foundations.listings.pooling_size:words}} max pooling, but the last one while last max pooling is false, which gives this backbone a stride of {{foundations.listings.final_stride}}."
       - "The input normalization maps the pixels to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}}, and the feature map normalization follows every convolution: batch, layer or none, the batch statistics following the training batches at a fixed momentum of {{constant:vision_training/models/components/convolution_block.py#BATCH_NORMALIZATION_MOMENTUM}}."
-      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, and squeeze and excitation; each enters the run name."
+      - "The modules switch on the residual shortcuts, their pre-activation placement or their projections, inception from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}}, squeeze and excitation, and the attention blocks; each enters the run name."
 
   - kind: html
     page: diagram
@@ -287,6 +289,52 @@ scenes:
       - "As in the batch normalized version of inception, the reductions and the first convolution of the double branch are followed by the normalization of the block and a ReLU, while the last convolution of every branch is not, the block normalizing and activating the concatenated output."
       - "The double three by three branch sees the same five by five pixels as the single five by five convolution of the original inception, with fewer weights."
 
+  # The backbone of the classification run turned hybrid from the earliest block allowed, its launch panel captured by
+  # listings.py (describe_hybrid_backbone) without any training; the layer drawn is AttentionLayer of attention_block.py
+  - kind: html
+    page: diagram
+    title: "Attention blocks"
+    code_reference: "vision_training/models/components/attention_block.py · AttentionBlock"
+    elements:
+      - {type: text, position: [20, 44], text: "attention_starting_block: {{foundations.listings.hybrid.attention_starting_block}}", font: diagram_monospace, anchor: ls, highlight: [0, 6]}
+      - {type: box, box: [20, 110, 150, 190], text: "tokens", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[158, 150], [198, 150]], appear: 1}
+      - {type: box, box: [206, 110, 386, 190], text: "layer\nnorm", font: diagram_small, outline: yellow, appear: 1}
+      - {type: arrow, points: [[394, 150], [434, 150]], appear: 1}
+      - {type: box, box: [442, 110, 742, 190], text: "self-attention, heads of\n{{constant:vision_training/models/components/attention_block.py#ATTENTION_HEAD_CHANNELS}} channels", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[750, 150], [790, 150]], appear: 1}
+      - {type: box, box: [798, 120, 868, 180], text: "+", font: diagram_heading, outline: aqua, appear: 1}
+      - {type: arrow, points: [[85, 110], [85, 75], [833, 75], [833, 112]], colour: aqua, appear: 1}
+      - {type: arrow, points: [[833, 188], [833, 225], [296, 225], [296, 252]], appear: 1}
+      - {type: box, box: [206, 260, 386, 340], text: "layer\nnorm", font: diagram_small, outline: yellow, appear: 1}
+      - {type: arrow, points: [[394, 300], [434, 300]], appear: 1}
+      - {type: box, box: [442, 260, 742, 340], text: "MLP {{constant:vision_training/models/components/attention_block.py#ATTENTION_EXPANSION_RATIO}} × wider\nGELU", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[750, 300], [790, 300]], appear: 1}
+      - {type: box, box: [798, 270, 868, 330], text: "+", font: diagram_heading, outline: aqua, appear: 1}
+      - {type: arrow, points: [[170, 225], [170, 375], [833, 375], [833, 338]], colour: aqua, appear: 1}
+      - {type: arrow, points: [[876, 300], [930, 300]], appear: 1}
+      - {type: box, box: [20, 420, 940, 500], text: "after the first layer: a {{constant:vision_training/models/components/attention_block.py#POSITION_CONVOLUTION_KERNEL_SIZE}}×{{constant:vision_training/models/components/attention_block.py#POSITION_CONVOLUTION_KERNEL_SIZE}} depthwise position convolution", font: diagram_small, outline: magenta, appear: 2, highlight: [2]}
+      - {type: box, box: [20, 530, 940, 610], text: "end of the block: layer norm, then the {{foundations.listings.pooling_size}}×{{foundations.listings.pooling_size}} max pooling", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: text, position: [480, 680], text: "first attention block: {{foundations.listings.hybrid.first_attention_input_size}}×{{foundations.listings.hybrid.first_attention_input_size}} = {{foundations.listings.hybrid.first_attention_token_count:,}} tokens, at most {{constant:vision_training/models/backbones/backbone.py#MAXIMUM_GLOBAL_ATTENTION_TOKENS:,}}", font: diagram_small, anchor: mm, appear: 4, highlight: [4]}
+      - {type: text, position: [1000, 160], text: "the backbone summary printed at launch, the classification run from block {{foundations.listings.hybrid.attention_starting_block}}", font: diagram_tiny, colour: dim, anchor: ls, appear: 3}
+      - type: listing
+        box: [1000, 176, 1750, 560]
+        font: diagram_monospace_tiny
+        appear: 3
+        source: {file: "figures:foundations/listings/hybrid_backbone_summary.txt", start: "^╭", end: "^╰"}
+        highlights:
+          - {match: "Attention  ", sentences: [3]}
+          - {match: "Layer In The Attention Blocks", sentences: [3]}
+      - {type: box, box: [1000, 590, 1750, 710], text: "convolution blocks: loaded from a convolutional run\nattention blocks: random, at the learning rate of the run", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
+    narration:
+      - "Say you want every position of the last maps to see the whole image: attention starting block k turns blocks k to the last one into attention blocks, while the convolution blocks before them turn the image into tokens, one per position of their map."
+      - "Every layer of an attention block normalizes the tokens and applies self-attention with heads of {{constant:vision_training/models/components/attention_block.py#ATTENTION_HEAD_CHANNELS}} channels, then an MLP {{constant:vision_training/models/components/attention_block.py#ATTENTION_EXPANSION_RATIO:words}} times wider with GELU, each step adding its output to the tokens."
+      - "A depthwise convolution after the first layer gives the tokens their position at any image size, and the block ends with a layer normalization and the same max pooling as a convolution block."
+      - "Started at block {{foundations.listings.hybrid.attention_starting_block}}, the backbone of the classification run prints a Type column at launch, blocks {{foundations.listings.hybrid.attention_blocks}} being attention blocks with layer normalization."
+      - "Every token attends to every token of its map, so the first attention block takes at most {{constant:vision_training/models/backbones/backbone.py#MAXIMUM_GLOBAL_ATTENTION_TOKENS:,}} tokens, and k starts at block {{constant:vision_training/models/backbones/backbone.py#ATTENTION_MINIMUM_STARTING_BLOCK:words}} or later."
+      - "A pre-trained convolutional run of the same first blocks, a published ImageNet model among them, still starts such a backbone: its convolution blocks load, and the attention blocks keep random weights at the learning rate of the run, like the extra blocks of a deeper backbone."
+      - "The run name gains ATT followed by k, every shipped configuration leaves the setting at null, and no benchmark has compared these blocks with the convolution blocks yet."
+
   - kind: html
     page: 01_foundations/receptive_field
     title: "The receptive field"
@@ -425,13 +473,15 @@ scenes:
       - {text: "A layer: convolution, normalization, ReLU, then squeeze and excitation", sentences: [1]}
       - {text: "Shortcuts add the input of a pair of layers, shifted or projected when the channels change", sentences: [2]}
       - {text: "Inception splits every layer into four branches from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK}}", sentences: [3]}
-      - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [4]}
-      - {text: "A trained run or a published model starts the backbone, a deeper one keeping its extra blocks random", sentences: [5]}
+      - {text: "attention_starting_block turns the last blocks into attention blocks", sentences: [4]}
+      - {text: "Share of the parameters in the last block, receptive field by the diagnosis modes", sentences: [5]}
+      - {text: "A trained run or a published model starts the backbone, a deeper one keeping its extra blocks random", sentences: [6]}
     narration:
       - "To recap: the convolutions of the backbone section list the blocks with their layers and filters, and a max pooling ends every block but the last while last max pooling is false."
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
       - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels, unless residual projections bring the block input to the new channels."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
+      - "Attention starting block turns the blocks from k on into attention blocks, self-attention and an MLP over the tokens of the convolution blocks, which still load from a convolutional run; no benchmark has measured them yet."
       - "{{foundations.listings.last_block_parameter_share:percent}} of the parameters of this backbone sit in its last block, and compute receptive field in the diagnosis modes prints what every block sees."
       - "The backbone of a trained run or of a model published by the repository can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."

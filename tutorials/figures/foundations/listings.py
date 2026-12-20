@@ -3,8 +3,9 @@ Text listings of the foundations tutorials, written by the figure series of tuto
 so that the videos show the repository as it is: the folder tree of the real classification run (its configuration
 copy, records, checkpoints, logs, report and evaluation folders, one checkpoint and one evaluation expanded, without
 the configuration backups left by the converter of saved runs), and the summary panels the trainer prints at launch
-for that run (backbone, receptive field), captured from the code of the repository on the CPU from the
-saved configuration of the run, without any training. The storyboards show them as text excerpts (source file
+for that run (backbone, receptive field), with the backbone panel of the same backbone turned hybrid by
+Backbone.modules.attention_starting_block, captured from the code of the repository on the CPU from the saved
+configuration of the run, without any training. The storyboards show them as text excerpts (source file
 figures:foundations/listings/...). A run read from the committed run snapshots, which hold no checkpoint nor large
 file, gives the same tree from the listing of the real run folder committed with it (RUN_FOLDER_LISTING_NAME). It also
 gives the facts of the chapter on the backbone read from that model (the receptive field, parameters and residual
@@ -15,6 +16,7 @@ and drawings follow the run and the repository when they change.
 """
 
 import contextlib
+import copy
 import io
 import re
 
@@ -31,7 +33,9 @@ from vision_training.core.task_registry import TASK_TRAINER_CLASSES
 from vision_training.data.augmentations import (AUGMENTATION_TYPES, GEOMETRIC_AUGMENTATION_TYPES,
                                                 PHOTOMETRIC_AUGMENTATION_TYPES)
 from vision_training.evaluation.checkpoint_evaluation import CHECKPOINT_EVALUATION_FOLDER_NAME
+from vision_training.models.backbones.backbone import ATTENTION_MINIMUM_STARTING_BLOCK, build_backbone
 from vision_training.models.classification.image_classifier import ImageClassifier
+from vision_training.models.components.attention_block import AttentionBlock
 
 # Colour codes of the terminal removed from the captured text
 TERMINAL_CODE_PATTERN = re.compile(pattern=r"\x1b\[[0-9;]*[A-Za-z]")
@@ -253,6 +257,54 @@ def capture_printed_text(printing_function: Any) -> str:
     return TERMINAL_CODE_PATTERN.sub(repl="", string=captured_output.getvalue())
 
 
+def describe_hybrid_backbone(model_configuration: Dict[str, Any], listings_folder: Path) -> Dict[str, Any]:
+    """
+    Builds the backbone of the classification run again with its blocks from ATTENTION_MINIMUM_STARTING_BLOCK turned
+    into attention blocks (Backbone.modules.attention_starting_block), the earliest start the backbone accepts, and
+    writes the Backbone Architecture panel it prints at launch into hybrid_backbone_summary.txt, so that the attention
+    scene of the backbone chapter shows the Type column of a hybrid backbone with the blocks of the run. Nothing is
+    trained: the panel only depends on the configuration.
+
+    Args:
+        model_configuration (Dict[str, Any]): The model configuration of the run, from load_experiment_configuration.
+        listings_folder (Path): The listings folder of the foundations figures.
+
+    Returns:
+        Dict[str, Any]: The facts: the first attention block, the convolution and attention blocks, and the side, the
+            tokens, the channels and the heads of the input map of the first attention block.
+
+    Raises:
+        ValueError: If the hybrid backbone holds no attention block from the first attention block on.
+    """
+    # Backbone section of the run with the attention blocks starting at the earliest block allowed
+    backbone_configuration = copy.deepcopy(model_configuration["Backbone"])
+    backbone_configuration["modules"]["attention_starting_block"] = ATTENTION_MINIMUM_STARTING_BLOCK
+    input_image_size = int(model_configuration["Data"]["image_settings"]["size"])
+    backbone = build_backbone(backbone_configuration=backbone_configuration, input_image_size=input_image_size,
+                              device=torch.device(device="cpu"), dtype=torch.float32)
+    (listings_folder / "hybrid_backbone_summary.txt").write_text(
+        data=capture_printed_text(printing_function=backbone.print_summary), encoding="utf-8")
+
+    # Blocks of each kind, checked against the setting, and the input map of the first attention block, halved by
+    # the max pooling of every block before it
+    blocks = list(backbone.convolution_blocks)
+    attention_blocks = [block_number for block_number, block in enumerate(blocks, start=1)
+                        if isinstance(block, AttentionBlock)]
+    expected_blocks = list(range(ATTENTION_MINIMUM_STARTING_BLOCK, len(blocks) + 1))
+    if attention_blocks != expected_blocks:
+        raise ValueError(f"The hybrid backbone has attention blocks {attention_blocks}, expected {expected_blocks}.")
+    first_attention_block = blocks[ATTENTION_MINIMUM_STARTING_BLOCK - 1]
+    first_attention_input_size = input_image_size // 2 ** (ATTENTION_MINIMUM_STARTING_BLOCK - 1)
+    return {"listings.hybrid.attention_starting_block": ATTENTION_MINIMUM_STARTING_BLOCK,
+            "listings.hybrid.convolution_blocks": join_numbers(
+                values=list(range(1, ATTENTION_MINIMUM_STARTING_BLOCK))),
+            "listings.hybrid.attention_blocks": join_numbers(values=attention_blocks),
+            "listings.hybrid.first_attention_input_size": first_attention_input_size,
+            "listings.hybrid.first_attention_token_count": first_attention_input_size ** 2,
+            "listings.hybrid.first_attention_channels": int(first_attention_block.output_channels),
+            "listings.hybrid.first_attention_head_count": int(first_attention_block.number_heads)}
+
+
 def join_numbers(values: List[int]) -> str:
     """
     Writes a list of numbers as the narration says it ("3 and 5", "2, 4 and 6"), for the facts quoted in a sentence.
@@ -449,8 +501,9 @@ def describe_backbone_blocks(model: ImageClassifier, example_block_number: int) 
 
 def make_listings(output_folder: Path, run_folder: Path, data_configuration_path: Path) -> Dict[str, Any]:
     """
-    Writes the folder tree of the classification run and the summary panels of its model into the listings folder of
-    the foundations figures, and gives the facts the storyboards quote from them.
+    Writes the folder tree of the classification run and the summary panels of its model (and of its backbone with
+    attention blocks) into the listings folder of the foundations figures, and gives the facts the storyboards quote
+    from them.
 
     Args:
         output_folder (Path): The figures folder of the foundations series.
@@ -462,8 +515,9 @@ def make_listings(output_folder: Path, run_folder: Path, data_configuration_path
         Dict[str, Any]: The facts: the number of checkpoints and evaluations of the run, the parameters of its model,
             the schedule of its training (batch size, summaries, checkpoints, evaluations, validation, iterations),
             the hidden units and classes of its head, the sections of its run name (with the module and transfer tokens
-            of its backbone section), the facts of its backbone blocks and data pipeline (describe_backbone_blocks,
-            describe_data_pipeline) and those of the repository (describe_repository).
+            of its backbone section), the facts of its backbone blocks, of their hybrid version and of its data
+            pipeline (describe_backbone_blocks, describe_hybrid_backbone, describe_data_pipeline) and those of the
+            repository (describe_repository).
     """
     listings_folder = output_folder / "listings"
     listings_folder.mkdir(parents=True, exist_ok=True)
@@ -489,6 +543,7 @@ def make_listings(output_folder: Path, run_folder: Path, data_configuration_path
         data=capture_printed_text(printing_function=model.backbone.print_summary), encoding="utf-8")
     (listings_folder / "receptive_field_summary.txt").write_text(
         data=capture_printed_text(printing_function=model.print_receptive_field_summary), encoding="utf-8")
+    hybrid_facts = describe_hybrid_backbone(model_configuration=model_configuration, listings_folder=listings_folder)
 
     # Facts of the backbone chapter, the third block being the one drawn layer by layer
     backbone_facts = describe_backbone_blocks(model=model, example_block_number=3)
@@ -523,7 +578,7 @@ def make_listings(output_folder: Path, run_folder: Path, data_configuration_path
                          f"frozen nor with its normalization fixed): update the scene and this constant.")
 
     # Facts of the chapters, then the folder tree, run name and model of the run, and the schedule of its training
-    return {**backbone_facts, **data_facts, **repository_facts,
+    return {**backbone_facts, **hybrid_facts, **data_facts, **repository_facts,
             "listings.checkpoint_count": len(checkpoint_names), "listings.evaluation_count": len(evaluation_names),
             "listings.run_name": run_folder.name, "listings.run_name_sections": run_name_sections,
             "listings.run_name_backbone_modules": "-".join(backbone_tokens[:block_token_indices[0]]),

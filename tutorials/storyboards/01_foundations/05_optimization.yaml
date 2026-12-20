@@ -99,12 +99,12 @@ scenes:
       - {type: box, box: [605, 40, 1155, 560], text: "adamw\n\nthe steps of Adam\n\nweight decay applied to the weights,\napart from the gradient\n\nrun name token ADAMW", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
       - {type: box, box: [1190, 40, 1740, 560], text: "sgd\n\nsteps along the gradient,\nwith Nesterov momentum {{foundations.optimization.sgd_momentum}}\n\nweight decay added to the gradient\n\nrun name token SGD", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
       - {type: text, position: [880, 640], text: "weight_decay above 0: run name token WD<decay>", font: diagram_monospace, anchor: mm, appear: 2, highlight: [2]}
-      - {type: text, position: [880, 705], text: "decayed: the weights only · biases, normalization layers, positional embeddings: 0", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
+      - {type: text, position: [880, 705], text: "decayed: the weights only · biases, normalization layers, positional embeddings, position convolutions: 0", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
     narration:
       - "Adam, the one without a run name token, gives every weight its own step size, from running averages of its gradient and of its squared gradient, and adds the weight decay to the gradient."
       - "AdamW takes the same steps but applies the weight decay to the weights directly, apart from the gradient, and SGD steps along the gradient with a Nesterov momentum of {{foundations.optimization.sgd_momentum}}."
       - "Another optimizer adds its name to the run name, and a weight decay above zero adds W D and its value, since the state of one optimizer cannot be resumed by another."
-      - "Whatever the optimizer, the decay only shrinks the weights: the biases, the normalization layers and the positional embeddings keep a decay of zero, so their scales and position codes are not pulled to zero."
+      - "Whatever the optimizer, the decay only shrinks the weights: the biases, the normalization layers, the positional embeddings and the position convolutions of the attention blocks keep a decay of zero, so their scales and position codes are not pulled to zero."
 
   - kind: image
     title: "The learning rate"
