@@ -9,7 +9,6 @@ As the teacher of a knowledge distillation, it classifies the proposals sampled 
 
 import torch
 from torch import nn
-from rich.panel import Panel
 from typing import Dict, Any, Tuple, Optional, List
 from vision_training.models.backbones.backbone import build_backbone, split_skip_outputs
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
@@ -26,7 +25,8 @@ from vision_training.models.detection.target_assignment import (turn_boxes_to_tr
 from vision_training.models.detection.postprocessing import postprocess_detections
 from vision_training.losses.detection_losses import (assign_region_proposal_targets, compute_detection_losses,
                                                      compute_region_proposal_losses)
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import (build_summary_table, format_grouped_number,
+                                                     print_summary_panel)
 
 # Key of a head shared by every level in the dictionaries of the region proposal, detection and mask heads, which
 # otherwise hold one head per level keyed by its detection block, so that the transfer, the optimizer groups and the
@@ -39,6 +39,9 @@ class TwoStageDetector(TaskModel):
     Constructs the overall object detection model by combining the backbone,
     region proposal, and detector modules based on the configuration.
     """
+
+    # Column of the receptive field panel holding the anchor scales of every detection block
+    BLOCK_ANNOTATION_NAME = "Anchor Scales"
 
     def __init__(self, configuration: Dict[str, Any], device: torch.device = None, dtype: torch.dtype = None) -> None:
         """
@@ -1092,119 +1095,93 @@ class TwoStageDetector(TaskModel):
     def print_neck_summary(self) -> None:
         """
         Prints the neck between the backbone blocks and the heads at the launch of every detection and instance
-        segmentation training: its type and, with a neck, its normalization and the size and channels of every level
-        read by the heads.
+        segmentation training on one line: its type and, with a neck, its normalization and the channels of every level
+        it gives to the heads, the size of every level being that of its block, given by the Region Proposal panel.
         """
-        console = create_terminal_console(width=60)
-        summary_text = f"[bold]Type:[/bold] {self.neck.neck_type}"
-
-        # With a neck, list its normalization and the maps it gives to the heads of every level
+        settings = {"Type": self.neck.neck_type}
         if self.neck.neck_type != "none":
-            normalization_name = str(object=self.neck_configuration["normalization"]["feature_map_normalization"])
-            summary_text += f"\n[bold]Normalization Strategy:[/bold] {normalization_name.capitalize()}\n"
-            for level_name, level_information in self.detection_input_information.items():
-                feature_map_size = level_information["feature_map_size"]
-                summary_text += (f"\n  - Level {level_name} : [{feature_map_size}, {feature_map_size}], "
-                                 f"{level_information['number_channels']} channels")
-
-        console.print(Panel(summary_text, title="[bold]Neck Architecture[/bold]", border_style="blue"))
+            settings["Normalization"] = str(object=self.neck_configuration["normalization"]["feature_map_normalization"]
+                                            ).capitalize()
+            settings["Channels"] = str(self.neck_configuration["output_channels"])
+        print_summary_panel(title="Neck Architecture", border_style="blue", settings=settings)
 
     def print_region_proposal_summary(self) -> None:
         """
-        Prints a structural summary of the Region Proposal Network components.
-
-        This summary leverages rich panels to cleanly display the feature map size, the number
-        of scales, aspect ratios, and the absolute anchor count of every detection level, whether
-        it has its own region proposal head or reads the head shared by the levels, culminating in
-        the total number of region proposal anchors across the entire network.
+        Prints the Region Proposal Architecture panel: one table row per detection level with its feature map size, the
+        convolutions of its region proposal head, its anchor scales and aspect ratios and its number of anchors (map
+        area times anchors per position), the anchors of the whole network in the footer, and the levels sharing one
+        head above the table when RegionProposal.shared is on.
         """
-        console = create_terminal_console(width=60)
-
-        # The head shared by the levels is named first, the anchors staying those of every level
-        summary_text = ""
-        if self.shared_region_proposal:
-            summary_text += (f"[bold]One Head Shared By Blocks "
-                             f"{', '.join(self.level_anchor_generators)}[/bold]\n\n")
-
+        # One row per level, its anchors counted over the whole feature map
+        rows = []
         for index_string, anchor_generator in self.level_anchor_generators.items():
-            # Feature map spatial size
             feature_map_size = anchor_generator.feature_map_size
+            level_configuration = self.detection_levels_configuration[index_string]
+            number_layers, output_channels = level_configuration["region_proposal"]["convolutions"]
+            number_level_anchors = feature_map_size * feature_map_size * anchor_generator.number_anchors_per_location
+            rows.append([index_string, f"[{feature_map_size}, {feature_map_size}]",
+                         f"{number_layers} × {output_channels}", str(level_configuration["anchors"]["scales"]),
+                         str(level_configuration["anchors"]["aspect_ratios"]),
+                         format_grouped_number(value=number_level_anchors)])
+        column_names = ["Block", "Feature Map", "Convolutions", "Scales", "Aspect Ratios", "Anchors"]
+        footer_row = ["Total", "", "", "", "", format_grouped_number(value=self.number_anchors)]
+        table = build_summary_table(column_names=column_names, rows=rows, right_aligned_columns=["Anchors"],
+                                    footer_row=footer_row)
 
-            # Anchor scales and ratios of the configuration
-            anchor_configuration = self.detection_levels_configuration[index_string]["anchors"]
-            scales = anchor_configuration["scales"]
-            aspect_ratios = anchor_configuration["aspect_ratios"]
-            number_of_anchors_per_location = anchor_generator.number_anchors_per_location
-
-            # Calculate the total number of region proposal anchors generated by this specific block by multiplying
-            # the spatial area of the feature map by the number of anchors spawned at each spatial location
-            total_anchors_for_proposal = feature_map_size * feature_map_size * number_of_anchors_per_location
-
-            summary_text += f"[bold]Convolution Block {index_string}[/bold]\n"
-            summary_text += f"  - Feature Map Size : [{feature_map_size}, {feature_map_size}]\n"
-            summary_text += f"  - Scales           : {scales}\n"
-            summary_text += f"  - Aspect Ratios    : {aspect_ratios}\n"
-            summary_text += f"  - Total Anchors    : {total_anchors_for_proposal}\n\n"
-
-        summary_text += f"[bold blue]Total Network Anchors: {self.number_anchors}[/bold blue]"
-
-        panel = Panel(summary_text, title="[bold]Region Proposal Architecture[/bold]", border_style="yellow")
-        console.print(panel)
+        # The levels reading the head shared by the levels, the anchors staying those of every level
+        settings = ({"Shared Head": f"Blocks {', '.join(self.level_anchor_generators)}"}
+                    if self.shared_region_proposal else None)
+        print_summary_panel(title="Region Proposal Architecture", border_style="yellow", settings=settings,
+                            tables=[table])
 
     def print_detection_summary(self) -> None:
         """
-        Prints a structural summary of the Detection Network components.
-
-        This summary leverages rich panels to cleanly display the feature map size, the RoI Align
-        pool size, and the spatial scale used for RoI pooling across each configured Detection block,
-        or those of every level for the detection head shared by the levels.
+        Prints the Detection Architecture panel: the normalization and the convolution modules of the detection heads on
+        one line (Detector.normalization and Detector.modules, the modules in a column instead when the heads of the
+        levels use different ones), then one table row per detection level with its feature map size, the spatial
+        scale of its RoI Align, the RoI Align grid, the convolutions and the fully connected layers of its head, which
+        is the head shared by the levels when Detector.shared is on.
         """
-        console = create_terminal_console(width=80)
+        # The head of every level, its own or the one shared by the levels
+        level_heads = {level_name: detection_head for detection_head in self.detector_heads_dictionary.values()
+                       for level_name in detection_head.level_names}
+        level_modules = [", ".join(detection_head.convolutional_block.get_active_module_names()) or "-"
+                         for detection_head in level_heads.values()]
 
-        # Initialize the textual representation of the architecture,
-        # including the applied normalization strategy prominently
+        # Settings shared by every head, the modules among them when every head uses the same ones
         normalization_name = str(object=self.detector_configuration["normalization"]["feature_map_normalization"])
-        summary_text = f"[bold]Normalization Strategy:[/bold] {normalization_name.capitalize()}\n\n"
+        settings = {"Normalization": normalization_name.capitalize()}
+        if len(set(level_modules)) == 1 and level_modules[0] != "-":
+            settings["Modules"] = level_modules[0]
+        if SHARED_HEAD_KEY in self.detector_heads_dictionary:
+            settings["Shared Head"] = f"Blocks {', '.join(level_heads)}"
 
-        for index_string, detection_head in self.detector_heads_dictionary.items():
-            convolution_layers = detection_head.convolution_number_layers
-            fully_connected_layers = detection_head.fully_connected_dimensions
-            roi_align_pool_size = detection_head.roi_align_pool_size
-
-            # One block of lines per detection level, or one for the head shared by the levels
-            summary_text += (f"[bold]Detection Head Shared By Blocks {', '.join(detection_head.level_names)}[/bold]\n"
-                             if index_string == SHARED_HEAD_KEY else f"[bold]Detection Block {index_string}[/bold]\n")
-
-            # Show the convolution modules used by this head, only when it is not a plain convolution block
-            active_module_names = detection_head.convolutional_block.get_active_module_names()
-            if active_module_names:
-                summary_text += f"  - Modules            : {', '.join(active_module_names)}\n"
-
-            summary_text += f"  - Convolution Layers : {convolution_layers}\n"
-            summary_text += f"  - Fully Conn. Layers : {fully_connected_layers}\n"
-            summary_text += "  - Feature Map Size   : " + ", ".join(
-                f"[{feature_map_size}, {feature_map_size}]"
-                for feature_map_size in detection_head.feature_map_sizes.values()) + "\n"
-            summary_text += f"  - RoI Align Pool     : [{roi_align_pool_size}, {roi_align_pool_size}]\n"
-            summary_text += "  - Spatial Scale      : " + ", ".join(
-                f"{spatial_scale:.4f}" for spatial_scale in detection_head.spatial_scales.values()) + "\n\n"
-
-        if summary_text.endswith("\n\n"):
-            summary_text = summary_text[:-2]
-
-        panel = Panel(summary_text, title="[bold]Detection Architecture[/bold]", border_style="green")
-        console.print(panel)
+        # One row per level, the head running on the RoI Align grid of the proposals pooled from the level map
+        rows = []
+        for (level_name, detection_head), modules in zip(level_heads.items(), level_modules):
+            feature_map_size = detection_head.feature_map_sizes[level_name]
+            pool_size = detection_head.roi_align_pool_size
+            row = [level_name, f"[{feature_map_size}, {feature_map_size}]",
+                   f"{detection_head.spatial_scales[level_name]:.4f}", f"[{pool_size}, {pool_size}]",
+                   f"{detection_head.convolution_number_layers} × {detection_head.convolutional_block.output_channels}",
+                   str(detection_head.fully_connected_dimensions)]
+            rows.append(row + [modules] if len(set(level_modules)) > 1 else row)
+        column_names = ["Block", "Feature Map", "Spatial Scale", "RoI Align", "Convolutions", "Fully Connected"]
+        if len(set(level_modules)) > 1:
+            column_names.append("Modules")
+        table = build_summary_table(column_names=column_names, rows=rows)
+        print_summary_panel(title="Detection Architecture", border_style="green", settings=settings, tables=[table])
 
     def get_detection_block_annotations(self) -> Dict[str, str]:
         """
-        Gives the anchor scales assigned to every detection block, printed below the block in the receptive field
-        summary of TaskModel, since anchors much larger than the receptive field cannot be fully observed by their
+        Gives the anchor scales assigned to every detection block, written in the Anchor Scales column of the receptive
+        field panel of TaskModel, since anchors much larger than the receptive field cannot be fully observed by their
         feature map cell.
 
         Returns:
-            Dict[str, str]: The anchor scales line of every detection block, keyed by block number.
+            Dict[str, str]: The anchor scales of every detection block, keyed by block number.
         """
-        return {block_string: f"Detection Block {block_string} Anchor Scales : {level['anchors']['scales']}"
+        return {block_string: str(level["anchors"]["scales"])
                 for block_string, level in self.detection_levels_configuration.items()}
 
     def get_size_components(self) -> Dict[str, nn.Module]:

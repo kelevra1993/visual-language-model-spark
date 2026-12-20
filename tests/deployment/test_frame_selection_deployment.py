@@ -11,7 +11,6 @@ installs its networks, decoder and ensembles together, or nothing when its thres
 
 import importlib.util
 import json
-import re
 import sys
 import types
 import numpy as np
@@ -34,27 +33,11 @@ from vision_training.trainers.checkpointing import get_checkpoint_file
 from tests.deployment import test_input_contract
 from tests.deployment.test_export_model import read_repository_files
 from tests.fixtures.configuration_fixtures import get_sequence_model_configuration
-
-# Colour codes and opening or closing terminal hyperlinks of the console lines, removed before a line is read
-CONSOLE_CODE_PATTERN = r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\"
+from tests.testing_utilities import strip_console_codes
 
 # Decoding settings of the test frame selector: classes 0 and 2 wanted, class 1 unselected
 TEST_DECODING_SETTINGS = {"decoding": "hungarian", "frames_per_class": 1, "unselected_class_index": 1,
                           "number_candidates": 2, "class_names": ["A", "C"], "class_thresholds": [0.5, None]}
-
-
-def strip_console_codes(text: str) -> str:
-    """
-    Removes the colour codes and the terminal hyperlinks of the console output of the export (print_color,
-    format_path_link), so that a test reads the line as plain text, the label of every link kept.
-
-    Args:
-        text (str): The captured console output.
-
-    Returns:
-        str: The output without escape sequences.
-    """
-    return re.sub(pattern=CONSOLE_CODE_PATTERN, repl="", string=text)
 
 
 class FakeTritonTensor:

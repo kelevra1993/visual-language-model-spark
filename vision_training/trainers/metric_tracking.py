@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.evaluation.report_formatting import (PERCENT_DECIMALS, PERCENT_SIGN, format_percentage,
                                                           round_percentage)
 from vision_training.tracking.tensorboard_tags import build_training_tag
+from vision_training.utilities.console_tables import format_grouped_number
 from vision_training.utilities.os_utilities import color_text
 
 # Smallest width of the console summary, whose header spans the separator lines from end to end
@@ -32,10 +33,6 @@ SUMMARY_MAXIMUM_TOTAL_SAMPLES = 999_999_999
 SUMMARY_MAXIMUM_INTERVAL_SAMPLES = 999_999
 SUMMARY_MAXIMUM_SAMPLES_PER_SECOND = 9999.9
 SUMMARY_MAXIMUM_FRAMES_PER_SECOND = 999999.9
-
-# Separator of the groups of three digits of the counts and speeds of the console summary ("6 656 000"), so that the
-# thousands and millions read at a glance
-THOUSANDS_SEPARATOR = " "
 
 # Colour of the metric lines of each split in the console summary
 SPLIT_COLORS = {"Train": "blue", "Valid": "yellow"}
@@ -220,10 +217,10 @@ class MetricTracker:
     @staticmethod
     def format_grouped_number(value: float, decimals: int = 0) -> str:
         """
-        Writes a count or a speed of the console summary with its digits grouped by three (THOUSANDS_SEPARATOR), e.g.
-        "6 656 000" images or "1 234.5" images per second, so that the user reads the thousands and millions of the
-        header and interval lines at a glance. The tutorial figure scripts write the summaries of older logs again
-        with it.
+        Writes a count or a speed of the console summary with its digits grouped by three (format_grouped_number of
+        vision_training/utilities/console_tables.py, shared with the launch panels), e.g. "6 656 000" images or
+        "1 234.5" images per second, so that the user reads the thousands and millions of the header and interval
+        lines at a glance. The tutorial figure scripts write the summaries of older logs again with it.
 
         Args:
             value (float): The number, an integer count or a speed.
@@ -232,7 +229,7 @@ class MetricTracker:
         Returns:
             str: The number with its groups of three digits separated.
         """
-        return f"{value:,.{decimals}f}".replace(",", THOUSANDS_SEPARATOR)
+        return format_grouped_number(value=value, decimals=decimals)
 
     @staticmethod
     def is_lower_better(metric_key: str) -> bool:

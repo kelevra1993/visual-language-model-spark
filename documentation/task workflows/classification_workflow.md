@@ -615,23 +615,23 @@ It builds the feature extractor shared by all tasks from the `Backbone` section.
 - `configuration_example.yaml` keeps 64 channels from block 2: one shortcut in blocks 2 and 3, two in blocks 4 to 6.
 - `Backbone.modules.residual_nets_v2: True` (`RES2`) uses pre-activation ("Identity Mappings in Deep Residual Networks") in blocks with shortcuts: normalization, ReLU, then convolution, one normalization and ReLU at the end of the block. The summary says `Pre-Activation Residual Shortcuts`.
 - `Backbone.modules.residual_projections: True` (`RESP`) adds a 1×1 convolution and a normalization on the shortcut of a block changing its channel count. Its first pair then starts from the block input, so every layer is in a pair. Original placement only: the check refuses it without `residual_nets` or with `residual_nets_v2`. The summary says `Residual Shortcuts With Projection`.
-- `Backbone.modules.attention_starting_block: k` (`ATT<k>`) replaces blocks `k` to N by `AttentionBlock`s (`attention_block.py`): pre-norm self-attention and MLP layers, a position convolution, an output layer normalization and the same 2×2 max pooling. Its rules are in [Attention Blocks](../reference/training_reference.md#attention-blocks). The summary says `Attention Block k` with `Self-Attention (<heads> Heads), Position Convolution`.
+- `Backbone.modules.attention_starting_block: k` (`ATT<k>`) replaces blocks `k` to N by `AttentionBlock`s (`attention_block.py`): pre-norm self-attention and MLP layers, a position convolution, an output layer normalization and the same 2×2 max pooling. Its rules are in [Attention Blocks](../reference/training_reference.md#attention-blocks). The summary gives blocks `k` to N the type `Attention` and the modules `Self-Attention (<heads> Heads), Position Convolution`.
 
-The backbone panel of `print_summary()` (Step 2.24) for a 256×256 image is below, shortened.
+The backbone panel of `print_summary()` (Step 2.24) for the 256×256 images of `configuration_example.yaml` is below. One row per block gives its output (height x width x channels), the last row being the output of the backbone.
 ```text
-╭─────────────────────────── Backbone Architecture ────────────────────────────╮
-│ Normalization Strategy: Batch                                                │
-│                                                                              │
-│  - Convolution Block 1                                                       │
-│    - Modules           : Squeeze-and-Excitation                              │
-│    - In and Out Shapes : [1, 3, 256, 256] → [1, 64, 128, 128]                │
-│  ...                                                                         │
-│  - Convolution Block 6                                                       │
-│    - Modules           : Residual Shortcuts, Squeeze-and-Excitation          │
-│    - In and Out Shapes : [1, 64, 8, 8] → [1, 64, 8, 8]   <- no pooling       │
-╰──────────────────────────────────────────────────────────────────────────────╯
-Final Backbone output shape: [1, 64, 8, 8]
+╭───────────────────── Backbone Architecture ─────────────────────╮
+│ Input: 256x256x3 · Normalization: Batch                         │
+│ Block   Modules                                      Output     │
+│ ─────────────────────────────────────────────────────────────── │
+│ 1       Squeeze-and-Excitation                       128x128x64 │
+│ 2       Residual Shortcuts, Squeeze-and-Excitation   64x64x64   │
+│ 3       Residual Shortcuts, Squeeze-and-Excitation   32x32x64   │
+│ 4       Residual Shortcuts, Squeeze-and-Excitation   16x16x64   │
+│ 5       Residual Shortcuts, Squeeze-and-Excitation   8x8x64     │
+│ 6       Residual Shortcuts, Squeeze-and-Excitation   8x8x64     │  <- no pooling
+╰─────────────────────────────────────────────────────────────────╯
 ```
+The modules move to the settings line when every block uses the same ones, and a `Type` column appears with attention blocks.
 
 ### Step 2.15 — `compute_pooled_features()`
 It gives the input size of the first head layer without running an image: the size formula of every convolution and pooling yields `C` and `H×W` of the last map. The result is `C` for `average` and `max`, `C × H × W` for `flatten`. Hence a flattened head is tied to `Data.image_settings.size` and `Backbone.last_max_pooling`.
@@ -742,8 +742,19 @@ Called once per split. `count_split_samples()` reads the split's `labels.json` (
 
 ### Step 2.24 — `print_summary()` / `print_receptive_field_summary()`
 These panels describe the model before training.
-- `print_summary()` (always): every backbone block traced with a dummy image (Step 2.14), then the head panel (`print_classification_head_summary()`).
-- `print_receptive_field_summary()` (only with `diagnosis_modes.compute_receptive_field`): the output size, stride and receptive field of every block, one line each (its max pooling, or its last convolution without one).
+- `print_summary()` (always): every backbone block traced with a dummy image (Step 2.14), one table row each, then the head panel (`print_classification_head_summary()`): its settings as a table of one row.
+- `print_receptive_field_summary()` (only with `diagnosis_modes.compute_receptive_field`): the output size, stride and receptive field of every block, one table row each (its max pooling, or its last convolution without one).
+- The tables come from `vision_training/utilities/console_tables.py`: the settings every row shares on one line above the table, headers wrapped onto a second line when the panel is too narrow.
+
+The head panel of `configuration_example.yaml` is below.
+```text
+╭────────────────────────────────────── Classification Head ──────────────────────────────────────╮
+│ Global                                                                                          │
+│ Pooling   Input Features   Hidden Layers   Normalization   Dropout Rate   Output Mode   Classes │
+│ ─────────────────────────────────────────────────────────────────────────────────────────────── │
+│ flatten   4 096            [512, 256]      layer           0.2            multi_class   21841   │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
 - Then the Export Sizes panel (`print_export_size_summary()` on `estimate_export_sizes()`): the parameters of the model, those `InferenceClassifier` reads and the size of every export format and of the checkpoint, with its method (a margin, `traced` for TorchScript written to a temporary `model.pt`, `range` for TensorRT). A failed probe prints `failed` in red with the error and training goes on.
 
 The Export Sizes panel below is the 35-class `configuration_synthetic_shapes.yaml` model (Adam, no moving average, CPU, 2026-11-25); the classifier exports every parameter.

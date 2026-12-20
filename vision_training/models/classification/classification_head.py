@@ -6,14 +6,13 @@ the image classifier and by the sequence classifier, labeller and comparator.
 
 import torch
 
-from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.models.backbones.backbone import Backbone
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import format_grouped_number, print_settings_panel
 
 # Global pooling layer of the 'ClassificationHead.global_pooling' settings reducing a feature map to one value per
 # channel, the "flatten" setting keeping every value of the feature map instead
@@ -76,10 +75,10 @@ def compute_pooled_features(global_pooling: str, backbone: Backbone) -> int:
 def print_classification_head_summary(head_configuration: Dict[str, Any], input_features: int,
                                       number_classes: int) -> None:
     """
-    Prints the classification head settings in the architecture summary of the classification and sequence models:
-    pooling, size of the vectors the head classifies (the pooled or flattened feature map of the image classifier,
-    the output of the temporal module or of the fusion of the sequence models), hidden layers, their normalization
-    (with its momentum for the batch normalization), dropout, output mode and number of classes.
+    Prints the classification head settings in the architecture summary of the classification and sequence models, as
+    a table of one row: pooling, size of the vectors the head classifies (the pooled or flattened feature map of the
+    image classifier, the output of the temporal module or of the fusion of the sequence models), hidden layers, their
+    normalization (with its momentum for the batch normalization), dropout, output mode and number of classes.
 
     Args:
         head_configuration (Dict[str, Any]): The 'ClassificationHead' section.
@@ -90,15 +89,13 @@ def print_classification_head_summary(head_configuration: Dict[str, Any], input_
     normalization_text = head_configuration["fully_connected_normalization"]
     if normalization_text == "batch":
         normalization_text += f" (momentum {BATCH_NORMALIZATION_MOMENTUM})"
-    summary_text = (f"[bold]Global Pooling[/bold]     : {head_configuration['global_pooling']}\n"
-                    f"[bold]Input Features[/bold]     : {input_features}\n"
-                    f"[bold]Hidden Layers[/bold]      : {head_configuration['fully_connected']}\n"
-                    f"[bold]Normalization[/bold]      : {normalization_text}\n"
-                    f"[bold]Dropout Rate[/bold]       : {head_configuration['dropout_rate']}\n"
-                    f"[bold]Output Mode[/bold]        : {head_configuration['output_mode']}\n"
-                    f"[bold]Number Of Classes[/bold]  : {number_classes}")
-    create_terminal_console(width=80).print(Panel(summary_text, title="[bold]Classification Head[/bold]",
-                                                  border_style="green"))
+    print_settings_panel(title="Classification Head", border_style="green",
+                         settings={"Global Pooling": head_configuration["global_pooling"],
+                                   "Input Features": format_grouped_number(value=input_features),
+                                   "Hidden Layers": str(head_configuration["fully_connected"]),
+                                   "Normalization": normalization_text,
+                                   "Dropout Rate": str(head_configuration["dropout_rate"]),
+                                   "Output Mode": head_configuration["output_mode"], "Classes": str(number_classes)})
 
 
 class ClassificationHead(nn.Module):

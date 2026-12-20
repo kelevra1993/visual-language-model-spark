@@ -498,15 +498,32 @@ Adam, 1 parameter group, base_learning_rates [0.0002], weight decay 0.0
 Every split line gives its images and annotations, such as `train (100 images, 322 annotations)`. With a teacher, `print_distillation_settings()` adds the `Distillation Teacher` line, its checkpoint, input size, temperature and loss weights, then the `Unlabelled Data Folder` line with its image count and images per training batch. The split lines are the last reader of the parsed `labels.json` files: right after the panel, `release_shared_manifests()` frees them and gives their heap memory back (`classification_workflow.md`, Step 1.1), the datasets keeping their packed records (Step 2.9).
 
 ### Step 2.19 — `print_summary()` / `print_receptive_field_summary()`
-The detector adds a neck panel, a region proposal panel (anchors per level) and a detection panel (heads per level). The receptive field panel marks the anchor scales of every detection block. The Export Sizes panel follows.
+The detector adds a neck panel (one line), a region proposal panel (one row per level, anchors summed in the footer) and a detection panel (one row per level). The normalization and the modules every detection head shares are written once, above the rows; the modules move to a column when the heads of the levels use different ones (a head of one convolution adds no residual shortcut). The receptive field panel gives the anchor scales of every detection block in its own column. The Export Sizes panel follows.
 
-**Example output** (key lines, rebuilt with the current code)
+**Example output** (`configuration_example.yaml`, 1024 pixels)
 ```text
-Region Proposal Architecture:  Convolution Block 5, Feature Map Size [32, 32], Total Anchors 9216 ... Total Network Anchors 13824
-Detection Architecture:        Detection Block 5, Modules Residual Shortcuts, Squeeze-and-Excitation, Spatial Scale 0.0312
-                               Detection Block 6, Modules Squeeze-and-Excitation
-Backbone Receptive Field:      Block 5 - Max Pooling : Output 32x32x64 | Stride 32 | Receptive Field 250, Anchor Scales [32, 64, 128]
+╭───────────────────── Neck Architecture ─────────────────────╮
+│ Type: feature_pyramid · Normalization: Batch · Channels: 64 │
+╰─────────────────────────────────────────────────────────────╯
+╭────────────────────────── Region Proposal Architecture ──────────────────────────╮
+│ Block   Feature Map   Convolutions   Scales            Aspect Ratios     Anchors │
+│ ──────────────────────────────────────────────────────────────────────────────── │
+│ 5       [32, 32]      2 × 64         [32, 64, 128]     [0.5, 1.0, 2.0]     9 216 │
+│ 6       [16, 16]      2 × 64         [64, 128, 256]    [0.5, 1.0, 2.0]     2 304 │
+│ 7       [16, 16]      2 × 64         [128, 256, 512]   [0.5, 1.0, 2.0]     2 304 │
+│                                                                                  │
+│ Total                                                                     13 824 │
+╰──────────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────── Detection Architecture ─────────────────────────────╮
+│ Normalization: Batch · Modules: Residual Shortcuts, Squeeze-and-Excitation       │
+│ Block   Feature Map   Spatial Scale   RoI Align   Convolutions   Fully Connected │
+│ ──────────────────────────────────────────────────────────────────────────────── │
+│ 5       [32, 32]      0.0312          [7, 7]      2 × 64         [256, 128]      │
+│ 6       [16, 16]      0.0156          [7, 7]      2 × 64         [256, 128]      │
+│ 7       [16, 16]      0.0156          [7, 7]      2 × 64         [256, 128]      │
+╰──────────────────────────────────────────────────────────────────────────────────╯
 ```
+In the receptive field panel, the rows of blocks 5 to 7 add their anchor scales, e.g. `5   Max Pooling   32x32x64   32   250   [32, 64, 128]`.
 
 ### Step 2.20 — `view_input_batches()` / `view_training_targets()` / `restore_last_model()`
 With `view_input_images`, `show_input_samples()` shows an augmented training image next to a validation image, boxes captioned with their class, with a panel giving the object count, a `Class` / `Count` table and the augmentations and removed objects (`Removed objects : 1 (dog)`). A new run starts from scratch (`start_iteration = 1`).

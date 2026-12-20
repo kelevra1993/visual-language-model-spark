@@ -12,12 +12,14 @@ never read, at the losses recorded before.
 """
 
 import pytest
+import re
 import torch
 
 from unittest.mock import patch
 
 from tests.models.detection.test_detector_baseline import EXPECTED_TRAINING_LOSSES, get_fixed_batch
-from tests.testing_utilities import build_test_model, build_whole_input_windows
+from tests.fixtures.configuration_fixtures import get_detection_model_configuration
+from tests.testing_utilities import build_test_model, build_whole_input_windows, read_panel_rows, strip_console_codes
 from vision_training.deployment.export_specifications import compare_detections
 from vision_training.losses.detection_losses import LOCALISATION_LOSS_BETA
 from vision_training.models.detection.inference_detector import InferenceDetector
@@ -420,3 +422,60 @@ def test_teacher_classifies_boxes_with_the_heads_of_their_best_anchor_level(neck
     assert class_logits.shape == (proposals.shape[0], model.number_classes)
     assert torch.allclose(input=class_logits, other=expected_class_logits)
     assert empty_class_logits.shape == (0, model.number_classes)
+
+
+def test_launch_panels_give_one_row_per_detection_level(capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the launch panels of the detector: the region proposal panel gives one row per level with its feature map,
+    convolutions, anchor scales and ratios and its anchors grouped by three, their total in the footer; the detection
+    panel gives the modules every head shares once, on its settings line, and one row per level; the receptive field
+    panel gives the anchor scales of the detection blocks in their own column.
+
+    Args:
+        capsys (pytest.CaptureFixture): The captured standard output of the printed panels.
+    """
+    configuration, device, dtype = get_detection_model_configuration()
+    configuration["Detector"]["modules"]["residual_nets"] = True
+    detector = TwoStageDetector(configuration=configuration, device=device, dtype=dtype)
+
+    # One region proposal row per level (32 x 32 x 6 = 6 144 anchors on level 5), the total in the footer
+    detector.print_region_proposal_summary()
+    region_proposal_text = capsys.readouterr().out
+    assert read_panel_rows(console_output=region_proposal_text) == [
+        ["5", "[32, 32]", "2 × 128", "[64, 128]", "[0.5, 1.0, 2.0]", "6 144"],
+        ["6", "[16, 16]", "2 × 128", "[64, 128]", "[0.5, 1.0, 2.0]", "1 536"],
+        ["7", "[8, 8]", "2 × 128", "[64, 128]", "[0.5, 1.0, 2.0]", "384"]]
+    assert re.search(pattern=r"Total +8 064", string=strip_console_codes(text=region_proposal_text))
+
+    # The modules of the detection heads once on the settings line, one row per level without a modules column
+    detector.print_detection_summary()
+    detection_text = capsys.readouterr().out
+    assert strip_console_codes(text=detection_text).count("Residual Shortcuts") == 1
+    assert read_panel_rows(console_output=detection_text) == [
+        ["5", "[32, 32]", "0.0312", "[7, 7]", "2 × 64", "[256, 128]"],
+        ["6", "[16, 16]", "0.0156", "[7, 7]", "2 × 64", "[256, 128]"],
+        ["7", "[8, 8]", "0.0078", "[7, 7]", "2 × 64", "[256, 128]"]]
+
+    # The anchor scales beside the receptive field of the detection blocks only
+    detector.print_receptive_field_summary()
+    receptive_field_rows = read_panel_rows(console_output=capsys.readouterr().out)
+    assert [row[-1] for row in receptive_field_rows if row[0] in ["5", "6", "7"]] == ["[64, 128]"] * 3
+    assert all(len(row) == 5 for row in receptive_field_rows if row[0] not in ["5", "6", "7"])
+
+
+def test_detection_modules_move_to_a_column_when_the_heads_differ(capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that the modules of the detection heads are written in a column when the heads of the levels use
+    different ones: a head of one convolution adds no residual shortcut, unlike the heads of two convolutions.
+
+    Args:
+        capsys (pytest.CaptureFixture): The captured standard output of the printed panel.
+    """
+    configuration, device, dtype = get_detection_model_configuration()
+    configuration["Detector"]["modules"]["residual_nets"] = True
+    configuration["DetectionLevels"]["5"]["detector"]["convolutions"] = [1, 64]
+    detector = TwoStageDetector(configuration=configuration, device=device, dtype=dtype)
+
+    detector.print_detection_summary()
+    assert [(row[0], row[4], row[-1]) for row in read_panel_rows(console_output=capsys.readouterr().out)] == [
+        ("5", "1 × 64", "-"), ("6", "2 × 64", "Residual Shortcuts"), ("7", "2 × 64", "Residual Shortcuts")]

@@ -13,6 +13,7 @@ from typing import List
 from vision_training.models.classification.classification_head import ClassificationHead, build_global_pooling
 from vision_training.models.classification.image_classifier import ImageClassifier
 from tests.fixtures.configuration_fixtures import get_classification_model_configuration
+from tests.testing_utilities import read_panel_rows, strip_console_codes
 
 
 @pytest.mark.parametrize(argnames="output_mode", argvalues=["multi_label"])
@@ -229,12 +230,13 @@ def test_unknown_global_pooling_is_refused() -> None:
         build_global_pooling(global_pooling="avg")
 
 
-def test_summary_panels_give_one_line_per_block(capsys: pytest.CaptureFixture) -> None:
+def test_summary_panels_give_one_row_per_block(capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies that the launch panels describe the backbone block by block: the architecture panel gives the input and
-    output shapes of every block on one line, and the receptive field panel gives one line per block, its max pooling
-    or, for the last block without pooling, its last convolution, whose receptive field is hand computed from 3 by 3
-    convolutions and 2 by 2 poolings (4, 10, 30, then 62 after the two convolutions of the last block).
+    Verifies that the launch panels describe the backbone block by block: the architecture panel gives the input shape
+    once, then one table row per block with its output shape, and the receptive field panel gives one row per block,
+    its max pooling or, for the last block without pooling, its last convolution, whose receptive field is hand
+    computed from 3 by 3 convolutions and 2 by 2 poolings (4, 10, 30, then 62 after the two convolutions of the last
+    block). The classification head gives its settings as a table of one row.
 
     Args:
         capsys (pytest.CaptureFixture): The captured standard output of the printed panels.
@@ -243,22 +245,22 @@ def test_summary_panels_give_one_line_per_block(capsys: pytest.CaptureFixture) -
     configuration["Backbone"]["last_max_pooling"] = False
     model = ImageClassifier(configuration=configuration, device=device, dtype=dtype)
 
-    # One shape line per block, the input and output shapes joined by an arrow
+    # The input shape on the settings line, then one row per block, its output shape last
     model.backbone.print_summary()
     architecture_text = capsys.readouterr().out
-    shape_lines = [line for line in architecture_text.splitlines() if "In and Out Shapes" in line]
-    expected_shapes = ["[1, 3, 64, 64] → [1, 8, 32, 32]", "[1, 8, 32, 32] → [1, 16, 16, 16]",
-                       "[1, 16, 16, 16] → [1, 16, 8, 8]", "[1, 16, 8, 8] → [1, 32, 8, 8]"]
-    assert len(shape_lines) == len(expected_shapes)
-    assert all(expected_shape in line for expected_shape, line in zip(expected_shapes, shape_lines))
-    assert "Input Shape" not in architecture_text and "Output Shape" not in architecture_text
+    assert "Input: 64x64x3" in strip_console_codes(text=architecture_text)
+    assert [(row[0], row[-1]) for row in read_panel_rows(console_output=architecture_text)] == [
+        ("1", "32x32x8"), ("2", "16x16x16"), ("3", "8x8x16"), ("4", "8x8x32")]
 
-    # One receptive field line per block, describing its last layer
+    # One receptive field row per block, describing its last layer: layer, output, stride and receptive field
     model.print_receptive_field_summary()
-    block_lines = [line for line in capsys.readouterr().out.splitlines() if "Block " in line]
-    expected_lines = ["Block 1 - Max Pooling    : Output 32x32x8 | Stride 2 | Receptive Field 4 ",
-                      "Block 2 - Max Pooling    : Output 16x16x16 | Stride 4 | Receptive Field 10 ",
-                      "Block 3 - Max Pooling    : Output 8x8x16 | Stride 8 | Receptive Field 30 ",
-                      "Block 4 - Convolution 2  : Output 8x8x32 | Stride 8 | Receptive Field 62 "]
-    assert len(block_lines) == len(expected_lines)
-    assert all(expected_line in line for expected_line, line in zip(expected_lines, block_lines))
+    assert read_panel_rows(console_output=capsys.readouterr().out) == [
+        ["1", "Max Pooling", "32x32x8", "2", "4"], ["2", "Max Pooling", "16x16x16", "4", "10"],
+        ["3", "Max Pooling", "8x8x16", "8", "30"], ["4", "Convolution 2", "8x8x32", "8", "62"]]
+
+    # The head settings under their headers, on one value line
+    model.print_summary()
+    summary_lines = strip_console_codes(text=capsys.readouterr().out).splitlines()
+    header_line_index = next(index for index, line in enumerate(summary_lines) if "Input Features" in line)
+    assert "Classes" in summary_lines[header_line_index]
+    assert "multi_class" in summary_lines[header_line_index + 2]

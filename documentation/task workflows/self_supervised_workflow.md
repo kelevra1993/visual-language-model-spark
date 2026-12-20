@@ -394,26 +394,34 @@ This table lists the components and their parameters.
 ### Step 2.14 — `build_backbone()`
 The backbone of every task (`classification_workflow.md`, Step 2.14). `Backbone.print_summary()` traces a zero image and lists the modules of each block. Blocks 2, 4 and 6 change the channel count with 2 layers, so they add no residual shortcut (`count_residual_additions()` gives 0, 0, 1, 0, 1, 0).
 
-**Example: the block output shapes** (256 pixels, from the Backbone Architecture panel)
+**Example output: the Backbone Architecture panel** (256 pixels)
 ```text
-Block 1 [1, 16, 128, 128]   Block 2 [1, 32, 64, 64]   Block 3 [1, 32, 32, 32] (Residual Shortcuts)
-Block 4 [1, 64, 16, 16]     Block 5 [1, 64, 8, 8] (Residual Shortcuts)          Block 6 [1, 128, 8, 8]
-every block: Squeeze-and-Excitation   Final Backbone output shape: [1, 128, 8, 8]
+╭───────────────────── Backbone Architecture ─────────────────────╮
+│ Input: 256x256x3 · Normalization: Batch                         │
+│ Block   Modules                                      Output     │
+│ ─────────────────────────────────────────────────────────────── │
+│ 1       Squeeze-and-Excitation                       128x128x16 │
+│ 2       Squeeze-and-Excitation                       64x64x32   │
+│ 3       Residual Shortcuts, Squeeze-and-Excitation   32x32x32   │
+│ 4       Squeeze-and-Excitation                       16x16x64   │
+│ 5       Residual Shortcuts, Squeeze-and-Excitation   8x8x64     │
+│ 6       Squeeze-and-Excitation                       8x8x128    │
+╰─────────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.15 — `ProjectionHead.__init__()` and its panel
-The head (`vision_training/models/self_supervised/projection_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `embedding_layer` to the last size, with no normalization nor activation. `print_projection_head_summary()` adds its panel.
+The head (`vision_training/models/self_supervised/projection_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `embedding_layer` to the last size, with no normalization nor activation. `print_projection_head_summary()` adds its panel: its settings as tables of one row, split in two when they are too wide for one.
 
 **Example output**
 ```text
-╭────────────────────────────── Projection Head ───────────────────────────────╮
-│ Global Pooling       : average                                               │
-│ Representation Size  : 128                                                   │
-│ Layers               : [512, 128]                                            │
-│ Normalization        : batch (momentum 0.1)                                  │
-│ Embedding Size       : 128                                                   │
-│ Method               : simclr (temperature 0.2)                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────── Projection Head ─────────────────────────╮
+│ Global Pooling   Representation Size   Layers                    │
+│ ─────────────────────────────────────────────────                │
+│ average          128                   [512, 128]                │
+│ Normalization          Embedding Size   Method                   │
+│ ──────────────────────────────────────────────────────────────── │
+│ batch (momentum 0.1)   128              simclr (temperature 0.2) │
+╰──────────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.16 — `initialise_pretrained_components()`

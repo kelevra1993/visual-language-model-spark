@@ -6,11 +6,10 @@ the exports.
 """
 
 from abc import ABC, abstractmethod
-from rich.panel import Panel
 from torch import nn
 from typing import Dict
 
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import build_summary_table, print_summary_panel
 
 
 class TaskModel(nn.Module, ABC):
@@ -24,6 +23,9 @@ class TaskModel(nn.Module, ABC):
     prints at the start of a run, the backbone receptive field, so that every task model gets it without copying
     it.
     """
+
+    # Header of the column of the receptive field panel holding the annotation of the blocks feeding the heads
+    BLOCK_ANNOTATION_NAME = "Annotation"
 
     @abstractmethod
     def print_summary(self) -> None:
@@ -44,9 +46,9 @@ class TaskModel(nn.Module, ABC):
 
     def get_detection_block_annotations(self) -> Dict[str, str]:
         """
-        Gives, for the backbone blocks feeding task heads, an extra line printed below them in the receptive field
-        summary (for instance the anchor scales assigned to a detection block). Models without such information keep
-        this default, which annotates nothing.
+        Gives, for the backbone blocks feeding task heads, a value written in an extra column of the receptive field
+        panel, named by BLOCK_ANNOTATION_NAME (for instance the anchor scales assigned to a detection block). Models
+        without such information keep this default, which annotates nothing.
 
         Returns:
             Dict[str, str]: The annotation of every annotated block, keyed by block number.
@@ -55,22 +57,19 @@ class TaskModel(nn.Module, ABC):
 
     def print_receptive_field_summary(self) -> None:
         """
-        Prints one line per Backbone block, describing its output (its max pooling, or its last convolution when the
-        block has no pooling): size, stride and receptive field, highlighting the blocks feeding the task heads with
-        their annotation, if any. The layers inside a block are left out to keep the panel short.
+        Prints the Backbone Receptive Field panel: one table row per Backbone block describing its output (its max
+        pooling, or its last convolution when the block has no pooling), with its size, stride and receptive field,
+        the blocks feeding the task heads in bold green with their annotation, if any. The layers inside a block are
+        left out to keep the panel short.
 
         This diagnostic (enabled by 'diagnosis_modes.compute_receptive_field') shows, for each such block, the
         receptive field next to the information given by get_detection_block_annotations: for the object detector,
         the anchor scales assigned to the block, since anchors much larger than the receptive field cannot be fully
         observed by their feature map cell.
         """
-        console = create_terminal_console(width=100)
-
         receptive_field_information = self.backbone.compute_receptive_field_information()
         block_annotations = self.get_detection_block_annotations()
         input_image_size = self.backbone.input_image_size
-
-        summary_text = f"[bold]Input Image Size : {input_image_size}x{input_image_size}[/bold]\n\n"
 
         # Keep the last spatial layer of every block (its max pooling, or its last convolution without one), the
         # layers being listed in order so that the last one of a block overwrites the earlier ones
@@ -78,30 +77,25 @@ class TaskModel(nn.Module, ABC):
         for layer_information in receptive_field_information:
             block_outputs[layer_information["block_number"]] = layer_information
 
-        # Describe the output of every block, adding the annotation below each annotated block output and an empty
-        # line between consecutive blocks so that each block stands out
-        for block_index, layer_information in enumerate(block_outputs.values()):
-            if block_index > 0:
-                summary_text += "\n"
+        # One row per block output, the blocks feeding the heads in bold green with their annotation in its own column
+        rows, row_styles = [], []
+        for layer_information in block_outputs.values():
             output_size = layer_information["output_size"]
-            layer_text = (f"Block {layer_information['block_number']} - {layer_information['name']:<14} : "
-                          f"Output {output_size}x{output_size}x{layer_information['output_channels']}"
-                          f" | Stride {layer_information['stride']}"
-                          f" | Receptive Field {layer_information['receptive_field']}")
-
-            if layer_information["is_detection_block_output"]:
-                block_string = str(layer_information["block_number"])
-                summary_text += f"[bold green]{layer_text}[/bold green]\n"
-                if block_string in block_annotations:
-                    summary_text += f"[bold green]  - {block_annotations[block_string]}[/bold green]\n"
-            else:
-                summary_text += f"{layer_text}\n"
+            row = [str(layer_information["block_number"]), layer_information["name"],
+                   f"{output_size}x{output_size}x{layer_information['output_channels']}",
+                   str(layer_information["stride"]), str(layer_information["receptive_field"])]
+            if block_annotations:
+                row.append(block_annotations.get(str(layer_information["block_number"]), ""))
+            rows.append(row)
+            row_styles.append("bold green" if layer_information["is_detection_block_output"] else None)
+        column_names = ["Block", "Layer", "Output", "Stride", "Receptive Field"]
+        if block_annotations:
+            column_names.append(self.BLOCK_ANNOTATION_NAME)
+        table = build_summary_table(column_names=column_names, rows=rows,
+                                    right_aligned_columns=["Stride", "Receptive Field"], row_styles=row_styles)
 
         # Squeeze-and-Excitation pools over the whole feature map, which the convolutional receptive field ignores
-        if self.backbone.squeeze_and_excite:
-            summary_text += ("\n[bold yellow]Squeeze-and-Excitation adds global image context, not counted in the "
-                             "receptive fields above.[/bold yellow]")
-
-        panel = Panel(summary_text.rstrip("\n"), title="[bold]Backbone Receptive Field[/bold]", border_style="magenta")
-        console.print(panel)
-
+        notes = (["[bold yellow]Squeeze-and-Excitation adds global image context, not counted in the receptive fields "
+                  "above.[/bold yellow]"] if self.backbone.squeeze_and_excite else [])
+        print_summary_panel(title="Backbone Receptive Field", border_style="magenta",
+                            settings={"Input": f"{input_image_size}x{input_image_size}"}, tables=[table], notes=notes)

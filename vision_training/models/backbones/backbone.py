@@ -10,13 +10,13 @@ the skip outputs from the detection block outputs before the neck.
 import torch
 from torch import nn
 from typing import Dict, Any, List, Optional, Tuple
-from rich.panel import Panel
 
 from vision_training.core.contracts import SequenceGrouping
 from vision_training.models.components.attention_block import AttentionBlock
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM, ConvolutionBlock
 from vision_training.models.components.input_normalization import InputNormalizer
-from vision_training.utilities.os_utilities import create_terminal_console, print_color
+from vision_training.utilities.console_tables import (build_summary_table, format_feature_map_shape,
+                                                     print_summary_panel)
 
 # Convolution block (1-indexed) from which inception modules replace the plain convolutions of a backbone using them
 INCEPTION_STARTING_BLOCK = 3
@@ -247,67 +247,50 @@ class Backbone(nn.Module):
 
     def print_summary(self) -> None:
         """
-        Prints a structural summary of the Backbone architecture using the initialized input image size.
-
-        This function creates a dummy tensor and passes it through the backbone blocks to trace
-        and display the spatial and channel dimensions at each significant step of the feature
-        extraction pipeline. This summary is crucial for visually verifying that the spatial resolutions
-        and channel depths accurately align with the required downstream region proposal and detection modules.
+        Prints the Backbone Architecture panel at the launch of every training: the input shape and the normalization
+        on one line, then one table row per block with its output shape traced on a dummy image of the input image size
+        (with its type when the backbone holds attention blocks, and its modules unless every block uses the same ones,
+        given once on the settings line), so that the user checks that the resolutions and channel depths match the
+        heads reading the blocks, the last row giving the output of the backbone.
         """
-        # Initialize the rich console for formatted output, specifying a wide width to comfortably accommodate the panel
-        console = create_terminal_console(width=80)
-
-        # Create a dummy tensor on the appropriate device and in the precision of the weights (float32 or float64) to
-        # mathematically trace the dimension transformations
+        # Dummy image on the device and in the precision of the weights (float32 or float64), traced block by block
         dummy_tensor = torch.zeros(size=(1, self.input_channels, self.input_image_size, self.input_image_size),
                                    device=self.device, dtype=self.dtype)
 
-        # Print the overarching title and the initial tensor shape to begin the structured summary
-        print_color(color="yellow", output="Backbone Architecture Summary", add_separators=True)
-        print_color(color="blue", output=f"Input image shape: {list(dummy_tensor.shape)}", add_separators=True)
-
-        # Initialize the textual representation of the architecture,
-        # including the applied normalization strategy prominently
-        architecture_text = (f"[bold]Normalization Strategy:[/bold]"
-                             f" {str(object=self.feature_map_normalization).capitalize()}")
+        # Settings of every block: the input shape and the normalization, layer in the attention blocks
+        normalization_text = str(object=self.feature_map_normalization).capitalize()
         if self.attention_starting_block is not None:
-            architecture_text += f", Layer In The Attention Blocks From Block {self.attention_starting_block}"
-        architecture_text += "\n\n"
+            normalization_text += ", Layer In The Attention Blocks"
+        settings = {"Input": format_feature_map_shape(shape=list(dummy_tensor.shape)),
+                    "Normalization": normalization_text}
 
         # Trace the shapes in evaluation mode and without gradients, so that the summary leaves the batch normalization
         # statistics untouched (they may be those of a backbone transferred from another run), then restore the mode
         was_training = self.training
         self.eval()
-
-        # Iterate through each block to sequentially simulate the forward pass and thoroughly record spatial mutations
-        for index, block in enumerate(self.convolution_blocks):
-            # Append the precise structural dimension information of the current block to the visual text summary
-            block_kind = "Attention" if isinstance(block, AttentionBlock) else "Convolution"
-            architecture_text += f"[bold] - {block_kind} Block {index + 1}[/bold]\n"
-
-            # Show the convolution modules used by this block, only when it is not a plain convolution block
-            active_module_names = block.get_active_module_names()
-            if active_module_names:
-                architecture_text += f"   - Modules           : {', '.join(active_module_names)}\n"
-
-            # Pass the dummy tensor through the block to compute the progressively downsampled spatial and channel
-            # dimensions, then give its input and output shapes on one line
-            input_shape = list(dummy_tensor.shape)
+        block_kinds, block_modules, block_outputs = [], [], []
+        for block in self.convolution_blocks:
             with torch.no_grad():
                 dummy_tensor = block(input_tensor=dummy_tensor)
-            architecture_text += f"   - In and Out Shapes : {input_shape} → {list(dummy_tensor.shape)}\n\n"
+            block_kinds.append("Attention" if isinstance(block, AttentionBlock) else "Convolution")
+            block_modules.append(", ".join(block.get_active_module_names()) or "-")
+            block_outputs.append(format_feature_map_shape(shape=list(dummy_tensor.shape)))
         self.train(mode=was_training)
 
-        # Construct the rich panel wrapping the comprehensive textual summary for an elegant terminal visualization
-        architecture_panel = Panel(renderable=architecture_text.strip(), title="Backbone Architecture",
-                                   border_style="blue")
-
-        # Display the cleanly constructed panel directly to the user's terminal console
-        console.print(architecture_panel)
-
-        # Output the final resulting feature map shape, representing what is securely passed to the downstream detector
-        print_color(color="green",
-                    output=f"Final Backbone output shape: {list(dummy_tensor.shape)}", add_separators=True)
+        # The kind of block only with attention blocks, the modules once when every block uses the same ones
+        column_names, columns = ["Block"], [[str(block_number) for block_number in range(1, len(block_outputs) + 1)]]
+        if self.attention_starting_block is not None:
+            column_names.append("Type")
+            columns.append(block_kinds)
+        if len(set(block_modules)) > 1:
+            column_names.append("Modules")
+            columns.append(block_modules)
+        elif block_modules[0] != "-":
+            settings["Modules"] = block_modules[0]
+        column_names.append("Output")
+        columns.append(block_outputs)
+        table = build_summary_table(column_names=column_names, rows=[list(row) for row in zip(*columns)])
+        print_summary_panel(title="Backbone Architecture", border_style="blue", settings=settings, tables=[table])
 
     def compute_detection_input_information(self) -> Dict[str, Dict[str, int]]:
         """

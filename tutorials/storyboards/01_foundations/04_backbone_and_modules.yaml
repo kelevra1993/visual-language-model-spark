@@ -237,7 +237,7 @@ scenes:
       - type: listing
         box: [960, 46, 1750, 730]
         font: diagram_monospace_tiny
-        source: {file: "figures:foundations/listings/backbone_summary.txt", start: "Convolution Block 1", end: "^╰"}
+        source: {file: "figures:foundations/listings/backbone_summary.txt", start: "Input:", end: "^╰"}
         highlights:
           - {match: "Residual Shortcuts", sentences: [1, 3]}
     narration:

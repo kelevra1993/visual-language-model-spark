@@ -15,7 +15,6 @@ exports.
 import math
 import torch
 
-from rich.panel import Panel
 from torch import nn
 from torch.nn import functional as torch_functional
 from typing import Any, Dict, List, Optional, Tuple
@@ -28,7 +27,8 @@ from vision_training.models.detection.target_assignment import compile_for_gpu
 from vision_training.models.keypoints.hrnet import (BRANCH_SCALE_FACTOR, HigherResolutionBranch, HighResolutionNetwork,
                                                     build_prediction_head)
 from vision_training.models.task_model import TaskModel
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import (build_settings_tables, build_summary_table,
+                                                     format_feature_map_shape, print_summary_panel)
 
 # Image pixels per heatmap cell, the resolution of the highest resolution branch of the high resolution network and of
 # the tag maps
@@ -412,33 +412,36 @@ class KeypointDetector(TaskModel):
             stage_shapes = self.high_resolution_network.trace_branch_shapes(input_tensor=stem_features)
         self.train(mode=was_training)
 
-        # The settings of the network and the stem output, then the shape of every branch of every stage
+        # The settings of the network and the stem output on one line
         network_configuration = self.high_resolution_configuration
-        summary_text = (f"[bold]Base Width[/bold]          : {network_configuration['base_width']}\n"
-                        f"[bold]Modules Per Stage[/bold]   : {network_configuration['modules_per_stage']}\n"
-                        f"[bold]Blocks Per Branch[/bold]   : {network_configuration['blocks_per_branch']}\n"
-                        f"[bold]Stem Output[/bold]         : {list(stem_features.shape)}\n\n")
-        for stage_index, branch_shapes in enumerate(stage_shapes, start=1):
-            summary_text += f"[bold] - Stage {stage_index}[/bold] ({len(branch_shapes)} branches)\n"
-            for branch_index, branch_shape in enumerate(branch_shapes):
-                summary_text += f"   - Branch 1/{HEATMAP_STRIDE * 2 ** branch_index:<3}: {branch_shape}\n"
-        # The settings of the heads and of their targets, printed in a panel below the branches
+        settings = {"Base Width": str(network_configuration["base_width"]),
+                    "Modules Per Stage": str(network_configuration["modules_per_stage"]),
+                    "Blocks Per Branch": str(network_configuration["blocks_per_branch"]),
+                    "Stem Output": format_feature_map_shape(shape=list(stem_features.shape))}
+
+        # One row per stage, one column per branch resolution, empty for the branches the stage does not have yet
+        number_branches = max(len(branch_shapes) for branch_shapes in stage_shapes)
+        branch_names = [f"Branch 1/{HEATMAP_STRIDE * 2 ** branch_index}" for branch_index in range(number_branches)]
+        rows = [[str(stage_index),
+                 *(format_feature_map_shape(shape=list(branch_shape)) for branch_shape in branch_shapes),
+                 *([""] * (number_branches - len(branch_shapes)))]
+                for stage_index, branch_shapes in enumerate(stage_shapes, start=1)]
+        stage_table = build_summary_table(column_names=["Stage", *branch_names], rows=rows)
+
+        # The settings of the heads and of their targets, as tables of one row below the stages
         higher_resolution_size = heatmap_size * BRANCH_SCALE_FACTOR
-        higher_resolution_line = (f"{higher_resolution_size}x{higher_resolution_size} (stride "
+        higher_resolution_text = (f"{higher_resolution_size}x{higher_resolution_size} (stride "
                                   f"{HEATMAP_STRIDE // BRANCH_SCALE_FACTOR})" if self.higher_resolution else "Off")
-        hidden_width_line = (f"{self.hidden_width} (3x3 convolution before the predictions)" if self.hidden_width > 0
-                             else "Off (1x1 predictions on the features)")
-        summary_text += (f"\n[bold]Heatmap Channels[/bold]    : {self.number_channels} "
-                         f"(the keypoints of {int((self.channel_table >= 0).any(dim=1).sum())} classes)\n"
-                         f"[bold]Tag Channels[/bold]        : {self.number_channels}\n"
-                         f"[bold]Hidden Width[/bold]        : {hidden_width_line}\n"
-                         f"[bold]Heatmap Size[/bold]        : {heatmap_size}x{heatmap_size} (stride {HEATMAP_STRIDE})\n"
-                         f"[bold]Higher Resolution[/bold]   : {higher_resolution_line}\n"
-                         f"[bold]Heatmap Sigma[/bold]       : {self.heatmap_sigma} cells\n"
-                         f"[bold]Tag Weights[/bold]         : pull {self.tag_pull_weight:g}, push "
-                         f"{self.tag_push_weight:g}")
-        create_terminal_console(width=90).print(Panel(summary_text, title="[bold]High Resolution Network[/bold]",
-                                                      border_style="green"))
+        hidden_width_text = (f"{self.hidden_width} (3x3 convolution)" if self.hidden_width > 0
+                             else "Off (1x1 predictions)")
+        number_keypoint_classes = int((self.channel_table >= 0).any(dim=1).sum())
+        head_settings = {"Heatmap Channels": f"{self.number_channels} ({number_keypoint_classes} classes)",
+                         "Tag Channels": str(self.number_channels), "Hidden Width": hidden_width_text,
+                         "Heatmap Size": f"{heatmap_size}x{heatmap_size} (stride {HEATMAP_STRIDE})",
+                         "Higher Resolution": higher_resolution_text, "Heatmap Sigma": f"{self.heatmap_sigma} cells",
+                         "Tag Weights": f"pull {self.tag_pull_weight:g}, push {self.tag_push_weight:g}"}
+        print_summary_panel(title="High Resolution Network", border_style="green", settings=settings,
+                            tables=[stage_table, *build_settings_tables(settings=head_settings)])
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """

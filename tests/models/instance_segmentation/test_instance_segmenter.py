@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
 from tests.models.detection.test_detector_baseline import get_fixed_batch
-from tests.testing_utilities import build_test_model, build_whole_input_windows
+from tests.testing_utilities import build_test_model, build_whole_input_windows, read_panel_rows, strip_console_codes
 from vision_training.losses.instance_segmentation_losses import compute_mask_loss
 from vision_training.models.instance_segmentation.inference_instance_segmenter import InferenceInstanceSegmenter
 from vision_training.models.instance_segmentation.instance_segmenter import InstanceSegmenter
@@ -549,3 +549,26 @@ def test_passes_with_ground_truth_skip_the_masks_of_the_final_detections() -> No
     assert outputs["number_detections"].tolist() == [100, 100]
     assert float(outputs["final_detection_masks"].sum()) == pytest.approx(expected=EXPECTED_EVALUATION_MASK_SUM,
                                                                           rel=1e-9)
+
+
+def test_mask_panel_gives_one_row_per_level_and_its_fine_inputs(capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the Mask Architecture panel of the launch: the fine inputs shared by the levels (image branch, backbone
+    skips at the mask resolution) on its settings line, and one row per level with its RoI Align grid, its backbone
+    skips at the pool size, its doublings and its mask size, the mask of level 7 (pool 5, doubled to 10) alone resized
+    to the mask resolution of 14.
+
+    Args:
+        capsys (pytest.CaptureFixture): The captured standard output of the printed panel.
+    """
+    model = build_test_model(dtype=torch.float32, instance_segmentation=True,
+                             mask_head_settings=EVERY_FINE_INPUT_MASK_HEAD_SETTINGS)
+    model.print_mask_summary()
+    mask_text = capsys.readouterr().out
+    assert "Image Branch: RoI Align [14, 14] of the input" in strip_console_codes(text=mask_text)
+    assert "Skips At Mask Size: backbone blocks 0, 2 before pooling" in strip_console_codes(text=mask_text)
+    assert [(row[0], row[3], row[4], row[6]) for row in read_panel_rows(console_output=mask_text)] == [
+        ("5", "[7, 7]", "4", "1 → [14, 14]"), ("6", "[14, 14]", "4", "0 → [14, 14]"),
+        ("7", "[5, 5]", "4", "1 → [10, 10]")]
+    assert [row[-1].startswith("[14, 14]") for row in read_panel_rows(console_output=mask_text)] == [True] * 3
+    assert strip_console_codes(text=mask_text).count("resized") == 1

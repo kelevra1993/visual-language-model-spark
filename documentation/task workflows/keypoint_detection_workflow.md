@@ -370,14 +370,22 @@ Every split line gives its images and annotations, distractors included; an epoc
 ### Step 2.11 — `print_summary()` / `print_receptive_field_summary()`
 `KeypointDetector.print_summary()` prints the backbone summary, the branches of every HRNet stage and the heads. The stem divides the image by 4 (max pooling after blocks 1 and 2, none after block 3). Every stem block changes the channel count (3 → 16 → 32 → 64), so none adds a residual shortcut, despite `residual_nets: True` and the `RES` token (`ConvolutionBlock.count_residual_additions()`). The HRNet branches and the refinement keep their width, so their 4 layers add 2 shortcuts each. The HRNet stages are numbered from 1; they are stages 2 to 4 of the HRNet paper.
 
-**Example output** (the model rebuilt on CPU; shortened)
+**Example output: the network panel** (the model rebuilt on CPU): the stem output on the settings line, one row per stage with the output of every branch (height x width x channels), then the heads as tables of one row.
 ```text
-Final Backbone output shape: [1, 64, 128, 128]
- - Stage 3 (4 branches)
-   - Branch 1/4  : [1, 16, 128, 128]
-   - Branch 1/8  : [1, 32, 64, 64]
-   - Branch 1/16 : [1, 64, 32, 32]
-   - Branch 1/32 : [1, 128, 16, 16]
+╭─────────────────────────────────── High Resolution Network ────────────────────────────────────╮
+│ Base Width: 16 · Modules Per Stage: [1, 2, 2] · Blocks Per Branch: 2 · Stem Output: 128x128x64 │
+│ Stage   Branch 1/4   Branch 1/8   Branch 1/16   Branch 1/32                                    │
+│ ───────────────────────────────────────────────────────────                                    │
+│ 1       128x128x16   64x64x32                                                                  │
+│ 2       128x128x16   64x64x32     32x32x64                                                     │
+│ 3       128x128x16   64x64x32     32x32x64      16x16x128                                      │
+│ Heatmap Channels   Tag Channels   Hidden Width            Heatmap Size                         │
+│ ────────────────────────────────────────────────────────────────────────────                   │
+│ 243 (33 classes)   243            256 (3x3 convolution)   128x128 (stride 4)                   │
+│ Higher Resolution    Heatmap Sigma   Tag Weights                                               │
+│ ───────────────────────────────────────────────────────                                        │
+│ 256x256 (stride 2)   2.0 cells       pull 0.1, push 0.1                                        │
+╰────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 The keypoint head is 16 × 9 × 256 + 2 × 256 + 256 × 486 + 486 = 162,278 parameters; the branch is mostly its transposed convolution (128,512). The stem sees only 30 pixels; context comes from the lower HRNet branches.
 

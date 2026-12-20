@@ -334,11 +334,18 @@ The model turns every frame into one vector with the backbone and a global pooli
 ### Step 2.14 — `build_backbone()` + `build_global_pooling()`
 The backbone of every task (`classification_workflow.md`, Step 2.14), built for a frame of `image_settings.size`. The global pooling reduces its final map to one vector per frame, whose width `compute_pooled_features()` gives: 64 features for `average` and `max`, or 64 x 8 x 8 = 4096 for `flatten`, which follows the image size. Only blocks 3 and 5 list `Residual Shortcuts`: blocks 2 and 4 change the channel count at their first layer, and block 1 has a single layer. `Backbone.modules.residual_projections: True` (False here, `RESP` token) would give blocks 2 and 4 a 1x1 projection shortcut.
 
-**Example: the block output shapes for a 128×128 frame** (from the backbone panel)
+**Example output: the backbone panel for a 128×128 frame**
 ```text
-Block 1 [1, 16, 64, 64]   Block 2 [1, 32, 32, 32]   Block 3 [1, 32, 16, 16] (Residual Shortcuts)
-Block 4 [1, 64, 8, 8]     Block 5 [1, 64, 8, 8] (Residual Shortcuts)
-Final Backbone output shape: [1, 64, 8, 8]
+╭──────────────────── Backbone Architecture ────────────────────╮
+│ Input: 128x128x3 · Normalization: Batch                       │
+│ Block   Modules                                      Output   │
+│ ───────────────────────────────────────────────────────────── │
+│ 1       Squeeze-and-Excitation                       64x64x16 │
+│ 2       Squeeze-and-Excitation                       32x32x32 │
+│ 3       Residual Shortcuts, Squeeze-and-Excitation   16x16x32 │
+│ 4       Squeeze-and-Excitation                       8x8x64   │
+│ 5       Residual Shortcuts, Squeeze-and-Excitation   8x8x64   │
+╰───────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.15 — `build_temporal_module()` → `RecurrentTemporalModule`
@@ -418,12 +425,24 @@ MetricTracker: batch_size 16, validation_iteration_ratio 25, sample_name 'Sequen
 ```
 
 ### Step 2.21 — `print_summary()` / `print_receptive_field_summary()`
-The sequence classifier adds the Temporal Module panel (every setting of the section), then the head panel. Then the Export Sizes panel: its forward pass runs `InferenceSequenceModel` on one traced sequence (`probe_inference_graph()`). A GRU or LSTM counts as one weighted operator per layer, as in the ONNX graph, whatever its frames.
+The sequence classifier adds the Temporal Module panel (every setting of the section, as tables of one row, two when they are too wide for one), then the head panel. Then the Export Sizes panel: its forward pass runs `InferenceSequenceModel` on one traced sequence (`probe_inference_graph()`). A GRU or LSTM counts as one weighted operator per layer, as in the ONNX graph, whatever its frames.
 
-**Example output: the panels** (summarised)
+**Example output: the panels**
 ```text
-Temporal Module: Type gru, Hidden Size 128, Number Layers 1, Bidirectional True, Causal False, Output Features 256
-Head panel: Global Pooling flatten, Input Features 256, Hidden Layers [64], Number Of Classes 4
+╭─────────────────────────────── Temporal Module ────────────────────────────────╮
+│ Type   Hidden Size   Number Layers   Number Heads   Kernel Size                │
+│ ───────────────────────────────────────────────────────────────                │
+│ gru    128           1               4              3                          │
+│ Dropout Rate   Bidirectional   Causal   Positional Embedding   Output Features │
+│ ────────────────────────────────────────────────────────────────────────────── │
+│ 0.0            True            False    True                   256             │
+╰────────────────────────────────────────────────────────────────────────────────╯
+╭────────────────────────────────────── Classification Head ──────────────────────────────────────╮
+│ Global                                                                                          │
+│ Pooling   Input Features   Hidden Layers   Normalization   Dropout Rate   Output Mode   Classes │
+│ ─────────────────────────────────────────────────────────────────────────────────────────────── │
+│ flatten   256              [64]            none            0.2            multi_class   4       │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.22 — `view_input_batches()` → `show_input_samples()`

@@ -12,7 +12,6 @@ its stages with the mask targets are read by the training target viewer ('view_t
 import torch
 
 from torch import nn
-from rich.panel import Panel
 from typing import Any, Dict, List, Optional
 
 from vision_training.losses.instance_segmentation_losses import compute_mask_loss
@@ -21,7 +20,7 @@ from vision_training.models.components.convolution_block import BATCH_NORMALIZAT
 from vision_training.models.detection.two_stage_detector import SHARED_HEAD_KEY, TwoStageDetector
 from vision_training.models.instance_segmentation.mask_head import MaskFineInputs, MaskHead
 from vision_training.models.instance_segmentation.mask_operations import build_mask_targets
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import build_summary_table, print_summary_panel
 
 
 class InstanceSegmenter(TwoStageDetector):
@@ -413,56 +412,69 @@ class InstanceSegmenter(TwoStageDetector):
 
     def print_mask_summary(self) -> None:
         """
-        Prints the mask head of every detection level, or the mask head shared by the levels: its modules, convolution
-        layers, feature map size, RoIAlign pool, backbone skips at the pool size, doublings, fusion convolutions, mask
-        size and spatial scale (those of every level for the shared head), under the normalization and the upsampling
-        of the mask heads and the fine inputs they share (image branch, backbone skips at the mask resolution).
+        Prints the Mask Architecture panel: the normalization, the upsampling, the convolution modules and the fusion
+        layers of the mask heads and the fine inputs they share (image branch, backbone skips at the mask resolution) on
+        one line, then one table row per detection level with its feature map size, the spatial scale of its RoI Align,
+        the RoI Align grid, the backbone skips at the pool size, the convolutions, the doublings and the mask size of
+        its head, which is the head shared by the levels when MaskHead.shared is on. The modules and the fusion layers
+        move to a column when the heads of the levels differ in them.
         """
-        console = create_terminal_console(width=80)
-        normalization = str(self.mask_head_configuration["normalization"]["feature_map_normalization"]).capitalize()
-        summary_text = (f"[bold]Normalization Strategy:[/bold] {normalization}\n"
-                        f"[bold]Upsampling:[/bold] {self.mask_head_configuration['upsampling'].capitalize()}\n")
+        # The head of every level, its own or the one shared by the levels
+        level_heads = {level_name: mask_head for mask_head in self.mask_heads_dictionary.values()
+                       for level_name in mask_head.level_names}
+        level_modules = [", ".join(mask_head.convolutional_block.get_active_module_names()) or "-"
+                         for mask_head in level_heads.values()]
+        level_fusions = ["-" if mask_head.fusion_block is None else
+                         f"{mask_head.fusion_number_layers}, on {mask_head.fine_input_channels} fine channels"
+                         for mask_head in level_heads.values()]
 
-        # Fine inputs shared by the levels, at the mask resolution
+        # Settings shared by every head: normalization, upsampling, the modules when every head uses the same ones,
+        # and the fine inputs at the mask resolution
+        settings = {"Normalization": str(self.mask_head_configuration["normalization"]["feature_map_normalization"]
+                                         ).capitalize(),
+                    "Upsampling": self.mask_head_configuration["upsampling"].capitalize()}
+        if len(set(level_modules)) == 1 and level_modules[0] != "-":
+            settings["Modules"] = level_modules[0]
         image_layers, image_channels = self.mask_fine_inputs.image_branch_convolutions
         if image_layers > 0:
-            summary_text += (f"[bold]Image Branch:[/bold] RoI Align [{self.mask_size}, {self.mask_size}] of the "
-                             f"input, {image_layers} convolutions of {image_channels} channels\n")
+            settings["Image Branch"] = (f"RoI Align [{self.mask_size}, {self.mask_size}] of the input, "
+                                        f"{image_layers} × {image_channels} convolutions")
         if self.mask_fine_inputs.skip_keys:
-            summary_text += (f"[bold]Skips At Mask Size:[/bold] backbone blocks "
-                             f"{', '.join(key[len(SKIP_OUTPUT_PREFIX):] for key in self.mask_fine_inputs.skip_keys)} "
-                             f"before pooling\n")
-        summary_text += "\n"
+            skip_blocks = ", ".join(key[len(SKIP_OUTPUT_PREFIX):] for key in self.mask_fine_inputs.skip_keys)
+            settings["Skips At Mask Size"] = f"backbone blocks {skip_blocks} before pooling"
+        if len(set(level_fusions)) == 1 and level_fusions[0] != "-":
+            settings["Fusion Layers"] = level_fusions[0]
+        if SHARED_HEAD_KEY in self.mask_heads_dictionary:
+            settings["Shared Head"] = f"Blocks {', '.join(level_heads)}"
 
-        # One block of lines per detection level, or one for the head shared by the levels
-        for index_string, mask_head in self.mask_heads_dictionary.items():
-            summary_text += (f"[bold]Mask Head Shared By Blocks {', '.join(mask_head.level_names)}[/bold]\n"
-                             if index_string == SHARED_HEAD_KEY else f"[bold]Mask Block {index_string}[/bold]\n")
-            active_module_names = mask_head.convolutional_block.get_active_module_names()
-            if active_module_names:
-                summary_text += f"  - Modules            : {', '.join(active_module_names)}\n"
-            summary_text += f"  - Convolution Layers : {mask_head.convolution_number_layers}\n"
-            summary_text += "  - Feature Map Size   : " + ", ".join(
-                f"[{feature_map_size}, {feature_map_size}]" for feature_map_size in mask_head.feature_map_sizes.values())
-            summary_text += "\n"
-            pool_size, upsampled_size = mask_head.roi_align_pool_size, mask_head.upsampled_size
-            summary_text += f"  - RoI Align Pool     : [{pool_size}, {pool_size}]\n"
-            if mask_head.skip_keys:
-                summary_text += (f"  - Skips At Pool Size : backbone blocks "
-                                 f"{', '.join(key[len(SKIP_OUTPUT_PREFIX):] for key in mask_head.skip_keys)}\n")
-            summary_text += (f"  - Doublings          : {mask_head.number_upsamplings}, to [{upsampled_size}, "
-                             f"{upsampled_size}]\n")
-            if mask_head.fusion_block is not None:
-                summary_text += (f"  - Fusion Layers      : {mask_head.fusion_number_layers}, with "
-                                 f"{mask_head.fine_input_channels} channels of fine features\n")
+        # Optional columns only when a head reads backbone skips at its pool size, or when the heads of the levels
+        # fuse fine features or use modules in different ways
+        shows_pool_skips = any(mask_head.skip_keys for mask_head in level_heads.values())
+        shows_fusion = len(set(level_fusions)) > 1
+        shows_modules = len(set(level_modules)) > 1
 
+        # One row per level, the head running on the RoI Align grid of the proposals pooled from the level map
+        rows = []
+        for (level_name, mask_head), modules, fusion in zip(level_heads.items(), level_modules, level_fusions):
+            feature_map_size, pool_size = mask_head.feature_map_sizes[level_name], mask_head.roi_align_pool_size
+            upsampled_size, mask_size = mask_head.upsampled_size, mask_head.mask_size
+            row = [level_name, f"[{feature_map_size}, {feature_map_size}]",
+                   f"{mask_head.spatial_scales[level_name]:.4f}", f"[{pool_size}, {pool_size}]"]
+            if shows_pool_skips:
+                row.append(", ".join(key[len(SKIP_OUTPUT_PREFIX):] for key in mask_head.skip_keys) or "-")
+            row += [f"{mask_head.convolution_number_layers} × {mask_head.convolutional_block.output_channels}",
+                    f"{mask_head.number_upsamplings} → [{upsampled_size}, {upsampled_size}]"]
+            if shows_fusion:
+                row.append(fusion)
             # Masks resized bilinearly when the doublings fall short of the mask resolution
-            resize_note = "" if upsampled_size == mask_head.mask_size else ", resized bilinearly"
-            summary_text += f"  - Mask Size          : [{mask_head.mask_size}, {mask_head.mask_size}]{resize_note}\n"
-            summary_text += "  - Spatial Scale      : " + ", ".join(
-                f"{spatial_scale:.4f}" for spatial_scale in mask_head.spatial_scales.values()) + "\n\n"
-
-        console.print(Panel(summary_text.rstrip("\n"), title="[bold]Mask Architecture[/bold]", border_style="magenta"))
+            row.append(f"[{mask_size}, {mask_size}]" + ("" if upsampled_size == mask_size else ", resized"))
+            rows.append(row + [modules] if shows_modules else row)
+        column_names = (["Block", "Feature Map", "Spatial Scale", "RoI Align"]
+                        + (["Skips At Pool Size"] if shows_pool_skips else []) + ["Convolutions", "Doublings"]
+                        + (["Fusion Layers"] if shows_fusion else []) + ["Mask Size"]
+                        + (["Modules"] if shows_modules else []))
+        table = build_summary_table(column_names=column_names, rows=rows)
+        print_summary_panel(title="Mask Architecture", border_style="magenta", settings=settings, tables=[table])
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """

@@ -329,7 +329,7 @@ The split lines are the last readers of the manifests read once by `main()`, so 
 ```
 
 ### Step 2.14 — `print_summary()` / `view_input_batches()` / `restore_last_model()`
-The panels of the sequence labelling (temporal module `Output Features : 256`, head `Number Of Classes : 4`). The Export Sizes panel estimates the network alone, the GRU as one weighted operator (`sequence_classification_workflow.md`, Step 2.21); the decoder and ensembles are not estimated. With `view_input_images`, frames of wanted classes are captioned with their number and class, unselected frames with their number only (`get_frame_captions()`), and the panel starts with the frame of every wanted class (`get_sample_caption()`).
+The panels of the sequence labelling (temporal module with `Output Features` 256, head with `Classes` 4, as tables of one row). The Export Sizes panel estimates the network alone, the GRU as one weighted operator (`sequence_classification_workflow.md`, Step 2.21); the decoder and ensembles are not estimated. With `view_input_images`, frames of wanted classes are captioned with their number and class, unselected frames with their number only (`get_frame_captions()`), and the panel starts with the frame of every wanted class (`get_sample_caption()`).
 
 **Example: the captions of the first training sequence**
 ```text

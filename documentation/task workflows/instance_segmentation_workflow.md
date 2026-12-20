@@ -479,21 +479,20 @@ The split lines are the last reader of the parsed `labels.json` files. Right aft
 ```
 
 ### Step 2.16 — `print_summary()` / `print_receptive_field_summary()`
-The panels of DET (`object_detection_workflow.md`, Step 2.19) are followed by a **Mask Architecture** panel, one block per level. Finer inputs add their own lines to the mask panel. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
+The panels of DET (`object_detection_workflow.md`, Step 2.19) are followed by a **Mask Architecture** panel, one table row per level. The settings every mask head shares come first: normalization, upsampling, modules, the fine inputs (image branch, skips at the mask resolution) and the fusion layers. Backbone skips at the pool size add a column. A mask whose doublings stop short of the mask resolution reads `[28, 28], resized`. The Export Sizes panel follows (PyTorch, TorchScript, ONNX, TensorRT and checkpoint sizes).
 
-**Example output: the mask panel** (rebuilt on CPU with the current code, same as then)
+**Example output: the mask panel** (`configuration_example.yaml`, rebuilt on CPU)
 ```text
-╭───────────────────────────── Mask Architecture ──────────────────────────────╮
-│ Normalization Strategy: Batch                                                │
-│ Upsampling: Transposed                                                       │
-│ Mask Block 5                                                                 │
-│   - Modules            : Residual Shortcuts                                  │
-│   - Convolution Layers : 4                                                   │
-│   - RoI Align Pool     : [14, 14]                                            │
-│   - Doublings          : 1, to [28, 28]                                      │
-│   - Spatial Scale      : 0.0312                                              │
-│ ... Mask Blocks 6 and 7: Feature Map Size [8, 8], Spatial Scale 0.0156       │
-╰──────────────────────────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────── Mask Architecture ────────────────────────────────────────╮
+│ Normalization: Batch · Upsampling: Bilinear · Modules: Residual Shortcuts · Image Branch: RoI    │
+│ Align [28, 28] of the input, 5 × 32 convolutions · Fusion Layers: 1, on 32 fine channels ·       │
+│ Shared Head: Blocks 5, 6, 7                                                                      │
+│ Block   Feature Map   Spatial Scale   RoI Align   Convolutions   Doublings      Mask Size        │
+│ ─────────────────────────────────────────────────────────────────────────────────────────        │
+│ 5       [32, 32]      0.0312          [14, 14]    4 × 64         1 → [28, 28]   [28, 28]         │
+│ 6       [16, 16]      0.0156          [14, 14]    4 × 64         1 → [28, 28]   [28, 28]         │
+│ 7       [16, 16]      0.0156          [14, 14]    4 × 64         1 → [28, 28]   [28, 28]         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.17 — `view_input_batches()` → `get_input_sample_image()` → `overlay_instance_masks()`

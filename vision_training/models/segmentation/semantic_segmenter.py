@@ -8,7 +8,6 @@ inference_segmenter.py for the exports, which leave the deep supervision heads o
 
 import torch
 
-from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, Optional
 
@@ -19,7 +18,7 @@ from vision_training.models.backbones.backbone import build_backbone
 from vision_training.models.segmentation.segmentation_decoder import SegmentationDecoder
 from vision_training.models.task_model import TaskModel
 from vision_training.utilities.mask_morphology import compute_edge_distance_weights
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import build_summary_table, print_summary_panel
 
 
 class SemanticSegmenter(TaskModel):
@@ -195,33 +194,31 @@ class SemanticSegmenter(TaskModel):
         number_bottleneck_poolings = number_blocks if self.backbone.convolution_blocks[-1].add_pooling else \
             number_blocks - 1
         bottleneck_size = input_image_size // 2 ** number_bottleneck_poolings
-        # The decoder settings and the bottleneck, then the skip connection and output of every level
-        summary_text = (f"[bold]Upsampling[/bold]    : {self.segmentation_decoder.upsampling}\n"
-                        f"[bold]Normalization[/bold] : {self.segmentation_decoder.feature_map_normalization}\n"
-                        f"[bold]Bottleneck[/bold]    : {bottleneck_size}x{bottleneck_size}x"
-                        f"{self.backbone.convolution_blocks[-1].output_channels}\n\n")
-        for level_key, convolution_block in self.segmentation_decoder.convolution_blocks.items():
-            level_size = input_image_size // 2 ** (int(level_key) - 1)
-            summary_text += (f"[bold] - Level Of Block {level_key}[/bold]\n"
-                             f"   - Skip Connection : {level_size}x{level_size}x"
-                             f"{self.segmentation_decoder.skip_channels[level_key]}\n"
-                             f"   - Convolutions    : {convolution_block.number_layers} x "
-                             f"{convolution_block.output_channels} channels\n"
-                             f"   - Output          : {level_size}x{level_size}x"
-                             f"{convolution_block.output_channels}\n\n")
-        # The head gives the class logits at the input resolution
-        summary_text += (f"[bold]Head Dropout Rate[/bold] : {self.decoder_configuration['dropout_rate']}\n"
-                         f"[bold]Class Logits[/bold]      : {input_image_size}x{input_image_size}x"
-                         f"{self.number_classes}")
+        # The decoder settings, the bottleneck and the class logits of the head on one line
+        settings = {"Upsampling": self.segmentation_decoder.upsampling,
+                    "Normalization": self.segmentation_decoder.feature_map_normalization,
+                    "Bottleneck": f"{bottleneck_size}x{bottleneck_size}x"
+                                  f"{self.backbone.convolution_blocks[-1].output_channels}",
+                    "Head Dropout Rate": str(self.decoder_configuration["dropout_rate"]),
+                    "Class Logits": f"{input_image_size}x{input_image_size}x{self.number_classes}"}
 
         # Training-only heads of the intermediate levels, with the weight of their losses
         if len(self.deep_supervision_heads) > 0:
-            summary_text += "\n[bold]Deep Supervision[/bold]  : " + ", ".join(
+            settings["Deep Supervision"] = ", ".join(
                 f"level of block {level_key} x {level_weight:g}"
                 for level_key, level_weight in self.deep_supervision_weights.items())
-        create_terminal_console(width=80).print(Panel(summary_text,
-                                                      title="[bold]Segmentation Decoder And Head[/bold]",
-                                                      border_style="green"))
+
+        # One row per decoder level: the skip connection it reads, its convolutions and its output
+        rows = []
+        for level_key, convolution_block in self.segmentation_decoder.convolution_blocks.items():
+            level_size = input_image_size // 2 ** (int(level_key) - 1)
+            rows.append([level_key, f"{level_size}x{level_size}x{self.segmentation_decoder.skip_channels[level_key]}",
+                         f"{convolution_block.number_layers} × {convolution_block.output_channels}",
+                         f"{level_size}x{level_size}x{convolution_block.output_channels}"])
+        table = build_summary_table(column_names=["Level Of Block", "Skip Connection", "Convolutions", "Output"],
+                                    rows=rows)
+        print_summary_panel(title="Segmentation Decoder And Head", border_style="green", settings=settings,
+                            tables=[table])
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """

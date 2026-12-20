@@ -343,24 +343,21 @@ The head is a `Dropout2d` (built even at rate 0, so weight names do not depend o
 Here the head is `Dropout2d(p=0.0)` then `Conv2d(16, 10, kernel_size=(1, 1))`.
 
 ### Step 2.17 — the decoder panel of `print_summary()`
-So that one can check the last level reaches the input resolution, the segmenter adds a panel: the bottleneck, each level's skip, convolutions and output, the head dropout and the class logits.
+So that one can check the last level reaches the input resolution, the segmenter adds a panel: the decoder settings, the bottleneck, the head dropout and the class logits on one line, then one table row per level with its skip, convolutions and output.
 
-**Example output** (shortened)
+**Example output** (`configuration_synthetic_shapes.yaml`, 36 classes with the background)
 ```text
-╭─────────────────────── Segmentation Decoder And Head ────────────────────────╮
-│ Upsampling    : transposed                                                   │
-│ Normalization : batch                                                        │
-│ Bottleneck    : 16x16x128                                                    │
-│  - Level Of Block 5                                                          │
-│    - Skip Connection : 32x32x64                                              │
-│    - Convolutions    : 2 x 64 channels                                       │
-│    - Output          : 32x32x64                                              │
-│  ...                                                                         │
-│  - Level Of Block 1                                                          │
-│    - Output          : 512x512x16                                            │
-│ Head Dropout Rate : 0.0                                                      │
-│ Class Logits      : 512x512x10                                               │
-╰──────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────────── Segmentation Decoder And Head ──────────────────────────────────╮
+│ Upsampling: transposed · Normalization: batch · Bottleneck: 16x16x128 · Head Dropout Rate: 0.0 · │
+│ Class Logits: 512x512x36                                                                         │
+│ Level Of Block   Skip Connection   Convolutions   Output                                         │
+│ ────────────────────────────────────────────────────────────                                     │
+│ 5                32x32x64          2 × 64         32x32x64                                       │
+│ 4                64x64x64          2 × 64         64x64x64                                       │
+│ 3                128x128x32        2 × 32         128x128x32                                     │
+│ 2                256x256x32        2 × 32         256x256x32                                     │
+│ 1                512x512x16        1 × 16         512x512x16                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ### Step 2.18 — `compute_class_weights()` (→ `get_class_pixel_counts()`)

@@ -6,20 +6,20 @@ self-supervised training: the backbone, not the head, initialises the other task
 
 import torch
 
-from rich.panel import Panel
 from torch import nn
 from typing import Any, Dict, List
 
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
-from vision_training.utilities.os_utilities import create_terminal_console
+from vision_training.utilities.console_tables import format_grouped_number, print_settings_panel
 
 
 def print_projection_head_summary(head_configuration: Dict[str, Any], input_features: int) -> None:
     """
     Prints the projection head settings in the architecture summary of the self-supervised model at the start of a
-    run: pooling, size of the representation, layers with the embedding size last, normalization of the hidden layers
-    (with its momentum for the batch normalization) and the self-supervised method with its setting.
+    run, as a table of one row: pooling, size of the representation, layers with the embedding size last,
+    normalization of the hidden layers (with its momentum for the batch normalization) and the self-supervised method
+    with its setting.
 
     Args:
         head_configuration (Dict[str, Any]): The 'ProjectionHead' section.
@@ -36,14 +36,13 @@ def print_projection_head_summary(head_configuration: Dict[str, Any], input_feat
         method_text = f"simclr (temperature {head_configuration['simclr']['temperature']})"
     else:
         method_text = f"barlow_twins (off-diagonal weight {head_configuration['barlow_twins']['off_diagonal_weight']})"
-    summary_text = (f"[bold]Global Pooling[/bold]       : {head_configuration['global_pooling']}\n"
-                    f"[bold]Representation Size[/bold]  : {input_features}\n"
-                    f"[bold]Layers[/bold]               : {head_configuration['fully_connected']}\n"
-                    f"[bold]Normalization[/bold]        : {normalization_text}\n"
-                    f"[bold]Embedding Size[/bold]       : {head_configuration['fully_connected'][-1]}\n"
-                    f"[bold]Method[/bold]               : {method_text}")
-    create_terminal_console(width=80).print(Panel(renderable=summary_text, title="[bold]Projection Head[/bold]",
-                                                  border_style="green"))
+    print_settings_panel(title="Projection Head", border_style="green",
+                         settings={"Global Pooling": head_configuration["global_pooling"],
+                                   "Representation Size": format_grouped_number(value=input_features),
+                                   "Layers": str(head_configuration["fully_connected"]),
+                                   "Normalization": normalization_text,
+                                   "Embedding Size": str(head_configuration["fully_connected"][-1]),
+                                   "Method": method_text})
 
 
 class ProjectionHead(nn.Module):

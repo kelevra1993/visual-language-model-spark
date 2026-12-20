@@ -1,12 +1,14 @@
 """
 Shared helpers of the model tests: checking an nn.Module method against reference outputs, creating deterministic
 tensors and building the small seeded detector (or instance segmenter) used by the detector baseline, inference and
-instance segmentation tests, and the weighted centroid with which the data tests check that the resized and augmented
-masks stay aligned with their images.
+instance segmentation tests, the weighted centroid with which the data tests check that the resized and augmented
+masks stay aligned with their images, and the readers of the console output (escape sequences removed, rows of the
+launch panels).
 """
 
 import copy
 import os
+import re
 import torch
 from torch import nn
 from typing import Any, List, Dict, Union, Optional, Tuple
@@ -15,6 +17,46 @@ from pathlib import Path
 from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.models.instance_segmentation.instance_segmenter import InstanceSegmenter
 from tests.fixtures.configuration_fixtures import get_detection_model_configuration
+
+# Colour codes and opening or closing terminal hyperlinks of the console lines, removed before a line is read
+CONSOLE_CODE_PATTERN = r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\"
+
+# Row of a launch panel table: a panel border, then the block, level or stage number in the first column
+PANEL_ROW_PATTERN = r"^│ (\d+) "
+
+
+def strip_console_codes(text: str) -> str:
+    """
+    Removes the colour codes and the terminal hyperlinks of the console output (print_color, format_path_link, the
+    rich panels), so that a test reads the line as plain text, the label of every link kept.
+
+    Args:
+        text (str): The captured console output.
+
+    Returns:
+        str: The output without escape sequences.
+    """
+    return re.sub(pattern=CONSOLE_CODE_PATTERN, repl="", string=text)
+
+
+def read_panel_rows(console_output: str) -> List[List[str]]:
+    """
+    Reads the rows of the tables of the launch panels printed by the model summaries (one row per block, level or
+    stage), each row split into its cells, the cells being separated by at least two spaces, so that a test checks the
+    values under their columns. A wrapped settings line starting with a number holds one cell and is left out.
+
+    Args:
+        console_output (str): The captured console output of the printed panels.
+
+    Returns:
+        List[List[str]]: The cells of every numbered row, in the order of the output.
+    """
+    rows = []
+    for line in strip_console_codes(text=console_output).splitlines():
+        cells = re.split(pattern=r" {2,}", string=line.strip("│ ").strip())
+        if re.match(pattern=PANEL_ROW_PATTERN, string=line) and len(cells) > 1:
+            rows.append(cells)
+    return rows
 
 
 def check_nn_module_method(module: nn.Module, simple_input_dictionary: Dict[str, torch.Tensor],
