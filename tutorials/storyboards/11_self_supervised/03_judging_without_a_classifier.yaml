@@ -224,7 +224,7 @@ scenes:
       - "Next to the model, the export also writes the input contract of the run: how a photo is resized, padded and laid out before the encoder takes it."
       - "The projection head is not in the graph: the export serves the representation, for similarity searches and nearest neighbour classifications."
       - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the PyTorch weights, the TorchScript and ONNX files and the engines all leave the head out, only the checkpoint keeping it to resume."
-      - "When the goal is to start another task from this backbone, give the run folder as the experiment folder of its backbone pre-trained settings; its modules and normalization must be those of this run, its blocks the same, the first of them, or them followed by new random blocks, and only the backbone is loaded."
+      - "When the goal is to start another task from this backbone, give the run folder as the experiment folder of its backbone pre-trained settings; with the same modules and normalization, it loads the blocks of this run, the first of them, or them followed by new random blocks, attention blocks included, and nothing but the backbone."
       - "In a deeper backbone, freezing, the fixed normalization parameters and the learning rate multiplier cover only the blocks loaded from this run, the new blocks learning at the learning rate of the new run."
 
   - kind: text_panel
