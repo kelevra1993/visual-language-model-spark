@@ -888,8 +888,8 @@ def find_star_image(run_configuration: Dict[str, Any]) -> Path:
     """
     Finds the test star of the model figures in the test split of the classification run, the image whose feature
     maps, gates, logits and probabilities the videos show, and checks in the labels.json of that split that it is a
-    star, so that a dataset generated again (its images drawn without a seed, the same file names holding other shapes)
-    stops the build instead of narrating another shape as the test star.
+    star, so that a dataset generated again (the images of the run were drawn without a seed, before --seed, the same
+    file names then holding other shapes) stops the build instead of narrating another shape as the test star.
 
     Args:
         run_configuration (Dict[str, Any]): The saved configuration of the classification run.
