@@ -353,10 +353,10 @@ scenes:
     source:
       file: vision_training/trainers/detection_trainer.py
       function: DetectionTrainer.forward_distillation_pass
-      start: "detection_stages = self.model.forward_detection_stages"
+      start: "detection_stages = self\\.training_model\\("
       end: "temperature=self.distillation_configuration"
     highlights:
-      - {match: "detection_stages = self.model.forward_detection_stages|ground_truth_bounding_boxes=bounding_boxes", sentences: [0]}
+      - {match: "method_name=\"forward_detection_stages\"|ground_truth_bounding_boxes=bounding_boxes", sentences: [0]}
       - {match: "classify_proposals|feature_maps=teacher_stages", sentences: [1, 2]}
       - {match: "compute_distillation_loss|student_logits=", sentences: [3]}
     narration:
