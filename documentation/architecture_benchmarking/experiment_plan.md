@@ -442,7 +442,7 @@ In case you consider ConvNeXt blocks ("A ConvNet for the 2020s") for the backbon
 - **Change:** `Backbone.modules.convnext` replaced blocks 3 to 6 by ConvNeXt blocks (7.91 M backbone parameters against 8.36 M), every other setting being the one of run_37.
 - **Dataset:** the synthetic shapes now have 35 classes, so these accuracies are not comparable with the earlier stages (chance is 0.0286).
 - **Training:** batch 128 for 4,000 iterations, the same 512,000 images as the other stages.
-- **Launch folders:** `hyperparameter_experiments/convnext_comparison/`. These launches are not in `results.csv` and have no figure.
+- **Launch folders:** `hyperparameter_experiments/convnext_comparison/`, deleted on 2026-12-20 with its runs. These launches are not in `results.csv` and have no figure.
 
 Test accuracy of the trained weights, and of the averaged weights (EMA) for the means:
 
