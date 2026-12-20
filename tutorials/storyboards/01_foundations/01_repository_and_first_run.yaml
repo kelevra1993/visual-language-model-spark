@@ -126,7 +126,7 @@ scenes:
       - {role: command, text: "uv sync"}
       - {role: comment, text: "# Absolute DATA_ROOT and EXPERIMENTS_ROOT written once in .env"}
       - {role: command, text: "cp .env.example .env"}
-      - {role: comment, text: "# Synthetic data set under DATA_ROOT (--quick for small splits, --task=all for all)"}
+      - {role: comment, text: "# Synthetic data set under DATA_ROOT (--quick for small splits, --task=all for all, --seed)"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification"}
       - {role: comment, text: "# A training: its only argument is the path of its configuration"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/classification/configuration_synthetic_shapes.yaml\""}
@@ -135,6 +135,7 @@ scenes:
       - "The tracked configurations write their folders with data root and experiments root placeholders, replaced from the environment file copied from its example."
       - "Only that file is read, never shell variables, and its paths must be absolute; a configuration written with literal paths never reads it."
       - "Say you want to try a task before any data is at hand: the synthetic data set script draws shapes under the data root, with quick for small splits and all for every task."
+      - "Its draws follow a fixed seed unless you give another one, so a deleted data set can be generated again file for file."
       - "The training takes a single argument, the path of its configuration file, and that file defines the run."
 
   - kind: terminal
