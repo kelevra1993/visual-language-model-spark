@@ -12,6 +12,7 @@
   - [The Test Split](#the-test-split)
 - [Starting Values](#starting-values)
 - [Stages](#stages)
+- [Launches](#launches)
 - [Not Planned](#not-planned)
 
 ## Strategy
@@ -30,7 +31,7 @@ So that the stages read like those of the detection and instance segmentation be
 
 For every launch to see the same data and be judged the same way, these settings stay fixed (the user's choices of 2026-11-20, the image size, batch, iterations, learning rate schedule and evaluation interval changed on 2026-12-21 for the DGX Spark):
 
-- `number_iterations` 10,000 with `batch_size` 64 images of 512 pixels (`Data.image_settings.size`, the size of the dataset, so no resize; 640,000 images, 2.6 passes over the 250,000 training images), 64 rather than 128 as the user chose on 2026-12-21; the GPU memory, measured on the Spark with one training step (bfloat16 forward pass, backward pass, Adam step, moving average) and one float32 evaluation pass at batches of 2 to 32 test images, grows by 0.47 GiB per image, so a batch of 64 should take about 30.4 GiB at the training step and 31.0 GiB at the evaluation (60.7 and 62.0 GiB for 128), plus about 5 GiB on the processor side, which stage 0 checks;
+- `number_iterations` 10,000 with `batch_size` 64 images of 384 pixels (`Data.image_settings.size`, the 512 pixel images resized when loaded; 640,000 images, 2.6 passes over the 250,000 training images), the batch and size chosen by the user on 2026-12-21; at 512 pixels the GPU memory, measured on the Spark with one training step (bfloat16 forward pass, backward pass, Adam step, moving average) and one float32 evaluation pass at batches of 2 to 32 test images, grows by 0.47 GiB per image (about 31 GiB for 64 images, 62 GiB for 128), and `run_1` at 384 pixels takes 18.0 GiB on the GPU (`nvidia-smi`);
 - a constant learning rate from the first iteration (`learning_rate_schedule` "constant", `warmup_iterations` 0), as in the earlier benchmarks;
 - the channels capped by the user: at most 16 at the start, then 32 and 64, at most 128 anywhere and never 256, so `HRNet.base_width` 16 with four branches (16, 32, 64, 128 channels at strides 4, 8, 16, 32), not tested;
 - one evaluation every 500 iterations (`weight_saving_iterations` 500, `intermediate_weight_saving_iterations` 0), 20 per launch, on the test split as fixed below, and no validation evaluation (`validation_iteration_ratio` 0);
@@ -60,7 +61,7 @@ The tutorials read the older `synthetic_shapes` dataset, not this one, so the cu
 
 ## Starting Values
 
-`run-1.yaml` (written on 2026-12-21, run name `KPT_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x64_HRSE-HRRES-HRBN-HR16.1.4.3x2_K243-KH128-HH_MC33`) takes the values of `configuration_synthetic_shapes.yaml`, those of the tutorial run (87.59 % at 6,000 on 1,024 test images, large objects 81.28 % against 93.83 % for the medium ones), with the fixed settings above and the agreed architecture:
+`run-1.yaml` (written on 2026-12-21, run name `KPT_IN-KAR-384_SE-RES-BN-B1x16.2x32.2x64_HRSE-HRRES-HRBN-HR16.1.4.3x2_K243-KH128-HH_MC33`) takes the values of `configuration_synthetic_shapes.yaml`, those of the tutorial run (87.59 % at 6,000 on 1,024 test images, large objects 81.28 % against 93.83 % for the medium ones), with the fixed settings above and the agreed architecture:
 
 | Parameter | Value |
 |---|---|
@@ -88,6 +89,15 @@ So that the order and the reason of every stage are seen at once, the table list
 
 The time of a pair, 640,000 training images and 20 evaluations of the test split per launch, is measured by stage 0 on the DGX Spark before the other stages are planned in time; stage 0b only evaluates saved checkpoints.
 
+## Launches
+
+To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
+
+| Launch | Stage | Configuration | Started | Notes |
+|---|---|---|---|---|
+| `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; about 2.85 seconds per iteration over its first 223 iterations, while three other trainings shared the GPU |
+| `run_2` | 0, B | `run-1.yaml` (folder `run_2`) | not yet | After the user has seen the results of `run_1` |
+
 ## Not Planned
 
 In case a later benchmark wants them, these were left out:
@@ -95,6 +105,6 @@ In case a later benchmark wants them, these were left out:
 - The HRNet width: fixed at 16 by the channel cap of the user (branches 16 to 128).
 - The HRNet depth: part of the architecture agreed before stage 0.
 - The left-right and up-down flips: the code moves keypoints without renaming them (Fixed Settings), and renaming them would need the left and right keypoints of every shape, which neither the code nor the dataset describes.
-- An image size other than the 512 pixels of the dataset: it would change the images seen and the time of a pair together.
+- Another image size: it would change the images seen and the time of a pair together.
 - A top-down model (detector then one keypoint head per box): another architecture, not a hyperparameter of this one.
 - Sub-pixel decoding of the heatmap peaks: already in the code, every peak moved within its cell by a parabola fitted to the log-heatmap at the peak and its two neighbours on each axis (`compute_peak_offsets` of `vision_training/models/keypoints/keypoint_detector.py`).
