@@ -63,12 +63,12 @@ The tutorials read the older `synthetic_shapes` dataset, not this one, so cuttin
 
 ## Starting Values
 
-Before stage 0 is launched, `run-1.yaml` takes the values of `configuration_synthetic_shapes.yaml`, those of the tutorial run (87.59 % at 6,000 on 1,024 test images, large objects 81.28 % against 93.83 % for the medium ones), with the fixed settings above and the agreed architecture:
+`run-1.yaml` (written on 2026-12-21, run name `KPT_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x64_HRSE-HRRES-HRBN-HR16.1.4.3x2_K243-KH128-HH_MC33`) takes the values of `configuration_synthetic_shapes.yaml`, those of the tutorial run (87.59 % at 6,000 on 1,024 test images, large objects 81.28 % against 93.83 % for the medium ones), with the fixed settings above and the agreed architecture:
 
 | Parameter | Value |
 |---|---|
 | `learning_rate` | 1e-3 |
-| `HRNet` | `base_width` 16 (branches 16, 32, 64, 128), `modules_per_stage` [1, 2, 2] and `blocks_per_branch` 2, those of `configuration_synthetic_shapes.yaml`, agreed with the user on 2026-12-18; to be made slightly larger, as the user asked on 2026-12-21, before `run-1.yaml` is written |
+| `HRNet` | `base_width` 16 (branches 16, 32, 64, 128), `modules_per_stage` [1, 4, 3] (the module counts of HRNet-W32, 8 exchange modules instead of the 5 of `configuration_synthetic_shapes.yaml`) and `blocks_per_branch` 2, chosen by the user on 2026-12-21 to make the network slightly larger: 4.56 M parameters instead of 2.98 M with the head below |
 | `KeypointHead.higher_resolution` | True (heatmaps at stride 2 averaged with those at stride 4) |
 | `KeypointHead.hidden_width` | 128 |
 | `KeypointHead.heatmap_sigma` | 2 cells |
