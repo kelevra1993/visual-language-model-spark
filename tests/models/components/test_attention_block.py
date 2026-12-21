@@ -4,7 +4,8 @@ Backbone with 'modules.attention_starting_block', section 5 of documentation/imp
 the pre-normalization encoder layer of ViT and timm, the position convolution of CPVT and Twins, the blocks replacing
 the convolution blocks from the starting block, the outputs read by the heads at any map size, the receptive field and
 the summary, the starting weights kept by the He initialisation, the position convolution left out of the weight
-decay, the layers converted by the FP16 export, and the refused settings.
+decay, the layers converted by the FP16 export, the refused settings, and the mask token of the DINO method of the
+self-supervised task, which replaces the hidden tokens at the entrance of the first attention block.
 """
 
 import pytest
@@ -348,3 +349,122 @@ def test_backbone_refuses_attention_blocks_it_cannot_build() -> None:
     with pytest.raises(expected_exception=ValueError, match="multiple of 32"):
         AttentionBlock(input_channels=8, output_channels=8, number_layers=1, input_size=4, add_pooling=True,
                        device=DEVICE, dtype=DTYPE)
+
+
+def test_mask_token_replaces_the_hidden_tokens_of_an_attention_block() -> None:
+    """
+    Verifies the token masks of an attention block: the output with masks equals the output of the block on a map
+    whose hidden positions hold the mask token, masks hiding nothing leave the output unchanged, and the gradient of
+    the output reaches the mask token.
+    """
+    torch.manual_seed(seed=0)
+    block = AttentionBlock(input_channels=32, output_channels=32, number_layers=2, input_size=4, add_pooling=False,
+                           device=DEVICE, dtype=DTYPE)
+    feature_map = torch.randn(size=(2, 32, 4, 4))
+    mask_token = torch.randn(size=(32,), requires_grad=True)
+    token_masks = torch.zeros(size=(2, 4, 4), dtype=torch.bool)
+    token_masks[0, 1, 2] = True
+    token_masks[1, 0, :] = True
+
+    # Map whose hidden positions hold the mask token, the block having no channel projection
+    replaced_map = torch.where(condition=token_masks.unsqueeze(dim=1), input=mask_token.detach().reshape(1, 32, 1, 1),
+                               other=feature_map)
+    masked_output = block.compute_layers(input_tensor=feature_map, token_masks=token_masks, mask_token=mask_token)
+    unmasked_output = block.compute_layers(input_tensor=feature_map)
+
+    assert torch.allclose(input=masked_output, other=block.compute_layers(input_tensor=replaced_map), atol=1e-6)
+    assert not torch.allclose(input=masked_output, other=unmasked_output, atol=1e-3)
+    assert torch.equal(block.compute_layers(input_tensor=feature_map, token_masks=torch.zeros_like(input=token_masks),
+                                            mask_token=mask_token), unmasked_output)
+
+    masked_output.sum().backward()
+    assert mask_token.grad is not None and float(mask_token.grad.abs().sum()) > 0.0
+
+
+def test_mask_token_enters_after_the_channel_projection() -> None:
+    """
+    Verifies that a block changing its channels replaces the hidden tokens after its 1x1 projection: the mask token
+    has the output channels of the block, and the output does not depend on the input at the hidden positions.
+    """
+    torch.manual_seed(seed=0)
+    block = AttentionBlock(input_channels=16, output_channels=32, number_layers=1, input_size=4, add_pooling=False,
+                           device=DEVICE, dtype=DTYPE)
+    feature_map = torch.randn(size=(1, 16, 4, 4))
+    other_map = feature_map.clone()
+    other_map[0, :, 2, 3] = 5.0
+    mask_token = torch.randn(size=(32,))
+    token_masks = torch.zeros(size=(1, 4, 4), dtype=torch.bool)
+    token_masks[0, 2, 3] = True
+
+    masked_output = block.compute_layers(input_tensor=feature_map, token_masks=token_masks, mask_token=mask_token)
+    other_output = block.compute_layers(input_tensor=other_map, token_masks=token_masks, mask_token=mask_token)
+
+    assert torch.allclose(input=masked_output, other=other_output, atol=1e-6)
+    assert not torch.allclose(input=block.compute_layers(input_tensor=feature_map),
+                              other=block.compute_layers(input_tensor=other_map), atol=1e-3)
+
+
+def test_backbone_hides_the_masked_positions_from_its_first_attention_block() -> None:
+    """
+    Verifies the token masks of the backbone, given at the resolution of its final map: block 4 of the test backbone
+    receives an 8x8 map and block 5 a 4x4 one, so a hidden position of the 4x4 final map hides the 2x2 tokens of
+    block 4 that the pooling merges into it. The output equals the blocks run by hand with the enlarged masks, masks
+    hiding nothing give the output without masks, and the mask token has the channels of block 4.
+    """
+    backbone = build_attention_backbone(skip_block_indices=[]).eval()
+    images = torch.rand(size=(2, 3, 64, 64)) * 255.0
+    mask_token = torch.randn(size=(backbone.get_mask_token_channels(),))
+    token_masks = torch.zeros(size=(2, 4, 4), dtype=torch.bool)
+    token_masks[0, 1, 2] = True
+    token_masks[1, 3, 0] = True
+
+    # Blocks run by hand, the masks enlarged to the 8x8 map of block 4
+    with torch.no_grad():
+        current_tensor = backbone.input_normalizer(input_tensor=images)
+        for block in backbone.convolution_blocks[:3]:
+            current_tensor = block(input_tensor=current_tensor)
+        enlarged_masks = token_masks.repeat_interleave(repeats=2, dim=1).repeat_interleave(repeats=2, dim=2)
+        current_tensor = backbone.convolution_blocks[3].apply_pooling(
+            input_tensor=backbone.convolution_blocks[3].compute_layers(
+                input_tensor=current_tensor, token_masks=enlarged_masks, mask_token=mask_token))
+        expected_map = backbone.convolution_blocks[4](input_tensor=current_tensor)
+
+        masked_map, _ = backbone(input_tensor=images, token_masks=token_masks, mask_token=mask_token)
+        unmasked_map, _ = backbone(input_tensor=images)
+        empty_masks_map, _ = backbone(input_tensor=images, token_masks=torch.zeros_like(input=token_masks),
+                                      mask_token=mask_token)
+
+    assert backbone.get_mask_token_channels() == 32
+    assert enlarged_masks.shape == (2, 8, 8) and int(enlarged_masks.sum()) == 8
+    assert torch.allclose(input=masked_map, other=expected_map, atol=1e-6)
+    assert not torch.allclose(input=masked_map, other=unmasked_map, atol=1e-3)
+    assert torch.equal(empty_masks_map, unmasked_map)
+
+
+def test_token_masks_refuse_missing_token_wrong_shape_and_convolution_backbones() -> None:
+    """
+    Verifies the errors of the token masks: masks without the mask token, masks of another size than the map of the
+    block, and masks given to a backbone without attention blocks, which also has no mask token size.
+    """
+    torch.manual_seed(seed=0)
+    block = AttentionBlock(input_channels=32, output_channels=32, number_layers=1, input_size=4, add_pooling=False,
+                           device=DEVICE, dtype=DTYPE)
+    feature_map = torch.randn(size=(2, 32, 4, 4))
+    with pytest.raises(ValueError, match="need the mask token"):
+        block.compute_layers(input_tensor=feature_map, token_masks=torch.zeros(size=(2, 4, 4), dtype=torch.bool))
+    with pytest.raises(ValueError, match=r"\(2, 4, 4\), got \(2, 2, 2\)"):
+        block.compute_layers(input_tensor=feature_map, token_masks=torch.zeros(size=(2, 2, 2), dtype=torch.bool),
+                             mask_token=torch.zeros(size=(32,)))
+
+    # Backbone of convolution blocks only
+    convolution_backbone = Backbone(
+        input_channels=3, convolutions=TEST_CONVOLUTIONS,
+        modules={**ATTENTION_MODULES, "attention_starting_block": None},
+        last_max_pooling=False, normalization=TEST_NORMALIZATION, detection_convolution_block_indices=[4, 5],
+        input_image_size=64, device=DEVICE, dtype=DTYPE, skip_block_indices=[])
+    with pytest.raises(ValueError, match="attention_starting_block"):
+        convolution_backbone(input_tensor=torch.zeros(size=(1, 3, 64, 64)),
+                             token_masks=torch.zeros(size=(1, 4, 4), dtype=torch.bool),
+                             mask_token=torch.zeros(size=(32,)))
+    with pytest.raises(ValueError, match="attention_starting_block"):
+        convolution_backbone.get_mask_token_channels()

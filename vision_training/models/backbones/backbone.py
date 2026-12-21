@@ -9,6 +9,7 @@ the skip outputs from the detection block outputs before the neck.
 
 import torch
 from torch import nn
+from torch.nn import functional as torch_functional
 from typing import Dict, Any, List, Optional, Tuple
 
 from vision_training.core.contracts import SequenceGrouping
@@ -198,13 +199,16 @@ class Backbone(nn.Module):
                 current_feature_map_size //= 2
 
     def forward(self, input_tensor: torch.Tensor, sequence_grouping: Optional[SequenceGrouping] = None,
-                return_pre_pooling_outputs: bool = False) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+                return_pre_pooling_outputs: bool = False, token_masks: Optional[torch.Tensor] = None,
+                mask_token: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """
         Processes the input tensor through the sequence of convolution blocks, keeping the intermediate feature maps
         read by the task heads: the outputs of the detection blocks (after their pooling) for the detector, with the
         skip outputs of the mask heads ('skip_0' the normalized input image, 'skip_<b>' block b before its pooling),
         or the output of every block before its pooling for the segmentation decoder, whose skip connections start at
-        the input resolution.
+        the input resolution. For the student of the DINO method of the self-supervised task, the positions of the
+        final map given by the token masks are hidden from the attention blocks: the mask token replaces their tokens
+        at the entrance of the first attention block, the convolution blocks before it still reading the whole image.
 
         Args:
             input_tensor (torch.Tensor): The input image tensor to be processed of shape [Batch, Channels, Height,
@@ -213,13 +217,25 @@ class Backbone(nn.Module):
                 encoder of the sequence models to the sequence normalization layers, or None for a batch of images.
             return_pre_pooling_outputs (bool): True to keep the output of every block before its pooling, block b
                 being at 1 / 2**(b-1) of the input resolution, instead of the outputs of the detection blocks.
+            token_masks (Optional[torch.Tensor]): The [Batch, Final_Height, Final_Width] boolean masks of the
+                positions of the final feature map hidden from the attention blocks, True for a hidden position, or
+                None to hide none. Defaults to None.
+            mask_token (Optional[torch.Tensor]): The vector replacing the hidden tokens, with the channels of the first
+                attention block (get_mask_token_channels), required with the masks. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Dict[str, torch.Tensor]]: A tuple containing:
                 - The final resulting feature map of shape [Batch, Out_Channels, Final_Height, Final_Width]
                 - A dictionary mapping block indices to intermediate feature maps of shape [Batch, Channels, H, W],
                   with the skip outputs under their 'skip_' keys (split_skip_outputs separates them).
+
+        Raises:
+            ValueError: If token masks are given to a backbone without attention blocks.
         """
+        if token_masks is not None and self.attention_starting_block is None:
+            raise ValueError("Token masks hide tokens from the attention blocks: the backbone needs "
+                             "'attention_starting_block'.")
+
         # Normalize the raw input images, then use them as the starting tensor of the feature extraction path
         current_tensor = self.input_normalizer(input_tensor=input_tensor)
 
@@ -230,7 +246,18 @@ class Backbone(nn.Module):
 
         # Iterate through each convolution block and sequentially process the feature map, its layers then its pooling
         for block_index, block in enumerate(self.convolution_blocks, start=1):
-            pre_pooling_tensor = block.compute_layers(input_tensor=current_tensor, sequence_grouping=sequence_grouping)
+            if token_masks is not None and block_index == self.attention_starting_block:
+                # The masks of the final map enlarged to the map of the first attention block, each hidden position
+                # covering the tokens the later poolings merge into it
+                block_masks = torch_functional.interpolate(
+                    input=token_masks.unsqueeze(dim=1).to(dtype=current_tensor.dtype),
+                    size=(current_tensor.shape[2], current_tensor.shape[3]), mode="nearest").squeeze(dim=1) > 0.5
+                pre_pooling_tensor = block.compute_layers(input_tensor=current_tensor,
+                                                          sequence_grouping=sequence_grouping,
+                                                          token_masks=block_masks, mask_token=mask_token)
+            else:
+                pre_pooling_tensor = block.compute_layers(input_tensor=current_tensor,
+                                                          sequence_grouping=sequence_grouping)
             current_tensor = block.apply_pooling(input_tensor=pre_pooling_tensor)
 
             # Keep every block output before its pooling, or only the outputs of the detection blocks
@@ -244,6 +271,22 @@ class Backbone(nn.Module):
                 output_tensor_dictionary[f"{SKIP_OUTPUT_PREFIX}{block_index}"] = pre_pooling_tensor
 
         return current_tensor, output_tensor_dictionary
+
+    def get_mask_token_channels(self) -> int:
+        """
+        Gives the size of the mask token of the DINO method of the self-supervised task, which replaces the hidden
+        tokens at the entrance of the first attention block (forward): the channels of that block.
+
+        Returns:
+            int: The channels of the first attention block.
+
+        Raises:
+            ValueError: If the backbone has no attention block.
+        """
+        if self.attention_starting_block is None:
+            raise ValueError("The mask token enters at the first attention block: the backbone needs "
+                             "'attention_starting_block'.")
+        return self.convolution_blocks[self.attention_starting_block - 1].output_channels
 
     def print_summary(self) -> None:
         """

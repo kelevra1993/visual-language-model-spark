@@ -258,20 +258,30 @@ class AttentionBlock(nn.Module):
         return self.apply_pooling(input_tensor=self.compute_layers(input_tensor=input_tensor,
                                                                    sequence_grouping=sequence_grouping))
 
-    def compute_layers(self, input_tensor: torch.Tensor,
-                       sequence_grouping: Optional[SequenceGrouping] = None) -> torch.Tensor:
+    def compute_layers(self, input_tensor: torch.Tensor, sequence_grouping: Optional[SequenceGrouping] = None,
+                       token_masks: Optional[torch.Tensor] = None,
+                       mask_token: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
         Runs the channel projection, the attention layers with the position convolution and the output normalization,
         the output before the pooling being the skip connection of the segmentation decoder and a detection level
-        before its pooling.
+        before its pooling. The DINO method of the self-supervised task hides tokens from its student here: at the
+        masked positions, the mask token takes the place of the token before the first attention layer, so that the
+        layers must tell what was there from the surrounding tokens.
 
         Args:
             input_tensor (torch.Tensor): The [Batch, Channels, Height, Width] input feature map.
             sequence_grouping (Optional[SequenceGrouping]): The sequences of the frames of the batch, unused by the
                 layer normalizations of the block, taken for the interface of the ConvolutionBlock.
+            token_masks (Optional[torch.Tensor]): The [Batch, Height, Width] boolean masks of the positions of the map
+                hidden from the layers, True for a hidden position, or None to hide none. Defaults to None.
+            mask_token (Optional[torch.Tensor]): The [Out_Channels] vector replacing the hidden tokens, a parameter of
+                the self-supervised model, required with the masks. Defaults to None.
 
         Returns:
             torch.Tensor: The [Batch, Out_Channels, Height, Width] output before the pooling.
+
+        Raises:
+            ValueError: If the masks come without the mask token, or do not have the size of the map.
         """
         # Bring the map to the channels of the block, then flatten it into one token per position, row after row
         feature_map = input_tensor
@@ -279,6 +289,17 @@ class AttentionBlock(nn.Module):
             feature_map = self.channel_projection(feature_map)
         height, width = feature_map.shape[2], feature_map.shape[3]
         token_tensor = feature_map.flatten(start_dim=2).transpose(dim0=1, dim1=2)
+
+        # The mask token replaces the tokens of the hidden positions before the first attention layer
+        if token_masks is not None:
+            if mask_token is None:
+                raise ValueError("The token masks of an attention block need the mask token replacing the hidden "
+                                 "tokens.")
+            if tuple(token_masks.shape) != (feature_map.shape[0], height, width):
+                raise ValueError(f"The token masks must have the shape of the map of the block, "
+                                 f"{(feature_map.shape[0], height, width)}, got {tuple(token_masks.shape)}.")
+            token_tensor = torch.where(condition=token_masks.flatten(start_dim=1).unsqueeze(dim=-1),
+                                       input=mask_token.to(dtype=token_tensor.dtype), other=token_tensor)
 
         # Attention layers, the position encoding being added once, after the first layer
         for layer_index, layer in enumerate(self.layers):

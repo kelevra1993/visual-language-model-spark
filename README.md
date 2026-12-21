@@ -698,3 +698,17 @@ The table gives the headline metric of each task and what it evaluates:
 | M2M | `Accuracy` | share of labelled frames given the right class |
 | SEL | `<Decoding> Selection Accuracy` | share of the true frames of the wanted classes chosen for their class |
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
+
+## Implementation Plan
+
+To follow the DINO self-supervised method while it is being built, read the stages below; the design, its sources and what is left out are in [section 6 of the improving grade plan](documentation/improving_grade.md#6-dino-self-supervised-method). This section is deleted once the work is verified.
+
+Current behaviour:
+- The self-supervised task trains the backbone and a projection head on two views of every image, with the SimCLR or the Barlow Twins loss of `ProjectionHead.method`.
+- The moving average of the weights is optional and only scored at the test evaluations.
+
+Needed changes:
+1. `vision_training/losses/self_supervised_losses.py`, `vision_training/data/token_masks.py`, `vision_training/data/augmentations.py`, `vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`, `vision_training/models/self_supervised/prototype_head.py`, `vision_training/trainers/dino_schedules.py`: the building blocks (losses, block masks, local views, mask token, prototype heads, schedules), each with its tests.
+2. `vision_training/models/self_supervised/self_supervised_model.py`, `vision_training/trainers/self_supervised_trainer.py`, `vision_training/configuration_processing/`, `scripts/configuration_processing/convert_fixed_settings.py`, the self-supervised configuration files: the `dino` method, its keys, checks, run name tokens, the teacher read from the averaged model, gradient clipping and the prototype freeze.
+3. `vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`: the `gram_anchoring` key, with the Gram teacher saved in the checkpoints.
+4. The patch similarity images of the evaluation, the documentation of the keys and metrics, and a tiny training run of each mode.

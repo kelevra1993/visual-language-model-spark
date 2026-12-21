@@ -1,6 +1,6 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the five areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, and hybrid attention blocks in the backbone (implemented, not benchmarked). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the six areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, hybrid attention blocks in the backbone (implemented, not benchmarked), and the DINO self-supervised method with the Gram anchoring of DINOv3 (in progress). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
@@ -35,6 +35,14 @@ In order to raise the repository from a single-workstation vision workbench to a
   - [Implementation Notes](#implementation-notes)
   - [Benchmark Protocol](#benchmark-protocol)
   - [Left Out For Now](#left-out-for-now)
+- [6. DINO Self-Supervised Method](#6-dino-self-supervised-method)
+  - [What DINOv3 Adds To DINOv2](#what-dinov3-adds-to-dinov2)
+  - [How DINO Maps To The Hybrid Backbone](#how-dino-maps-to-the-hybrid-backbone)
+  - [Gram Anchoring Key](#gram-anchoring-key)
+  - [Comparing DINOv2 And DINOv3](#comparing-dinov2-and-dinov3)
+  - [DINO Files And Changes](#dino-files-and-changes)
+  - [DINO Verification](#dino-verification)
+  - [Left Out Of The DINO Method](#left-out-of-the-dino-method)
 - [Recommended Implementation Order](#recommended-implementation-order)
 
 ---
@@ -566,6 +574,125 @@ So that the first version stays small, these options are left for later:
 
 ---
 
+## 6. DINO Self-Supervised Method
+
+Suppose you want the self-supervised task to train the hybrid backbone with DINOv2, and then to switch on what DINOv3 adds, so that both can be compared on the same run.
+
+**Status (2026-12-21): approved by the user, implementation in progress.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
+
+### What DINOv3 Adds To DINOv2
+
+In case you wonder whether DINOv3 is DINOv2 plus one loss: for the training objective it is. The official code of both versions was read for this section, and sections 3 to 5 of the DINOv3 paper ([2508.10104](https://arxiv.org/abs/2508.10104)); its appendix was not read. File paths are those of the `dinov2` and `dinov3` repositories of `facebookresearch`.
+
+| Part | DINOv2 | DINOv3 | Here |
+|---|---|---|---|
+| Image loss | DINO loss on the class token: the student sees 2 global and 8 local crops, the teacher the global crops (`dinov2/train/ssl_meta_arch.py:278-309`) | Same (`dinov3/train/ssl_meta_arch.py:610-633`) | Same, on the pooled final map instead of a class token |
+| Patch loss | iBOT on the masked patch tokens of the global crops, with its own head (`ssl_meta_arch.py:322-340`, `configs/train/vitl14.yaml:5`) | Same (`ssl_meta_arch.py:640-649`) | Same, the mask token entering at the first attention block |
+| KoLeo | Weight 0.1, on the class tokens of each global crop before the head (`ssl_meta_arch.py:313-317`) | Same (`ssl_meta_arch.py:635-638`) | Same, on the pooled tokens |
+| Teacher targets | Sinkhorn-Knopp in the ViT-L and ViT-g recipes (`configs/train/vitl14.yaml:10`) | Sinkhorn-Knopp only (`ssl_meta_arch.py:456-465`) | Sinkhorn-Knopp, 3 iterations |
+| Temperatures | Student 0.1, teacher 0.04 to 0.07 over a warm-up (`configs/ssl_default_config.yaml:90-94`) | Same | Same, the warm-up length is a key |
+| Teacher | EMA of the student, momentum 0.992 to 1 on a cosine (`ssl_default_config.yaml:90-91`) | Constant 0.994, then 0.999 during Gram anchoring (`dinov3_vit7b16_pretrain.yaml:168-172`, `dinov3_vit7b16_gram_anchor.yaml:199-203`) | The averaged model of `Optimization.exponential_moving_average`: its `decay`, lower during the first updates (`compute_update_decay`) |
+| Crops | Global 224 pixels on 32 % to 100 % of the area, local 96 pixels on 5 % to 32 % (`ssl_default_config.yaml:112-121`) | Global 256, local 112 for ViT-7B | Global at `Data.image_settings.size`, local at `local_view_size`, same area ranges |
+| Masks | Half of the global crops, 10 % to 50 % of their tokens, in blocks (`data/collate.py:22-34`, `data/masking.py`) | Same | Same |
+| Heads | MLP 2048-2048-256 with GELU, L2 normalization, 65,536 prototypes by default, 131,072 for ViT-L (`layers/dino_head.py`) | 8192-8192-512 and 262,144 prototypes (DINO), 4096-4096-384 and 98,304 (iBOT) for ViT-7B | `fully_connected` with ReLU, `fully_connected_normalization` "layer" or "none", and `number_prototypes` |
+| Gradient clipping | Norm 3.0 on the backbone and on each head (`ssl_default_config.yaml:105`, `train/train.py:259-262`) | 3.0, 30.0 for ViT-7B (`train/train.py:488-493`) | 3.0 on the backbone and on each head |
+| Prototype layer | Learning rate 0 during the first epoch (`ssl_default_config.yaml:106`, `train/train.py:99-100`) | Same, 5 epochs for ViT-7B | Restored after every step of the first `prototype_freeze_iterations` |
+| Gram anchoring | None | New loss, off in the pretraining recipe (`dinov3_vit7b16_pretrain.yaml:38-40`), on in the refinement recipe | `gram_anchoring` key |
+
+The total loss of DINOv3 before its refinement is "L_Pre = L_DINO + L_iBOT + 0.1 L_DKoleo" (paper, Eq. 1), the loss of DINOv2.
+
+### How DINO Maps To The Hybrid Backbone
+
+Should you need the choices made where the hybrid backbone differs from a ViT, they are these:
+- **Image token**: the backbone has no class token. The global pooling of the final map gives the image token, as DINOv3 does for its ConvNeXt models: `x_pool = x.mean([-2, -1])` (`dinov3/models/convnext.py:230-239`).
+- **Patch tokens**: the positions of the final map, after the output normalization of the last attention block.
+- **Mask token**: a learned vector of the DINO model replaces the masked tokens at the entrance of the first attention block. A mask drawn on the final map is enlarged to that block when later blocks pool. The convolution blocks before it still see the whole image, so the masked tokens leak into their neighbours more than in a ViT.
+- **Teacher**: the averaged model of `Optimization.exponential_moving_average` is the teacher, so the method needs it on. It is the model scored as `Test_EMA` and preferred by `Backbone.pretrained`.
+- **Batch normalization**: the convolution blocks keep it. The teacher runs in evaluation mode on its own running statistics, averaged like its weights. The official code has no batch normalization and refuses it (`dinov2/train/ssl_meta_arch.py:392-393`).
+- **Views**: the local views are drawn by the same augmentation chain as the global ones, at `local_view_size`, without the types of the second view only.
+
+### Gram Anchoring Key
+
+In case you turn `gram_anchoring` on, this is what it does. The paper observes that on long runs "segmentation performance declines in both cases after approximately 200k iterations" while the image-level scores keep rising (§4.1). The Gram loss keeps the similarities between the patches of an image close to those of an earlier teacher:
+
+`L_Gram = || X_S X_S^T - X_G X_G^T ||_F^2` (paper, Eq. 2)
+
+`X_S` and `X_G` are the L2-normalized patch tokens of the student and of the Gram teacher on a global crop. The official loss is the mean squared difference of the two matrices, per image (`dinov3/loss/gram_loss.py:54-84`, `img_level: true`).
+
+| Setting | Official ViT-7B recipe (`dinov3_vit7b16_gram_anchor.yaml`) | Key here |
+|---|---|---|
+| Start | Iteration 1,000,000, the weight rising from 0 on a cosine over 1,000 iterations (`:64-69`) | `start_iteration`, the same 1,000 iteration ramp (`GRAM_WEIGHT_RAMP_ITERATIONS`) |
+| Weight | 2.0 (`:67`) | `weight` |
+| First Gram teacher | An earlier checkpoint of the teacher (`ckpt`, `:51`) | `teacher_iteration`, null for the teacher at the start |
+| Refresh | From the EMA teacher every 10,000 iterations, 3 times (`:53-55`) | `update_interval`, `maximum_updates` |
+| Gram teacher input | Global crops at 512 pixels for 256 pixel student crops, its features resized by bicubic interpolation (`:165`, `ssl_meta_arch.py:493-510`) | `teacher_resolution_factor`, 1 or 2 |
+| Local DINO loss | Weight 1 to 0.5 over the same ramp (`:25-31`) | `local_loss_weight` |
+| Negative similarities | Kept (`remove_neg: false`, `:59`) | Kept |
+| Tokens compared | All the patch tokens of the masked student views (`tokens_used: all`, `:61`) | Same |
+
+Paper ablation on ViT-7B (Fig. 9b): ADE20k goes from 50.3 to 53.6 mIoU with the Gram loss, and to 55.7 with the 2x teacher. ImageNet linear accuracy goes from 88.2 % to 88.0 %. The gain is on the dense features only.
+
+### Comparing DINOv2 And DINOv3
+
+Before reading a difference between the two, keep these points in mind:
+- **Model size**: the paper says the degradation "appears in longer training runs with models above ViT-Large size (300M parameters)" (§1). Its distilled ViT-S, ViT-B and ViT-L skip the loss: "We do not observe patch-level consistency issues and therefore do not apply the Gram anchoring technique" (§5.2). The ViT-L recipe of the DINOv3 repository has no `gram` block (`configs/train/vitl_im1k_lin834.yaml`). The backbones of this repository are far smaller, so the key may change little.
+- **Protocol**: Gram anchoring is a late phase of one run. Train one DINO run to iteration N, copy its run folder, then continue both for the same number of iterations: one with `weight: 0.0` (the Gram loss is measured, not trained), one with `weight: 2.0`.
+- **Metric**: the k-NN accuracy is an image-level score and should not move. Compare the tracked `Gram Loss`, the patch similarity images of the evaluation, and a segmentation or detection training started from each backbone.
+
+### DINO Files And Changes
+
+To keep the change in the places that build the self-supervised task, edit these files:
+
+1. **`vision_training/losses/self_supervised_losses.py`**: Sinkhorn-Knopp targets, the DINO cross-entropy, the iBOT loss, the KoLeo regularizer and the Gram loss, and `"dino"` in `SELF_SUPERVISED_METHODS`.
+2. **`vision_training/data/token_masks.py` (new)**: the block masks of iBOT.
+3. **`vision_training/data/augmentations.py`**: local views at their own size and area range, the global area range of the multi-crop, and the second-view-only types kept off the local views.
+4. **`vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`**: optional token mask and mask token at the first attention block.
+5. **`vision_training/models/self_supervised/prototype_head.py` (new), `self_supervised_model.py`**: the DINO and iBOT heads, the mask token, the teacher targets and the DINO forward pass.
+6. **`vision_training/trainers/dino_schedules.py` (new)**: the teacher temperature warm-up, the loss weight ramp of the Gram anchoring and the refresh count of the Gram teacher, each a function of the iteration.
+7. **`vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`**: multi-crop views, teacher targets from the averaged model, loss weights by iteration, gradient clipping, prototype freeze, the Gram teacher with its checkpoint state, the tracked losses and the patch similarity images; the base trainer gets the hooks they need (the optimizer step, the extra state of a checkpoint).
+8. **`vision_training/configuration_processing/`**: the `ProjectionHead.dino` keys, their checks (averaged model on, attention blocks, view sizes, head normalization) and the `DINO-K<prototypes>` run name tokens.
+9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block into older self-supervised files.
+10. **Configuration files, tests and documentation**: the tracked self-supervised configurations, the tutorial run file and snapshots, the tests mirroring each file above, `configuration_reference.md`, `metrics_reference.md` and the self-supervised workflow.
+
+### DINO Verification
+
+After the implementation, check each point below on a small input:
+
+- **Losses**: each loss matches a loop written in the test from the official formulas.
+- **Masks**: half of the global views are masked, within the ratio range.
+- **Mask token**: the backbone output changes only when tokens are masked.
+- **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method; its losses fall on synthetic shapes.
+- **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged.
+- **Full suite**: compared with the baseline taken before the change.
+
+### Left Out Of The DINO Method
+
+So that nothing DINOv3 changed is forgotten, these parts are not implemented. The first eight are the list the user asked to keep on 2026-12-21.
+
+| Left out | What it is in DINOv3 | Why it is out |
+|---|---|---|
+| Register tokens | 4 extra learned tokens (`n_storage_tokens: 4`) that absorb global information | The hybrid backbone has no extra tokens; they would change the backbone of every task |
+| RoPE | Rotary position embeddings with box jitter (`pos_embed_type: rope`) | Positions come from the position convolution of the attention blocks; see also section 5 |
+| Class token | A learned token read as the image representation | The pooled final map is the image token; a class token would change every head |
+| Stochastic depth | Drop path 0.3 to 0.4 in the ViT blocks | `drop_path_rate` is a removed setting; the backbones are small |
+| High-resolution adaptation | 10,000 more iterations on crops of 512 to 768 pixels (paper §5.1) | A separate phase after Gram anchoring |
+| Distillation from a larger teacher | ViT-S to ViT-H+ and ConvNeXt students trained on the frozen ViT-7B (paper §5.2) | Needs a large trained teacher |
+| Text alignment | A text encoder aligned to the frozen backbone (paper §5.3) | Out of the scope of the self-supervised task |
+| Meta's weights | The published DINOv2 and DINOv3 checkpoints | Weights trained in this repository only (user's choice of 2026-12-19) |
+| Teacher momentum schedule | Cosine from 0.992 to 1 in DINOv2 | The averaged model keeps one decay, as DINOv3 keeps one momentum |
+| Weight decay schedule, layer-wise learning rate decay, patch embedding multiplier | 0.04 to 0.4, decay 0.9 per layer, 0.2 on the patch embedding in DINOv2 | The optimizer settings of the repository are used as they are |
+| Separate normalization of the local class token | `untie_global_and_local_cls_norm` for ViT-7B | No class token |
+| Different DINO and iBOT head sizes | Two prototype counts and bottlenecks for ViT-7B | One `number_prototypes` and one `fully_connected` for both heads |
+| Gram teacher crops without distortions, native 2x crops | `gram_teacher_no_distortions`, crops cut at 512 pixels | The Gram teacher reads the global views of the student, enlarged by interpolation for the factor 2 |
+| Sinkhorn-Knopp and KoLeo across GPUs | Reductions over every process | Each process normalizes its own batch in a distributed training |
+| Asymmetric view augmentations | Blur always on the first global crop, solarization on the second only | The views use the configured `Data.data_augmentation` types |
+| GELU in the heads | The hidden layers of the DINO and iBOT heads use a GELU | The fully connected layers of the repository use a ReLU |
+| Batch normalization in the heads | None in DINOv2 and DINOv3 | Refused for this method: the heads see token batches of any size, some empty |
+| Local views cut from the full-resolution image | A local crop keeps the pixels of the original image | The loader gives the image at `Data.image_settings.size`: a small crop is enlarged to `local_view_size` |
+| Teacher momentum from the first step | 0.992 or 0.994 from iteration 0 | The decay of the averaged model is lower during its first updates, as for every task |
+
+---
+
 ## Recommended Implementation Order
 
 To get the fastest practical return with the lowest risk, tackle the remaining tracks in this sequence (Section 4 onboarding, CI workflow aside, already implemented on 2026-12-13, Section 3 distributed training implemented on 2026-12-18, Section 1 ConvNeXt blocks tested and removed, and Section 5 hybrid attention blocks designed and implemented on 2026-12-19, benchmark not launched):
@@ -577,3 +704,4 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 | **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
 | **5** | Hybrid attention blocks (Section 5) | Implemented 2026-12-19: `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind. Next: the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
+| **6** | DINO self-supervised method (Section 6) | In progress since 2026-12-21: `ProjectionHead.method: "dino"`, then the `gram_anchoring` key | Builds on the hybrid attention blocks of Section 5, which give its patch tokens. |

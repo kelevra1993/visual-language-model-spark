@@ -1,0 +1,84 @@
+"""
+Schedules of the DINO method of the self-supervised task, read by the self-supervised trainer at every training step:
+the temperature of the teacher, warmed up over the first iterations, and, for the Gram anchoring of DINOv3
+('ProjectionHead.dino.gram_anchoring'), the weights of the losses once the anchoring starts and the number of times
+the Gram teacher has been refreshed. Every value only depends on the iteration, so that a resumed run continues the
+schedules exactly without storing any state, like the learning rate schedule.
+"""
+
+import math
+
+# Temperature dividing the prototype scores of the teacher: its value at the first iteration and after the warm-up
+# (warmup_teacher_temp and teacher_temp of DINOv2), a sharper teacher being reached once its targets are reliable
+TEACHER_TEMPERATURE_RANGE = (0.04, 0.07)
+
+# Iterations over which the weights of the losses move to their values of the Gram anchoring once it starts, on a
+# cosine (the cosine_epochs of the loss weight schedules of the DINOv3 refinement recipe)
+GRAM_WEIGHT_RAMP_ITERATIONS = 1000
+
+
+def compute_teacher_temperature(iteration: int, warmup_iterations: int) -> float:
+    """
+    Gives the temperature of the teacher of the DINO method at a training iteration: a linear warm-up from the first
+    value of TEACHER_TEMPERATURE_RANGE to the second over the warm-up iterations, then the second value. A low
+    temperature sharpens the targets of the teacher, which the first iterations need while every image still gets
+    nearly the same scores.
+
+    Args:
+        iteration (int): The training iteration, starting at 1.
+        warmup_iterations (int): The number of iterations of the warm-up, 0 for the final temperature at once.
+
+    Returns:
+        float: The teacher temperature.
+    """
+    starting_temperature, final_temperature = TEACHER_TEMPERATURE_RANGE
+    if iteration > warmup_iterations:
+        return final_temperature
+    return starting_temperature + (final_temperature - starting_temperature) * (iteration - 1) / warmup_iterations
+
+
+def compute_ramped_weight(iteration: int, start_iteration: int, starting_weight: float, final_weight: float,
+                          ramp_iterations: int = GRAM_WEIGHT_RAMP_ITERATIONS) -> float:
+    """
+    Gives the weight of a loss of the DINO method whose value changes when the Gram anchoring starts: the starting
+    weight up to the start iteration, then a cosine ramp to the final weight over the ramp iterations, then the final
+    weight. The Gram loss goes from 0 to its weight this way, and the DINO loss of the local views from 1 to its
+    weight of the anchoring, so that the losses of the run never jump.
+
+    Args:
+        iteration (int): The training iteration, starting at 1.
+        start_iteration (int): The last iteration at the starting weight, the Gram anchoring starting right after it.
+        starting_weight (float): The weight before the start.
+        final_weight (float): The weight after the ramp.
+        ramp_iterations (int): The number of iterations of the ramp, at least 1. Defaults to
+            GRAM_WEIGHT_RAMP_ITERATIONS.
+
+    Returns:
+        float: The weight of the loss at the iteration.
+    """
+    if iteration <= start_iteration:
+        return starting_weight
+    ramp_progress = min(1.0, (iteration - start_iteration) / ramp_iterations)
+    return final_weight + (starting_weight - final_weight) * 0.5 * (1.0 + math.cos(math.pi * ramp_progress))
+
+
+def count_gram_teacher_updates(iteration: int, start_iteration: int, update_interval: int,
+                               maximum_updates: int) -> int:
+    """
+    Counts the refreshes of the Gram teacher due once a training iteration is done: the Gram teacher, taken from the
+    teacher when the Gram anchoring starts, is replaced by the teacher of the moment every update interval after the
+    start, up to the maximum number of refreshes, as the DINOv3 refinement recipe does. The trainer refreshes it when
+    the count of the iteration is above the one of its Gram teacher.
+
+    Args:
+        iteration (int): The training iteration just done, starting at 1.
+        start_iteration (int): The last iteration before the Gram anchoring.
+        update_interval (int): The number of iterations between two refreshes, at least 1.
+        maximum_updates (int): The largest number of refreshes, 0 for a Gram teacher never refreshed.
+
+    Returns:
+        int: The number of refreshes due, between 0 and the maximum.
+    """
+    if iteration <= start_iteration:
+        return 0
+    return min(maximum_updates, (iteration - start_iteration) // update_interval)
