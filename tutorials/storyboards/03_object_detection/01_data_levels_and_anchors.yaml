@@ -492,7 +492,7 @@ scenes:
     title: "Generate, train, evaluate"
     code_reference: "vision_training/data/synthetic/create_synthetic_dataset.py · create_synthetic_dataset"
     lines:
-      - {role: comment, text: "# The instance segmentation data set: its task as argument, its folder under DATA_ROOT"}
+      - {role: comment, text: "# The instance segmentation data set: its task as argument, its folder under DATA_ROOT, --seed for the draws"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation"}
       - {role: comment, text: "# {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations}} iterations as shipped; run shown: block {{object_detection.run.added_level}} added, anchors {{object_detection.run.smallest_anchor}} to {{object_detection.run.largest_anchor}}"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml\""}
@@ -500,6 +500,7 @@ scenes:
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
       - "Assuming you would like to reproduce the run, generate the data set of the instance masks with the synthetic data set script, given the instance segmentation task as an argument."
+      - "Its seed argument, {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#DEFAULT_SEED:words}} by default, fixes every image, so that a deleted data set comes back file for file."
       - "The training takes the synthetic detection configuration, which stops at {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#ExperimentConfiguration.number_iterations:words}} iterations; the run shown adds block {{object_detection.run.added_level}} and the {{object_detection.run.added_scale}} pixel scale to it."
       - "Planned for {{object_detection.run.planned_iterations:words}} iterations, it was stopped after its evaluation at {{object_detection.run.checkpoint_iteration:words}}."
       - "The evaluation script evaluates the last checkpoint again from the run folder alone, or another iteration with its iteration argument."
