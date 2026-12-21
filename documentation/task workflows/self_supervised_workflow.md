@@ -10,7 +10,7 @@ Stages 1 and 2 date from 2026-10-24 (Steps 1.2 and 2.1 from 2026-11-12, Step 2.2
 
 ## Read This First
 
-The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels. Every image is drawn twice by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). Both views go through the backbone, a global pooling giving the **representation**, and a projection head giving the **embedding**. The loss of `ProjectionHead.method` pulls the two views of an image together: InfoNCE over the 2N views of the batch (`simclr`) or the Barlow Twins cross-correlation pushed to the identity (`barlow_twins`). The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
+The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels. Every image is drawn twice by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). Both views go through the backbone, a global pooling giving the **representation**, and a projection head giving the **embedding**. The loss of `ProjectionHead.method` pulls the two views of an image together: InfoNCE over the 2N views of the batch (`simclr`) or the Barlow Twins cross-correlation pushed to the identity (`barlow_twins`). The third method, `dino`, trains the model to predict the outputs of a moving average of itself and has its own steps ([The DINO Method](#the-dino-method)). The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
 
 Choose it to pre-train the backbone on images too many to label, then load it into any task with `Backbone.pretrained` (the projection head is dropped). Choose CLS when the images are labelled. The task reuses the dataset, loaders and metrics code of CLS. The exported encoder (`image_encoder`) returns L2-normalized representations for similarity searches.
 
@@ -54,11 +54,12 @@ Should you need to change one part of the task, this table gives the file holdin
 | Trainer | `vision_training/trainers/self_supervised_trainer.py` | `SelfSupervisedTrainer`: `build_reference_dataloader`, `forward_pass`, `predict_batch`, `compute_nearest_neighbour_results`, `compute_evaluation_results`, `build_sample_image` |
 | Shared training loop | `vision_training/trainers/base_trainer.py` | `BaseTrainer`: `run_training_iterations`, `run_model_iteration`, `run_test_evaluation` |
 | Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/loaders.py`, `vision_training/data/grouped_batch_sampler.py` | `ClassificationDataset(keep_unlabelled_samples=True)`, `get_classification_dataloaders(self_supervised=True)`, `GroupedBatchSampler` |
-| Views | `vision_training/data/augmentations.py` | `DataAugmenter.create_views`, `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`, `SECOND_VIEW_ONLY_TYPES` |
+| Views | `vision_training/data/augmentations.py` | `DataAugmenter.create_views`, `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`, `SECOND_VIEW_ONLY_TYPES`; DINO: `DataAugmenter.create_local_views`, `MULTI_CROP_GLOBAL_AREA_RANGE`, `MULTI_CROP_LOCAL_AREA_RANGE` |
 | Model and head | `vision_training/models/self_supervised/self_supervised_model.py`, `vision_training/models/self_supervised/projection_head.py` | `SelfSupervisedModel` (`represent`, `encode`, `compute_method_loss`, `forward`), `ProjectionHead` |
-| Losses | `vision_training/losses/self_supervised_losses.py` | `compute_info_nce_loss`, `compute_barlow_twins_loss`, `compute_embedding_standard_deviation` |
+| DINO heads, masks and schedules | `vision_training/models/self_supervised/prototype_head.py`, `vision_training/data/token_masks.py`, `vision_training/trainers/dino_schedules.py` | `PrototypeHead`, `SelfSupervisedModel.compute_teacher_targets` and `compute_dino_losses`, `draw_token_masks`, `compute_teacher_temperature`, `compute_dino_loss_weights` |
+| Losses | `vision_training/losses/self_supervised_losses.py` | `compute_info_nce_loss`, `compute_barlow_twins_loss`, `compute_embedding_standard_deviation`; DINO: `compute_sinkhorn_knopp_targets`, `compute_dino_loss`, `compute_ibot_loss`, `compute_koleo_loss` |
 | Metrics | `vision_training/evaluation/self_supervised/representation_metrics.py`, `vision_training/evaluation/recall_intervals.py` | `select_reference_samples`, `compute_nearest_neighbour_predictions`, `compute_effective_rank`, `compute_clopper_pearson_intervals` |
-| Configuration checks, run name | `vision_training/configuration_processing/self_supervised_checks.py`, `vision_training/configuration_processing/run_name.py` | `check_self_supervised_configuration`, `check_projection_head_configuration`, `build_self_supervised_sections` |
+| Configuration checks, run name | `vision_training/configuration_processing/self_supervised_checks.py`, `vision_training/configuration_processing/run_name.py` | `check_self_supervised_configuration`, `check_projection_head_configuration`, `check_dino_method_configuration`, `build_self_supervised_sections` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `create_synthetic_dataset`, `build_classification_labels`, `build_shape_count_labels` |
 | Export | `vision_training/models/self_supervised/inference_encoder.py`, `vision_training/deployment/export_model.py`, `vision_training/deployment/export_size_estimates.py` | `InferenceEncoder` (model `image_encoder`, input `images`, output `representations`), `export_experiment`, `estimate_export_sizes` |
 | Standalone evaluation | `scripts/evaluation/evaluate_checkpoint.py`, `vision_training/evaluation/checkpoint_evaluation.py` | `evaluate_checkpoints`, `summarise_checkpoint_evaluations` |
@@ -87,8 +88,9 @@ Before changing the synthetic configuration, this table lists the keys that chan
 
 | Key | Synthetic value | Effect |
 |---|---|---|
-| `ProjectionHead.method` | `"simclr"` | InfoNCE (`SIMCLR-T<temperature>`) or `"barlow_twins"` (`BT-OD<weight>`); selects the batch metrics |
+| `ProjectionHead.method` | `"simclr"` | InfoNCE (`SIMCLR-T<temperature>`), `"barlow_twins"` (`BT-OD<weight>`) or `"dino"` (`DINO-K<prototypes>-L<views>x<size>`); selects the batch metrics |
 | `ProjectionHead.simclr.temperature`, `ProjectionHead.barlow_twins.off_diagonal_weight` | `0.2`, `0.005` | divides the InfoNCE cosines; weighs the Barlow Twins off-diagonal terms; both checked > 0 |
+| `ProjectionHead.dino.*` | `4096` prototypes, `8` local views of `96` pixels | read by the `dino` method only, required and checked whatever the method ([The DINO Method](#the-dino-method)) |
 | `ProjectionHead.global_pooling` | `"average"` | the 128-value representation of the k-NN and the export; `"flatten"` gives 8,192 values tied to the image size |
 | `ProjectionHead.fully_connected` | `[512, 128]` | hidden layers, then the embedding size (`PAVG.512.128`) |
 | `ProjectionHead.fully_connected_normalization` | `"batch"` | `PBN`; `"layer"` gives `PLN`; `"none"` when the list holds the embedding layer only |
@@ -123,6 +125,46 @@ Suppose a self-supervised run behaves unexpectedly: these behaviours are the fir
 - **Views, batch size, learning rate and grouped batches give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set.
 - **Blocks 2, 4 and 6 add no residual shortcut**, and a transferred backbone keeps this layout (Step 2.14). `Backbone.modules.residual_projections: True` (`RESP` token, False here) would give each of them one shortcut, through a 1x1 projection.
 - **The k-NN only predicts the classes of its reference images.** A test class without labelled training image is never right (yellow note). The reference images are encoded again at every evaluation: 1,750 for the 35 classes of the synthetic configuration, about 218,000 for the ImageNet-22k example (`configuration_example.yaml`).
+
+### The DINO Method
+
+If one wishes to train with `ProjectionHead.method: "dino"`, this section gives the functions that replace the SimCLR ones in the steps below. The method, its settings and its launch requirements are explained in the [tasks reference](../reference/tasks_reference.md#self-supervised-learning-ssl), its design in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
+
+```bash
+# Train the synthetic shapes with DINO, on a backbone ending with attention blocks
+uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+```
+
+To follow one training step in the code, this table lists its functions in the order they run. The student is the trained model, the teacher the averaged model of `Optimization.exponential_moving_average`.
+
+| Order | Function | What it does |
+|---|---|---|
+| Step 3.9 | `SelfSupervisedTrainer.run_training_step()` | keeps the iteration for the teacher temperature and reads the loss weights of the step (`get_loss_weights()` → `compute_dino_loss_weights()`) |
+| Step 3.12 | `run_dino_forward_pass()` → `draw_dino_views()` | `DataAugmenter.create_views()` with `MULTI_CROP_GLOBAL_AREA_RANGE` gives the `[2N, 3, H, W]` global views, `create_local_views()` the `[L x N, 3, h, w]` local views |
+| | `draw_token_masks()` | `[2N, grid, grid]` masks of the final feature map: half of the views hide 10 % to 50 % of their positions, in blocks |
+| | `compute_teacher_targets()` | the teacher, in evaluation mode and without gradient, scores the whole global views; `compute_sinkhorn_knopp_targets()` turns the scores into the image targets and the targets of the hidden positions, at `compute_teacher_temperature()` |
+| Step 3.13 | `compute_dino_losses()` | the student encodes the masked global views and the local views (`compute_tokens()`), its `dino_head` scores the pooled image tokens and its `ibot_head` the hidden positions; returns `dino_global_loss`, `dino_local_loss`, `ibot_loss`, `koleo_loss` and `image_token_standard_deviation` |
+| Step 3.19 | `apply_optimizer_step()` | clips the gradient norm of the backbone and of each head to `GRADIENT_CLIPPING_NORM` (`list_gradient_clipping_groups()`), steps, and puts the prototypes back to their starting values during `prototype_freeze_iterations` |
+
+The validation batches run the same forward pass without the optimizer step. The test evaluation is unchanged (Stage 4): `represent()` on the whole test images, for the trained weights (`Test`) and for the teacher (`Test_EMA`).
+
+**Example output: the heads panel, the tracked metrics and the schedules of `configuration_synthetic_shapes_dino.yaml`**
+```text
+╭───────────────────────────────── DINO And iBOT Heads ─────────────────────────────────╮
+│ Global Pooling   Representation Size   Layers                                         │
+│ ────────────────────────────────────────────────────────                              │
+│ average          128                   [1024, 1024, 256]                              │
+│ Normalization   Bottleneck Size   Method                                              │
+│ ───────────────────────────────────────────────────────────────────────────────────── │
+│ none            256               dino (4 096 prototypes, 8 local views of 96 pixels) │
+╰───────────────────────────────────────────────────────────────────────────────────────╯
+METHOD_TRACKED_METRICS["dino"]: {'total_loss': 'Total Loss', 'dino_global_loss': 'DINO Global Loss', 'dino_local_loss': 'DINO Local Loss',
+                                 'ibot_loss': 'iBOT Loss', 'koleo_loss': 'KoLeo Loss', 'image_token_standard_deviation': 'Image Token Standard Deviation'}
+compute_dino_loss_weights(number_local_views=8): {'dino_global_loss': 0.1111111111111111, 'koleo_loss': 0.2, 'ibot_loss': 1.0, 'dino_local_loss': 0.8888888888888888}
+compute_teacher_temperature(warmup_iterations=30000) at iterations 1, 15001, 30001: 0.04, 0.055, 0.07
+```
+
+Whenever the DINO losses look stuck, compare them with ln(`number_prototypes`), the loss of a student scoring every prototype equally: 8.32 for 4,096 prototypes. Both DINO losses stay near it during the first hundreds of iterations, then fall ([metrics reference](../reference/metrics_reference.md#dino-losses-dino)).
 
 ## Table of Contents
 - [Read This First](#read-this-first)
@@ -232,7 +274,8 @@ The common checks run first, then `check_self_supervised_configuration()` (`visi
 |---|---|
 | data | `multi_class` label mode, classes 0 to K-1; `Data.data_augmentation.activated` True (its types draw the views); `random_crop` at probability 1.0 when activated; no sequence settings (`check_image_task_sequence_settings()`) |
 | grouped batches | `check_grouped_batches_configuration()`: `activated` a boolean, `block_key` a non-empty string, `batch_key` null or a non-empty string, `images_per_block` at least 2, and dividing the batch size when `activated` is True |
-| head | `check_projection_head_configuration()`: pooling, layers (positive integers, embedding size last), normalization (`"none"` with the embedding layer only), method (`simclr` or `barlow_twins`), `simclr.temperature` and `barlow_twins.off_diagonal_weight` above 0 whatever the method |
+| head | `check_projection_head_configuration()`: pooling, layers (positive integers, embedding size last), normalization (`"none"` with the embedding layer only), method (`simclr`, `barlow_twins` or `dino`), `simclr.temperature` and `barlow_twins.off_diagonal_weight` above 0 and the counts of `dino` whatever the method |
+| DINO method | `check_dino_method_configuration()`, for `method: "dino"` only: the moving average of the weights on, attention blocks in the backbone, a pooling other than `"flatten"`, no batch normalization in the heads, `random_crop` on, a `local_view_size` every pooling halves and at most the image size |
 | batch and evaluation | batch size of at least 2; `number_neighbours` and `number_reference_images_per_class` positive integers (`check_self_supervised_evaluation_configuration()`) |
 
 Every error is listed before the program stops.
@@ -381,6 +424,7 @@ The model (`vision_training/models/self_supervised/self_supervised_model.py`) ha
 - `represent()`: backbone then pooling, `[N, 128]`, the only part the evaluation runs (Stage 4).
 - `encode()`: returns `representations` and `embeddings`.
 - `forward(input_tensor, second_view_tensor=None)`: without second view it only encodes. With it, it encodes both views as one batch of 2N, splits the embeddings, calls `compute_method_loss()` and adds the `embedding_standard_deviation` of the first views (Step 3.15).
+- `compute_teacher_targets()` and `compute_dino_losses()`: the two passes of the `dino` method, whose model holds a `dino_head` and an `ibot_head` (`PrototypeHead`) in place of the `projection_head`, and a `mask_token`.
 
 This table lists the components and their parameters.
 
@@ -410,7 +454,7 @@ The backbone of every task (`classification_workflow.md`, Step 2.14). `Backbone.
 ```
 
 ### Step 2.15 — `ProjectionHead.__init__()` and its panel
-The head (`vision_training/models/self_supervised/projection_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `embedding_layer` to the last size, with no normalization nor activation. `print_projection_head_summary()` adds its panel: its settings as tables of one row, split in two when they are too wide for one.
+The head (`vision_training/models/self_supervised/projection_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `embedding_layer` to the last size, with no normalization nor activation. `print_projection_head_summary()` adds its panel: its settings as tables of one row, split in two when they are too wide for one. A `dino` run prints the same settings under the title `DINO And iBOT Heads`, with the bottleneck size in place of the embedding size.
 
 **Example output**
 ```text
@@ -440,9 +484,9 @@ Adam, 1 parameter group, learning rate 0.0005, weight decay 0.0   exponential mo
 With `Optimization.weight_decay` above 0, `split_weight_decay_groups()` splits every group so that only the weights are decayed, never the biases and normalization layers.
 
 ### Step 2.18 — `get_tracked_metrics()` + `MetricTracker.__init__()`
-The tracked metrics depend on the method (`METHOD_TRACKED_METRICS`): its loss, its batch metrics and the embedding standard deviation. `get_percent_tracked_metrics()` (`METHOD_PERCENT_TRACKED_METRICS`) gives the rates printed as percentages: the positive pair accuracy of SimCLR, none for Barlow Twins.
+The tracked metrics depend on the method (`METHOD_TRACKED_METRICS`): its loss, its batch metrics and the embedding standard deviation. `get_percent_tracked_metrics()` (`METHOD_PERCENT_TRACKED_METRICS`) gives the rates printed as percentages: the positive pair accuracy of SimCLR, none for Barlow Twins and DINO. The metrics of `dino` are its four losses and the image token standard deviation ([The DINO Method](#the-dino-method)); a run without local views does not track `DINO Local Loss`.
 
-**Example: the tracked metrics of both methods**
+**Example: the tracked metrics of SimCLR and Barlow Twins**
 ```text
 simclr:       {'total_loss': 'Total Loss', 'info_nce_loss': 'InfoNCE Loss', 'positive_pair_accuracy': 'Positive Pair Accuracy',
                'embedding_standard_deviation': 'Embedding Standard Deviation'}
@@ -656,7 +700,7 @@ It returns the batch metrics given by the model with its loss, without extra com
 The backward pass is queued first. `track_iteration_metrics()` then reads the batch metrics from the device in one transfer, stops a batch whose total loss is NaN or infinite before its optimizer step, adds the metrics to the interval trackers and writes them to `Tensorboard/Train` at every iteration, the losses in the `Loss` section.
 
 ### Step 3.19 — `step_optimizer()`
-As for every task (`classification_workflow.md`).
+As for every task (`classification_workflow.md`). The optimizer step itself is `apply_optimizer_step()`, which the `dino` method overrides to clip the gradients and to keep the prototypes at their starting values during the first iterations.
 
 ### Step 3.20 — validation pass
 Every 10 iterations, one validation batch runs through `run_model_iteration()` without gradient, with new random views, in evaluation mode.

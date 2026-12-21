@@ -9,7 +9,10 @@ each other, the evaluation encodes its images and the views of its sample images
 k-NN metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and
 equal those of the dense one, the reference images are the same for every trainer of a run and bounded per class, the
 k-NN rates of the report and the positive pair accuracy of the SimCLR console summary are written as percentages, and
-the input viewer of the grouped batches finds the groups of every image of a batch by its identifier.
+the input viewer of the grouped batches finds the groups of every image of a batch by its identifier. A DINO training
+on a small hybrid backbone saves, evaluates its trained and averaged weights and resumes with its teacher, and its
+step follows its schedules: the weights of its losses, the teacher temperature, the clipped gradients, the prototype
+layers left unchanged during the first iterations, and its global and local views in the input viewer.
 """
 
 import csv
@@ -38,6 +41,8 @@ from vision_training.evaluation.report_formatting import build_report_renderable
 from vision_training.models.self_supervised.self_supervised_model import SelfSupervisedModel
 from vision_training.tracking.tensorboard_tags import build_training_tag
 from vision_training.trainers import self_supervised_trainer
+from vision_training.trainers.dino_schedules import (GRADIENT_CLIPPING_NORM, TEACHER_TEMPERATURE_RANGE,
+                                                     compute_dino_loss_weights)
 from vision_training.trainers.self_supervised_trainer import (METHOD_PERCENT_TRACKED_METRICS, METHOD_TRACKED_METRICS,
                                                               SelfSupervisedTrainer)
 from vision_training.utilities.visualization import CAPTION_BAR_HEIGHT
@@ -56,10 +61,17 @@ LABELLED_EVALUATION_METRICS = ["k-NN Accuracy", "k-NN Balanced Accuracy", "k-NN 
                                "Representation Standard Deviation"]
 NEAREST_NEIGHBOUR_RATES = LABELLED_EVALUATION_METRICS[:3]
 
+# 'ProjectionHead' settings of the DINO smoke tests: heads without normalization, 32 prototypes, 2 local views of 32
+# pixels, a teacher temperature warmed up over 4 iterations and prototype layers left unchanged for 2
+DINO_HEAD_SETTINGS = {"method": "dino", "fully_connected_normalization": "none",
+                      "dino": {"number_prototypes": 32, "number_local_views": 2, "local_view_size": 32,
+                               "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2}}
+
 
 def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
                               head_settings: Dict[str, Any], moving_average_activated: bool = False,
-                              grouped_batches_activated: bool = False, run_name_suffix: Optional[str] = None) -> Path:
+                              grouped_batches_activated: bool = False, run_name_suffix: Optional[str] = None,
+                              attention_backbone: bool = False) -> Path:
     """
     Writes a copy of the synthetic shapes self-supervised configuration adapted to a quick training smoke test: the
     generated dataset, 64 pixel images, batches of 4 images, a small projection head and a saving schedule that
@@ -75,11 +87,18 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
         grouped_batches_activated (bool): Whether the batches gather blocks of 2 images of the same camera, from the
             "groups" of the samples. Defaults to False.
         run_name_suffix (Optional[str]): The suffix ending the run name, None for none. Defaults to None.
+        attention_backbone (bool): Whether the backbone is the small hybrid one of the DINO tests: 4 blocks, the last
+            an attention block of 64 channels, giving an 8x8 final feature map at 64 pixels. Defaults to False.
 
     Returns:
         Path: The path of the written configuration file.
     """
     configuration = yaml.safe_load(stream=SYNTHETIC_CONFIGURATION_PATH.read_text())
+
+    # Small hybrid backbone, its last block an attention block
+    if attention_backbone:
+        configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [1, 32], "3": [1, 32], "4": [1, 64]}
+        configuration["Backbone"]["modules"]["attention_starting_block"] = 4
 
     # Run in the temporary directory, on the generated splits, with a saving schedule fitting a few iterations
     experiment_configuration = configuration["ExperimentConfiguration"]
@@ -577,3 +596,179 @@ def test_input_viewer_finds_the_groups_of_the_batch_images(tmp_path: Path) -> No
                                                       batch_index=0) is False
     assert trainer.describe_input_batch.call_args.kwargs["image_groups"] == [
         dataset.samples[sample_index]["groups"] for sample_index in batch_indices]
+
+
+def build_dino_trainer(temporary_directory: Path, number_iterations: int) -> SelfSupervisedTrainer:
+    """
+    Builds the trainer of a DINO smoke run on a generated synthetic dataset, created at the first call: the small
+    hybrid backbone, the heads and schedules of DINO_HEAD_SETTINGS, and the moving average of the weights, its teacher.
+
+    Args:
+        temporary_directory (Path): The pytest temporary directory.
+        number_iterations (int): The number of training iterations of the run.
+
+    Returns:
+        SelfSupervisedTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
+    """
+    dataset_folder = temporary_directory / "synthetic_shapes"
+    if not dataset_folder.exists():
+        create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
+                                 split_sizes={"train": 8, "validation": 4, "test": 6}, maximum_objects=1,
+                                 minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+    return build_trainer(configuration_path=write_smoke_configuration(
+        temporary_directory=temporary_directory, dataset_folder=dataset_folder, number_iterations=number_iterations,
+        head_settings=DINO_HEAD_SETTINGS, moving_average_activated=True, attention_backbone=True))
+
+
+def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the training pipeline of the DINO method on a generated synthetic dataset: 5 iterations save the
+    intermediate, evaluated and final checkpoints with the four losses of the method and the image token standard
+    deviation in TensorBoard for the training and the validation batches, the test split is evaluated with the trained
+    weights and with the averaged ones, the teacher, and a second run resumes from the last checkpoint with exactly
+    its weights and its teacher. No training step may fail silently.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
+    """
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=5)
+    assert trainer.run_name.startswith("SSL_") and trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32")
+    assert "-ATT4" in trainer.run_name
+    assert list(trainer.tracked_metrics_mapping) == list(METHOD_TRACKED_METRICS["dino"])
+    assert trainer.model.projection_head is None and trainer.model.token_grid_size == 8
+    with patch.object(target=trainer, attribute="report_evaluation", wraps=trainer.report_evaluation) as report_mock:
+        trainer.run_training_loop()
+
+    weights_directory = trainer.weights_directory
+    assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4",
+                                                                                 "Iteration_5"]
+
+    # Losses and batch metric of the method tracked in training and validation, all finite
+    for split_name in ["Train", "Validation"]:
+        split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
+        split_events.Reload()
+        for metric_key, display_name in METHOD_TRACKED_METRICS["dino"].items():
+            scalar_events = split_events.Scalars(tag=build_training_tag(metric_key=metric_key,
+                                                                        display_name=display_name))
+            assert scalar_events, (split_name, metric_key)
+            assert all(torch.isfinite(input=torch.tensor(data=event.value)) for event in scalar_events), metric_key
+
+    # The checkpoint of iteration 4 is evaluated with the trained weights, then with the averaged ones, the teacher
+    evaluated_results = [call.kwargs["results"] for call in report_mock.call_args_list]
+    assert len(evaluated_results) == 2
+    assert all(list(results["metrics"]) == LABELLED_EVALUATION_METRICS for results in evaluated_results)
+    assert (trainer.experiment_folder / "Evaluation" / "Iteration_4" / "class_metrics.csv").exists()
+
+    # Second run with the same settings: same run folder, resumed from iteration 5 with its weights and its teacher
+    resumed_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=7)
+    assert resumed_trainer.experiment_folder == trainer.experiment_folder
+    assert resumed_trainer.start_iteration == 6
+    checkpoint = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
+                            weights_only=True)
+    for parameter_name, parameter_value in resumed_trainer.model.state_dict().items():
+        assert torch.equal(input=parameter_value.cpu(), other=checkpoint["model_state"][parameter_name])
+    teacher_state = resumed_trainer.exponential_moving_average.averaged_model.state_dict()
+    for parameter_name, parameter_value in checkpoint["exponential_moving_average_state"]["model_state"].items():
+        assert torch.equal(input=teacher_state[parameter_name].cpu(), other=parameter_value)
+    assert resumed_trainer.exponential_moving_average.number_updates == 5
+    resumed_trainer.run_training_loop()
+    assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
+
+    # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
+    console_output = capsys.readouterr().out
+    assert "Error encountered during iteration" not in console_output
+    assert "Critical Error" not in console_output
+
+
+def test_dino_step_follows_its_schedules(tmp_path: Path) -> None:
+    """
+    Verifies one DINO training step after another on the same batch: the total loss is the sum of the losses weighted
+    by compute_dino_loss_weights, the teacher is asked for its targets at the temperature of the iteration (0.04 at
+    the first one, 0.07 once the 4 warm-up iterations are over), the gradients of the backbone and of each head are
+    clipped on their own to GRADIENT_CLIPPING_NORM, the prototypes (the weights of the prototype layers and their
+    scales) keep their starting values during the 2 first iterations while the rest of the heads learns, then follow
+    their gradients, and the teacher, which never holds gradients and stays in evaluation mode, moves towards the
+    student after every step.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    teacher = trainer.exponential_moving_average.averaged_model
+    batch = next(iter(trainer.train_dataloader))
+    expected_weights = compute_dino_loss_weights(number_local_views=2)
+    assert trainer.loss_weights == expected_weights
+
+    # Total loss of a batch: the weighted sum of the four losses
+    trainer.set_training_mode()
+    total_loss, model_outputs, metric_dictionary = trainer.run_model_iteration(batch=batch, apply_augmentation=True)
+    assert set(expected_weights) == {metric_key for metric_key in metric_dictionary if metric_key.endswith("_loss")
+                                     and metric_key != "total_loss"}
+    assert float(total_loss) == pytest.approx(expected=sum(
+        weight * float(model_outputs[loss_key]) for loss_key, weight in expected_weights.items()), rel=1e-4)
+    assert "image_token_standard_deviation" in metric_dictionary
+
+    # Three steps, the teacher targets and the gradient clipping being watched
+    starting_prototypes = [parameter.detach().clone() for parameter in trainer.model.list_prototype_parameters()]
+    assert len(starting_prototypes) == 4
+    starting_bottleneck = trainer.model.dino_head.bottleneck_layer.weight.detach().clone()
+    starting_teacher_bottleneck = teacher.dino_head.bottleneck_layer.weight.detach().clone()
+    with patch.object(target=teacher, attribute="compute_teacher_targets",
+                      wraps=teacher.compute_teacher_targets) as targets_mock, \
+            patch.object(target=torch.nn.utils, attribute="clip_grad_norm_",
+                         wraps=torch.nn.utils.clip_grad_norm_) as clipping_mock:
+        for iteration in [1, 2]:
+            trainer.run_training_step(batch=batch, iteration=iteration, tracker_dictionary=None)
+
+        # Prototypes unchanged during the 2 first iterations, the bottleneck of the head learning meanwhile
+        for parameter, starting_value in zip(trainer.model.list_prototype_parameters(), starting_prototypes):
+            assert torch.equal(input=parameter, other=starting_value)
+        assert not torch.equal(input=trainer.model.dino_head.bottleneck_layer.weight, other=starting_bottleneck)
+        trainer.run_training_step(batch=batch, iteration=3, tracker_dictionary=None)
+        for parameter, starting_value in zip(trainer.model.list_prototype_parameters(), starting_prototypes):
+            assert not torch.equal(input=parameter, other=starting_value)
+        assert trainer.frozen_prototype_weights is None
+        trainer.run_training_step(batch=batch, iteration=5, tracker_dictionary=None)
+
+    # Teacher temperature of every step: the linear warm-up over 4 iterations, then the final temperature
+    starting_temperature, final_temperature = TEACHER_TEMPERATURE_RANGE
+    temperatures = [call.kwargs["temperature"] for call in targets_mock.call_args_list]
+    assert temperatures == pytest.approx(expected=[
+        starting_temperature, starting_temperature + (final_temperature - starting_temperature) / 4,
+        starting_temperature + (final_temperature - starting_temperature) / 2, final_temperature])
+
+    # Gradients of the backbone, the DINO head and the iBOT head clipped on their own at every step
+    assert clipping_mock.call_count == 4 * 3
+    assert all(call.kwargs["max_norm"] == GRADIENT_CLIPPING_NORM for call in clipping_mock.call_args_list)
+    clipped_parameter_counts = [len(call.kwargs["parameters"]) for call in clipping_mock.call_args_list[:3]]
+    assert sum(clipped_parameter_counts) == len(list(trainer.model.parameters()))
+
+    # The teacher followed the student, without gradients and in evaluation mode
+    assert not torch.equal(input=teacher.dino_head.bottleneck_layer.weight, other=starting_teacher_bottleneck)
+    assert not teacher.training and all(not parameter.requires_grad for parameter in teacher.parameters())
+    assert trainer.exponential_moving_average.number_updates == 4
+    trainer.shutdown_loader_workers()
+
+
+def test_dino_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> None:
+    """
+    Verifies the views of a DINO run in the input viewer and the input samples of a launch: the two global views of
+    an image at the input size, then its two local views at 'local_view_size', each in a window named after its kind
+    and shown at its own size, with the augmentations drawn for it.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    batch = trainer.augment_input_batch(batch=trainer.prepare_batch(batch=next(iter(trainer.train_dataloader))))
+
+    assert [tuple(views.shape) for views in batch["views"]] == [(4, 3, 64, 64), (4, 3, 64, 64), (4, 3, 32, 32),
+                                                               (4, 3, 32, 32)]
+    assert [len(view_reports) for view_reports in batch["view_reports"]] == [4, 4, 4, 4]
+    windows = trainer.build_input_windows(batch=batch, sample_index=1, split_name="Training")
+    assert [window.title for window in windows] == ["Global View 1", "Global View 2", "Local View 1 Of 2",
+                                                    "Local View 2 Of 2"]
+    assert [window.display_input_size for window in windows] == [64, 64, 32, 32]
+    assert all("View augmentations" in window.augmentation_lines for window in windows)
+    trainer.shutdown_loader_workers()

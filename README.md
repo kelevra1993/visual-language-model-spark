@@ -147,6 +147,9 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 # Self-supervised learning (SSL) on the classification dataset generated above
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
 
+# The same dataset with the DINO method, on a backbone ending with attention blocks
+uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+
 # Self-supervised learning (SSL) on counted shapes, with SimCLR or Barlow Twins
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=self_supervised
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_simclr.yaml"
@@ -707,7 +710,7 @@ Current behaviour:
 - The self-supervised task trains the backbone and a projection head on two views of every image, with the SimCLR or the Barlow Twins loss of `ProjectionHead.method`.
 - The moving average of the weights is optional and only scored at the test evaluations.
 
-Needed changes:
+Needed changes (1 and 2 are done):
 1. `vision_training/losses/self_supervised_losses.py`, `vision_training/data/token_masks.py`, `vision_training/data/augmentations.py`, `vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`, `vision_training/models/self_supervised/prototype_head.py`, `vision_training/trainers/dino_schedules.py`: the building blocks (losses, block masks, local views, mask token, prototype heads, schedules), each with its tests.
 2. `vision_training/models/self_supervised/self_supervised_model.py`, `vision_training/trainers/self_supervised_trainer.py`, `vision_training/configuration_processing/`, `scripts/configuration_processing/convert_fixed_settings.py`, the self-supervised configuration files: the `dino` method, its keys, checks, run name tokens, the teacher read from the averaged model, gradient clipping and the prototype freeze.
 3. `vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`: the `gram_anchoring` key, with the Gram teacher saved in the checkpoints.

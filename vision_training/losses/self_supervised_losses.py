@@ -17,7 +17,7 @@ from torch.nn import functional as torch_functional
 from typing import Dict
 
 # Self-supervised methods of 'ProjectionHead.method'
-SELF_SUPERVISED_METHODS = ["simclr", "barlow_twins"]
+SELF_SUPERVISED_METHODS = ["simclr", "barlow_twins", "dino"]
 
 # Small value added to the variance of every feature before the normalization of compute_feature_cross_correlation
 # (Barlow Twins and the decorrelation loss of the image classifier), so that a constant feature does not divide by zero

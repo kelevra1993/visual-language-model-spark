@@ -528,9 +528,9 @@
     {
       "options": {},
       "reduction": "copy",
-      "snapshot_bytes": 16572,
+      "snapshot_bytes": 17493,
       "snapshot_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration.yaml",
-      "snapshot_sha256": "1771873626dab25b09fd4a8e9430bdc6bcc7a8350533c3a8f70ea912573679cc",
+      "snapshot_sha256": "53135e30495180f53334eae3606f4fc4cba2b816fef2a4cee0ed839079466dfa",
       "source_bytes": 15842,
       "source_kind": "run",
       "source_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration.yaml",

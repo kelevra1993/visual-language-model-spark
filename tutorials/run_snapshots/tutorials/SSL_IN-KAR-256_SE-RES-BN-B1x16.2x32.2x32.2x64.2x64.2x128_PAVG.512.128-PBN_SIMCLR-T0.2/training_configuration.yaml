@@ -279,3 +279,16 @@ ProjectionHead:
     # Weight of the off-diagonal terms (redundancy reduction) against the diagonal ones (invariance), e.g. 0.005 for
     # 8192 features. Gives the OD<weight> token after BT.
     off_diagonal_weight: 0.005
+  # DINO (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the
+  # teacher), Backbone attention blocks, global_pooling "average" or "max", normalization "layer" or "none".
+  dino:
+    # Prototypes scored by the DINO head (image) and the iBOT head (hidden final map positions); K<n> token.
+    number_prototypes: 4096
+    # Local views of an image, small crops seen by the student only (0 for none), and their side in pixels, a
+    # multiple of 2 to the power of the Backbone poolings, at most Data.image_settings.size; L<views>x<size> token.
+    number_local_views: 8
+    local_view_size: 96
+    # Iterations of the linear warm-up of the teacher temperature, 0.04 to 0.07 (0 for 0.07 at once).
+    teacher_temperature_warmup_iterations: 30000
+    # First iterations keeping the prototype layers of both heads at their starting weights.
+    prototype_freeze_iterations: 1000

@@ -271,7 +271,7 @@ The table lists every token, the setting it comes from and its tasks.
 | Classes | `MC<classes>`, `ML<classes>` (multi-label) | `ClassificationHead.output_mode` | CLS, M2O, M2M, CMP, SEL (`ML`: CLS) |
 | Selection | `FPC<frames>`, `SLW<weight>` | `frames_per_class`, `selection_loss_weight` above 0 | SEL |
 | Projection head | `PAVG.<layers>`, `PMAX.<…>`, `PFLAT.<…>`, `PBN`, `PLN` | `ProjectionHead` pooling, layers, normalization | SSL |
-| Method | `SIMCLR-T<temperature>`, `BT-OD<weight>` | `ProjectionHead.method` and its parameter | SSL |
+| Method | `SIMCLR-T<temperature>`, `BT-OD<weight>`, `DINO-K<prototypes>-L<views>x<size>` | `ProjectionHead.method` and its parameter; for DINO the prototypes and the local views | SSL |
 | High resolution network | `HRSE`, `HRRES`, `HRBN`, `HRLN`, `HRNN` | `HRNet` modules, normalization | KPT |
 | High resolution network | `HR<width>.<modules of every stage>x<blocks>`, `HRPT`, `HRFRZ` | `base_width`, `modules_per_stage`, `blocks_per_branch`, pretrained, frozen | KPT |
 | Keypoint head | `K<channels>`, `KH<width>`, `HH` | heatmap channels, `hidden_width` above 0, `higher_resolution` | KPT |

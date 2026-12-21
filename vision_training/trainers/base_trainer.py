@@ -636,7 +636,8 @@ class BaseTrainer(ABC):
         """
         Gives the weight of every loss of the model in the total loss of run_model_iteration, keyed by the name of the
         loss output, read once when the trainer is built. Every loss counts once by default; the object detection and
-        instance segmentation trainers read 'Optimization.loss_weights'.
+        instance segmentation trainers read 'Optimization.loss_weights', and the self-supervised trainer reads the
+        weights of the DINO method again at every training step.
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output, or None when every loss counts once.
@@ -1108,10 +1109,11 @@ class BaseTrainer(ABC):
 
     def step_optimizer(self, iteration: int) -> None:
         """
-        Updates the model parameters after the backward pass of a training step, with the gradients as the backward
-        pass left them: the learning rate of every parameter group is set to its value of the schedule at this
-        iteration, then the optimizer steps and the moving average of the weights, when the run keeps one, moves
-        towards the updated weights. The learning rate of the first group is written to TensorBoard.
+        Updates the model parameters after the backward pass of a training step: the learning rate of every parameter
+        group is set to its value of the schedule at this iteration, then the optimizer steps (apply_optimizer_step,
+        with the gradients as the backward pass left them unless the task changes them there) and the moving average
+        of the weights, when the run keeps one, moves towards the updated weights. The learning rate of the first
+        group is written to TensorBoard.
 
         Args:
             iteration (int): The training iteration, giving the learning rate of the schedule.
@@ -1121,7 +1123,7 @@ class BaseTrainer(ABC):
                                                             optimization_configuration=self.optimization_configuration)
         for parameter_group, base_learning_rate in zip(self.optimizer.param_groups, self.base_learning_rates):
             parameter_group["lr"] = base_learning_rate * learning_rate_factor
-        self.optimizer.step()
+        self.apply_optimizer_step(iteration=iteration)
 
         # Move the moving average of the weights towards the updated weights
         if self.exponential_moving_average is not None:
@@ -1129,6 +1131,18 @@ class BaseTrainer(ABC):
 
         if self.training_writer is not None:
             self.training_writer.add_scalar("Learning Rate", self.optimizer.param_groups[0]["lr"], iteration)
+
+    def apply_optimizer_step(self, iteration: int) -> None:
+        """
+        Applies the gradients of a training step to the model parameters, once step_optimizer has set the learning
+        rates and before it moves the moving average of the weights: one step of the optimizer by default. The
+        self-supervised trainer clips the gradients of the DINO method here and leaves its prototype layers unchanged
+        during the first iterations.
+
+        Args:
+            iteration (int): The training iteration.
+        """
+        self.optimizer.step()
 
     def initialise_pretrained_components(self) -> Dict[str, Optional[Path]]:
         """

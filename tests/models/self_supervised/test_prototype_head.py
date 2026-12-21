@@ -1,10 +1,10 @@
 """
 Tests of the prototype head of the DINO method of the self-supervised task
 (vision_training/models/self_supervised/prototype_head.py), built twice by the self-supervised model for its image
-tokens and its patch tokens: the scores are the products of the prototypes with the L2 normalized bottleneck vectors,
-so they do not depend on the scale of these vectors, the prototype layer has no bias and keeps its starting weights
-under the He initialization of the trainer, and the head takes an empty batch of tokens and the bfloat16 autocast of
-mixed precision.
+tokens and its patch tokens: the scores are the cosine similarities of the bottleneck vectors with the rows of the
+prototype layer times the scale of every prototype, so they depend neither on the length of these vectors nor on the
+length of the rows, the prototype layer has no bias and its scales start at 1 whatever the weight initialization of
+the trainer, and the head takes an empty batch of tokens and the bfloat16 autocast of mixed precision.
 """
 
 import pytest
@@ -14,8 +14,7 @@ from torch.nn import functional as torch_functional
 
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.weight_initialization import initialize_weights
-from vision_training.models.self_supervised.prototype_head import (PROTOTYPE_INITIALIZATION_STANDARD_DEVIATION,
-                                                                   PrototypeHead)
+from vision_training.models.self_supervised.prototype_head import PROTOTYPE_STARTING_SCALE, PrototypeHead
 
 DEVICE = torch.device(device="cpu")
 
@@ -42,21 +41,26 @@ def build_prototype_head(fully_connected_normalization: str = "none", number_pro
 def test_scores_are_the_prototypes_times_the_normalized_bottleneck_vectors(fully_connected_normalization: str) -> None:
     """
     Verifies the scores against the layers run by hand: the hidden layers, the bottleneck layer, the L2
-    normalization, then the product with every prototype, so that a score never exceeds the norm of its prototype.
+    normalization, then the product with every row of the prototype layer divided by its norm and multiplied by its
+    scale, so that a score is a cosine similarity, between -1 and 1, while the scales are at their starting value.
 
     Args:
         fully_connected_normalization (str): The normalization of the hidden layer.
     """
     head = build_prototype_head(fully_connected_normalization=fully_connected_normalization)
     tokens = torch.randn(size=(5, 16))
+    with torch.no_grad():
+        head.prototype_scale.copy_(torch.linspace(start=0.5, end=2.0, steps=12).reshape(12, 1))
 
     bottleneck_vectors = head.bottleneck_layer(head.fully_connected_block(tokens))
-    expected_scores = torch_functional.normalize(input=bottleneck_vectors, dim=1) @ head.prototype_layer.weight.T
+    unit_prototypes = torch_functional.normalize(input=head.prototype_layer.weight, dim=1)
+    cosine_similarities = torch_functional.normalize(input=bottleneck_vectors, dim=1) @ unit_prototypes.T
     scores = head(tokens=tokens)
 
     assert scores.shape == (5, 12)
-    assert torch.allclose(input=scores, other=expected_scores, atol=1e-6)
-    assert bool((scores.abs() <= head.prototype_layer.weight.norm(dim=1) + 1e-6).all())
+    assert torch.allclose(input=scores, other=cosine_similarities * head.prototype_scale.T, atol=1e-6)
+    assert torch.allclose(input=head.compute_prototypes(), other=head.prototype_scale * unit_prototypes, atol=1e-6)
+    assert bool((cosine_similarities.abs() <= 1.0 + 1e-6).all())
 
 
 def test_scores_do_not_depend_on_the_scale_of_the_bottleneck_vectors() -> None:
@@ -74,21 +78,48 @@ def test_scores_do_not_depend_on_the_scale_of_the_bottleneck_vectors() -> None:
     assert torch.allclose(input=head(tokens=tokens), other=scores, atol=1e-5)
 
 
-def test_prototype_layer_has_no_bias_and_keeps_its_starting_weights() -> None:
+def test_scores_follow_the_scales_and_not_the_length_of_the_prototype_rows() -> None:
     """
-    Verifies the prototype layer: no bias, starting weights drawn with the standard deviation of DINOv2, and left
-    unchanged by the He initialization the trainer applies to a new model, which redraws the other linear layers.
+    Verifies the weight normalization of the prototype layer: rows multiplied by 5 give the same scores, scales
+    multiplied by 2 give scores twice as large, and both kinds of parameters receive a gradient from the scores.
     """
-    head = build_prototype_head(number_prototypes=2000)
-    prototype_weights = head.prototype_layer.weight.detach().clone()
-    bottleneck_weights = head.bottleneck_layer.weight.detach().clone()
-    initialize_weights(model=head, weight_initialization="he")
+    head = build_prototype_head()
+    tokens = torch.randn(size=(4, 16))
+    scores = head(tokens=tokens).detach()
+    with torch.no_grad():
+        head.prototype_layer.weight.mul_(5.0)
+    assert torch.allclose(input=head(tokens=tokens), other=scores, atol=1e-6)
+
+    with torch.no_grad():
+        head.prototype_scale.mul_(2.0)
+    assert torch.allclose(input=head(tokens=tokens), other=2.0 * scores, atol=1e-6)
+
+    head(tokens=tokens).square().sum().backward()
+    assert all(parameter.grad is not None and float(parameter.grad.abs().sum()) > 0.0
+               for parameter in head.list_prototype_parameters())
+
+
+def test_prototypes_have_no_bias_and_start_at_unit_scale_whatever_the_initialization() -> None:
+    """
+    Verifies the prototypes of a new head: a layer without bias and one scale per prototype at
+    PROTOTYPE_STARTING_SCALE, listed together for the trainer, and scores staying cosine similarities after the He
+    initialization the trainer applies to a new model, which redraws the rows of the layer but leaves the scales.
+    """
+    head = build_prototype_head(number_prototypes=40)
+    tokens = torch.randn(size=(6, 16))
 
     assert head.prototype_layer.bias is None
-    assert float(prototype_weights.std()) == pytest.approx(expected=PROTOTYPE_INITIALIZATION_STANDARD_DEVIATION,
-                                                           rel=0.05)
-    assert torch.equal(head.prototype_layer.weight, prototype_weights)
-    assert not torch.equal(head.bottleneck_layer.weight, bottleneck_weights)
+    assert head.prototype_scale.shape == (40, 1)
+    assert bool((head.prototype_scale == PROTOTYPE_STARTING_SCALE).all())
+    prototype_parameters = head.list_prototype_parameters()
+    assert len(prototype_parameters) == 2
+    assert prototype_parameters[0] is head.prototype_layer.weight and prototype_parameters[1] is head.prototype_scale
+
+    initialize_weights(model=head, weight_initialization="he")
+    assert bool((head.prototype_scale == PROTOTYPE_STARTING_SCALE).all())
+    assert torch.allclose(input=head.compute_prototypes().norm(dim=1), other=torch.ones(size=(40,)), atol=1e-6)
+    scores = head(tokens=tokens)
+    assert bool((scores.abs() <= 1.0 + 1e-6).all()) and float(scores.detach().std()) > 0.1
 
 
 def test_head_takes_an_empty_batch_and_mixed_precision() -> None:

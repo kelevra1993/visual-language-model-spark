@@ -221,10 +221,12 @@ def get_self_supervised_model_configuration(method: str, global_pooling: str) ->
     """
     Supplies a small self-supervised model configuration dictionary, with its device and dtype, shared by the
     self-supervised model and export tests: the backbone of the image classifier configuration on 64 pixel images and
-    a projection head of one batch normalized hidden layer of 16 units and an embedding of 8.
+    a projection head of one batch normalized hidden layer of 16 units and an embedding of 8. The DINO method gets
+    what it needs: block 4 of the backbone as an attention block, whose 8x8 map gives its patch tokens, heads without
+    batch normalization, 24 prototypes and 2 local views of 32 pixels.
 
     Args:
-        method (str): The self-supervised method, "simclr" or "barlow_twins".
+        method (str): The self-supervised method, "simclr", "barlow_twins" or "dino".
         global_pooling (str): The reduction of the final feature map, "average", "max" or "flatten".
 
     Returns:
@@ -236,7 +238,15 @@ def get_self_supervised_model_configuration(method: str, global_pooling: str) ->
     configuration['ProjectionHead'] = {'global_pooling': global_pooling, 'fully_connected': [16, 8],
                                        'fully_connected_normalization': 'batch',
                                        'method': method, 'simclr': {'temperature': 0.2},
-                                       'barlow_twins': {'off_diagonal_weight': 0.005}}
+                                       'barlow_twins': {'off_diagonal_weight': 0.005},
+                                       'dino': {'number_prototypes': 24, 'number_local_views': 2,
+                                                'local_view_size': 32, 'teacher_temperature_warmup_iterations': 10,
+                                                'prototype_freeze_iterations': 2}}
+
+    # The DINO method reads its patch tokens from attention blocks and keeps batch normalization out of its heads
+    if method == "dino":
+        configuration['Backbone']['modules']['attention_starting_block'] = 4
+        configuration['ProjectionHead']['fully_connected_normalization'] = 'none'
 
     return configuration, device, dtype
 

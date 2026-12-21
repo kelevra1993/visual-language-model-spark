@@ -73,6 +73,7 @@ To find your way in this reference, the sections are:
   - [Positive Pair Accuracy (SimCLR)](#positive-pair-accuracy-simclr)
   - [Diagonal And Off-Diagonal Correlation (Barlow Twins)](#diagonal-and-off-diagonal-correlation-barlow-twins)
   - [Embedding Standard Deviation](#embedding-standard-deviation)
+  - [DINO Losses (DINO)](#dino-losses-dino)
 
 ## Classification (CLS, M2O, CMP)
 Before reading a classification report, know that CLS reports on images, M2O on sequences, CMP on pairs and M2M on labelled frames ([Sequences, Pairs And Frames](#sequences-pairs-and-frames)).
@@ -619,7 +620,7 @@ The animation shows a collapse step by step.
 A simpler collapse signal: the mean standard deviation of the L2-normalized representations times sqrt(F) (`compute_embedding_standard_deviation`). Points spread over the sphere give about 1, one vector 0. After the ReLU it stays well below 1 (0.5703 at iteration 20,000 of the tutorial run); only a fall towards 0 means collapse.
 
 ## Self-Supervised Training Metrics (SSL)
-To watch the training, these batch metrics come from the embeddings of the two views (`METHOD_TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`).
+To watch the training, these batch metrics come from the embeddings of the two views, or from the losses of the DINO method (`METHOD_TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`).
 
 ### Positive Pair Accuracy (SimCLR)
 The share of views whose most similar other view is their partner (`compute_info_nce_loss`). Chance is 1 / (2N - 1) for N images per batch.
@@ -649,3 +650,21 @@ A diagonal near 0 means disagreeing views or a collapse; near 1 with a high off-
 
 ### Embedding Standard Deviation
 This applies the [representation standard deviation](#representation-standard-deviation) to the embeddings of the first views. A healthy run sits near 1 (0.9751 at the end of the tutorial run). A fall towards 0 with a stuck loss is a collapse.
+
+### DINO Losses (DINO)
+Whenever a DINO run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`).
+
+| Metric | What it measures | Weight in the total loss |
+|---|---|---|
+| `DINO Global Loss` | Cross-entropy of the student scores of a global view against the teacher targets of the other global view | G·(G-1) / (G·(G-1) + G·L) |
+| `DINO Local Loss` | The same for every local view against both global views; absent with `number_local_views: 0` | G·L / (G·(G-1) + G·L) |
+| `iBOT Loss` | Cross-entropy on the tokens hidden from the student, averaged per view, then over all the global views | 1 |
+| `KoLeo Loss` | Minus the mean log distance of every image token to its nearest neighbour in the batch, averaged over the global views | 0.1·G |
+| `Image Token Standard Deviation` | The [representation standard deviation](#representation-standard-deviation) of the image tokens of the first global views | not a loss |
+
+G is the number of global views (2) and L the number of local views (`compute_dino_loss_weights` of `vision_training/trainers/dino_schedules.py`). With 8 local views the weights are 0.11, 0.89, 1 and 0.2.
+
+- A student giving every prototype the same probability has a DINO loss of ln(`number_prototypes`): 8.32 for 4,096 prototypes. A loss that reaches this value and stays there is a collapse to the uniform prediction.
+- The iBOT loss reads about half of the DINO losses at the start: half of the global views hide no token and count for 0.
+- The KoLeo loss falls, below 0 too, while the image tokens of a batch move apart.
+- The teacher targets are balanced over the prototypes by Sinkhorn-Knopp, so a collapse onto one prototype shows as a rising loss, not a falling one.

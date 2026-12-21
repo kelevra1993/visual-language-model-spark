@@ -19,7 +19,8 @@ def print_projection_head_summary(head_configuration: Dict[str, Any], input_feat
     Prints the projection head settings in the architecture summary of the self-supervised model at the start of a
     run, as a table of one row: pooling, size of the representation, layers with the embedding size last,
     normalization of the hidden layers (with its momentum for the batch normalization) and the self-supervised method
-    with its setting.
+    with its setting. For the DINO method, the row describes its DINO and iBOT heads, which share these layers: the
+    last layer is their bottleneck, and the method comes with its prototypes and local views.
 
     Args:
         head_configuration (Dict[str, Any]): The 'ProjectionHead' section.
@@ -30,18 +31,25 @@ def print_projection_head_summary(head_configuration: Dict[str, Any], input_feat
     if normalization_text == "batch":
         normalization_text += f" (momentum {BATCH_NORMALIZATION_MOMENTUM})"
 
-    # The setting of the method of the run
+    # The setting of the method of the run, the title of the panel and the name of the last layer of the head
     method = head_configuration["method"]
+    title, last_layer_name = "Projection Head", "Embedding Size"
     if method == "simclr":
         method_text = f"simclr (temperature {head_configuration['simclr']['temperature']})"
-    else:
+    elif method == "barlow_twins":
         method_text = f"barlow_twins (off-diagonal weight {head_configuration['barlow_twins']['off_diagonal_weight']})"
-    print_settings_panel(title="Projection Head", border_style="green",
+    else:
+        dino_configuration = head_configuration["dino"]
+        method_text = (f"dino ({format_grouped_number(value=dino_configuration['number_prototypes'])} prototypes, "
+                       f"{dino_configuration['number_local_views']} local views of "
+                       f"{dino_configuration['local_view_size']} pixels)")
+        title, last_layer_name = "DINO And iBOT Heads", "Bottleneck Size"
+    print_settings_panel(title=title, border_style="green",
                          settings={"Global Pooling": head_configuration["global_pooling"],
                                    "Representation Size": format_grouped_number(value=input_features),
                                    "Layers": str(head_configuration["fully_connected"]),
                                    "Normalization": normalization_text,
-                                   "Embedding Size": str(head_configuration["fully_connected"][-1]),
+                                   last_layer_name: str(head_configuration["fully_connected"][-1]),
                                    "Method": method_text})
 
 

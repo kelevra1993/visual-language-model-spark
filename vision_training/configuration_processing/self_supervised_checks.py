@@ -2,8 +2,9 @@
 Checks of the configuration sections specific to the self-supervised task: the data settings (label mapping of the
 k-nearest neighbour evaluation, and the data augmentation whose types draw the two views of every image, with the
 random resized crop of random_crop drawn for every view), the grouped batches of 'Data.grouped_batches', the projection
-head with its method (SimCLR or Barlow Twins) and the evaluation settings. Run by configuration_checker.py for the
-self-supervised task.
+head with its method (SimCLR, Barlow Twins or DINO), the settings of the DINO method with what it needs from the other
+sections (its teacher, the attention blocks, its views) and the evaluation settings. Run by configuration_checker.py
+for the self-supervised task.
 """
 
 from typing import Any, Dict, List
@@ -64,7 +65,7 @@ def check_self_supervised_data_configuration(model_configuration: Dict[str, Any]
 def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> List[str]:
     """
     Verifies the 'ProjectionHead' section: the global pooling, the layers (at least the embedding layer), the
-    normalization of the hidden layers, the self-supervised method and the settings of both
+    normalization of the hidden layers, the self-supervised method and the settings of the three
     methods, every one of them being required whatever the method so that a run can switch method by one key.
 
     Args:
@@ -108,6 +109,89 @@ def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> 
         value = get_configuration_value(configuration=model_configuration, key_path=key_path)
         if not is_number(value=value) or value <= 0.0:
             errors.append(f"'{key_path}' must be a number > 0, got {value!r}.")
+
+    # Counts of the DINO method: at least two prototypes and a local view of one pixel, the other counts from 0
+    errors += check_positive_integers(configuration=model_configuration,
+                                      key_paths=["ProjectionHead.dino.local_view_size"], allow_zero=False)
+    errors += check_positive_integers(configuration=model_configuration,
+                                      key_paths=["ProjectionHead.dino.number_local_views",
+                                                 "ProjectionHead.dino.teacher_temperature_warmup_iterations",
+                                                 "ProjectionHead.dino.prototype_freeze_iterations"], allow_zero=True)
+    number_prototypes = get_configuration_value(configuration=model_configuration,
+                                                key_path="ProjectionHead.dino.number_prototypes")
+    if isinstance(number_prototypes, bool) or not isinstance(number_prototypes, int) or number_prototypes < 2:
+        errors.append(f"'ProjectionHead.dino.number_prototypes' must be an integer >= 2, got {number_prototypes!r}.")
+    return errors
+
+
+def check_dino_method_configuration(model_configuration: Dict[str, Any]) -> List[str]:
+    """
+    Verifies what the DINO method of the self-supervised task needs from the other sections, for a run whose
+    'ProjectionHead.method' is "dino" only: the moving average of the weights on, which is its teacher, attention
+    blocks in the backbone, whose first one takes the mask token, a pooled final feature map as image token, heads
+    without batch normalization, the random resized crop on, which gives the views their sizes, and local views whose
+    side every pooling of the backbone halves, no larger than the global views.
+
+    Args:
+        model_configuration (Dict[str, Any]): The processed model sections.
+
+    Returns:
+        List[str]: The description of every inconsistency found, none for another method.
+    """
+    if get_configuration_value(configuration=model_configuration, key_path="ProjectionHead.method") != "dino":
+        return []
+    errors = []
+
+    # The teacher is the moving average of the weights of the run
+    if get_configuration_value(configuration=model_configuration,
+                               key_path="Optimization.exponential_moving_average.activated") is not True:
+        errors.append("'Optimization.exponential_moving_average.activated' must be True for the DINO method: the "
+                      "moving average of the weights is its teacher.")
+
+    # The mask token replaces the hidden tokens at the first attention block
+    if get_configuration_value(configuration=model_configuration,
+                               key_path="Backbone.modules.attention_starting_block") is None:
+        errors.append("'Backbone.modules.attention_starting_block' must be set for the DINO method: its mask token "
+                      "replaces the hidden tokens at the first attention block.")
+
+    # The image token is the pooled final feature map, of the same size for the global and the local views
+    global_pooling = get_configuration_value(configuration=model_configuration,
+                                             key_path="ProjectionHead.global_pooling")
+    if global_pooling == "flatten":
+        errors.append("'ProjectionHead.global_pooling' must be \"average\" or \"max\" for the DINO method: a "
+                      "flattened feature map changes its size between the global and the local views.")
+
+    # The heads score token batches of any size, some empty, which the batch normalization cannot normalize
+    if get_configuration_value(configuration=model_configuration,
+                               key_path="ProjectionHead.fully_connected_normalization") == "batch":
+        errors.append("'ProjectionHead.fully_connected_normalization' must be \"layer\" or \"none\" for the DINO "
+                      "method: its heads score the hidden tokens of a batch, sometimes one or none.")
+
+    # The random resized crop gives the global and the local views their areas and their sizes
+    if get_configuration_value(configuration=model_configuration,
+                               key_path="Data.data_augmentation.types.random_crop.activated") is not True:
+        errors.append("'Data.data_augmentation.types.random_crop.activated' must be True for the DINO method: the "
+                      "random resized crop cuts its global and its local views.")
+
+    # Side of the local views: halved by every pooling of the backbone, and no larger than the global views
+    number_local_views = get_configuration_value(configuration=model_configuration,
+                                                 key_path="ProjectionHead.dino.number_local_views")
+    local_view_size = get_configuration_value(configuration=model_configuration,
+                                              key_path="ProjectionHead.dino.local_view_size")
+    image_size = get_configuration_value(configuration=model_configuration, key_path="Data.image_settings.size")
+    convolutions = get_configuration_value(configuration=model_configuration, key_path="Backbone.convolutions")
+    last_max_pooling = get_configuration_value(configuration=model_configuration, key_path="Backbone.last_max_pooling")
+    valid_sizes = all(isinstance(value, int) and not isinstance(value, bool) and value >= 1
+                      for value in [number_local_views, local_view_size, image_size])
+    if valid_sizes and isinstance(convolutions, dict) and convolutions:
+        required_multiple = 2 ** (len(convolutions) - 1 + int(bool(last_max_pooling)))
+        if local_view_size % required_multiple != 0:
+            errors.append(f"'ProjectionHead.dino.local_view_size' ({local_view_size}) must be a multiple of "
+                          f"{required_multiple}, 2 to the power of the Backbone pooling layers, like "
+                          f"'Data.image_settings.size'.")
+        if local_view_size > image_size:
+            errors.append(f"'ProjectionHead.dino.local_view_size' ({local_view_size}) must be at most "
+                          f"'Data.image_settings.size' ({image_size}), the side of the global views.")
     return errors
 
 
@@ -182,7 +266,8 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
                                         model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the self-supervised task: its data settings with the data augmentation drawing its
-    views, without the sequence settings, its grouped batches, its projection head and its evaluation settings.
+    views, without the sequence settings, its grouped batches, its projection head, what the DINO method needs from
+    the other sections, and its evaluation settings.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -197,5 +282,6 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
     errors += check_grouped_batches_configuration(experiment_configuration=experiment_configuration,
                                                   model_configuration=model_configuration)
     errors += check_projection_head_configuration(model_configuration=model_configuration)
+    errors += check_dino_method_configuration(model_configuration=model_configuration)
     errors += check_self_supervised_evaluation_configuration(experiment_configuration=experiment_configuration)
     return errors

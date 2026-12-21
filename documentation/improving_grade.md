@@ -578,7 +578,7 @@ So that the first version stays small, these options are left for later:
 
 Suppose you want the self-supervised task to train the hybrid backbone with DINOv2, and then to switch on what DINOv3 adds, so that both can be compared on the same run.
 
-**Status (2026-12-21): approved by the user, implementation in progress.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
+**Status (2026-12-22): the DINOv2 method is selectable with `ProjectionHead.method: "dino"`; the Gram anchoring key is not built yet.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
 
 ### What DINOv3 Adds To DINOv2
 
@@ -595,6 +595,7 @@ In case you wonder whether DINOv3 is DINOv2 plus one loss: for the training obje
 | Crops | Global 224 pixels on 32 % to 100 % of the area, local 96 pixels on 5 % to 32 % (`ssl_default_config.yaml:112-121`) | Global 256, local 112 for ViT-7B | Global at `Data.image_settings.size`, local at `local_view_size`, same area ranges |
 | Masks | Half of the global crops, 10 % to 50 % of their tokens, in blocks (`data/collate.py:22-34`, `data/masking.py`) | Same | Same |
 | Heads | MLP 2048-2048-256 with GELU, L2 normalization, 65,536 prototypes by default, 131,072 for ViT-L (`layers/dino_head.py`) | 8192-8192-512 and 262,144 prototypes (DINO), 4096-4096-384 and 98,304 (iBOT) for ViT-7B | `fully_connected` with ReLU, `fully_connected_normalization` "layer" or "none", and `number_prototypes` |
+| Prototype weights | Weight-normalized layer, every prototype of norm 1 at the start: `weight_norm(nn.Linear(...))`, `weight_g.data.fill_(1)` (`dinov2/layers/dino_head.py:27-28`) | Plain linear layer started from a truncated normal law of standard deviation 0.02 (`dinov3/layers/dino_head.py:32-39`, `head_norm_last_layer: false` in `ssl_default_config.yaml:15`) | Weight-normalized as DINOv2: rows divided by their norm, times a learned scale starting at 1 |
 | Gradient clipping | Norm 3.0 on the backbone and on each head (`ssl_default_config.yaml:105`, `train/train.py:259-262`) | 3.0, 30.0 for ViT-7B (`train/train.py:488-493`) | 3.0 on the backbone and on each head |
 | Prototype layer | Learning rate 0 during the first epoch (`ssl_default_config.yaml:106`, `train/train.py:99-100`) | Same, 5 epochs for ViT-7B | Restored after every step of the first `prototype_freeze_iterations` |
 | Gram anchoring | None | New loss, off in the pretraining recipe (`dinov3_vit7b16_pretrain.yaml:38-40`), on in the refinement recipe | `gram_anchoring` key |
@@ -647,21 +648,23 @@ To keep the change in the places that build the self-supervised task, edit these
 2. **`vision_training/data/token_masks.py` (new)**: the block masks of iBOT.
 3. **`vision_training/data/augmentations.py`**: local views at their own size and area range, the global area range of the multi-crop, and the second-view-only types kept off the local views.
 4. **`vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`**: optional token mask and mask token at the first attention block.
-5. **`vision_training/models/self_supervised/prototype_head.py` (new), `self_supervised_model.py`**: the DINO and iBOT heads, the mask token, the teacher targets and the DINO forward pass.
+5. **`vision_training/models/self_supervised/prototype_head.py` (new), `self_supervised_model.py`**: the DINO and iBOT heads with their weight-normalized prototypes, the mask token, the teacher targets and the DINO forward pass.
 6. **`vision_training/trainers/dino_schedules.py` (new)**: the teacher temperature warm-up, the loss weight ramp of the Gram anchoring and the refresh count of the Gram teacher, each a function of the iteration.
 7. **`vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`**: multi-crop views, teacher targets from the averaged model, loss weights by iteration, gradient clipping, prototype freeze, the Gram teacher with its checkpoint state, the tracked losses and the patch similarity images; the base trainer gets the hooks they need (the optimizer step, the extra state of a checkpoint).
 8. **`vision_training/configuration_processing/`**: the `ProjectionHead.dino` keys, their checks (averaged model on, attention blocks, view sizes, head normalization) and the `DINO-K<prototypes>` run name tokens.
-9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block into older self-supervised files.
-10. **Configuration files, tests and documentation**: the tracked self-supervised configurations, the tutorial run file and snapshots, the tests mirroring each file above, `configuration_reference.md`, `metrics_reference.md` and the self-supervised workflow.
+9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block into older self-supervised files (backups `_before_dino`).
+10. **Configuration files, tests and documentation**: the tracked self-supervised configurations and the new `configuration_synthetic_shapes_dino.yaml`, the tutorial run file and snapshots, the tests mirroring each file above, `configuration_reference.md`, `tasks_reference.md`, `metrics_reference.md` and the self-supervised workflow.
 
 ### DINO Verification
 
-After the implementation, check each point below on a small input:
+To know what was checked on a small input, this list gives each point with its result on 2026-12-22. Every run was on the CPU, the GPU being left to the trainings.
 
-- **Losses**: each loss matches a loop written in the test from the official formulas.
-- **Masks**: half of the global views are masked, within the ratio range.
-- **Mask token**: the backbone output changes only when tokens are masked.
-- **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method; its losses fall on synthetic shapes.
+- **Losses**: each loss matches a loop written in the test from the official formulas. Done (`tests/losses/test_dino_losses.py`).
+- **Masks**: half of the global views are masked, within the ratio range. Done (`tests/data/test_token_masks.py`).
+- **Mask token**: the backbone output changes only when tokens are masked. Done (`tests/models/components/test_attention_block.py`).
+- **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method. Done: `test_dino_training_saves_evaluates_and_resumes`, and a run through `main()` on 2,000 synthetic shapes of 64 pixels (batch 16, 256 prototypes), interrupted at iteration 186 and resumed from its checkpoint of iteration 185, the total loss continuing (7.948 then 8.044).
+- **Schedules**: loss weights, teacher temperature, clipping at 3.0 and prototype freeze. Done (`test_dino_step_follows_its_schedules`).
+- **Learning**: the losses fall on synthetic shapes. Partly: over the first 300 iterations of a float32 run (batch 32), the total loss goes from 9.65 to 7.5, iBOT from 3.12 to 2.0 and KoLeo from 1.28 to 0.43, while both DINO losses only reach 5.3 to 5.45, just under ln(256) = 5.545. A k-NN accuracy above chance is not shown yet.
 - **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged.
 - **Full suite**: compared with the baseline taken before the change.
 
@@ -689,6 +692,7 @@ So that nothing DINOv3 changed is forgotten, these parts are not implemented. Th
 | GELU in the heads | The hidden layers of the DINO and iBOT heads use a GELU | The fully connected layers of the repository use a ReLU |
 | Batch normalization in the heads | None in DINOv2 and DINOv3 | Refused for this method: the heads see token batches of any size, some empty |
 | Local views cut from the full-resolution image | A local crop keeps the pixels of the original image | The loader gives the image at `Data.image_settings.size`: a small crop is enlarged to `local_view_size` |
+| Prototype layer without weight normalization | DINOv3 drops the weight normalization of DINOv2: scores near 0 and teacher targets near uniform at the start | Tried on 2026-12-21 on the tiny verification run: the DINO losses stayed at ln(256) for 300 iterations and the k-NN accuracy at chance, where the layer of DINOv2 learns (see [DINO Verification](#dino-verification)) |
 | Teacher momentum from the first step | 0.992 or 0.994 from iteration 0 | The decay of the averaged model is lower during its first updates, as for every task |
 
 ---

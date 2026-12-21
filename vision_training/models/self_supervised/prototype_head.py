@@ -14,19 +14,21 @@ from torch.nn import functional as torch_functional
 from typing import List
 
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
-from vision_training.models.components.weight_initialization import initialize_truncated_normal
 
-# Standard deviation of the truncated normal law of the starting weights of the prototype layer, as the head of DINOv2
-PROTOTYPE_INITIALIZATION_STANDARD_DEVIATION = 0.02
+# Starting scale of every prototype, the gain of the weight normalization of the prototype layer, as the head of DINOv2
+PROTOTYPE_STARTING_SCALE = 1.0
 
 
 class PrototypeHead(nn.Module):
     """
     Prototype head of the DINO method: hidden fully connected layers, each one linear, optionally batch or layer
-    normalized, then ReLU, a linear layer giving the bottleneck vector, its L2 normalization, and a linear layer
-    without bias whose rows are the prototypes. The score of a prototype is then the cosine similarity of the
-    bottleneck vector with the prototype times the norm of the prototype, as in the head of DINOv2, whose hidden
-    layers use a GELU instead of the ReLU of the fully connected layers of this repository.
+    normalized, then ReLU, a linear layer giving the bottleneck vector, its L2 normalization, and a weight-normalized
+    linear layer without bias whose rows are the prototypes: every row is divided by its norm and multiplied by a
+    learned scale starting at PROTOTYPE_STARTING_SCALE. The score of a prototype is then the cosine similarity of the
+    bottleneck vector with the prototype times the scale of the prototype, as in the head of DINOv2, whose hidden
+    layers use a GELU instead of the ReLU of the fully connected layers of this repository. With scores between -1
+    and 1 from the first iteration, the targets of the teacher differ between images at once; the layer without
+    weight normalization of DINOv3 starts from scores near 0 and targets near uniform.
     """
 
     def __init__(self, input_features: int, fully_connected: List[int], fully_connected_normalization: str,
@@ -61,11 +63,32 @@ class PrototypeHead(nn.Module):
         self.bottleneck_layer = nn.Linear(in_features=hidden_layers[-1] if hidden_layers else input_features,
                                           out_features=self.bottleneck_size, device=device, dtype=dtype)
 
-        # Prototypes, one row each, without bias, kept at their starting weights by the weight initialization
+        # Prototypes without bias: the direction of each one is a row of the layer, its length the learned scale
         self.prototype_layer = nn.Linear(in_features=self.bottleneck_size, out_features=number_prototypes, bias=False,
                                          device=device, dtype=dtype)
-        initialize_truncated_normal(layer=self.prototype_layer,
-                                    standard_deviation=PROTOTYPE_INITIALIZATION_STANDARD_DEVIATION)
+        self.prototype_scale = nn.Parameter(data=torch.full(size=(number_prototypes, 1),
+                                                            fill_value=PROTOTYPE_STARTING_SCALE, device=device,
+                                                            dtype=dtype))
+
+    def compute_prototypes(self) -> torch.Tensor:
+        """
+        Gives the prototypes the bottleneck vectors are compared with: the rows of the prototype layer, each divided
+        by its norm and multiplied by its scale (weight normalization).
+
+        Returns:
+            torch.Tensor: The [number_prototypes, bottleneck_size] prototypes.
+        """
+        return self.prototype_scale * torch_functional.normalize(input=self.prototype_layer.weight, p=2.0, dim=1)
+
+    def list_prototype_parameters(self) -> List[nn.Parameter]:
+        """
+        Lists the parameters of the prototypes, which the trainer leaves at their starting values during the first
+        iterations of a run ('ProjectionHead.dino.prototype_freeze_iterations').
+
+        Returns:
+            List[nn.Parameter]: The weights of the prototype layer and the scales of the prototypes.
+        """
+        return [self.prototype_layer.weight, self.prototype_scale]
 
     def forward(self, tokens: torch.Tensor) -> torch.Tensor:
         """
@@ -83,4 +106,5 @@ class PrototypeHead(nn.Module):
         normalization_dtype = torch.promote_types(bottleneck_vectors.dtype, torch.float32)
         normalized_vectors = torch_functional.normalize(input=bottleneck_vectors.to(dtype=normalization_dtype),
                                                         p=2.0, dim=-1)
-        return self.prototype_layer(input=normalized_vectors.to(dtype=bottleneck_vectors.dtype))
+        return torch_functional.linear(input=normalized_vectors.to(dtype=bottleneck_vectors.dtype),
+                                       weight=self.compute_prototypes())

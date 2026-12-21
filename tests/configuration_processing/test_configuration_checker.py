@@ -35,6 +35,8 @@ from vision_training.configuration_processing.configuration_loader import load_e
 from vision_training.configuration_processing.detection_checks import check_detection_levels
 from vision_training.configuration_processing.instance_segmentation_checks import (compute_level_stride,
                                                                                  compute_skip_stride)
+from vision_training.configuration_processing.run_name import build_run_name
+from vision_training.configuration_processing.self_supervised_checks import check_dino_method_configuration
 from vision_training.data.augmentations import SELF_SUPERVISED_AUGMENTATION_STRENGTHS, SUPERVISED_AUGMENTATION_STRENGTHS
 from vision_training.data.label_mapping import write_run_label_dictionary
 from vision_training.data.synthetic.create_synthetic_dataset import (KEYPOINT_CATEGORIES, build_keypoint_label_mapping,
@@ -2729,6 +2731,59 @@ def set_invalid_projection_head(configuration: Dict[str, Any]) -> None:
                                             "barlow_twins": {"off_diagonal_weight": True}})
 
 
+def set_invalid_dino_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Gives the settings of the DINO method invalid values in a SimCLR file, which checks them whatever the method: one
+    prototype, a negative number of local views, local views of 0 pixels, a warm-up that is not a whole number of
+    iterations and a freeze given as a boolean.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["dino"].update({"number_prototypes": 1, "number_local_views": -1,
+                                                    "local_view_size": 0,
+                                                    "teacher_temperature_warmup_iterations": 1.5,
+                                                    "prototype_freeze_iterations": True})
+
+
+def set_dino_method_without_its_requirements(configuration: Dict[str, Any]) -> None:
+    """
+    Selects the DINO method in the shipped SimCLR file without anything it needs: no moving average of the weights, no
+    attention block, batch normalized heads, a flattened feature map, the random resized crop off and local views of
+    100 pixels, which the 5 poolings of the backbone cannot halve.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"].update({"method": "dino", "global_pooling": "flatten"})
+    configuration["ProjectionHead"]["dino"]["local_view_size"] = 100
+    configuration["Data"]["data_augmentation"]["types"]["random_crop"]["activated"] = False
+
+
+def set_valid_dino_method(configuration: Dict[str, Any]) -> None:
+    """
+    Selects the DINO method in the shipped SimCLR file with what it needs: the moving average of the weights on,
+    blocks 4 to 6 of the backbone as attention blocks, and layer normalized heads.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"].update({"method": "dino", "fully_connected_normalization": "layer"})
+    configuration["Optimization"]["exponential_moving_average"]["activated"] = True
+    configuration["Backbone"]["modules"]["attention_starting_block"] = 4
+
+
+def set_dino_local_views_larger_than_the_images(configuration: Dict[str, Any]) -> None:
+    """
+    Gives a valid DINO file local views of 512 pixels, larger than its 256 pixel global views.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    set_valid_dino_method(configuration=configuration)
+    configuration["ProjectionHead"]["dino"]["local_view_size"] = 512
+
+
 def set_invalid_grouped_batches(configuration: Dict[str, Any]) -> None:
     """
     Turns the grouped batches on with a block key that is not a string, an empty batch key and blocks of 3 images,
@@ -2757,10 +2812,27 @@ def set_invalid_reference_images(configuration: Dict[str, Any]) -> None:
                                    "got 'median'.",
                                    "'ProjectionHead.fully_connected' must be a non-empty list of positive integers, "
                                    "the last one being the embedding size, got [].",
-                                   "'ProjectionHead.method' must be one of ['simclr', 'barlow_twins'], got 'byol'.",
+                                   "'ProjectionHead.method' must be one of ['simclr', 'barlow_twins', 'dino'], got "
+                                   "'byol'.",
                                    "'ProjectionHead.simclr.temperature' must be a number > 0, got 0.",
                                    "'ProjectionHead.barlow_twins.off_diagonal_weight' must be a number > 0, got "
                                    "True."]),
+    (set_invalid_dino_settings, ["'ProjectionHead.dino.local_view_size' must be an integer >= 1, got 0.",
+                                 "'ProjectionHead.dino.number_local_views' must be an integer >= 0, got -1.",
+                                 "'ProjectionHead.dino.teacher_temperature_warmup_iterations' must be an integer "
+                                 ">= 0, got 1.5.",
+                                 "'ProjectionHead.dino.prototype_freeze_iterations' must be an integer >= 0, got "
+                                 "True.",
+                                 "'ProjectionHead.dino.number_prototypes' must be an integer >= 2, got 1."]),
+    (set_dino_method_without_its_requirements, [
+        "'Optimization.exponential_moving_average.activated' must be True for the DINO method",
+        "'Backbone.modules.attention_starting_block' must be set for the DINO method",
+        "'ProjectionHead.global_pooling' must be \"average\" or \"max\" for the DINO method",
+        "'ProjectionHead.fully_connected_normalization' must be \"layer\" or \"none\" for the DINO method",
+        "'Data.data_augmentation.types.random_crop.activated' must be True for the DINO method",
+        "'ProjectionHead.dino.local_view_size' (100) must be a multiple of 32"]),
+    (set_dino_local_views_larger_than_the_images, [
+        "'ProjectionHead.dino.local_view_size' (512) must be at most 'Data.image_settings.size' (256)"]),
     (set_invalid_grouped_batches, ["'Data.grouped_batches.block_key' must be a non-empty string, got 3.",
                                    "'Data.grouped_batches.batch_key' must be null or a non-empty string, got ''.",
                                    "'Data.grouped_batches.images_per_block' (3) must divide "
@@ -2772,8 +2844,9 @@ def test_inconsistent_self_supervised_configuration_is_rejected(tmp_path: Path, 
                                                                 modify_function: Callable[[Dict[str, Any]], None],
                                                                 expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the self-supervised sections (projection head, grouped batches, reference
-    images of the k-NN evaluation) stops the loading with a short message naming the faulty key.
+    Verifies that every inconsistency of the self-supervised sections (projection head, settings of the DINO method
+    and what it needs from the other sections, grouped batches, reference images of the k-NN evaluation) stops the
+    loading with a short message naming the faulty key.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -2792,6 +2865,47 @@ def test_inconsistent_self_supervised_configuration_is_rejected(tmp_path: Path, 
     for expected_message in expected_messages:
         assert expected_message in printed_output
     assert "Traceback" not in printed_output
+
+
+def test_dino_method_with_its_requirements_is_accepted(tmp_path: Path) -> None:
+    """
+    Verifies that the shipped self-supervised file loads with the DINO method once the moving average of the weights
+    is on, the backbone holds attention blocks and the heads are layer normalized, its settings of the 'dino' block
+    being valid as shipped, that the shipped DINO file loads as written and names its run after its prototypes and
+    local views, and that the settings of the DINO method are not looked at for another method: the SimCLR file keeps
+    loading with local views the DINO method would refuse.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = write_task_configuration(temporary_directory=tmp_path, task_folder="self_supervised",
+                                                  configuration_name="configuration_synthetic_shapes.yaml",
+                                                  modify_function=set_valid_dino_method)
+    _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
+    assert model_configuration["ProjectionHead"]["method"] == "dino"
+    assert model_configuration["ProjectionHead"]["dino"] == {"number_prototypes": 4096, "number_local_views": 8,
+                                                             "local_view_size": 96,
+                                                             "teacher_temperature_warmup_iterations": 30000,
+                                                             "prototype_freeze_iterations": 1000}
+
+    # Shipped DINO file: a hybrid backbone, heads without normalization and the moving average on
+    shipped_path = write_task_configuration(temporary_directory=tmp_path, task_folder="self_supervised",
+                                            configuration_name="configuration_synthetic_shapes_dino.yaml",
+                                            modify_function=None)
+    experiment_configuration, shipped_model_configuration = load_experiment_configuration(
+        configuration_path=shipped_path)
+    assert shipped_model_configuration["ProjectionHead"]["method"] == "dino"
+    assert shipped_model_configuration["Optimization"]["exponential_moving_average"]["activated"] is True
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=shipped_model_configuration) == (
+        "SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.1024.1024.256_DINO-K4096-L8x96"
+        "_ADAMW-WD4e-2")
+
+    # Local views no backbone pooling halves, in a file training with SimCLR
+    simclr_configuration = yaml.safe_load(stream=(CONFIGURATIONS_FOLDER / "self_supervised" /
+                                                  "configuration_synthetic_shapes.yaml").read_text())
+    simclr_configuration["ProjectionHead"]["dino"]["local_view_size"] = 100
+    assert check_dino_method_configuration(model_configuration=simclr_configuration) == []
 
 
 def write_keypoint_configuration(temporary_directory: Path, configuration_name: str,

@@ -27,7 +27,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
 PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
-every task, null, convolution blocks only), and
+every task, null, convolution blocks only; the 'dino' block of the 'ProjectionHead' section of the self-supervised
+task, the settings of a method its runs written before it do not use), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -189,6 +190,23 @@ BACKBONE_ATTENTION_STARTING_BLOCK_LINES = [
     '# First attention block, replacing the convolution blocks up to the last one: from block 4, channels in',
     '# multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.',
     'attention_starting_block: null']
+
+# Lines of the 'dino' block added to the 'ProjectionHead' section of the self-supervised runs written before the DINO
+# method, which train with SimCLR or Barlow Twins and do not read it
+PROJECTION_HEAD_DINO_LINES = [
+    '# DINO (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the',
+    '# teacher), Backbone attention blocks, global_pooling "average" or "max", normalization "layer" or "none".',
+    'dino:',
+    '  # Prototypes scored by the DINO head (image) and the iBOT head (hidden final map positions); K<n> token.',
+    '  number_prototypes: 4096',
+    '  # Local views of an image, small crops seen by the student only (0 for none), and their side in pixels, a',
+    '  # multiple of 2 to the power of the Backbone poolings, at most Data.image_settings.size; L<views>x<size> token.',
+    '  number_local_views: 8',
+    '  local_view_size: 96',
+    '  # Iterations of the linear warm-up of the teacher temperature, 0.04 to 0.07 (0 for 0.07 at once).',
+    '  teacher_temperature_warmup_iterations: 30000',
+    '  # First iterations keeping the prototype layers of both heads at their starting weights.',
+    '  prototype_freeze_iterations: 1000']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -427,7 +445,9 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": OPTIMIZATION_WEIGHT_INITIALIZATION_LINES},
                   "Backbone.modules.attention_starting_block": {
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.squeeze_and_excite",
-                      "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES}}
+                      "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES},
+                  "ProjectionHead.dino": {"tasks": ["self_supervised"], "after": "ProjectionHead.barlow_twins",
+                                          "lines": PROJECTION_HEAD_DINO_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -469,8 +489,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10, then
 # '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13, then
 # '_before_convnext_removal' for their removal on 2026-12-17, then '_before_attention_blocks' for the
-# 'Backbone.modules.attention_starting_block' added on 2026-12-19
-DEFAULT_BACKUP_SUFFIX = "_before_attention_blocks"
+# 'Backbone.modules.attention_starting_block' added on 2026-12-19, then '_before_dino' for the 'ProjectionHead.dino'
+# block of the self-supervised task added on 2026-12-21
+DEFAULT_BACKUP_SUFFIX = "_before_dino"
 
 
 def get_indentation(line: str) -> int:

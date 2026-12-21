@@ -1,12 +1,17 @@
 """
-Schedules of the DINO method of the self-supervised task, read by the self-supervised trainer at every training step:
-the temperature of the teacher, warmed up over the first iterations, and, for the Gram anchoring of DINOv3
-('ProjectionHead.dino.gram_anchoring'), the weights of the losses once the anchoring starts and the number of times
-the Gram teacher has been refreshed. Every value only depends on the iteration, so that a resumed run continues the
-schedules exactly without storing any state, like the learning rate schedule.
+Schedules and loss weights of the DINO method of the self-supervised task, read by the self-supervised trainer at
+every training step: the temperature of the teacher, warmed up over the first iterations, the weight of every loss in
+the total loss, and, for the Gram anchoring of DINOv3 ('ProjectionHead.dino.gram_anchoring'), the weights of the
+losses once the anchoring starts and the number of times the Gram teacher has been refreshed. Every value only depends
+on the iteration, so that a resumed run continues the schedules exactly without storing any state, like the learning
+rate schedule.
 """
 
 import math
+
+from typing import Dict, Optional
+
+from vision_training.data.augmentations import NUMBER_VIEWS
 
 # Temperature dividing the prototype scores of the teacher: its value at the first iteration and after the warm-up
 # (warmup_teacher_temp and teacher_temp of DINOv2), a sharper teacher being reached once its targets are reliable
@@ -15,6 +20,49 @@ TEACHER_TEMPERATURE_RANGE = (0.04, 0.07)
 # Iterations over which the weights of the losses move to their values of the Gram anchoring once it starts, on a
 # cosine (the cosine_epochs of the loss weight schedules of the DINOv3 refinement recipe)
 GRAM_WEIGHT_RAMP_ITERATIONS = 1000
+
+# Weight of the KoLeo regularizer of the image tokens of one global view (dino.koleo_loss_weight of DINOv2) and of the
+# iBOT loss of the hidden patch tokens (ibot.loss_weight)
+KOLEO_LOSS_WEIGHT = 0.1
+IBOT_LOSS_WEIGHT = 1.0
+
+# Largest norm of the gradients of the backbone and of each head of the DINO method, each clipped on its own before
+# the optimizer step (optim.clip_grad of DINOv2)
+GRADIENT_CLIPPING_NORM = 3.0
+
+
+def compute_dino_loss_weights(number_local_views: int, local_loss_weight: float = 1.0,
+                              gram_loss_weight: Optional[float] = None) -> Dict[str, float]:
+    """
+    Gives the weight of every loss of the DINO method in the total loss of a training step, keyed by the loss outputs
+    of SelfSupervisedModel.compute_dino_losses, as DINOv2 assembles them: the two DINO losses share a weight of 1 by
+    their numbers of pairs of views (2 pairs of global views, 2 pairs per local view, so 1/9 and 8/9 with 8 local
+    views), the KoLeo regularizer, averaged over the global views by the model, counts once per global view, and the
+    iBOT loss once. The Gram anchoring lowers the DINO loss of the local views and adds the Gram loss, each by its
+    ramped weight of the iteration.
+
+    Args:
+        number_local_views (int): The number of local views of every image, 0 for none.
+        local_loss_weight (float): The factor of the DINO loss of the local views, below 1 during the Gram anchoring.
+            Defaults to 1.0.
+        gram_loss_weight (Optional[float]): The weight of the Gram loss, or None for a step without Gram loss.
+            Defaults to None.
+
+    Returns:
+        Dict[str, float]: The weight of every loss the step computes.
+    """
+    number_global_pairs = NUMBER_VIEWS * (NUMBER_VIEWS - 1)
+    number_local_pairs = NUMBER_VIEWS * number_local_views
+    number_pairs = number_global_pairs + number_local_pairs
+    loss_weights = {"dino_global_loss": number_global_pairs / number_pairs,
+                    "koleo_loss": KOLEO_LOSS_WEIGHT * NUMBER_VIEWS, "ibot_loss": IBOT_LOSS_WEIGHT}
+
+    # Losses only some steps compute: the local views of the run, and the Gram anchoring
+    if number_local_views > 0:
+        loss_weights["dino_local_loss"] = local_loss_weight * number_local_pairs / number_pairs
+    if gram_loss_weight is not None:
+        loss_weights["gram_loss"] = gram_loss_weight
+    return loss_weights
 
 
 def compute_teacher_temperature(iteration: int, warmup_iterations: int) -> float:

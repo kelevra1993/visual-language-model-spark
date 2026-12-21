@@ -2,14 +2,32 @@
 Tests of the schedules of the DINO method of the self-supervised task (vision_training/trainers/dino_schedules.py),
 read by the self-supervised trainer at every training step: the warm-up of the teacher temperature, the cosine ramp of
 the loss weights when the Gram anchoring starts, and the number of refreshes of the Gram teacher, each depending on
-the iteration only.
+the iteration only, and the weight of every loss in the total loss.
 """
 
 import pytest
 
 from vision_training.trainers.dino_schedules import (GRAM_WEIGHT_RAMP_ITERATIONS, TEACHER_TEMPERATURE_RANGE,
-                                                     compute_ramped_weight, compute_teacher_temperature,
-                                                     count_gram_teacher_updates)
+                                                     compute_dino_loss_weights, compute_ramped_weight,
+                                                     compute_teacher_temperature, count_gram_teacher_updates)
+
+
+def test_dino_loss_weights_follow_the_numbers_of_view_pairs() -> None:
+    """
+    Verifies the weights of the losses of a step: with 8 local views the DINO losses of the global and of the local
+    views weigh 1/9 and 8/9, the 2 and 16 pairs of views of the 18 of an image, the KoLeo regularizer 0.1 for each of
+    the 2 global views and the iBOT loss 1; without local views the global DINO loss weighs 1 and no local loss is
+    listed; the Gram anchoring halves the local loss and adds the Gram loss with its weight.
+    """
+    assert compute_dino_loss_weights(number_local_views=8) == pytest.approx(
+        expected={"dino_global_loss": 1 / 9, "dino_local_loss": 8 / 9, "koleo_loss": 0.2, "ibot_loss": 1.0})
+    assert compute_dino_loss_weights(number_local_views=0) == pytest.approx(
+        expected={"dino_global_loss": 1.0, "koleo_loss": 0.2, "ibot_loss": 1.0})
+    assert compute_dino_loss_weights(number_local_views=2, local_loss_weight=0.5,
+                                     gram_loss_weight=2.0) == pytest.approx(
+        expected={"dino_global_loss": 1 / 3, "dino_local_loss": 1 / 3, "koleo_loss": 0.2, "ibot_loss": 1.0,
+                  "gram_loss": 2.0})
+    assert compute_dino_loss_weights(number_local_views=2, gram_loss_weight=0.0)["gram_loss"] == 0.0
 
 
 def test_teacher_temperature_warms_up_linearly_then_stays() -> None:

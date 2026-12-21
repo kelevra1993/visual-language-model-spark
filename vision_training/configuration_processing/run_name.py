@@ -47,7 +47,7 @@ GLOBAL_POOLING_CODES = {"average": "AVG", "max": "MAX", "flatten": "FLAT"}
 
 # Run name code of every method of the self-supervised task, followed by its setting: the temperature of SimCLR
 # (T<temperature>) or the off-diagonal weight of Barlow Twins (OD<weight>)
-SELF_SUPERVISED_METHOD_CODES = {"simclr": "SIMCLR", "barlow_twins": "BT"}
+SELF_SUPERVISED_METHOD_CODES = {"simclr": "SIMCLR", "barlow_twins": "BT", "dino": "DINO"}
 
 # Run name code of every upsampling of the segmentation decoder levels and of the mask heads (prefixed with M): a
 # transposed convolution, or a bilinear upsampling followed by a convolution
@@ -676,10 +676,11 @@ def build_self_supervised_sections(model_configuration: Dict[str, Any]) -> List[
     """
     Builds the sections of the run name specific to the self-supervised task: the projection head
     P<global pooling AVG, MAX or FLAT>.<layer sizes, the embedding size last>, PBN or PLN when its hidden layers are
-    batch or layer normalized, then the method with its setting, SIMCLR-T<temperature> or BT-OD<off-diagonal weight>,
-    e.g. 'PAVG.2048.128-PBN_SIMCLR-T0.1' or 'PAVG.2048.2048.2048-PBN_BT-OD0.005'. The data augmentation drawing the
-    views and the batch normalization momentum give no token, so that they can change between two resumptions of a
-    run.
+    batch or layer normalized, then the method with its setting, SIMCLR-T<temperature>, BT-OD<off-diagonal weight> or
+    DINO-K<prototypes>-L<local views>x<local view size>, e.g. 'PAVG.2048.128-PBN_SIMCLR-T0.1',
+    'PAVG.2048.2048.2048-PBN_BT-OD0.005' or 'PAVG.2048.256-PLN_DINO-K4096-L8x96'. The data augmentation drawing the
+    views, the batch normalization momentum and the warm-up and freeze iterations of the DINO method give no token, so
+    that they can change between two resumptions of a run.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration.
@@ -699,9 +700,13 @@ def build_self_supervised_sections(model_configuration: Dict[str, Any]) -> List[
     method = head_configuration["method"]
     if method == "simclr":
         method_tokens = [SELF_SUPERVISED_METHOD_CODES[method], f"T{head_configuration['simclr']['temperature']:g}"]
-    else:
+    elif method == "barlow_twins":
         method_tokens = [SELF_SUPERVISED_METHOD_CODES[method],
                          f"OD{head_configuration['barlow_twins']['off_diagonal_weight']:g}"]
+    else:
+        dino_configuration = head_configuration["dino"]
+        method_tokens = [SELF_SUPERVISED_METHOD_CODES[method], f"K{dino_configuration['number_prototypes']}",
+                         f"L{dino_configuration['number_local_views']}x{dino_configuration['local_view_size']}"]
     return [head_tokens, method_tokens]
 
 

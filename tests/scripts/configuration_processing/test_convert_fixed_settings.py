@@ -29,7 +29,7 @@ from typing import List
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
     BACKBONE_ATTENTION_STARTING_BLOCK_LINES, BACKBONE_RESIDUAL_PROJECTIONS_LINES,
-    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES)
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -1517,8 +1517,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'Backbone.modules.attention_starting_block' of every task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_attention_blocks"
+    # The default names the latest conversion, the 'ProjectionHead.dino' block of the self-supervised task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_dino"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1864,3 +1864,55 @@ def test_conversion_removes_the_convnext_settings(tmp_path: Path, capsys: pytest
     assert (tmp_path / "run-2.yaml").read_text(encoding="utf-8") == expected_text
     assert (tmp_path / "run-1.yaml").read_text(encoding="utf-8") == convnext_text
     assert "Backbone.modules.convnext True" in capsys.readouterr().out
+
+
+# Projection head of a self-supervised file written before the DINO method, and the block the conversion adds after
+# the settings of Barlow Twins
+PROJECTION_HEAD_TEXT = """ExperimentConfiguration:
+  task: self_supervised
+ProjectionHead:
+  method: "simclr"
+  simclr:
+    temperature: 0.2
+  barlow_twins:
+    # Weight of the off-diagonal terms.
+    off_diagonal_weight: 0.005
+"""
+PROJECTION_HEAD_DINO_TEXT = "".join(f"  {line}\n" for line in PROJECTION_HEAD_DINO_LINES)
+
+
+def test_conversion_adds_the_dino_block_to_the_projection_head(tmp_path: Path) -> None:
+    """
+    Verifies that the conversion writes the 'dino' block, with its comment lines, right after the settings of Barlow
+    Twins in the 'ProjectionHead' section of a self-supervised file written before the DINO method, that a file
+    already holding the block is left as it is, that the files of the other tasks get nothing, and that the check
+    refuses a converted file lacking the block or giving it other values.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    expected_text = PROJECTION_HEAD_TEXT.replace("    off_diagonal_weight: 0.005\n",
+                                                 "    off_diagonal_weight: 0.005\n" + PROJECTION_HEAD_DINO_TEXT)
+    converted_text = add_required_settings(configuration_text=PROJECTION_HEAD_TEXT, task="self_supervised",
+                                           configuration_path=configuration_path)
+    assert converted_text == expected_text
+    assert check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=converted_text,
+                            task="self_supervised", configuration_path=configuration_path) == []
+
+    # A converted file is not converted twice, and the classification files hold no projection head to complete
+    assert add_required_settings(configuration_text=converted_text, task="self_supervised",
+                                 configuration_path=configuration_path) == converted_text
+    classification_text = PROJECTION_HEAD_TEXT.replace("task: self_supervised", "task: classification")
+    assert add_required_settings(configuration_text=classification_text, task="classification",
+                                 configuration_path=configuration_path) == classification_text
+
+    # Conversions without the block, or with another number of prototypes, are refused
+    with pytest.raises(expected_exception=ValueError, match=r"ProjectionHead\.dino\.number_local_views"):
+        check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=PROJECTION_HEAD_TEXT,
+                         task="self_supervised", configuration_path=configuration_path)
+    with pytest.raises(expected_exception=ValueError,
+                       match=r"than the fixed ones: ProjectionHead\.dino\.number_prototypes\.$"):
+        check_conversion(original_text=PROJECTION_HEAD_TEXT,
+                         converted_text=expected_text.replace("number_prototypes: 4096", "number_prototypes: 1024"),
+                         task="self_supervised", configuration_path=configuration_path)
