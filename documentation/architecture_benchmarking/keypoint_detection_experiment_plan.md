@@ -1,7 +1,7 @@
 # Keypoint Detection Experiment Plan
 
 - **Configurations:** `vision_training/configurations/keypoint_detection/run-<n>.yaml`, one per launch, `run-1.yaml` written before the first launch from `configuration_synthetic_shapes.yaml` and the architecture agreed with the user
-- **Dataset:** synthetic keypoint shapes, `${DATA_ROOT}/keypoint_data/synthetic_shapes_benchmark`, generated on the DGX Spark on 2026-12-21 with the seed 0 (`--seed`) so that it can be generated again file for file (512 x 512 images, 250,000 train, 50,000 validation, 20,000 test, 2 to 5 objects per image, 3.5 on average, 37 shape types with 0 to 18 keypoints each, 33 of them in the label mapping); `${DATA_ROOT}/keypoint_data/synthetic_shapes`, drawn before the seed, stays for the tutorial run
+- **Dataset:** synthetic keypoint shapes, `${DATA_ROOT}/keypoint_data/synthetic_shapes_benchmark`, generated on the DGX Spark on 2026-12-21 with the seed 0 (`--seed`) so that it can be generated again file for file (512 x 512 images, 250,000 train, 50,000 validation, 10,000 test (cut from 20,000 by the user on 2026-12-21), 2 to 5 objects per image, 3.5 on average, 37 shape types with 0 to 18 keypoints each, 33 of them in the label mapping); `${DATA_ROOT}/keypoint_data/synthetic_shapes`, drawn before the seed, stays for the tutorial run
 - **Launch folders:** `hyperparameter_experiments/keypoint_detection/run_<n>` at the repository root
 
 ## Table Of Content
@@ -30,7 +30,7 @@ So that the stages read like those of the detection and instance segmentation be
 
 For every launch to see the same data and be judged the same way, these settings stay fixed (the user's choices of 2026-11-20, the image size, batch, iterations, learning rate schedule and evaluation interval changed on 2026-12-21 for the DGX Spark):
 
-- `number_iterations` 10,000 with `batch_size` 128 images of 512 pixels (`Data.image_settings.size`, the size of the dataset, so no resize; 1,280,000 images, 5.1 passes over the 250,000 training images); the memory of this batch is measured by stage 0 (on the L4, 32 images of 512 pixels peaked at 19.9 GiB, and the evaluation uses the same batch);
+- `number_iterations` 10,000 with `batch_size` 64 images of 512 pixels (`Data.image_settings.size`, the size of the dataset, so no resize; 640,000 images, 2.6 passes over the 250,000 training images), 64 rather than 128 as the user chose on 2026-12-21; the GPU memory, measured on the Spark with one training step (bfloat16 forward pass, backward pass, Adam step, moving average) and one float32 evaluation pass at batches of 2 to 32 test images, grows by 0.47 GiB per image, so a batch of 64 should take about 30.4 GiB at the training step and 31.0 GiB at the evaluation (60.7 and 62.0 GiB for 128), plus about 5 GiB on the processor side, which stage 0 checks;
 - a constant learning rate from the first iteration (`learning_rate_schedule` "constant", `warmup_iterations` 0), as in the earlier benchmarks;
 - the channels capped by the user: at most 16 at the start, then 32 and 64, at most 128 anywhere and never 256, so `HRNet.base_width` 16 with four branches (16, 32, 64, 128 channels at strides 4, 8, 16, 32), not tested;
 - one evaluation every 500 iterations (`weight_saving_iterations` 500, `intermediate_weight_saving_iterations` 0), 20 per launch, on the test split as fixed below, and no validation evaluation (`validation_iteration_ratio` 0);
@@ -40,7 +40,7 @@ For every launch to see the same data and be judged the same way, these settings
 
 ## Before Stage 0
 
-Two choices are made before the first launch, the first with the user.
+Two choices are made with the user before the first launch.
 
 ### The Architecture
 
@@ -54,12 +54,9 @@ The head reads the stride 4 branch only, its `hidden_width` 3 x 3 convolution (1
 
 ### The Test Split
 
-So that an evaluation stays short without changing its score, the test split is kept small, in one folder named `test` (no `test_10000` or similar):
+So that an evaluation stays short, the test split is kept small, in one folder named `test` (no `test_10000` or similar): the user cut it to its first 10,000 images on 2026-12-21, before any launch. They equal, file for file and label for label, a test split of 10,000 images generated with the seed 0, every chunk of images being seeded from its first image.
 
-- the `test` folder holds 20,000 images, generated at that size (the first 20,000 images of a test split of 50,000 with the same seed, every chunk of images being seeded from its first image);
-- the checkpoints of stage 0 are evaluated again on the first 10,000 of those images (from a temporary folder, removed afterwards); if the scores of the 10,000 and the 20,000 images differ by less than the gap between the two launches of stage 0 at every evaluation, the `test` folder keeps its first 10,000 images, the others deleted, and every later stage uses those.
-
-The tutorials read the older `synthetic_shapes` dataset, not this one, so cutting this `test` folder leaves them as they are; the cut images can be generated again with the seed 0.
+The tutorials read the older `synthetic_shapes` dataset, not this one, so the cut left them as they are; the cut images can be generated again with the seed 0.
 
 ## Starting Values
 
@@ -81,16 +78,15 @@ So that the order and the reason of every stage are seen at once, the table list
 
 | Stage | Short name | What changes, and why it may help |
 |---|---|---|
-| 0 | Reference and preflight | The agreed architecture with the starting values, one pair. Gives the score to beat, the gap between two launches of the same settings (the noise every later gap is judged against), the time of a pair, its memory at a batch of 128 and whether two launches fit at once. |
-| 0a | Test split size (evaluation only) | The checkpoints of stage 0 on the first 10,000 test images against the 20,000. Decides whether the test split is cut to 10,000 (see The Test Split). |
+| 0 | Reference and preflight | The agreed architecture with the starting values, one pair. Gives the score to beat, the gap between two launches of the same settings (the noise every later gap is judged against), the time of a pair, its memory at a batch of 64 and whether two launches fit at once. |
 | 0b | Grouping thresholds (evaluation only) | `keypoint_threshold` 0.05, 0.1, 0.2 and `tag_threshold` 0.5, 1.0, 2.0 on the checkpoints of stage 0, no training. They decide which heatmap peaks become keypoints and which keypoints join the same object; a bad pair of thresholds would hide what later trainings gain. |
-| 1 | Learning rate | 1e-3 against 1e-4, 5e-4, 2e-3 and 4e-3, every value in pairs (the user's choice of 2026-12-18), the nearest values 5e-4 and 2e-3 first, then 4e-3 and 1e-4. The first stage of every benchmark: with 10,000 iterations, a higher rate may converge sooner, while a lower one may train the tags more steadily; the 1e-3 of the tutorial run trained a batch of 16, and the batch of 128 may want 2.8e-3 (square root scaling) or more, 4e-3 testing the largest value without a warm-up to guard it, so that an early divergence would show at the first evaluation; 1e-4 covers the case where the batch of 128 trains better slowly. |
+| 1 | Learning rate | 1e-3 against 1e-4, 5e-4, 2e-3 and 4e-3, every value in pairs (the user's choice of 2026-12-18), the nearest values 5e-4 and 2e-3 first, then 4e-3 and 1e-4. The first stage of every benchmark: with 10,000 iterations, a higher rate may converge sooner, while a lower one may train the tags more steadily; the 1e-3 of the tutorial run trained a batch of 16, and the batch of 64 may want 2e-3 (square root scaling) to 4e-3 (linear scaling), 4e-3 being tested without a warm-up to guard it, so that an early divergence would show at the first evaluation; 1e-4 covers the case where the batch of 64 trains better slowly. |
 | 2 | Heatmap sigma | 2 cells against 1.5 and 3. A narrower Gaussian marks the keypoint more sharply, which may lower the keypoint error (4.5 pixels in the tutorial run) and raise the mAP@0.95 (72.89 %); a wider one gives more positive cells per keypoint and an easier target, which may help the large objects. |
 | 3 | Tag loss weights | pull and push 0.1 against 0.5. The large objects score the lowest; their keypoints lie far apart, so their grouping relies most on the tags, which these weights train. A stronger tag loss may group them better, at the risk of a weaker heatmap loss. |
 | 4 | Higher-resolution branch | on against off. The HigherHRNet branch helps the small objects in its paper, but they already score 88.86 % here; turning it off saves its upsampling and refining blocks. A tie keeps it off. |
 | 5 | Head hidden width | 128 against 64 channels before the 1 x 1 heatmap and tag convolution. 128 is the channel cap; 64 is cheaper and may suffice for 243 heatmaps and tags. A tie keeps 64. |
 
-The time of a pair, 1,280,000 training images and 20 evaluations of the test split per launch, is measured by stage 0 on the DGX Spark before the other stages are planned in time; stages 0a and 0b only evaluate saved checkpoints.
+The time of a pair, 640,000 training images and 20 evaluations of the test split per launch, is measured by stage 0 on the DGX Spark before the other stages are planned in time; stage 0b only evaluates saved checkpoints.
 
 ## Not Planned
 
