@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from vision_training.data.preprocessing import compute_letterbox_region
-from vision_training.data.augmentations import (AUGMENTATION_TYPES, SECOND_VIEW_ONLY_TYPES,
+from vision_training.data.augmentations import (AUGMENTATION_TYPES, MULTI_CROP_GLOBAL_AREA_RANGE,
+                                                 MULTI_CROP_LOCAL_AREA_RANGE, SECOND_VIEW_ONLY_TYPES,
                                                  SELF_SUPERVISED_AUGMENTATION_STRENGTHS,
                                                  SUPERVISED_AUGMENTATION_STRENGTHS, DataAugmenter)
 from tests.data.test_augmentations import build_configuration
@@ -315,3 +316,153 @@ def test_crop_of_the_views_stays_inside_the_window_of_letterboxed_images(ratio_w
     # One window per image
     with pytest.raises(expected_exception=ValueError, match="one \\[left, top, right, bottom\\] window per image"):
         augmenter.create_views(images=images, image_windows=image_windows[:3])
+
+
+def read_crop_areas(reports: List[dict], image_size: int) -> List[float]:
+    """
+    Reads the share of the image area kept by the random resized crop of every view, from the reports of the views.
+
+    Args:
+        reports (List[dict]): The augmentation reports of the views.
+        image_size (int): The side of the square images.
+
+    Returns:
+        List[float]: The share of the area of every crop.
+    """
+    areas = []
+    for report in reports:
+        width, height = (int(side) for side in re.fullmatch(
+            pattern=r"(\d+)x(\d+) pixels \(\d+ % of the area\), at top \d+ and left \d+ pixels",
+            string=dict(report["geometric_augmentations"])["random_crop"]).groups())
+        areas.append(width * height / image_size ** 2)
+    return areas
+
+
+def test_local_views_come_out_at_their_size_from_small_crops() -> None:
+    """
+    Verifies the local views of the DINO method: every image gets the asked number of views at the local size, in
+    float32 within [0, 255], each cut from a share of the image area within MULTI_CROP_LOCAL_AREA_RANGE, with its own
+    draws, the views of an image differing from one another.
+    """
+    image_size = 64
+    images = create_test_images(number_images=8, image_size=image_size)
+    configuration = build_configuration(enabled_types=["random_crop"])
+    random.seed(0)
+    local_views, local_reports = DataAugmenter(augmentation_configuration=configuration,
+                                               self_supervised=True).create_local_views(
+        images=images, image_windows=create_whole_windows(images=images), number_views=5, view_size=24)
+
+    assert local_views.shape == (5, 8, 3, 24, 24) and local_views.dtype == torch.float32
+    assert float(local_views.min()) >= 0.0 and float(local_views.max()) <= 255.0
+    assert len(local_reports) == 5 and all(len(reports) == 8 for reports in local_reports)
+    assert not torch.allclose(input=local_views[0], other=local_views[1])
+
+    # Every crop within the local area range, up to the rounding of its sides to whole pixels
+    minimum_area, maximum_area = MULTI_CROP_LOCAL_AREA_RANGE
+    areas = [area for reports in local_reports for area in read_crop_areas(reports=reports, image_size=image_size)]
+    assert all(minimum_area - 0.02 <= area <= maximum_area + 0.02 for area in areas) and len(set(areas)) > 20
+
+
+def test_global_views_of_the_multi_crop_keep_most_of_the_image() -> None:
+    """
+    Verifies the area range given to create_views for the global views of the DINO method: every crop keeps a share
+    of the image area within MULTI_CROP_GLOBAL_AREA_RANGE instead of the range of the self-supervised strengths, some
+    of whose crops are smaller.
+    """
+    image_size = 64
+    images = create_test_images(number_images=32, image_size=image_size)
+    augmenter = DataAugmenter(augmentation_configuration=build_configuration(enabled_types=["random_crop"]),
+                              self_supervised=True)
+    random.seed(0)
+    _, _, first_reports, second_reports = augmenter.create_views(
+        images=images, image_windows=create_whole_windows(images=images),
+        crop_area_range=MULTI_CROP_GLOBAL_AREA_RANGE)
+    global_areas = read_crop_areas(reports=first_reports + second_reports, image_size=image_size)
+    random.seed(0)
+    _, _, first_reports, second_reports = augmenter.create_views(images=images,
+                                                                 image_windows=create_whole_windows(images=images))
+    default_areas = read_crop_areas(reports=first_reports + second_reports, image_size=image_size)
+
+    assert all(MULTI_CROP_GLOBAL_AREA_RANGE[0] - 0.02 <= area <= 1.0 for area in global_areas)
+    assert min(default_areas) < MULTI_CROP_GLOBAL_AREA_RANGE[0] - 0.02
+
+
+def test_local_views_never_draw_the_second_view_only_types() -> None:
+    """
+    Verifies that the local views, numbered after the two global views, never draw the types of
+    SECOND_VIEW_ONLY_TYPES: at a probability of 1 for every type, their reports name the crop and never the
+    solarization nor the black-out, which the second global view draws.
+    """
+    images = create_test_images(number_images=4)
+    configuration = build_configuration(enabled_types=["random_crop"] + SECOND_VIEW_ONLY_TYPES)
+    augmenter = DataAugmenter(augmentation_configuration=configuration, self_supervised=True)
+    random.seed(0)
+    _, local_reports = augmenter.create_local_views(images=images, image_windows=create_whole_windows(images=images),
+                                                    number_views=3, view_size=16)
+    _, _, _, second_reports = augmenter.create_views(images=images, image_windows=create_whole_windows(images=images))
+
+    assert all(list_drawn_types(reports=reports) == [["random_crop"]] * 4 for reports in local_reports)
+    assert list_drawn_types(reports=second_reports) == [["random_crop"] + SECOND_VIEW_ONLY_TYPES] * 4
+
+
+def test_local_views_apply_the_other_types_at_the_local_size() -> None:
+    """
+    Verifies that the types drawn after the crop work on the local view at its smaller size: with the crop and the
+    grayscale conversion at a probability of 1, every local view comes out gray at the local size.
+    """
+    images = create_test_images(number_images=3, image_size=64)
+    configuration = build_configuration(enabled_types=["random_crop", "gray_scale_augment", "random_left_right_flip"])
+    random.seed(0)
+    local_views, _ = DataAugmenter(augmentation_configuration=configuration, self_supervised=True).create_local_views(
+        images=images, image_windows=create_whole_windows(images=images), number_views=2, view_size=32)
+
+    assert local_views.shape == (2, 3, 3, 32, 32)
+    assert torch.allclose(input=local_views, other=local_views[:, :, :1].expand_as(other=local_views))
+
+
+def test_local_views_stay_inside_the_window_of_letterboxed_images() -> None:
+    """
+    Verifies that the crop of a local view is drawn inside the window of its image: images whose letterbox bars are
+    black and whose window is white give local views that are white everywhere, up to the rounding of the resizing.
+    """
+    images = torch.zeros(size=(6, 3, 64, 64))
+    images[:, :, 16:48, :] = 255.0
+    image_windows = torch.tensor(data=[[0.0, 16.0, 64.0, 48.0]] * 6)
+    configuration = build_configuration(enabled_types=["random_crop"])
+    random.seed(0)
+    local_views, _ = DataAugmenter(augmentation_configuration=configuration, self_supervised=True).create_local_views(
+        images=images, image_windows=image_windows, number_views=4, view_size=16)
+
+    assert float(local_views.min()) > 254.9
+
+
+def test_local_views_refuse_missing_crop_and_invalid_arguments() -> None:
+    """
+    Verifies the errors of the local views: without the random_crop type, which resizes them, a view comes out at the
+    size of the image and is refused, as are a number of views below 1 and an augmenter of a supervised task.
+    """
+    images = create_test_images(number_images=2)
+    image_windows = create_whole_windows(images=images)
+    without_crop_configuration = build_configuration(enabled_types=["gray_scale_augment"])
+
+    with pytest.raises(ValueError, match="random_crop type must be activated"):
+        DataAugmenter(augmentation_configuration=without_crop_configuration, self_supervised=True).create_local_views(
+            images=images, image_windows=image_windows, number_views=2, view_size=16)
+    with pytest.raises(ValueError, match="at least 1, got 0"):
+        DataAugmenter(augmentation_configuration=without_crop_configuration, self_supervised=True).create_local_views(
+            images=images, image_windows=image_windows, number_views=0, view_size=16)
+    with pytest.raises(ValueError, match="self_supervised=True"):
+        DataAugmenter(augmentation_configuration=without_crop_configuration).create_local_views(
+            images=images, image_windows=image_windows, number_views=2, view_size=16)
+
+
+def test_supervised_crop_refuses_an_area_range() -> None:
+    """
+    Verifies that the crop of a supervised task, which keeps a share of each side, refuses the area range of the views
+    of the self-supervised task instead of ignoring it.
+    """
+    images = create_test_images(number_images=1)
+    augmenter = DataAugmenter(augmentation_configuration=build_configuration(enabled_types=["random_crop"]))
+
+    with pytest.raises(ValueError, match="self-supervised task only"):
+        augmenter.random_crop(image=images[0], bounding_boxes=None, mask=None, crop_area_range=(0.05, 0.32))

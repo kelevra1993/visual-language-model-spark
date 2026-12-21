@@ -84,6 +84,12 @@ SECOND_VIEW_ONLY_TYPES = ["random_solarize", "random_black_out"]
 # Number of views drawn for every image of the self-supervised task
 NUMBER_VIEWS = 2
 
+# Shares of the area of the image kept by the random resized crops of the views of the DINO method of the
+# self-supervised task (global_crops_scale and local_crops_scale of DINOv2): most of the image for its two global
+# views, a small part of it for its local views
+MULTI_CROP_GLOBAL_AREA_RANGE = (0.32, 1.0)
+MULTI_CROP_LOCAL_AREA_RANGE = (0.05, 0.32)
+
 # Resampling of the masks resized by the crops and the zoom-out: the nearest pixel of every output pixel centre, aligned
 # with the bilinear images, the plain nearest of torchvision shifting the masks by half a pixel to the bottom right
 MASK_INTERPOLATION = InterpolationMode.NEAREST_EXACT
@@ -794,7 +800,8 @@ class DataAugmenter:
         return (torch.stack(tensors=augmented_images), output_boxes, output_labels, output_masks, output_instance_masks,
                 output_keypoints, augmentation_reports)
 
-    def create_views(self, images: torch.Tensor, image_windows: torch.Tensor) -> Tuple[
+    def create_views(self, images: torch.Tensor, image_windows: torch.Tensor,
+                     crop_area_range: Optional[Tuple[float, float]] = None) -> Tuple[
                      torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]:
         """
         Draws the two random views of every image of a training or validation batch of the self-supervised task, which
@@ -804,18 +811,99 @@ class DataAugmenter:
         SECOND_VIEW_ONLY_TYPES are drawn for the second view only. The views are computed in float32 even within the
         bfloat16 autocast of a mixed precision forward pass, so that the interpolations and blurs keep their precision.
         The random resized crop of a view is drawn inside the window of its image, so that the views of a letterboxed
-        image never hold its black bars.
+        image never hold its black bars. They are the global views of the DINO method, which draws its local views
+        next to them (create_local_views).
 
         Args:
             images (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
             image_windows (torch.Tensor): The [B, 4] float32 window [left, top, right, bottom] of every image in the
                 network input ('image_windows' of the batches, compute_image_window), on the CPU so that reading it
                 never makes the host wait for the device.
+            crop_area_range (Optional[Tuple[float, float]]): The lowest and highest share of the area of the image
+                kept by the random resized crop of the views, MULTI_CROP_GLOBAL_AREA_RANGE for the global views of the
+                DINO method, or None for the range of the self-supervised strengths. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]: The first and the
                 second [B, 3, H, W] float32 BGR views of the images in [0, 255], and the augmentation report of every
                 image for each of the two views.
+
+        Raises:
+            ValueError: If the augmenter was not built for the self-supervised task, the images are not a
+                [B, C, H, W] batch, or the windows are not one [left, top, right, bottom] window per image.
+        """
+        pixel_windows = self.read_view_windows(images=images, image_windows=image_windows)
+
+        # Every view of the batch drawn image by image, all the first views first, without the global probability
+        views, view_reports = [], []
+        with torch.autocast(device_type=images.device.type, enabled=False):
+            float_images = images.to(dtype=torch.float32)
+            for view_index in range(NUMBER_VIEWS):
+                view_images, reports = self.draw_view(images=float_images, pixel_windows=pixel_windows,
+                                                      view_index=view_index, crop_area_range=crop_area_range,
+                                                      output_size=None)
+                views.append(view_images)
+                view_reports.append(reports)
+        return views[0], views[1], view_reports[0], view_reports[1]
+
+    def create_local_views(self, images: torch.Tensor, image_windows: torch.Tensor, number_views: int,
+                           view_size: int, crop_area_range: Tuple[float, float] = MULTI_CROP_LOCAL_AREA_RANGE) -> Tuple[
+                           torch.Tensor, List[List[AugmentationReport]]]:
+        """
+        Draws the local views of every image of a training or validation batch of the DINO method of the
+        self-supervised task, next to its two global views (create_views): small random resized crops of the image,
+        resized to a smaller square input, which only the student sees and must describe as the teacher describes the
+        global views, so that the backbone learns to tell the whole from a part. Every local view goes through the
+        same activated types as the global views, with its own draws, the crop being resized to the view size before
+        the other types, which then cost less than on a global view, and without the types of SECOND_VIEW_ONLY_TYPES.
+
+        Args:
+            images (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
+            image_windows (torch.Tensor): The [B, 4] float32 window [left, top, right, bottom] of every image in the
+                network input, on the CPU.
+            number_views (int): The number of local views of every image, at least 1.
+            view_size (int): The side of the square local views, in pixels.
+            crop_area_range (Tuple[float, float]): The lowest and highest share of the area of the image kept by the
+                random resized crop of a local view. Defaults to MULTI_CROP_LOCAL_AREA_RANGE.
+
+        Returns:
+            Tuple[torch.Tensor, List[List[AugmentationReport]]]: The [number_views, B, 3, view_size, view_size]
+                float32 BGR local views in [0, 255], and for each of them the augmentation report of every image.
+
+        Raises:
+            ValueError: If the augmenter was not built for the self-supervised task, the images are not a
+                [B, C, H, W] batch, the windows are not one window per image, the number of views is below 1, or a
+                view does not come out at the view size, its random_crop type not being drawn for every view.
+        """
+        if number_views < 1:
+            raise ValueError(f"The local views of an image are at least 1, got {number_views}.")
+        pixel_windows = self.read_view_windows(images=images, image_windows=image_windows)
+
+        # Every local view of the batch drawn image by image, numbered after the two global views
+        views, view_reports = [], []
+        with torch.autocast(device_type=images.device.type, enabled=False):
+            float_images = images.to(dtype=torch.float32)
+            for local_view_index in range(number_views):
+                view_images, reports = self.draw_view(images=float_images, pixel_windows=pixel_windows,
+                                                      view_index=NUMBER_VIEWS + local_view_index,
+                                                      crop_area_range=crop_area_range,
+                                                      output_size=(view_size, view_size))
+                views.append(view_images)
+                view_reports.append(reports)
+        return torch.stack(tensors=views), view_reports
+
+    def read_view_windows(self, images: torch.Tensor, image_windows: torch.Tensor) -> List[Tuple[int, int, int, int]]:
+        """
+        Checks the images and windows given for the views of the self-supervised task (create_views,
+        create_local_views) and reads the windows once on the host, in whole pixels.
+
+        Args:
+            images (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
+            image_windows (torch.Tensor): The [B, 4] float32 window [left, top, right, bottom] of every image in the
+                network input, on the CPU.
+
+        Returns:
+            List[Tuple[int, int, int, int]]: The [left, top, right, bottom] pixels of the window of every image.
 
         Raises:
             ValueError: If the augmenter was not built for the self-supervised task, the images are not a
@@ -830,33 +918,57 @@ class DataAugmenter:
         if list(image_windows.shape) != [images.shape[0], 4]:
             raise ValueError(f"The views need one [left, top, right, bottom] window per image, [{images.shape[0]}, 4], "
                              f"got the shape {list(image_windows.shape)}.")
+        return [tuple(window) for window in image_windows.round().to(dtype=torch.int64).tolist()]
 
-        # Windows in whole pixels, read once on the host
-        pixel_windows = [tuple(window) for window in image_windows.round().to(dtype=torch.int64).tolist()]
+    def draw_view(self, images: torch.Tensor, pixel_windows: List[Tuple[int, int, int, int]], view_index: int,
+                  crop_area_range: Optional[Tuple[float, float]],
+                  output_size: Optional[Tuple[int, int]]) -> Tuple[torch.Tensor, List[AugmentationReport]]:
+        """
+        Draws one view of every image of a batch of the self-supervised task, image by image, each with its own
+        draws: the inner loop shared by the two views of create_views and by the local views of create_local_views.
 
-        # Every view of the batch drawn image by image, all the first views first, without the global probability
-        views, view_reports = [], []
-        with torch.autocast(device_type=images.device.type, enabled=False):
-            float_images = images.to(dtype=torch.float32)
-            for view_index in range(NUMBER_VIEWS):
-                view_images, reports = [], []
-                for image, pixel_window in zip(float_images, pixel_windows):
-                    view_image, report = image, create_empty_report()
-                    if self.activated:
-                        view_image, _, _, _, _, _, report = self.augment_sample(
-                            image=image, bounding_boxes=None, labels=None, mask=None, view_index=view_index,
-                            image_window=pixel_window)
-                    view_images.append(view_image)
-                    reports.append(report)
-                views.append(torch.stack(tensors=view_images))
-                view_reports.append(reports)
-        return views[0], views[1], view_reports[0], view_reports[1]
+        Args:
+            images (torch.Tensor): The [B, 3, H, W] float32 BGR images in [0, 255].
+            pixel_windows (List[Tuple[int, int, int, int]]): The [left, top, right, bottom] pixels of the window of
+                every image (read_view_windows).
+            view_index (int): The index of the view, 0 and 1 for the two views of create_views, from NUMBER_VIEWS for
+                the local views.
+            crop_area_range (Optional[Tuple[float, float]]): The share of the area of the image kept by the random
+                resized crop, or None for the range of the self-supervised strengths.
+            output_size (Optional[Tuple[int, int]]): The height and width of the view, the random resized crop being
+                resized to it, or None for the size of the images.
+
+        Returns:
+            Tuple[torch.Tensor, List[AugmentationReport]]: The [B, 3, h, w] view of every image and its report.
+
+        Raises:
+            ValueError: If a view does not come out at the output size, the random_crop type, which resizes it, not
+                being drawn for every view.
+        """
+        view_images, reports = [], []
+        for image, pixel_window in zip(images, pixel_windows):
+            view_image, report = image, create_empty_report()
+            if self.activated:
+                view_image, _, _, _, _, _, report = self.augment_sample(
+                    image=image, bounding_boxes=None, labels=None, mask=None, view_index=view_index,
+                    image_window=pixel_window, crop_area_range=crop_area_range, output_size=output_size)
+
+            # A view of another size is only made by the random resized crop
+            if output_size is not None and tuple(view_image.shape[-2:]) != tuple(output_size):
+                raise ValueError(f"A view of {output_size[1]}x{output_size[0]} pixels came out at "
+                                 f"{view_image.shape[-1]}x{view_image.shape[-2]} pixels: the data augmentation and its "
+                                 f"random_crop type must be activated, with a probability of 1.0.")
+            view_images.append(view_image)
+            reports.append(report)
+        return torch.stack(tensors=view_images), reports
 
     def augment_sample(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor],
                        labels: Optional[torch.Tensor], mask: Optional[torch.Tensor],
                        instance_masks: Optional[torch.Tensor] = None, keypoints: Optional[torch.Tensor] = None,
                        view_index: Optional[int] = None,
-                       image_window: Optional[Tuple[int, int, int, int]] = None) -> Tuple[
+                       image_window: Optional[Tuple[int, int, int, int]] = None,
+                       crop_area_range: Optional[Tuple[float, float]] = None,
+                       output_size: Optional[Tuple[int, int]] = None) -> Tuple[
                        torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
                        Optional[torch.Tensor], Optional[torch.Tensor], AugmentationReport]:
         """
@@ -878,12 +990,17 @@ class DataAugmenter:
                 to None.
             keypoints (Optional[torch.Tensor]): The [N, K, 3] float keypoints (x, y, visibility) of the objects of the
                 boxes, or None. Defaults to None.
-            view_index (Optional[int]): The index of the drawn view of the self-supervised task (create_views), 0 for
-                the first view, which never draws the types of SECOND_VIEW_ONLY_TYPES, or None for a supervised task.
-                Defaults to None.
+            view_index (Optional[int]): The index of the drawn view of the self-supervised task (create_views,
+                create_local_views), only the second view, of index 1, drawing the types of SECOND_VIEW_ONLY_TYPES, or
+                None for a supervised task. Defaults to None.
             image_window (Optional[Tuple[int, int, int, int]]): The [left, top, right, bottom] pixels of the image in
                 the network input, inside which the random resized crop of a view is drawn (create_views), or None
                 for the whole input. Defaults to None.
+            crop_area_range (Optional[Tuple[float, float]]): The share of the area of the image kept by the random
+                resized crop of a view of the DINO method, or None for the range of the strengths. Defaults to None.
+            output_size (Optional[Tuple[int, int]]): The height and width the random resized crop of a local view of
+                the DINO method is resized to, the next types then working at that size, or None for the size of the
+                image. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
@@ -914,11 +1031,13 @@ class DataAugmenter:
         area_scale = 1.0
         for augmentation_type in GEOMETRIC_AUGMENTATION_TYPES:
             if self.should_apply(augmentation_type=augmentation_type, view_index=view_index):
-                # The crop also receives the window of the image, the other types only the image and its targets
+                # The crop also receives the window of the image and the area range and size of the views, the other
+                # types only the image and its targets
                 augmentation_method = getattr(self, augmentation_type)
-                window_argument = {"image_window": image_window} if augmentation_type == "random_crop" else {}
+                crop_arguments = ({"image_window": image_window, "crop_area_range": crop_area_range,
+                                   "output_size": output_size} if augmentation_type == "random_crop" else {})
                 image, bounding_boxes, mask, type_area_scale, drawn_values = augmentation_method(
-                    image=image, bounding_boxes=bounding_boxes, mask=mask, **window_argument)
+                    image=image, bounding_boxes=bounding_boxes, mask=mask, **crop_arguments)
                 report["geometric_augmentations"].append((augmentation_type, drawn_values))
                 area_scale *= type_area_scale
                 geometry_changed = True
@@ -1037,19 +1156,21 @@ class DataAugmenter:
 
     def should_apply(self, augmentation_type: str, view_index: Optional[int] = None) -> bool:
         """
-        Draws whether an augmentation type is applied to the current sample or view, the first view of the
-        self-supervised task never drawing the types of SECOND_VIEW_ONLY_TYPES.
+        Draws whether an augmentation type is applied to the current sample or view, only the second view of the
+        self-supervised task drawing the types of SECOND_VIEW_ONLY_TYPES: neither its first view nor the local views
+        of the DINO method do.
 
         Args:
             augmentation_type (str): The name of the augmentation type.
             view_index (Optional[int]): The index of the drawn view of the self-supervised task, 0 for the first view,
-                or None for a supervised task. Defaults to None.
+                1 for the second and from NUMBER_VIEWS for the local views, or None for a supervised task. Defaults to
+                None.
 
         Returns:
             bool: True if the type is activated, allowed for the view, and its random draw falls below its probability.
         """
         is_activated, probability = self.type_settings[augmentation_type]
-        if view_index == 0 and augmentation_type in SECOND_VIEW_ONLY_TYPES:
+        if view_index is not None and view_index != 1 and augmentation_type in SECOND_VIEW_ONLY_TYPES:
             return False
         return is_activated and random.random() < probability
 
@@ -1186,7 +1307,9 @@ class DataAugmenter:
                                         canvas_size=(image.shape[-2], image.shape[-1]), clamping_mode=None)
 
     def random_crop(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor], mask: Optional[torch.Tensor],
-                    image_window: Optional[Tuple[int, int, int, int]] = None) -> Tuple[
+                    image_window: Optional[Tuple[int, int, int, int]] = None,
+                    crop_area_range: Optional[Tuple[float, float]] = None,
+                    output_size: Optional[Tuple[int, int]] = None) -> Tuple[
                     torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], float, str]:
         """
         Crops a random region and resizes it back to the original size, which zooms into the image. In the supervised
@@ -1194,9 +1317,11 @@ class DataAugmenter:
         zoom; in the self-supervised task (crop_area_range) it covers 20 to 100% of the area with an aspect ratio of
         x1/2 to x2 (draw_area_crop), the random resized crop of SimCLR, its content being stretched when it is resized
         back, drawn inside the window of the image so that the views of a letterboxed image ('keep_ratio') never hold
-        its black bars. Boxes are shifted and scaled accordingly; boxes leaving the crop, or keeping too small a share
-        of their area inside it, are removed afterwards by 'clean_bounding_boxes'. The mask is cropped and resized with
-        the nearest interpolation on the pixel centres, aligned with the image.
+        its black bars. The views of the DINO method give their own area range, and their local views the smaller
+        size the region is resized to instead of the size of the image. Boxes are shifted and scaled accordingly; boxes
+        leaving the crop, or keeping too small a share of their area inside it, are removed afterwards by
+        'clean_bounding_boxes'. The mask is cropped and resized with the nearest interpolation on the pixel centres,
+        aligned with the image.
 
         Args:
             image (torch.Tensor): The image [C, H, W] or sequence [T, C, H, W].
@@ -1205,13 +1330,24 @@ class DataAugmenter:
             image_window (Optional[Tuple[int, int, int, int]]): The [left, top, right, bottom] pixels of the image in
                 the input, inside which the self-supervised crop is drawn, or None for the whole input, the other
                 geometric types sharing the arguments (image, boxes, mask) of the crop. Defaults to None.
+            crop_area_range (Optional[Tuple[float, float]]): The lowest and highest share of the area kept by the
+                self-supervised crop, or None for the crop_area_range of the strengths. Defaults to None.
+            output_size (Optional[Tuple[int, int]]): The height and width the region is resized to, or None for the
+                size of the image. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], float, str]: The cropped image, boxes
-                and mask, the area scale of the objects (the squared zoom, above 1) and the drawn crop for the
-                augmentation report.
+                and mask, the area scale of the objects (the squared zoom, above 1 at the size of the image) and the
+                drawn crop for the augmentation report.
+
+        Raises:
+            ValueError: If an area range is given to the crop of a supervised task, which keeps its aspect ratio and
+                draws a share of each side.
         """
         image_height, image_width = image.shape[-2], image.shape[-1]
+        output_height, output_width = output_size if output_size is not None else (image_height, image_width)
+        if crop_area_range is not None and self.strengths["crop_area_range"] is None:
+            raise ValueError("The area range of a crop is given for the views of the self-supervised task only.")
 
         # Draw a region of random area and aspect ratio inside the window of the image, out of its letterbox bars
         # (self-supervised task), or one crop fraction for both sides to keep the aspect ratio, and a random position
@@ -1221,7 +1357,8 @@ class DataAugmenter:
                 image_window if image_window is not None else (0, 0, image_width, image_height))
             window_height, window_width = window_bottom - window_top, window_right - window_left
             top, left, crop_height, crop_width = self.draw_area_crop(image_height=window_height,
-                                                                     image_width=window_width)
+                                                                     image_width=window_width,
+                                                                     area_range=crop_area_range)
             top, left = top + window_top, left + window_left
             area_fraction = crop_height * crop_width / (window_height * window_width)
             drawn_values = (f"{crop_width}x{crop_height} pixels ({area_fraction * 100:.0f} % of the area), at top "
@@ -1234,11 +1371,12 @@ class DataAugmenter:
 
         cropped_image, cropped_boxes, cropped_mask = self.crop_and_resize(
             image=image, bounding_boxes=bounding_boxes, mask=mask, top=top, left=left, crop_height=crop_height,
-            crop_width=crop_width)
-        return (cropped_image, cropped_boxes, cropped_mask, (image_height * image_width) / (crop_height * crop_width),
+            crop_width=crop_width, output_size=output_size)
+        return (cropped_image, cropped_boxes, cropped_mask, (output_height * output_width) / (crop_height * crop_width),
                 drawn_values)
 
-    def draw_area_crop(self, image_height: int, image_width: int) -> Tuple[int, int, int, int]:
+    def draw_area_crop(self, image_height: int, image_width: int,
+                       area_range: Optional[Tuple[float, float]] = None) -> Tuple[int, int, int, int]:
         """
         Draws the region of random_crop in the self-supervised task, as the random resized crop of torchvision used by
         SimCLR: an area within crop_area_range of the image area and a width / height ratio drawn log-uniformly within
@@ -1248,16 +1386,20 @@ class DataAugmenter:
         Args:
             image_height (int): The height of the image in pixels.
             image_width (int): The width of the image in pixels.
+            area_range (Optional[Tuple[float, float]]): The lowest and highest share of the image area of the region,
+                the ranges of the views of the DINO method, or None for the crop_area_range of the strengths. Defaults
+                to None.
 
         Returns:
             Tuple[int, int, int, int]: The top row, the left column, the height and the width of the region, in pixels.
         """
         minimum_ratio, maximum_ratio = self.strengths["crop_aspect_ratio_range"]
         logarithm_ratio_range = (math.log(minimum_ratio), math.log(maximum_ratio))
+        area_range = area_range if area_range is not None else self.strengths["crop_area_range"]
 
         # Area and ratio drawn until the region fits, at a random position
         for attempt_index in range(MAXIMUM_REGION_ATTEMPTS):
-            target_area = image_height * image_width * random.uniform(*self.strengths["crop_area_range"])
+            target_area = image_height * image_width * random.uniform(*area_range)
             aspect_ratio = math.exp(random.uniform(*logarithm_ratio_range))
             crop_width = round(math.sqrt(target_area * aspect_ratio))
             crop_height = round(math.sqrt(target_area / aspect_ratio))
@@ -1312,13 +1454,14 @@ class DataAugmenter:
                 drawn_values)
 
     def crop_and_resize(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor],
-                        mask: Optional[torch.Tensor], top: int, left: int, crop_height: int,
-                        crop_width: int) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
+                        mask: Optional[torch.Tensor], top: int, left: int, crop_height: int, crop_width: int,
+                        output_size: Optional[Tuple[int, int]] = None) -> Tuple[
+                        torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
         """
-        Cuts a region out of an image and resizes it back to the size of the image, moving the boxes and the mask with
-        it, shared by 'random_crop', whose region keeps the aspect ratio of the image, and 'random_aspect_crop', whose
-        region changes it. Boxes leaving the region, or keeping too small a share of their area inside it, are removed
-        afterwards by 'clean_bounding_boxes'.
+        Cuts a region out of an image and resizes it back to the size of the image, or to the smaller size of a local
+        view of the DINO method, moving the boxes and the mask with it, shared by 'random_crop', whose region keeps the
+        aspect ratio of the image, and 'random_aspect_crop', whose region changes it. Boxes leaving the region, or
+        keeping too small a share of their area inside it, are removed afterwards by 'clean_bounding_boxes'.
 
         Args:
             image (torch.Tensor): The image [C, H, W] or sequence [T, C, H, W].
@@ -1328,14 +1471,16 @@ class DataAugmenter:
             left (int): The column of the left edge of the region, in pixels.
             crop_height (int): The height of the region, in pixels.
             crop_width (int): The width of the region, in pixels.
+            output_size (Optional[Tuple[int, int]]): The height and width the region is resized to, or None for the
+                size of the image. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]: The resized region of the image, and
                 the boxes and mask moved with it.
         """
-        image_height, image_width = image.shape[-2], image.shape[-1]
+        output_height, output_width = output_size if output_size is not None else (image.shape[-2], image.shape[-1])
         cropped_image = vision_functional.resized_crop(image, top=top, left=left, height=crop_height,
-                                                       width=crop_width, size=[image_height, image_width],
+                                                       width=crop_width, size=[output_height, output_width],
                                                        antialias=True)
 
         # Crop the boxes exactly like the image
@@ -1343,14 +1488,14 @@ class DataAugmenter:
         if bounding_boxes is not None:
             cropped_boxes = vision_functional.resized_crop(
                 self.wrap_bounding_boxes(bounding_boxes=bounding_boxes, image=image), top=top, left=left,
-                height=crop_height, width=crop_width, size=[image_height, image_width]).as_subclass(torch.Tensor)
+                height=crop_height, width=crop_width, size=[output_height, output_width]).as_subclass(torch.Tensor)
 
         # Cut the mask, then resize it on the pixel centres like the image, the resized crop of torchvision taking the
         # plain nearest for the masks whatever the interpolation asked
         if mask is not None:
             cropped_mask = vision_functional.resize(
                 tv_tensors.Mask(mask[..., top:top + crop_height, left:left + crop_width]),
-                size=[image_height, image_width], interpolation=MASK_INTERPOLATION).as_subclass(torch.Tensor)
+                size=[output_height, output_width], interpolation=MASK_INTERPOLATION).as_subclass(torch.Tensor)
         return cropped_image, cropped_boxes, cropped_mask
 
     def random_zoom_out(self, image: torch.Tensor, bounding_boxes: Optional[torch.Tensor],
