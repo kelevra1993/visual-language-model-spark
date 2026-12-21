@@ -17,7 +17,8 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from tutorials.figures.figure_utilities import read_network_input, read_run_configuration
+from tutorials.figures.figure_utilities import (is_snapshot_folder, read_network_input, read_run_configuration,
+                                                remap_recorded_dataset_paths)
 from tutorial_builder.figure_context import read_thread_count
 from vision_training.data.augmentations import AugmentationReport, DataAugmenter
 from vision_training.data.classification.classification_dataset import ClassificationDataset
@@ -92,6 +93,50 @@ def describe_evaluation_steps(run_folder: Path) -> Dict[str, int]:
             "run.late_evaluation_step": steps[change_indices[0]]}
 
 
+def read_run_dataset_configuration(run_folder: Path) -> Tuple[Dict[str, Any], bool]:
+    """
+    Gives the configuration whose dataset paths match the categories recorded in the label_dictionary.json of the
+    self-supervised run: the saved configuration when the test manifest on disk still holds the same categories, or the
+    same configuration pointed at the committed copies in tutorials/run_snapshots/datasets when the dataset folder was
+    regenerated with other categories after the run was trained.
+
+    Args:
+        run_folder (Path): The folder of the self-supervised run.
+
+    Returns:
+        Tuple[Dict[str, Any], bool]: The configuration whose dataset files match the categories of the run, and whether
+            it fell back to the committed dataset copies of tutorials/run_snapshots.
+
+    Raises:
+        ValueError: If the test manifest of a snapshot run, or its committed copy, holds other categories than the run.
+    """
+    run_configuration = read_run_configuration(run_folder=run_folder)
+    run_categories = set(json.loads((run_folder / "label_dictionary.json").read_text(encoding="utf-8")).keys())
+    test_manifest_path = Path(run_configuration["ExperimentConfiguration"]["test_data_folder"]) / "labels.json"
+    dataset_categories = ({str(category["id"]) for category in
+                           json.loads(test_manifest_path.read_text(encoding="utf-8"))["categories"]}
+                          if test_manifest_path.is_file() else set())
+    if dataset_categories == run_categories:
+        return run_configuration, False
+
+    # Dataset folder generated again after the training: fall back to the committed copies of tutorials/run_snapshots
+    committed_configuration = remap_recorded_dataset_paths(value=run_configuration)
+    committed_manifest_path = (Path(committed_configuration["ExperimentConfiguration"]["test_data_folder"]) /
+                               "labels.json")
+    committed_categories = ({str(category["id"]) for category in
+                             json.loads(committed_manifest_path.read_text(encoding="utf-8"))["categories"]}
+                            if committed_manifest_path.is_file() else set())
+    if is_snapshot_folder(folder=run_folder) or committed_categories != run_categories:
+        raise ValueError(f"The test manifest of {run_folder.name} holds {len(dataset_categories)} categories and its "
+                         f"committed copy {len(committed_categories)}, against the {len(run_categories)} of its "
+                         f"label_dictionary.json: restore the dataset files of tutorials/run_snapshots/datasets from "
+                         f"git.")
+    print(f"The dataset folder of {run_folder.name} holds {len(dataset_categories)} categories against the "
+          f"{len(run_categories)} of the run: its figures read the committed dataset files of tutorials/run_snapshots "
+          f"instead.")
+    return committed_configuration, True
+
+
 def read_test_samples(run_folder: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
     """
     Reads the test split of the run from its labels.json manifest, in the order of the file, with the class index of
@@ -107,7 +152,7 @@ def read_test_samples(run_folder: Path) -> Tuple[List[Dict[str, Any]], List[str]
     Raises:
         ValueError: If a test image has a category missing from the label dictionary of the run.
     """
-    run_configuration = read_run_configuration(run_folder=run_folder)
+    run_configuration, _ = read_run_dataset_configuration(run_folder=run_folder)
     test_folder = Path(run_configuration["ExperimentConfiguration"]["test_data_folder"])
     manifest = json.loads((test_folder / "labels.json").read_text(encoding="utf-8"))
     label_dictionary = {int(category): int(class_index) for category, class_index in
@@ -149,7 +194,7 @@ def read_reference_samples(run_folder: Path, class_names: List[str]) -> List[Dic
     Raises:
         ValueError: If the training split holds no labelled image, the k-NN of the run having then no reference image.
     """
-    run_configuration = read_run_configuration(run_folder=run_folder)
+    run_configuration, _ = read_run_dataset_configuration(run_folder=run_folder)
     train_folder = Path(run_configuration["ExperimentConfiguration"]["train_data_folder"])
     number_images_per_class = int(run_configuration["ExperimentConfiguration"]["evaluation"][
         "number_reference_images_per_class"])

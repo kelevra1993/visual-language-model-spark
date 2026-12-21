@@ -34,7 +34,8 @@ from tutorials.figures.figure_utilities import (CHART_HEIGHT, CHART_WIDTH, DOTS_
 from tutorials.figures.self_supervised.ssl_sources import (build_view_augmenter, draw_sample_views, encode_images,
                                                           find_sample, list_evaluated_iterations,
                                                           load_self_supervised_model, read_image_settings,
-                                                          read_images, read_reference_samples, read_test_samples)
+                                                          read_images, read_reference_samples,
+                                                          read_run_dataset_configuration, read_test_samples)
 from tutorials.figures.self_supervised.view_figures import VIEW_SAMPLE_NAMES
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.evaluation.report_formatting import format_percentage
@@ -454,18 +455,20 @@ def make_representation_figures(output_folder: Path, run_folder: Path, force: bo
     Raises:
         FileNotFoundError: If a run read from the snapshots has no committed mosaic.
     """
-    # Figures of the previous build, or those committed in the run snapshots for a run without its checkpoints (which
-    # stays reused even under --force, since no checkpoint is present to recompute them from)
+    # Figures of the previous build, or those committed in the run snapshots when the run has no checkpoints or its
+    # dataset folder on disk was regenerated with other classes (stays reused even under --force)
     representation_folder = output_folder / REPRESENTATION_FAMILY_FOLDER
     facts_path = representation_folder / FACTS_FILE_NAME
     checkpoints_present = has_every_checkpoint(run_folder=run_folder,
                                                iterations=list_evaluated_iterations(run_folder=run_folder))
-    if not checkpoints_present:
+    _, uses_committed_dataset = read_run_dataset_configuration(run_folder=run_folder)
+    can_recompute = checkpoints_present and not uses_committed_dataset
+    if not can_recompute:
         restore_committed_figures(output_folder=output_folder, family_folder=REPRESENTATION_FAMILY_FOLDER)
-    reused_facts = read_reused_facts(facts_path=facts_path, required_paths=[], force=force and checkpoints_present)
+    reused_facts = read_reused_facts(facts_path=facts_path, required_paths=[], force=force and can_recompute)
     if reused_facts is not None and REFERENCE_FACT_NAME in reused_facts:
-        # The mosaic of a run read from the snapshots stays the committed one, its reference images not being there
-        if is_snapshot_folder(folder=run_folder):
+        # The mosaic stays the committed one when read from snapshots or when the dataset folder no longer matches
+        if is_snapshot_folder(folder=run_folder) or uses_committed_dataset:
             if not (representation_folder / MOSAIC_FILE_NAME).is_file():
                 raise FileNotFoundError(f"No committed mosaic {representation_folder / MOSAIC_FILE_NAME} for the run "
                                         f"{run_folder} read from the snapshots: write the snapshot of the series from "
