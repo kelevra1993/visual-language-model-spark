@@ -35,7 +35,7 @@ Before using real data, `vision_training/data/synthetic/create_synthetic_dataset
 | CMP | before and after members of 2 to 12 frames, 2 to 6 shapes before | `loss_of_object`, `same_number_of_objects` |
 | SEL | one shape per frame over 4 to 12 frames, the largest circle, triangle and star to select | `unselected`, `circle`, `triangle`, `star` |
 | SSL | the CLS dataset, classes used by the k-NN evaluation only | the 35 shapes |
-| SSL | 5 to 10 shapes per image labelled by their count (`--task=self_supervised`) | `5_shapes` to `10_shapes` |
+| SSL | 5 to 10 shapes per image labelled by their count (`--task=self_supervised` with `--output_folder`; no configuration reads it) | `5_shapes` to `10_shapes` |
 
 The generation rules are:
 - **The 35 shapes**: square, circle, triangle, rectangle, pentagon, hexagon, plus sign, star, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle, annulus, capsule, L-shape, and the `hollow_<shape>` of square, triangle, rectangle, pentagon, hexagon, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle and capsule.
@@ -456,16 +456,13 @@ For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 
 The sample images show a thumbnail grid: green for a right choice, red for a wrong one, dashed yellow for a missed true frame, with a probability heat map below.
 
 ## Self-Supervised Learning (SSL)
-If one wishes to train a backbone without labels, use SSL. Two random views of every image go through the backbone, global pooling and a projection head, and the loss pulls them together.
-- `ProjectionHead.method: "simclr"`: InfoNCE, every view finding its partner among the batch by cosine similarity over `simclr.temperature`. Larger batches help.
-- `ProjectionHead.method: "barlow_twins"`: the cross-correlation of both views' features is pushed to the identity, off-diagonal terms weighted by `barlow_twins.off_diagonal_weight`. It works with smaller batches.
-- `ProjectionHead.method: "dino"`: DINOv2 on a hybrid backbone. A student matches the prototype scores of a teacher, on global and local views, with part of its tokens hidden, as the **DINO** paragraph below describes.
+If one wishes to train a backbone without labels, use SSL. It trains with the DINO method (DINOv2) on a hybrid backbone: a student matches the prototype scores of a teacher, on global and local views of every image, with part of its tokens hidden.
 
-The evaluated and exported representation is the pooled feature map before the projection head.
+The evaluated and exported representation is the pooled final feature map, before the heads.
 
 **Data.** The CLS layout. Every image is trained on; categories serve only the k-NN evaluation. A dataset without labels uses an empty mapping file (`{}`).
 
-**Grouped batches.** So that the negatives of an image are hard ones, `Data.grouped_batches` builds batches from related images (same camera, site or device type), read from the optional `groups` of every sample:
+**Grouped batches.** To fill a batch with images sharing their nuisance attributes (same camera, site or device type), `Data.grouped_batches` builds the batches from related images, read from the optional `groups` of every sample. The targets of the teacher and the KoLeo loss spread the images of a batch apart, so a grouped batch makes them tell related images apart.
 
 ```json
 {"id": 17, "file_name": "data/abc.jpg", "groups": {"camera": "c042", "camera_type": "type_a", "site": "s3"}}
@@ -477,27 +474,28 @@ The evaluated and exported representation is the pooled feature map before the p
 
 `GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) rebuilds batches at every pass. The `N mod batch_size` images left out of a pass are drawn over the whole split, so images of groups smaller than a block are used as often as the others. A split with none of the keys keeps random batches with a warning; one where only some samples hold them stops the launch. The test split is not grouped.
 
-**Views.** Both views are drawn by `Data.data_augmentation`, which must be on, at `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` ([Data Augmentation](training_reference.md#data-augmentation)).
-- `random_crop` is the random resized crop of SimCLR, at probability 1.0. It is drawn inside the image window of the batch (`image_windows`), so the views never hold the letterbox bars of a `keep_ratio` image. The counted shapes configurations turn it off, a crop changing the count.
-- `random_solarize` and `random_black_out` apply to the second view only (`SECOND_VIEW_ONLY_TYPES`), as in BYOL and Barlow Twins.
-- A cue shared by both views, such as colour or position, lets the backbone match them without learning the content.
+**Views.** Every view is drawn by `Data.data_augmentation`, which must be on, at `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` ([Data Augmentation](training_reference.md#data-augmentation)).
+- `random_crop` is the random resized crop of the views, activated at probability 1.0: 32 % to 100 % of the image area for a global view, 5 % to 32 % for a local view. It is drawn inside the image window of the batch (`image_windows`), so the views never hold the letterbox bars of a `keep_ratio` image.
+- `random_solarize` and `random_black_out` apply to the second global view only (`SECOND_VIEW_ONLY_TYPES`), as DINOv2 solarizes its second global view only.
+- A cue shared by the views, such as colour or position, lets the backbone match them without learning the content.
 
-**Configuration.** `self_supervised/configuration_example.yaml` (Barlow Twins), `configuration_synthetic_shapes.yaml` (SimCLR) or `configuration_synthetic_shapes_dino.yaml` (DINO).
-- `ProjectionHead`: pooling, `fully_connected` with the embedding size last, normalization, `method` and its parameter. SimCLR uses `[2048, 128]`, Barlow Twins `[2048, 2048, 2048]` or more.
+**Configuration.** `self_supervised/configuration_synthetic_shapes.yaml` (the synthetic shapes) or `configuration_example.yaml` (ImageNet-22k, not benchmarked).
+- `ProjectionHead`: `global_pooling`, `fully_connected` (the layers of both heads, the bottleneck last), `fully_connected_normalization` and the `dino` block.
 - `batch_size` is at least 2, and each used split holds at least one full batch.
-- The settings of every method are required and checked whatever the method, so that `method` alone switches.
+- `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` are removed settings, refused at launch: SimCLR and Barlow Twins were removed. `scripts/configuration_processing/convert_fixed_settings.py` removes them from a file trained with DINO.
+- A run trained with SimCLR or Barlow Twins can no longer be resumed, evaluated or exported. Its backbone still initialises another task (`Backbone.pretrained`).
 
-**DINO.** Should you choose `method: "dino"`, the student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:
+**Method.** The student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:
 - draws 2 global views (32 % to 100 % of the image area, at the image size) and `number_local_views` local views (5 % to 32 %, at `local_view_size`), the local views for the student only;
 - hides 10 % to 50 % of the final map positions in half of the global views of the student, in blocks, a learned mask token replacing them at the first attention block;
 - asks the teacher for its targets on the whole global views (Sinkhorn-Knopp, 3 iterations, at a temperature rising from 0.04 to 0.07);
 - trains the student (temperature 0.1) on four losses: DINO on the pooled image token, global and local, iBOT on the hidden tokens, and KoLeo on the image tokens (weight 0.1).
 
-The launch checks four requirements of the method:
+The launch checks the requirements of the method:
 - `Optimization.exponential_moving_average.activated: True`; its `decay` is the teacher momentum.
 - `Backbone.modules.attention_starting_block` set (a hybrid backbone).
-- `global_pooling` other than `"flatten"`, and `fully_connected_normalization` `"layer"` or `"none"`.
-- `random_crop.activated: True`, and `local_view_size` a multiple of the backbone stride, at most the image size.
+- `global_pooling` `"average"` or `"max"`, and `fully_connected_normalization` `"layer"` or `"none"`.
+- `random_crop` activated at probability 1.0, and `local_view_size` a multiple of the backbone stride, at most the image size.
 
 The `dino` block holds its settings:
 - `number_prototypes`: size of the scores of the DINO head and of the iBOT head (`K<n>` token). `fully_connected` is the head before them, its last value the bottleneck (`[2048, 2048, 256]` in DINOv2).
@@ -506,7 +504,7 @@ The `dino` block holds its settings:
 - `prototype_freeze_iterations`: the prototypes keep their starting values during these first iterations.
 - `gram_anchoring`: the late phase of DINOv3, described in the **Gram anchoring** paragraph below. It gives no run name token.
 
-The gradient norm is clipped to 3.0 on the backbone and on each head. A step runs the backbone on 2 + `number_local_views` views per image for the student and on 2 for the teacher, so it costs several SimCLR steps. The design, its differences with DINOv2 and DINOv3 and what is left out are in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
+The gradient norm is clipped to 3.0 on the backbone and on each head. A step runs the backbone on 2 + `number_local_views` views per image for the student and on 2 for the teacher. The design, its differences with DINOv2 and DINOv3 and what is left out are in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
 
 **Gram anchoring.** In case a long DINO run keeps its k-NN accuracy while its final map gets worse for segmentation or detection, `ProjectionHead.dino.gram_anchoring` adds the Gram loss of DINOv3 to the run. The loss keeps the similarities between the final map positions of a view close to those of an earlier teacher, the Gram teacher.
 - `activated`: tracks `Gram Loss`. Up to `start_iteration` it is measured against the teacher of the step and never trained on.
@@ -521,10 +519,9 @@ To start the phase on a trained run, set `activated: True` and `start_iteration`
 - To compare with and without, copy the run folder to `<run folder>_<suffix>` and continue it with `run_name_suffix: "<suffix>"`, `weight: 0.0` and `local_loss_weight: 1.0`.
 - DINOv3 also raises the teacher momentum to 0.999 for this phase. The key leaves it alone: raise `Optimization.exponential_moving_average.decay` yourself.
 
-**Training metrics**, next to the loss:
-- `Positive Pair Accuracy` (SimCLR): views whose most similar view is their partner. Near 100 % quickly while the evaluation stays poor shows a shortcut.
-- `Diagonal Correlation` and `Off-Diagonal Correlation` (Barlow Twins), towards 1 and 0; `Embedding Standard Deviation`, 0 when the embeddings collapse.
-- `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss`, `KoLeo Loss` and `Image Token Standard Deviation` (DINO), and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses-dino).
+**Training metrics**, next to the total loss:
+- `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss` and `KoLeo Loss`, and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses).
+- `Image Token Standard Deviation`: 0 when the image tokens collapse.
 
 **Evaluation**, without training a classifier:
 - `k-NN Accuracy` (headline), `k-NN Balanced Accuracy` and `k-NN Macro F1`: every labelled test image is classified by its `number_neighbours` nearest reference images, at most `number_reference_images_per_class` labelled training images per class. Test images are never compared with each other.
@@ -532,6 +529,6 @@ To start the phase on a trained run, set `activated: True` and `start_iteration`
 - `Effective Rank`: the number of directions the representations spread in, about 1 when they collapse; the headline metric without labels.
 - `Representation Standard Deviation`: a fall towards 0 shows a collapse.
 
-The sample images show every test image next to two views, with the cosine similarity of their representations. A DINO run adds a second row, the [patch similarity images](metrics_reference.md#patch-similarity-images-dino) of the image.
+The sample images show every test image next to two views, with the cosine similarity of their representations. A second row holds the [patch similarity images](metrics_reference.md#patch-similarity-images) of the image.
 
 **Using the backbone.** A run of any task sets `Backbone.pretrained.experiment_folder` to the SSL run ([Transfer Between Runs](training_reference.md#transfer-between-runs)). To measure the gain, compare with a run from random weights on 1 %, 10 % and 100 % of the labels.

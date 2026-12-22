@@ -119,19 +119,13 @@ implementation (matterport, commit `3deaec5`), whose files `model.py`, `utils.py
     the term may lower the top-1 as well as raise it. Decorrelated features also stay dependent in non-linear ways.
 
 ## J. Self-supervised counted shapes: tests left to run
-The synthetic counted shapes dataset (`/home/robert_kelevra/Data/self_supervised_data/synthetic_counted_shapes`,
-500,000 training, 10,000 validation and 10,000 test images of 5 to 10 shapes at 512 pixels, drawn like the sequence
-labelling frames) and its two configurations (`self_supervised/configuration_counted_shapes_simclr.yaml` and
-`configuration_counted_shapes_barlow_twins.yaml`, the backbone and flattened feature map of the launches of
-`sequence_labelling_experiment_plan.md`) were written, but no run has been trained on them, and the dataset folder
-was empty on 2026-11-20: the dataset is to be generated again first (`--task=self_supervised` of
-`create_synthetic_dataset.py`). The goal is to see whether the self-supervised backbone learns not only how many shapes
-an image holds but also which ones.
+The synthetic counted shapes dataset (500,000 training, 10,000 validation and 10,000 test images of 5 to 10 shapes at
+512 pixels, drawn like the sequence labelling frames, `--task=self_supervised` of `create_synthetic_dataset.py` with
+`--output_folder`) has no configuration left: its two files trained with SimCLR and Barlow Twins, removed on
+2026-12-22, and no run was trained on them. The goal was to see whether the self-supervised backbone learns not only
+how many shapes an image holds but also which ones. A DINO run on it needs a configuration of its own, the crops of its
+views changing the count.
 
-24. **The two self-supervised trainings**: SimCLR and Barlow Twins trained until the k-NN accuracy of the shape count
-    (6 classes, `5_shapes` to `10_shapes`) stops rising, the input viewer checking the two views first.
-    - **Watch:** `Embedding Standard Deviation` staying away from 0 (no collapse), and the positive pair accuracy of
-      SimCLR not reaching 1 long before the k-NN accuracy rises, which would show a cue shared by the two views.
 25. **Probe of which shapes an image holds**: the k-NN evaluation only reads the shape count, the label of every
     sample. The categories of its shapes are in `shape_category_ids` of `labels.json`, for a probe trained on the
     frozen representation: a multi-label linear classifier of the 35 shape classes, its macro F1 against the same probe
@@ -139,10 +133,3 @@ an image holds but also which ones.
 26. **Initialisation of sequence labelling**: the self-supervised backbone given to the sequence labelling runs of the
     shape change experiment (`Backbone.pretrained`, the same architecture as their backbone), against the same runs from
     random weights, compared on the test Macro F1 of the averaged weights at the same number of iterations.
-27. **Strength of the views**: `random_crop` is off in both configurations, so that both views keep every shape and
-    the same count, with flips and small rotations. Turning it on (20 to 100 % of the area for the self-supervised
-    views) makes the task harder but can change the number of shapes between the two views; to compare on the probes
-    of items 25 and 26 rather than on the k-NN accuracy of the count. The harder views of 2026-10-20 add, among
-    others, a random erasing of 2 to 15 % of the image (probability 0.25) and a plasma shadow darkening parts of it
-    (probability 0.2), which can also hide a shape of one view and change its count: to compare with
-    `random_erasing` and `random_plasma_shadow` off on the same probes.

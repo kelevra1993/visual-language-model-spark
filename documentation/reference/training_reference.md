@@ -89,7 +89,7 @@ The table gives what is counted per class in each task.
 
 So that a run can be checked against what it was fed, `Input_Samples/` is written before the first iteration of every training launch (`BaseTrainer.save_input_samples`, `vision_training/trainers/input_samples.py`).
 - **Samples**: the first 10 of every split by identifier (`NUMBER_INPUT_SAMPLES`), the same at every launch. An unreadable sample is recorded with its error.
-- **Images**: the windows of the [input viewer](#viewing-the-input-images). Training samples are augmented as by the training step, and the random states restored afterwards. SSL training images show their two views.
+- **Images**: the windows of the [input viewer](#viewing-the-input-images). Training samples are augmented as by the training step, and the random states restored afterwards. SSL training and validation images show their two global views and their first 2 local views.
 - **Resume**: when the configuration or data changed, the folder is kept as `Input_Samples_until_iteration_<n>` and the samples written again.
 - **Cost**: 0.2 to 0.9 seconds for the tiny synthetic runs, 1.0 second at 1024 pixels for detection.
 
@@ -192,15 +192,15 @@ The table gives the types whose strength differs between the supervised and self
 
 | Type | Supervised tasks | Self-supervised task |
 |---|---|---|
-| `random_crop` | 75 % to 100 % of each side, same aspect ratio | 20 % to 100 % of the image area, aspect ratio x1/2 to x2, inside the image window (no letterbox bars) |
+| `random_crop` | 75 % to 100 % of each side, same aspect ratio | 32 % to 100 % of the image area for a global view, 5 % to 32 % for a local view, aspect ratio x1/2 to x2, inside the image window (no letterbox bars) |
 | `random_rotation` | -5 to 5 degrees | -10 to 10 degrees |
 | `brightness_contrast_saturation` | brightness +-40 levels, contrast and saturation x0.7 to x1.0 | all three x0.6 to x1.2 |
 | `random_hue` | up to 18 degrees | up to 36 degrees |
 | `random_noise` | Gaussian, standard deviation 20 levels | 30 levels |
 | `random_plasma_shadow` | fractal shadow, quantity 0 to 0.5, up to 76.5 levels | quantity 0 to 0.3, up to 51 levels |
 | `random_haze` | airlight 180 to 255 levels, 20 % to 60 % | 160 to 255 levels, 20 % to 70 % |
-| `random_solarize` | pixels at or above 127.5 inverted | at or above 191.25, second view only |
-| `random_black_out` | grid cells blacked out with probability 0.2 | 0.35, second view only |
+| `random_solarize` | pixels at or above 127.5 inverted | at or above 191.25, second global view only |
+| `random_black_out` | grid cells blacked out with probability 0.2 | 0.35, second global view only |
 
 The other types have the same strength in both:
 - `random_aspect_crop`: 75 % to 100 % of width and height, drawn apart.
@@ -227,7 +227,7 @@ uv run python -m scripts.data.visualize_augmentation_strengths \
 
 ## Viewing The Input Images
 Before a long training, `ExperimentConfiguration.diagnosis_modes.view_input_images: True` shows what the network receives. It opens a Training and a Validation window, each image with a panel of its targets and drawn augmentations.
-- SSL runs show the two views. With `Data.grouped_batches` on, every training batch is first shown whole.
+- SSL runs show the two global views and the first 2 local views of every image. With `Data.grouped_batches` on, every training batch is first shown whole.
 - SPACE shows the next samples, ENTER exits without training.
 - It needs a display and creates no run folder. Without a display, use the `Input_Samples/` of a run ([Run Folder](#run-folder)).
 
@@ -341,7 +341,7 @@ Should a backbone mix convolutions and transformer layers, `Backbone.modules.att
 - `k` is at least 4 (`ATTENTION_MINIMUM_STARTING_BLOCK`). The finer blocks, read by the mask heads and the first decoder levels, stay convolutional.
 - The attention layers draw their weights from a truncated normal of standard deviation 0.02 and keep them whatever `weight_initialization`.
 - The weight decay leaves out the position convolutions, as it leaves out the positional embeddings (`UNDECAYED_PARAMETER_NAMES`).
-- `null` keeps convolution blocks only, as in every shipped configuration. The run name gets `ATT<k>`.
+- `null` keeps convolution blocks only, as in the shipped configurations of every task but SSL, whose two files set block 4. The run name gets `ATT<k>`.
 
 ## Transfer Between Runs
 If one wishes to start a component from a trained run, set the `pretrained` block of its section. The table lists the sections that accept one.

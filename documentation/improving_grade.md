@@ -224,7 +224,8 @@ Before trusting multi-node training on a multi-day run, verify correctness step 
 When a new engineer clones the repository onto a fresh workstation or a second DGX Spark, they should be able to install dependencies, generate synthetic shapes, train, inspect results in the control panel, and export a model in minutes without hand-editing machine paths. Every change below is small, self-contained, and avoids magic fallbacks.
 
 **Status (2026-12-13): implemented**, CI workflow aside. The tracked configurations write `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`, replaced from `.env` by `expand_configuration_paths` of `vision_training/configuration_processing/environment_paths.py`; `vision_training/doctor.py` and `scripts/onboarding/run_smoke_pipeline.py` exist. Differences from the plan below:
-- `EXPERIMENTS_ROOT` is the folder holding the experiment folders (the repository root on the Spark): the configurations write `${EXPERIMENTS_ROOT}/experiments`, `/imagenet_experiments/<size>`, `/open_images_experiments/<size>` and `/ssl-experiments-counted-shapes`, so that the existing runs keep resuming in place, rather than the `imagenet/<size>`, `open_images/<size>` and `ssl_counted_shapes` folders of the table.
+- `EXPERIMENTS_ROOT` is the folder holding the experiment folders (the repository root on the Spark): the configurations write `${EXPERIMENTS_ROOT}/experiments`, `/imagenet_experiments/<size>` and `/open_images_experiments/<size>`, so that the existing runs keep resuming in place, rather than the `imagenet/<size>` and `open_images/<size>` folders of the table.
+- Since 2026-12-22 the two counted shapes files of the self-supervised task are gone, with SimCLR and Barlow Twins. `--task=self_supervised` has no entry in `TASK_DEFAULT_SUBFOLDERS`: it needs `--output_folder`, and `--task=all` and the doctor leave it out.
 - The tests are not rewritten to temporary configurations: `tests/conftest.py` points the loader at a `.env` of the test session, and its `synthetic_data_root` fixture gives the tests loading a synthetic configuration the label mapping files of the synthetic datasets.
 - The manifest keeps `source_experiment_folder`, written as `${EXPERIMENTS_ROOT}/...` (or `${DATA_ROOT}/...`), since a republication compares it with the runs; the download check leaves it out.
 - The control panel searches the subfolders of `EXPERIMENTS_ROOT` whose name holds `experiments`, not `EXPERIMENTS_ROOT` itself, the repository root here.
@@ -262,15 +263,14 @@ Single integration point in `vision_training/configuration_processing/configurat
 | `Distillation` | `teacher_experiment_folder`, `unlabelled_data_folder` | Ignored when `null`. |
 | `<Component>.pretrained` | `experiment_folder` (for every section in `PRETRAINED_COMPONENT_NAMES`) | Runs before `resolve_pretrained_path`, keeping `pretrained_models/<name>` resolution intact. |
 
-Path mapping across all 29 tracked configurations:
+Path mapping across all 27 tracked configurations:
 
 | Tracked Configurations | Count | Current Literal Prefix | Replacement |
 |---|---|---|---|
 | Synthetic & task `configuration_example.yaml` (`experiment_folder`) | 21 | `/home/robert_kelevra/Projects/visual-language-model-spark/experiments` | `${EXPERIMENTS_ROOT}` |
-| SSL counted shapes (`configuration_counted_shapes_{barlow_twins,simclr}.yaml`) | 2 | `/home/robert_kelevra/Projects/visual-language-model-spark/ssl-experiments-counted-shapes` | `${EXPERIMENTS_ROOT}/ssl_counted_shapes` |
 | ImageNet pretraining (`classification/configuration_{small,medium,large}_model.yaml`) | 3 | `/home/robert_kelevra/Projects/visual-language-model-spark/imagenet_experiments/<size>` | `${EXPERIMENTS_ROOT}/imagenet/<size>` |
 | Open Images pretraining (`object_detection/configuration_{small,medium,large}_model.yaml`) | 3 | `/home/robert_kelevra/Projects/visual-language-model-spark/open_images_experiments/<size>` | `${EXPERIMENTS_ROOT}/open_images/<size>` |
-| All `*_data_folder` and `mapping_file_path` keys | 29 | `/home/robert_kelevra/Data/...` | `${DATA_ROOT}/...` |
+| All `*_data_folder` and `mapping_file_path` keys | 27 | `/home/robert_kelevra/Data/...` | `${DATA_ROOT}/...` |
 
 Two real codebase interactions to handle at the same time:
 1. **Saved `training_configuration.yaml`**: `base_trainer.py:1215` copies the raw YAML via `copyfile`, so saved configs from tracked runs stay portable across machines (for example between Spark 0 and Spark 1) while old saved configs with literal paths keep loading as before.
@@ -278,7 +278,7 @@ Two real codebase interactions to handle at the same time:
 
 ### Synthetic Dataset Defaults And One-Command Generation
 
-To avoid typing matching `--output_folder` paths across ten separate commands in `README.md`, make `vision_training/data/synthetic/create_synthetic_dataset.py` share one source of truth with the 13 synthetic configurations:
+To avoid typing matching `--output_folder` paths across ten separate commands in `README.md`, make `vision_training/data/synthetic/create_synthetic_dataset.py` share one source of truth with the 11 synthetic configurations:
 
 - **Canonical `TASK_DEFAULT_SUBFOLDERS` mapping**: Store the exact subfolder of every synthetic dataset under `${DATA_ROOT}`:
 
@@ -293,7 +293,6 @@ To avoid typing matching `--output_folder` paths across ten separate commands in
 | `sequence_labelling` | `sequence_data/synthetic_changing_shapes` | `sequence_labelling/configuration_synthetic_sequences.yaml` |
 | `sequence_comparison` | `sequence_data/synthetic_object_loss_pairs` | `sequence_comparison/configuration_synthetic_pairs.yaml` |
 | `frame_selection` | `sequence_data/synthetic_selected_shapes` | `frame_selection/configuration_synthetic_sequences.yaml` |
-| `self_supervised` | `self_supervised_data/synthetic_counted_shapes` | `self_supervised/configuration_counted_shapes_{simclr,barlow_twins}.yaml` |
 
 - **Optional `--output_folder`**: When `--output_folder` is omitted, resolve `${DATA_ROOT}/<subfolder>` from `.env` (failing loudly if neither `--output_folder` nor `.env` `DATA_ROOT` is set). Passing `--output_folder` explicitly keeps working identically.
 - **Batch and fast presets**: Add `--task=all` (iterating every entry of `TASK_DEFAULT_SUBFOLDERS`) and `--quick` (small onboarding split sizes such as `train=200 validation=40 test=40`, overridable by `--split_sizes`).
@@ -356,7 +355,7 @@ Should you implement these onboarding improvements step by step, modify these fi
 1. **`.env.example` (new) & `.gitignore`**: Add the `.env.example` template; ignore `.env`, `ficha_configuration_files/`, `previous_configurations/`, and `run-*.yaml` under `vision_training/configurations/`.
 2. **`vision_training/configuration_processing/environment_paths.py` (new)**: Stdlib `.env` reader (`load_repository_environment`) and strict `${VAR}` expander (`expand_path_variables`) with loud `ConfigurationError` messages and zero `/tmp` fallback.
 3. **`vision_training/configuration_processing/configuration_loader.py`**: Call `expand_path_variables` in `prepare_experiment_configuration` on all 9 path keys before `Path(...)` conversion, `build_label_dictionary`, and `resolve_pretrained_path`.
-4. **29 tracked YAMLs in `vision_training/configurations/`**: Replace `/home/robert_kelevra/...` prefixes with `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`.
+4. **27 tracked YAMLs in `vision_training/configurations/`**: Replace `/home/robert_kelevra/...` prefixes with `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`.
 5. **`tests/scripts/evaluation/test_evaluate_checkpoint.py`**: Rewrite direct tracked-YAML loads to temporary `tmp_path` copies so `pytest` passes on a fresh clone with no `.env` or local data.
 6. **`vision_training/data/synthetic/create_synthetic_dataset.py`**: Add `TASK_DEFAULT_SUBFOLDERS`, make `--output_folder` default to `${DATA_ROOT}/<subfolder>`, and add `--task=all` and `--quick`.
 7. **`pyproject.toml`**: Change `default-groups = ["dev", "datasets"]` to `default-groups = ["dev"]`.
@@ -578,7 +577,7 @@ So that the first version stays small, these options are left for later:
 
 Suppose you want the self-supervised task to train the hybrid backbone with DINOv2, and then to switch on what DINOv3 adds, so that both can be compared on the same run.
 
-**Status (2026-12-22): the DINOv2 method is selectable with `ProjectionHead.method: "dino"`, and the Gram anchoring of DINOv3 with `ProjectionHead.dino.gram_anchoring.activated`.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
+**Status (2026-12-22): DINOv2 is the method of the self-supervised task, and the Gram anchoring of DINOv3 is turned on with `ProjectionHead.dino.gram_anchoring.activated`.** On 2026-12-21 the user chose the order below: the DINOv2 method first, then one key for the Gram anchoring of DINOv3. The method was first a third `ProjectionHead.method`. On 2026-12-22 the user had SimCLR and Barlow Twins removed, too prone to collapse: the `method` key is gone and the task always trains with DINO. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
 
 ### What DINOv3 Adds To DINOv2
 
@@ -649,7 +648,7 @@ Before reading a difference between the two, keep these points in mind:
 
 To keep the change in the places that build the self-supervised task, edit these files:
 
-1. **`vision_training/losses/self_supervised_losses.py`**: Sinkhorn-Knopp targets, the DINO cross-entropy, the iBOT loss, the KoLeo regularizer and the Gram loss, and `"dino"` in `SELF_SUPERVISED_METHODS`.
+1. **`vision_training/losses/self_supervised_losses.py`**: Sinkhorn-Knopp targets, the DINO cross-entropy, the iBOT loss, the KoLeo regularizer and the Gram loss.
 2. **`vision_training/data/token_masks.py` (new)**: the block masks of iBOT.
 3. **`vision_training/data/augmentations.py`**: local views at their own size and area range, the global area range of the multi-crop, and the second-view-only types kept off the local views.
 4. **`vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`**: optional token mask and mask token at the first attention block.
@@ -657,8 +656,8 @@ To keep the change in the places that build the self-supervised task, edit these
 6. **`vision_training/trainers/dino_schedules.py` (new)**: the teacher temperature warm-up, the loss weight ramp of the Gram anchoring and the refresh count of the Gram teacher, each a function of the iteration.
 7. **`vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`**: multi-crop views, teacher targets from the averaged model, loss weights by iteration, gradient clipping, prototype freeze, the Gram teacher with its checkpoint state, the tracked losses and the patch similarity images; the base trainer gets the hooks they need (the optimizer step, the extra state of a checkpoint), `checkpointing.py` the `gram_teacher_state` key, `pretrained_models.py` its removal from the published models and `utilities/visualization.py` the drawing of the patch similarities.
 8. **`vision_training/configuration_processing/`**: the `ProjectionHead.dino` keys, `gram_anchoring` included, their checks (averaged model on, attention blocks, view sizes, head normalization) and the `DINO-K<prototypes>` run name tokens.
-9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block, then its `gram_anchoring` block, into older self-supervised files (backups `_before_gram_anchoring`).
-10. **Configuration files, tests and documentation**: the tracked self-supervised configurations and the new `configuration_synthetic_shapes_dino.yaml`, the tutorial run file and snapshots, the tests mirroring each file above, `configuration_reference.md`, `tasks_reference.md`, `metrics_reference.md` and the self-supervised workflow.
+9. **`scripts/configuration_processing/convert_fixed_settings.py`**: remove `method`, `simclr` and `barlow_twins` from the self-supervised files trained with DINO and write their `gram_anchoring` block when it is missing (backups `_before_contrastive_removal`). A file trained with SimCLR or Barlow Twins is reported and left as it is.
+10. **Configuration files, tests and documentation**: the two tracked self-supervised configurations (`configuration_synthetic_shapes.yaml`, `configuration_example.yaml`), the tests mirroring each file above, `configuration_reference.md`, `tasks_reference.md`, `metrics_reference.md` and the self-supervised workflow.
 
 ### DINO Verification
 
@@ -667,15 +666,15 @@ To know what was checked on a small input, this list gives each point with its r
 - **Losses**: each loss matches a loop written in the test from the official formulas. Done (`tests/losses/test_dino_losses.py`).
 - **Masks**: half of the global views are masked, within the ratio range. Done (`tests/data/test_token_masks.py`).
 - **Mask token**: the backbone output changes only when tokens are masked. Done (`tests/models/components/test_attention_block.py`).
-- **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method. Done: `test_dino_training_saves_evaluates_and_resumes`, and a run through `main()` on 2,000 synthetic shapes of 64 pixels (batch 16, 256 prototypes), interrupted at iteration 186 and resumed from its checkpoint of iteration 185, the total loss continuing (7.948 then 8.044).
-- **Schedules**: loss weights, teacher temperature, clipping at 3.0 and prototype freeze. Done (`test_dino_step_follows_its_schedules`).
+- **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method. Done: `test_self_supervised_training_saves_evaluates_and_resumes`, and a run through `main()` on 2,000 synthetic shapes of 64 pixels (batch 16, 256 prototypes), interrupted at iteration 186 and resumed from its checkpoint of iteration 185, the total loss continuing (7.948 then 8.044).
+- **Schedules**: loss weights, teacher temperature, clipping at 3.0 and prototype freeze. Done (`test_training_step_follows_its_schedules`).
 - **Learning**: the losses fall on synthetic shapes. Partly, on a float32 run of 2,000 shapes of 64 pixels (batch 32, 256 prototypes, 2 local views of 32 pixels, learning rate 0.0002), stopped at iteration 1,150:
   - The total loss goes from 9.65 to 7.5, iBOT from 3.12 to 2.0, KoLeo from 1.28 to about 0.2, and the image token standard deviation from 0.60 to 0.89.
   - Both DINO losses fall to 5.40 around iteration 250, then go back to 5.48 around iteration 950, the teacher temperature having reached 0.07 at iteration 500, just under ln(256) = 5.545.
   - A second run, with a learning rate of 0.0005 and a teacher temperature warm-up of 3,000 iterations (0.05 at iteration 1,000), keeps falling: both DINO losses at 5.17 and iBOT at 1.56 around iteration 950.
   - At iteration 1,000 the teacher gives the two views of an image closer image tokens than the views of two images (cosine similarity 0.32 against 0.10), and the same strongest prototype for 8.3 % of the images against 0.5 %. At iteration 1,150 a view finds its other view among the 32 of a batch 17.7 % of the time, against 13.5 % for the untrained model: a small gain.
   - The k-NN accuracy does not rise above the untrained model, 5.4 % on the 35 classes: 5.0 % and 4.2 % at iterations 500 and 1,000, 4.6 % and 5.4 % for the teacher; 3.8 % and 4.2 % for the second run.
-  - This data set is too small to tell: a SimCLR run of the same backbone, batch and images gives 4.4 %, 5.2 % and 4.2 % at iterations 500, 1,000 and 1,500. A k-NN accuracy that rises needs a run of a real size on the GPU, not made yet.
+  - This data set is too small to tell: a SimCLR run of the same backbone, batch and images, made before SimCLR was removed, gave 4.4 %, 5.2 % and 4.2 % at iterations 500, 1,000 and 1,500. A k-NN accuracy that rises needs a run of a real size on the GPU, not made yet.
 - **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged. Done: four tests of `tests/trainers/test_self_supervised_trainer.py` (start, refresh, checkpoint and resume; a resume without Gram teacher; the enlarged views; a skipped iteration), each behaviour removed in turn to see its test fail. The 64 pixel run above, stopped at iteration 1,150, was continued three ways with `start_iteration: 1150`, `update_interval: 20` and `maximum_updates: 2`:
   - `weight: 2.0`, stopped at 1,180 and resumed to 1,210: the Gram teacher is built at 1,151, refreshed at 1,170 and, after the resume, at 1,190; `Gram Loss` stays between 0.015 and 0.017.
   - `weight: 0.0` and `local_loss_weight: 1.0` in a copy of the run folder (`run_name_suffix: "control"`): same refreshes, `Gram Loss` between 0.016 and 0.017.
@@ -719,9 +718,9 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 
 | Order | Track | Deliverable | Why In This Order |
 |---|---|---|---|
-| **1** | Onboarding & `.env` (Section 4, Steps 1–9) | `.env` + `.env.example`, loader expansion, synthetic defaults, leaner `uv sync`, `doctor.py`, control panel discovery | Smallest diff; immediately decouples all 29 tracked configs so both DGX Sparks and new teammates share one zero-edit workflow. |
+| **1** | Onboarding & `.env` (Section 4, Steps 1–9) | `.env` + `.env.example`, loader expansion, synthetic defaults, leaner `uv sync`, `doctor.py`, control panel discovery | Smallest diff; immediately decouples all 27 tracked configs so both DGX Sparks and new teammates share one zero-edit workflow. |
 | **2** | Export & Parity (Section 2, Stage 1–2) | Persistent Triton engine cache + multi-batch TRT parity check + dynamic-shape profiles | Small diff; removes 34 s cold starts and closes the unchecked batch-size gap immediately. |
 | **3** | 2-Spark `torchrun` + DDP (Section 3) | `distributed.py` + `BaseTrainer` / `loaders.py` / `detection_trainer.py` DDP support | Lets you run ImageNet / Open Images pretrainings at ~2× speed across both Sparks (benefiting directly from `.env` path decoupling between Spark 0 and Spark 1). |
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
 | **5** | Hybrid attention blocks (Section 5) | Implemented 2026-12-19: `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind. Next: the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
-| **6** | DINO self-supervised method (Section 6) | In progress since 2026-12-21: `ProjectionHead.method: "dino"`, then the `gram_anchoring` key | Builds on the hybrid attention blocks of Section 5, which give its patch tokens. |
+| **6** | DINO self-supervised method (Section 6) | Implemented 2026-12-22: DINO as the method of the task, then the `gram_anchoring` key. Next: a run of a real size on the GPU | Builds on the hybrid attention blocks of Section 5, which give its patch tokens. |

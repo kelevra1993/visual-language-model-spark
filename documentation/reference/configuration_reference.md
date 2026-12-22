@@ -53,10 +53,16 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - Iteration counts: integers, also written `1e10` or `4.0e3`. `31.7` is refused, not truncated.
 - `Data.image_settings.size`: a positive even integer, multiple of 2 to the power of the number of max poolings of `Backbone`. With 5 poolings, 96, 224, 384 and 512 pass and 100 is refused.
 - `Data.label_mapping.mode`: `binary` or `multi_class` for DET, INS and SEG, `multi_class` for the others.
-- `Data.data_augmentation.activated`: `True` for SSL, with `random_crop.probability` at `1.0`.
+- `Data.data_augmentation.activated`: `True` for SSL, with `random_crop` activated at probability `1.0`.
 - `random_perspective` and `random_jigsaw`, which move the image without its targets: off for DET, INS, SEG and KPT.
 - `Backbone.normalization.feature_map_normalization: sequence`: M2O, M2M, CMP and SEL only.
 - `Backbone.modules.attention_starting_block`: `null`, or a block from 4 to the last one. Blocks from it need channels in multiples of 32. Its input map holds at most 4,096 tokens: block 5 or later at 1024 pixels, block 4 or later at 512 ([Attention Blocks](training_reference.md#attention-blocks)).
+
+**SSL**
+- `Optimization.exponential_moving_average.activated`: `True`, the averaged model being the teacher.
+- `Backbone.modules.attention_starting_block`: set, the mask token entering at the first attention block.
+- `ProjectionHead.global_pooling`: `average` or `max`. `ProjectionHead.fully_connected_normalization`: `layer` or `none`.
+- `ProjectionHead.dino.local_view_size`: a multiple of 2 to the power of the number of max poolings, at most `Data.image_settings.size`.
 
 **Classification heads and temporal modules**
 - `ClassificationHead.global_pooling`: `average`, `max` or `flatten`.
@@ -119,12 +125,12 @@ Should a file still hold one of these removed settings, it is refused before any
 | `MaskHead.mask_scoring` | Masks are ranked by the class scores of their detections. |
 | `Data.data_augmentation.independent_frames`, `shuffle_frames` | Kept in M2O, M2M, CMP and SEL only. |
 
-`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way.
+`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SSL always trains with the DINO method, SimCLR and Barlow Twins being removed.
 
 If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS and DET files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.
 - A file with another value than the fixed one is listed with the values its runs change to.
-- A setting the code no longer trains (`RECORD_ONLY_SETTINGS`) is reported and the file left as it is.
+- A setting the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `ProjectionHead.method: "simclr"`) is reported and the file left as it is.
 - Without `--write_files`, it only lists the files to convert.
 
 ```bash
@@ -219,7 +225,7 @@ The table shows what each task draws in its sample images.
 | SEL | the thumbnail grid with the selection, and the probability heat map |
 | DET, INS | ground truth boxes next to the detections above `Detector.inference.score_threshold`, each captioned `class score IoU` with its IoU to the object it matches as in the error images (box and mask IoU for INS), else to its closest object followed by `no match` |
 | SEG | input, true mask, predicted mask and error map |
-| SSL | the image next to two random views, with their cosine similarity |
+| SSL | the image next to two random views, with their cosine similarity, over a row of patch similarity panels |
 | KPT | ground truth objects next to the found objects, with their skeletons |
 
 Every evaluation shows the same test samples.
@@ -270,8 +276,8 @@ The table lists every token, the setting it comes from and its tasks.
 | Head | `HPT`, `HRCL`, `HFRZ` | pretrained, without class layer, frozen | CLS, M2O, M2M, CMP, SEL |
 | Classes | `MC<classes>`, `ML<classes>` (multi-label) | `ClassificationHead.output_mode` | CLS, M2O, M2M, CMP, SEL (`ML`: CLS) |
 | Selection | `FPC<frames>`, `SLW<weight>` | `frames_per_class`, `selection_loss_weight` above 0 | SEL |
-| Projection head | `PAVG.<layers>`, `PMAX.<…>`, `PFLAT.<…>`, `PBN`, `PLN` | `ProjectionHead` pooling, layers, normalization | SSL |
-| Method | `SIMCLR-T<temperature>`, `BT-OD<weight>`, `DINO-K<prototypes>-L<views>x<size>` | `ProjectionHead.method` and its parameter; for DINO the prototypes and the local views, `dino.gram_anchoring` giving no token | SSL |
+| Prototype heads | `PAVG.<layers>`, `PMAX.<…>`, `PLN` | `ProjectionHead` pooling, layers, layer normalization | SSL |
+| Method | `DINO-K<prototypes>-L<views>x<size>` | `ProjectionHead.dino`: the prototypes and the local views, `dino.gram_anchoring` giving no token | SSL |
 | High resolution network | `HRSE`, `HRRES`, `HRBN`, `HRLN`, `HRNN` | `HRNet` modules, normalization | KPT |
 | High resolution network | `HR<width>.<modules of every stage>x<blocks>`, `HRPT`, `HRFRZ` | `base_width`, `modules_per_stage`, `blocks_per_branch`, pretrained, frozen | KPT |
 | Keypoint head | `K<channels>`, `KH<width>`, `HH` | heatmap channels, `hidden_width` above 0, `higher_resolution` | KPT |
@@ -282,7 +288,7 @@ The table lists every token, the setting it comes from and its tasks.
 | Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS |
 | Suffix | `<suffix>` | `ExperimentConfiguration.run_name_suffix` | all |
 
-The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2_v1`.
+The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.1024.1024.256_DINO-K4096-L8x96_ADAMW-WD4e-2_v1`.
 
 To see the result, the table gives the run name `build_run_name()` produces for the example (DET, INS, KPT) or synthetic configuration of every task.
 
@@ -296,7 +302,7 @@ To see the result, the table gives the run name `build_run_name()` produces for 
 | CMP | `sequence_comparison/configuration_synthetic_pairs.yaml` | `CMP_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_MEAN_FDIF_HAVG.64_MC2` |
 | SEG | `semantic_segmentation/configuration_synthetic_shapes.yaml` | `SEG_IN-KAR-512_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_UTC-DBN-D2x64.2x64.2x32.2x32.1x16_MC35` |
 | SEL | `frame_selection/configuration_synthetic_sequences.yaml` | `SEL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64_T50_GRU1x128-BI_HAVG.64_MC4_FPC1-SLW1` |
-| SSL | `self_supervised/configuration_synthetic_shapes.yaml` | `SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2` |
+| SSL | `self_supervised/configuration_synthetic_shapes.yaml` | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.1024.1024.256_DINO-K4096-L8x96_ADAMW-WD4e-2` |
 | KPT | `keypoint_detection/configuration_example.yaml` | `KPT_IN-KAR-512_SE-RES-BN-B1x64.2x64.2x64_HRSE-HRRES-HRBN-HR32.1.4.3x4_K17-HH_MC1` |
 
 ## MLflow Tracking

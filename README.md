@@ -52,7 +52,7 @@ If you are new to the repository, start from its tasks: it trains, evaluates and
 | M2M | `sequence_labelling` | a sequence of frames | one class per frame |
 | CMP | `sequence_comparison` | a before and an after sequence | one class per pair |
 | SEL | `frame_selection` | a sequence of frames | the frames of every wanted class |
-| SSL | `self_supervised` | one unlabelled image (two random views of it) | a representation whose backbone initialises the other tasks |
+| SSL | `self_supervised` | one unlabelled image (global and local random views of it) | a representation whose backbone initialises the other tasks |
 
 The figure below shows the architecture of every task, all built on one backbone design: convolution blocks, whose deeper blocks can be [attention blocks](#attention-blocks):
 
@@ -144,16 +144,8 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml"
 
-# Self-supervised learning (SSL) on the classification dataset generated above
+# Self-supervised learning (SSL, DINO method) on the classification dataset generated above
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
-
-# The same dataset with the DINO method, on a backbone ending with attention blocks
-uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
-
-# Self-supervised learning (SSL) on counted shapes, with SimCLR or Barlow Twins
-uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=self_supervised
-uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_simclr.yaml"
-uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_counted_shapes_barlow_twins.yaml"
 ```
 
 ## Training

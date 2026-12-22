@@ -70,10 +70,8 @@ To find your way in this reference, the sections are:
   - [Effective Rank](#effective-rank)
   - [Representation Standard Deviation](#representation-standard-deviation)
 - [Self-Supervised Training Metrics (SSL)](#self-supervised-training-metrics-ssl)
-  - [Positive Pair Accuracy (SimCLR)](#positive-pair-accuracy-simclr)
-  - [Diagonal And Off-Diagonal Correlation (Barlow Twins)](#diagonal-and-off-diagonal-correlation-barlow-twins)
-  - [Embedding Standard Deviation](#embedding-standard-deviation)
-  - [DINO Losses (DINO)](#dino-losses-dino)
+  - [DINO Losses](#dino-losses)
+  - [Patch Similarity Images](#patch-similarity-images)
 
 ## Classification (CLS, M2O, CMP)
 Before reading a classification report, know that CLS reports on images, M2O on sequences, CMP on pairs and M2M on labelled frames ([Sequences, Pairs And Frames](#sequences-pairs-and-frames)).
@@ -591,7 +589,7 @@ The picture shows one vote: three circles outnumber two stars, but the stars hol
 
 ### k-NN Accuracy, Balanced Accuracy And Macro F1
 `k-NN Accuracy` is the headline metric when the test split has labels, with the definitions of [classification](#classification-cls-m2o-cmp). Without labelled test images, the effective rank becomes the headline.
-- Chance is one over the classes. The tutorial run (9 classes) goes from 12.33 % at iteration 500 to 54.83 % at 20,000.
+- Chance is one over the classes.
 - The value depends on `number_neighbours`, `number_reference_images_per_class` and the reference images; compare runs with the same settings.
 
 ### Per Class k-NN Metrics
@@ -607,7 +605,7 @@ The figure shows four toy sets, from evenly spread to collapsed.
 </p>
 <p align="center"><em>512 representations of 16 values (effective rank, standard deviation): spread 15.93 and 1.00, non-negative 15.03 and 0.82, 3 directions 3.77 and 0.46, one vector 1.29 and 0.01.</em></p>
 
-About 1 means a collapse; the tutorial run goes from 23.90 to 46.18. The first checkpoints can sit near 1 while batch normalization settles. It counts directions, not class separation.
+About 1 means a collapse. The first checkpoints can sit near 1 while batch normalization settles. It counts directions, not class separation.
 
 The animation shows a collapse step by step.
 
@@ -617,42 +615,13 @@ The animation shows a collapse step by step.
 <p align="center"><em>24 steps: effective rank 15.80 to 1.08, standard deviation 0.97 to 0.003.</em></p>
 
 ### Representation Standard Deviation
-A simpler collapse signal: the mean standard deviation of the L2-normalized representations times sqrt(F) (`compute_embedding_standard_deviation`). Points spread over the sphere give about 1, one vector 0. After the ReLU it stays well below 1 (0.5703 at iteration 20,000 of the tutorial run); only a fall towards 0 means collapse.
+A simpler collapse signal: the mean standard deviation of the L2-normalized representations times sqrt(F) (`compute_embedding_standard_deviation`). Points spread over the sphere give about 1, one vector 0. Only a fall towards 0 means collapse.
 
 ## Self-Supervised Training Metrics (SSL)
-To watch the training, these batch metrics come from the embeddings of the two views, or from the losses of the DINO method (`METHOD_TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`).
+To watch the training, these batch metrics come from the losses of the DINO method (`TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`).
 
-### Positive Pair Accuracy (SimCLR)
-The share of views whose most similar other view is their partner (`compute_info_nce_loss`). Chance is 1 / (2N - 1) for N images per batch.
-
-The figure compares two toy encoders that both reach 100.00 %.
-
-<p align="center">
-  <img src="../../README/metrics_self_supervised_positive_pair_accuracy.png" width="90%" />
-</p>
-<p align="center"><em>The encoder that sees only colour scores 45.00 % in the k-NN by shape, the other 100.00 %.</em></p>
-
-- Near 100 % long before the k-NN accuracy rises shows a shortcut (colour, position).
-- The tutorial run ends at 34.82 % with a k-NN accuracy of 54.83 %: a moderate value can go with a good representation.
-- It depends on batch size and view strength.
-
-### Diagonal And Off-Diagonal Correlation (Barlow Twins)
-`Diagonal Correlation` is the mean of the diagonal of the cross-correlation matrix (target 1, invariance); `Off-Diagonal Correlation` the mean absolute value off it (target 0, redundancy).
-
-The figure shows three toy cross-correlation matrices.
-
-<p align="center">
-  <img src="../../README/metrics_self_supervised_barlow_twins_correlation.png" width="95%" />
-</p>
-<p align="center"><em>(diagonal, off-diagonal): invariant and decorrelated 0.9889 and 0.0389; repeating features 0.9633 and 0.5522; disagreeing views -0.0004 and 0.0241.</em></p>
-
-A diagonal near 0 means disagreeing views or a collapse; near 1 with a high off-diagonal, a partial collapse.
-
-### Embedding Standard Deviation
-This applies the [representation standard deviation](#representation-standard-deviation) to the embeddings of the first views. A healthy run sits near 1 (0.9751 at the end of the tutorial run). A fall towards 0 with a stuck loss is a collapse.
-
-### DINO Losses (DINO)
-Whenever a DINO run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`). A run with `gram_anchoring.activated` tracks a fifth loss, the Gram loss.
+### DINO Losses
+Whenever a run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`). A run with `gram_anchoring.activated` tracks a fifth loss, the Gram loss.
 
 | Metric | What it measures | Weight in the total loss |
 |---|---|---|
@@ -673,8 +642,8 @@ G is the number of global views (2) and L the number of local views (`compute_di
 - Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. The curve restarts from a higher value at the next iteration, the Gram teacher no longer following the student.
 - During the anchoring the weight of `DINO Local Loss` goes from its value above towards that value times `gram_anchoring.local_loss_weight`.
 
-### Patch Similarity Images (DINO)
-If you are looking for a view of the final map that needs no label, the sample images of a DINO evaluation hold a second row of three panels (`build_patch_similarity_row` of `vision_training/trainers/self_supervised_trainer.py`, `draw_patch_similarity_maps` of `vision_training/utilities/visualization.py`).
+### Patch Similarity Images
+If you are looking for a view of the final map that needs no label, the sample images of an evaluation hold a second row of three panels (`build_patch_similarity_row` of `vision_training/trainers/self_supervised_trainer.py`, `draw_patch_similarity_maps` of `vision_training/utilities/visualization.py`).
 
 - Each panel takes one reference position of the final map, outlined in white: at 25 %, 50 % and 75 % of its diagonal.
 - Every position of the map is coloured by its cosine similarity to the reference, from dark purple (0 or below) to yellow (1), over the image.
