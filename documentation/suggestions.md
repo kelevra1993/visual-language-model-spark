@@ -12,7 +12,6 @@ implementation (matterport, commit `3deaec5`), whose files `model.py`, `utils.py
 - [C. Evaluation and deployment](#c-evaluation-and-deployment)
 - [G. Keypoint detection](#g-keypoint-detection)
 - [H. Classification](#h-classification)
-- [J. Self-supervised counted shapes: tests left to run](#j-self-supervised-counted-shapes-tests-left-to-run)
 
 ## B. Instance segmentation
 8. **Ground truth masks cropped to their boxes ("mini masks")**:
@@ -117,19 +116,3 @@ implementation (matterport, commit `3deaec5`), whose files `model.py`, `utils.py
     Cost and risk: small to medium. The Medium run underfits (iterations 110000 to 115000: training accuracy 0.599 with
     the augmentation and the dropout, validation accuracy 0.613), and the papers report regularisation-sized gains, so
     the term may lower the top-1 as well as raise it. Decorrelated features also stay dependent in non-linear ways.
-
-## J. Self-supervised counted shapes: tests left to run
-The synthetic counted shapes dataset (500,000 training, 10,000 validation and 10,000 test images of 5 to 10 shapes at
-512 pixels, drawn like the sequence labelling frames, `--task=self_supervised` of `create_synthetic_dataset.py` with
-`--output_folder`) has no configuration left: its two files trained with SimCLR and Barlow Twins, removed on
-2026-12-22, and no run was trained on them. The goal was to see whether the self-supervised backbone learns not only
-how many shapes an image holds but also which ones. A DINO run on it needs a configuration of its own, the crops of its
-views changing the count.
-
-25. **Probe of which shapes an image holds**: the k-NN evaluation only reads the shape count, the label of every
-    sample. The categories of its shapes are in `shape_category_ids` of `labels.json`, for a probe trained on the
-    frozen representation: a multi-label linear classifier of the 35 shape classes, its macro F1 against the same probe
-    on a backbone with random weights and on a supervised backbone.
-26. **Initialisation of sequence labelling**: the self-supervised backbone given to the sequence labelling runs of the
-    shape change experiment (`Backbone.pretrained`, the same architecture as their backbone), against the same runs from
-    random weights, compared on the test Macro F1 of the averaged weights at the same number of iterations.

@@ -35,7 +35,6 @@ Before using real data, `vision_training/data/synthetic/create_synthetic_dataset
 | CMP | before and after members of 2 to 12 frames, 2 to 6 shapes before | `loss_of_object`, `same_number_of_objects` |
 | SEL | one shape per frame over 4 to 12 frames, the largest circle, triangle and star to select | `unselected`, `circle`, `triangle`, `star` |
 | SSL | the CLS dataset, classes used by the k-NN evaluation only | the 35 shapes |
-| SSL | 5 to 10 shapes per image labelled by their count (`--task=self_supervised` with `--output_folder`; no configuration reads it) | `5_shapes` to `10_shapes` |
 
 The generation rules are:
 - **The 35 shapes**: square, circle, triangle, rectangle, pentagon, hexagon, plus sign, star, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle, annulus, capsule, L-shape, and the `hollow_<shape>` of square, triangle, rectangle, pentagon, hexagon, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle and capsule.

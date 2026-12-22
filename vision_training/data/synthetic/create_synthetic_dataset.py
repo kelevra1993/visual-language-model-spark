@@ -1,22 +1,22 @@
 """
 Creates the synthetic shapes datasets of every task (object detection, instance segmentation, keypoint detection,
 classification, semantic segmentation, multi-label classification, sequence classification, sequence labelling, sequence
-comparison, frame selection, self-supervised) with their labels and 'label_mapping.json', read by the synthetic
-configurations, the benchmarks and the trainer tests. Every image and frame is drawn with the same ingredients: shapes
-from 16 pixels to 80% of the side with log-uniform sizes (the regular polygons and the keypoint objects from the size at
-which they stay recognisable), small shapes lying over large ones, shapes cut by the image border, a textured background
-on half of the images and shapes close to the background colour on part of the flat ones. Every label stays true to
-what the image shows: the detection labels leave out the shapes mostly hidden, and the images and sequences whose label
-counts, compares or names their shapes are drawn again until every shape is visible enough. The counted shapes images of
-the self-supervised and multi-label configurations are drawn like the sequence labelling frames, so that their backbone
-can initialise the sequence labelling model, and the occlusion test split of the detection benchmark overlaps its
-objects more, partly in overlapping pairs of a class. Run as a script with the required --task (or 'all' for every
-synthetic configuration), the root folder of the dataset (by default its folder under the DATA_ROOT of .env, the one its
-synthetic configurations read, TASK_DEFAULT_SUBFOLDERS), the optional split sizes (small ones with --quick), worker
-processes, overlap settings and seed (DEFAULT_SEED, the same seed writing the same dataset again), the help being
-printed when no argument is given; the image size, default split sizes, shapes per image and frames of every task are
-the TASK_* constants of the file. The console describes every split in a rich panel (its samples, the count of every
-class, its generation time) and closes with a panel of the whole dataset.
+comparison, frame selection) with their labels and 'label_mapping.json', read by the synthetic configurations, the
+benchmarks and the trainer tests. Every image and frame is drawn with the same ingredients: shapes from 16 pixels to 80%
+of the side with log-uniform sizes (the regular polygons and the keypoint objects from the size at which they stay
+recognisable), small shapes lying over large ones, shapes cut by the image border, a textured background on half of the
+images and shapes close to the background colour on part of the flat ones. Every label stays true to what the image
+shows: the detection labels leave out the shapes mostly hidden, and the images and sequences whose label counts,
+compares or names their shapes are drawn again until every shape is visible enough. The counted shapes images of the
+multi-label configuration are drawn like the sequence labelling frames, so that their backbone can initialise the
+sequence labelling model, and the occlusion test split of the detection benchmark overlaps its objects more, partly in
+overlapping pairs of a class. Run as a script with the required --task (or 'all' for every synthetic configuration), the
+root folder of the dataset (by default its folder under the DATA_ROOT of .env, the one its synthetic configurations
+read, TASK_DEFAULT_SUBFOLDERS), the optional split sizes (small ones with --quick), worker processes, overlap settings
+and seed (DEFAULT_SEED, the same seed writing the same dataset again), the help being printed when no argument is given;
+the image size, default split sizes, shapes per image and frames of every task are the TASK_* constants of the file. The
+console describes every split in a rich panel (its samples, the count of every class, its generation time) and closes
+with a panel of the whole dataset.
 """
 
 import argparse
@@ -346,12 +346,9 @@ CHANGE_CATEGORIES = {"no_change": 1,
 LABELLING_MINIMUM_OBJECTS = 5
 LABELLING_CHANGES = ["appearing", "disappearing", "no_change"]
 
-# Classes of the synthetic self-supervised dataset, images drawn like the sequence labelling frames: the number of
-# shapes of the image, from LABELLING_MINIMUM_OBJECTS to COUNTED_SHAPES_MAXIMUM_OBJECTS, only used by the k-nearest
-# neighbour evaluation of the test split
+# Largest number of shapes of a counted shapes image, drawn like the sequence labelling frames with
+# LABELLING_MINIMUM_OBJECTS shapes at least
 COUNTED_SHAPES_MAXIMUM_OBJECTS = 10
-SHAPE_COUNT_CATEGORIES = {f"{number_objects}_shapes": number_objects - LABELLING_MINIMUM_OBJECTS + 1
-                          for number_objects in range(LABELLING_MINIMUM_OBJECTS, COUNTED_SHAPES_MAXIMUM_OBJECTS + 1)}
 
 # Classes of the synthetic sequence comparison dataset: the after member of a pair lost one of the objects of its
 # before member, or shows all of them
@@ -400,12 +397,11 @@ TASK_CATEGORIES = {"object_detection": SHAPE_CATEGORIES, "instance_segmentation"
                    "keypoint_detection": KEYPOINT_CATEGORIES, "classification": SHAPE_CATEGORIES,
                    "semantic_segmentation": SHAPE_CATEGORIES, "sequence_classification": MOVEMENT_CATEGORIES,
                    "sequence_labelling": CHANGE_CATEGORIES, "sequence_comparison": PAIR_CATEGORIES,
-                   "frame_selection": SELECTION_CATEGORIES, "self_supervised": SHAPE_COUNT_CATEGORIES,
-                   "multi_label_classification": SHAPE_CATEGORIES}
+                   "frame_selection": SELECTION_CATEGORIES, "multi_label_classification": SHAPE_CATEGORIES}
 
 # Tasks whose images are drawn like a sequence labelling frame (5 to maximum_objects shapes,
 # generate_counted_shapes_image), so that the backbone they train can initialise the sequence labelling model
-COUNTED_SHAPES_TASKS = ["self_supervised", "multi_label_classification"]
+COUNTED_SHAPES_TASKS = ["multi_label_classification"]
 
 # Tasks whose model predicts a background class at index 0 and whose images hold several objects: the category
 # identifiers numbered from 1 are the class indices of the detector and the segmenters, while the bottom-up keypoint
@@ -421,23 +417,23 @@ TASK_MANIFEST_KEYS = {"sequence_classification": "sequences", "sequence_labellin
 TASK_SAMPLE_NAMES = {"object_detection": "images", "instance_segmentation": "images", "keypoint_detection": "images",
                      "classification": "images", "semantic_segmentation": "images",
                      "sequence_classification": "sequences", "sequence_labelling": "sequences",
-                     "sequence_comparison": "pairs", "frame_selection": "sequences", "self_supervised": "images",
+                     "sequence_comparison": "pairs", "frame_selection": "sequences",
                      "multi_label_classification": "images"}
 
 # What the class counts of every task count, named in the console panels of the splits: the objects of the images of
-# several shapes, the images of a single shape, of a shape count or of a set of shape classes, the frames labelled one
-# by one, the sequences and pairs labelled whole
+# several shapes, the images of a single shape or of a set of shape classes, the frames labelled one by one, the
+# sequences and pairs labelled whole
 TASK_COUNT_NAMES = {"object_detection": "objects", "instance_segmentation": "objects", "keypoint_detection": "objects",
                     "classification": "images", "semantic_segmentation": "objects",
                     "sequence_classification": "sequences", "sequence_labelling": "frames",
-                    "sequence_comparison": "pairs", "frame_selection": "frames", "self_supervised": "images",
+                    "sequence_comparison": "pairs", "frame_selection": "frames",
                     "multi_label_classification": "images"}
 
 # Height and width of the square images in pixels, for every task
 TASK_IMAGE_SIZES = {"object_detection": 1024, "instance_segmentation": 512, "keypoint_detection": 512,
                     "classification": 512, "semantic_segmentation": 512,
                     "sequence_classification": 512, "sequence_labelling": 512, "sequence_comparison": 512,
-                    "frame_selection": 256, "self_supervised": 512, "multi_label_classification": 512}
+                    "frame_selection": 256, "multi_label_classification": 512}
 
 # Splits a dataset can hold, in the order they are generated, the split names --split_sizes accepts
 SPLIT_NAMES = ["train", "validation", "test"]
@@ -448,12 +444,10 @@ SPLIT_NAMES = ["train", "validation", "test"]
 # images of the keypoint detection, of 2 to 5 objects, are seen about 1.3 times by the 20000 iterations of 16 images of
 # its synthetic configuration. The 250000 training sequences of the sequence labelling are seen about 1.5 times by the
 # 6000 iterations of 64 sequences of most launches of its experiment plan, about half a time by the 2000 iterations of
-# its learning rate stage. The 500000 training images of the self-supervised dataset are not labelled for the training,
-# their shape counts only labelling the k-nearest neighbour evaluation of the test split. The 512000 training images of
-# the multi-label classification are seen 5 times by the 10000 iterations of 256 images of its configuration
-# (classification/configuration_synthetic_counted_shapes.yaml). The 512000 training images of the object detection are
-# those of the detection benchmark. The 50000 training images of the semantic segmentation, for 35 classes, are seen
-# about 5 times by the 8000 iterations of 32 images of its tutorial run
+# its learning rate stage. The 512000 training images of the multi-label classification are seen 5 times by the 10000
+# iterations of 256 images of its configuration (classification/configuration_synthetic_counted_shapes.yaml). The 512000
+# training images of the object detection are those of the detection benchmark. The 50000 training images of the
+# semantic segmentation, for 35 classes, are seen about 5 times by the 8000 iterations of 32 images of its tutorial run
 TASK_SPLIT_SIZES = {"object_detection": {"train": 512000, "validation": 50000, "test": 50000},
                     "instance_segmentation": {"train": 128000, "validation": 20000, "test": 20000},
                     "keypoint_detection": {"train": 250000, "validation": 50000, "test": 50000},
@@ -463,14 +457,12 @@ TASK_SPLIT_SIZES = {"object_detection": {"train": 512000, "validation": 50000, "
                     "sequence_labelling": {"train": 250000, "validation": 50000, "test": 50000},
                     "sequence_comparison": {"train": 2000, "validation": 200, "test": 200},
                     "frame_selection": {"train": 2000, "validation": 200, "test": 200},
-                    "self_supervised": {"train": 500000, "validation": 10000, "test": 10000},
                     "multi_label_classification": {"train": 512000, "validation": 50000, "test": 50000}}
 
 # Folder of the synthetic dataset of every task under the DATA_ROOT of .env, the folder its synthetic configurations
 # read (classification and self_supervised/configuration_synthetic_shapes.yaml share the classification one, object
 # detection and instance segmentation the instance segmentation one), where --output_folder defaults to and --task all
-# writes. The 1024 pixel object detection dataset of the detection benchmark and the counted shapes of the
-# self-supervised task, which no configuration reads, have none: their folder is always given
+# writes. The 1024 pixel object detection dataset of the detection benchmark has none: its folder is always given
 TASK_DEFAULT_SUBFOLDERS = {"classification": "classifier_data/synthetic_shapes",
                            "multi_label_classification": "classifier_data/synthetic_counted_shapes",
                            "instance_segmentation": "instance_segmentation_data/synthetic_shapes",
@@ -488,24 +480,24 @@ QUICK_SPLIT_SIZES = {"train": 200, "validation": 40, "test": 40}
 
 # Maximum number of shapes drawn in one image (at least five for the object detection, instance segmentation and
 # semantic segmentation, at least two for the keypoint detection, one for the classification), in a sequence labelling
-# frame or a self-supervised or multi-label classification image (at least five) or in the before member of a pair (at
-# least two, sequence comparison), for every task (unused by the other tasks)
+# frame or a multi-label classification image (at least five) or in the before member of a pair (at least two,
+# sequence comparison), for every task (unused by the other tasks)
 TASK_MAXIMUM_OBJECTS = {"object_detection": 12, "instance_segmentation": 6, "keypoint_detection": 5,
                         "classification": 1, "semantic_segmentation": 6, "sequence_classification": 1,
                         "sequence_labelling": 10, "sequence_comparison": 6, "frame_selection": 1,
-                        "self_supervised": 10, "multi_label_classification": 10}
+                        "multi_label_classification": 10}
 
 # Minimum and maximum number of frames of a sequence or of a member of a pair, every sequence and every member drawing
 # its own number of frames in that range (at least two, at least three for the frame selection, unused by the image
 # tasks)
 TASK_MINIMUM_FRAMES = {"object_detection": 1, "instance_segmentation": 1, "keypoint_detection": 1,
                        "classification": 1, "semantic_segmentation": 1, "sequence_classification": 2,
-                       "sequence_labelling": 2, "sequence_comparison": 2, "frame_selection": 4, "self_supervised": 1,
+                       "sequence_labelling": 2, "sequence_comparison": 2, "frame_selection": 4,
                        "multi_label_classification": 1}
 TASK_MAXIMUM_FRAMES = {"object_detection": 1, "instance_segmentation": 1, "keypoint_detection": 1,
                        "classification": 1, "semantic_segmentation": 1, "sequence_classification": 12,
                        "sequence_labelling": 12, "sequence_comparison": 12, "frame_selection": 12,
-                       "self_supervised": 1, "multi_label_classification": 1}
+                       "multi_label_classification": 1}
 
 # Number of worker processes generating the images, the default of --number_workers, and probability that an object of
 # a detection or instance segmentation image is placed next to the object placed before it, with its class, the
@@ -2330,31 +2322,30 @@ def generate_image_chunk(chunk: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     Args:
         chunk (Dict[str, Any]): The chunk description: 'data_folder', 'masks_folder' (None without masks),
-            'split_name', 'first_index', 'seed' (the seed of its random generator, build_chunk_seed),
-            'number_images', 'image_size', 'maximum_objects', 'remove_covered_objects'
-            (whether the objects mostly hidden are left out, keep_visible_objects), 'instance_segmentation' (whether
-            the visible parts of the objects are kept), 'keypoints' (whether the images are keypoint detection
-            images), 'counted_shapes' (whether the images are self-supervised or multi-label classification images,
-            drawn like the sequence labelling frames), 'minimum_visible_fraction' (the share of the pixels of every
-            shape kept visible, 0 for the images whose hidden objects leave the labels, generate_image),
-            'maximum_object_intersection_over_union' (the largest IoU between two objects of an image, generate_image)
-            and 'same_class_neighbour_probability' (the probability that an object is placed next to the object placed
-            before it, with its class, generate_image).
+            'split_name', 'first_index', 'seed' (the seed of its random generator, build_chunk_seed), 'number_images',
+            'image_size', 'maximum_objects', 'remove_covered_objects' (whether the objects mostly hidden are left out,
+            keep_visible_objects), 'instance_segmentation' (whether the visible parts of the objects are kept),
+            'keypoints' (whether the images are keypoint detection images), 'counted_shapes' (whether the images are
+            multi-label classification images, drawn like the sequence labelling frames), 'minimum_visible_fraction'
+            (the share of the pixels of every shape kept visible, 0 for the images whose hidden objects leave the
+            labels, generate_image), 'maximum_object_intersection_over_union' (the largest IoU between two objects of an
+            image, generate_image) and 'same_class_neighbour_probability' (the probability that an object is placed next
+            to the object placed before it, with its class, generate_image).
 
     Returns:
         List[Dict[str, Any]]: For every image, its 'index', 'file_name' and list of (category, box) 'objects', the
             keypoint detection objects being (category, box, keypoints), for the semantic segmentation the
             'mask_category_ids' of the categories visible in its mask, and for the instance segmentation its
             'visible_parts', the compressed run length encoding 'segmentation' of the visible part of every object,
-            the box of every object being the box of that part (see keep_visible_objects). The self-supervised and
-            multi-label classification images give the 'shape_names' of their shapes instead of 'objects'.
+            the box of every object being the box of that part (see keep_visible_objects). The multi-label
+            classification images give the 'shape_names' of their shapes instead of 'objects'.
     """
     random_generator = np.random.default_rng(seed=chunk["seed"])
     image_records = []
 
     for image_index in range(chunk["first_index"], chunk["first_index"] + chunk["number_images"]):
-        # Self-supervised and multi-label classification images: drawn like a sequence labelling frame, recorded with
-        # the classes of their shapes
+        # Multi-label classification images: drawn like a sequence labelling frame, recorded with the classes of their
+        # shapes
         if chunk["counted_shapes"]:
             image, shape_names = generate_counted_shapes_image(image_size=chunk["image_size"],
                                                                maximum_objects=chunk["maximum_objects"],
@@ -2611,41 +2602,6 @@ def build_classification_labels(image_records: List[Dict[str, Any]], split_name:
     return labels, class_counts
 
 
-def build_shape_count_labels(image_records: List[Dict[str, Any]], split_name: str) -> Tuple[
-        Dict[str, Any], Dict[str, int]]:
-    """
-    Assembles the 'labels.json' manifest of a synthetic self-supervised split, read by the classification loader of
-    the self-supervised trainer: every image is labelled with its number of shapes, the class compared by the
-    k-nearest neighbour evaluation of the test split, and keeps the categories of its shapes (SHAPE_CATEGORIES) in
-    'shape_category_ids', for the evaluations that check which shapes the representation tells apart.
-
-    Args:
-        image_records (List[Dict[str, Any]]): The 'index', 'file_name' and 'shape_names' of every image.
-        split_name (str): The name of the split, written in the description.
-
-    Returns:
-        Tuple[Dict[str, Any], Dict[str, int]]: The manifest and the number of images of every shape count.
-    """
-    class_counts = {category_name: 0 for category_name in SHAPE_COUNT_CATEGORIES}
-
-    # One sample per image, labelled with its number of shapes
-    samples = []
-    for record in image_records:
-        category_name = f"{len(record['shape_names'])}_shapes"
-        samples.append({"id": record["index"] + 1, "file_name": record["file_name"],
-                        "category_id": SHAPE_COUNT_CATEGORIES[category_name],
-                        "shape_category_ids": [SHAPE_CATEGORIES[shape_name] for shape_name in record["shape_names"]]})
-        class_counts[category_name] += 1
-
-    labels = {"info": {"description": f"Synthetic counted shapes self-supervised dataset, {split_name} split"},
-              "categories": [{"id": category_identifier, "name": name}
-                             for name, category_identifier in SHAPE_COUNT_CATEGORIES.items()],
-              "shape_categories": [{"id": category_identifier, "name": name}
-                                   for name, category_identifier in SHAPE_CATEGORIES.items()],
-              "samples": samples}
-    return labels, class_counts
-
-
 def build_segmentation_labels(image_records: List[Dict[str, Any]], split_name: str) -> Tuple[
         Dict[str, Any], Dict[str, int]]:
     """
@@ -2779,13 +2735,12 @@ def get_frame_shape_size_range(image_size: int, maximum_shapes: int) -> Tuple[in
 def generate_counted_shapes_image(image_size: int, maximum_objects: int, random_generator: np.random.Generator
                                   ) -> Tuple[np.ndarray, List[str]]:
     """
-    Generates one image of the synthetic self-supervised and multi-label classification datasets, drawn like a frame of
-    a sequence labelling sample so that the backbone it trains can initialise the sequence labelling model: 5 to
-    'maximum_objects' shapes of random classes of SHAPE_CATEGORIES (several shapes may share a class), of log-uniform
-    sizes (get_frame_shape_size_range), colours and rotations, overlapping and cut by the border but every one keeping
+    Generates one image of the synthetic multi-label classification dataset, drawn like a frame of a sequence labelling
+    sample so that the backbone it trains can initialise the sequence labelling model: 5 to 'maximum_objects' shapes of
+    random classes of SHAPE_CATEGORIES (several shapes may share a class), of log-uniform sizes
+    (get_frame_shape_size_range), colours and rotations, overlapping and cut by the border but every one keeping
     SHAPE_MINIMUM_VISIBLE_FRACTION of its pixels visible (draw_shapes_frame), on a flat or textured background. The
-    number of shapes labels the image for the k-nearest neighbour evaluation, and the classes of the shapes are kept
-    with it.
+    distinct classes of the shapes label the image (build_classification_labels).
 
     Args:
         image_size (int): The height and width of the square image in pixels.
@@ -2800,7 +2755,7 @@ def generate_counted_shapes_image(image_size: int, maximum_objects: int, random_
         RuntimeError: If the shapes never fit visible enough after MAXIMUM_SAMPLE_ATTEMPTS drawings.
     """
     if not LABELLING_MINIMUM_OBJECTS <= maximum_objects <= COUNTED_SHAPES_MAXIMUM_OBJECTS:
-        raise ValueError(f"The self-supervised images hold {LABELLING_MINIMUM_OBJECTS} to "
+        raise ValueError(f"The counted shapes images hold {LABELLING_MINIMUM_OBJECTS} to "
                          f"{COUNTED_SHAPES_MAXIMUM_OBJECTS} shapes, got maximum_objects {maximum_objects}.")
     background, background_colour, textured = draw_background(image_size=image_size, random_generator=random_generator)
     shape_names = list(SHAPE_CATEGORIES)
@@ -3365,16 +3320,14 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
                    same_class_neighbour_probability: float = DEFAULT_SAME_CLASS_NEIGHBOUR_PROBABILITY,
                    seed: int = DEFAULT_SEED) -> Dict[str, int]:
     """
-    Generates one split of the synthetic dataset in the folder layout the loaders of the task read: the images (or
-    the frame folders of the sequences) in '<split_folder>/data', the class masks of the segmentation images in
+    Generates one split of the synthetic dataset in the folder layout the loaders of the task read: the images (or the
+    frame folders of the sequences) in '<split_folder>/data', the class masks of the segmentation images in
     '<split_folder>/masks', and their labels in '<split_folder>/labels.json' (COCO annotations for object detection,
     COCO annotations with the run length encoding of every object for instance segmentation, COCO annotations with the
     keypoints of every object and the keypoint names and skeleton of every category for keypoint detection, a samples
     manifest with one shape per image for classification, a samples manifest with the mask of every image for semantic
-    segmentation, a sequences manifest for the sequence tasks and the frame selection, a pairs manifest for the
-    sequence comparison, a samples manifest with the shape count and the shape classes of every image for the
-    self-supervised images, a samples manifest with the distinct shape classes of every image for the multi-label
-    classification).
+    segmentation, a sequences manifest for the sequence tasks and the frame selection, a pairs manifest for the sequence
+    comparison, a samples manifest with the distinct shape classes of every image for the multi-label classification).
 
     Args:
         split_folder (str): The folder of the split.
@@ -3382,9 +3335,8 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
         number_samples (int): The number of images, of sequences or of pairs of the split.
         image_size (int): The height and width of the images in pixels.
         maximum_objects (int): The maximum number of objects per image (object detection, instance segmentation,
-            keypoint detection, semantic segmentation, self-supervised, multi-label classification, the classification
-            images holding a single shape), per frame (sequence labelling) or per before member of a pair (sequence
-            comparison).
+            keypoint detection, semantic segmentation, multi-label classification, the classification images holding a
+            single shape), per frame (sequence labelling) or per before member of a pair (sequence comparison).
         minimum_frames (int): The minimum number of frames of a sequence or of a member of a pair (sequence tasks
             only).
         maximum_frames (int): The maximum number of frames of a sequence or of a member of a pair (sequence tasks
@@ -3392,7 +3344,7 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
         number_workers (int): The number of worker processes generating the images.
         task (str): "object_detection", "instance_segmentation", "keypoint_detection", "classification",
             "semantic_segmentation", "sequence_classification", "sequence_labelling", "sequence_comparison",
-            "frame_selection", "self_supervised" or "multi_label_classification".
+            "frame_selection" or "multi_label_classification".
         maximum_object_intersection_over_union (float): The largest IoU between two objects of an image drawn by
             generate_image. Defaults to MAXIMUM_OBJECT_INTERSECTION_OVER_UNION (0.3).
         same_class_neighbour_probability (float): The probability that an object of an image drawn by generate_image
@@ -3422,8 +3374,7 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
                                                      task=task)
 
     # Images: split them into fixed-size chunks too, a classification image holding a single shape, a segmentation
-    # image saving its class mask and a self-supervised or multi-label classification image holding 5 to
-    # maximum_objects shapes
+    # image saving its class mask and a multi-label classification image holding 5 to maximum_objects shapes
     else:
         masks_folder = os.path.join(split_folder, "masks") if task == "semantic_segmentation" else None
         if masks_folder is not None:
@@ -3462,8 +3413,6 @@ def generate_split(split_folder: str, split_name: str, number_samples: int, imag
                                                                       image_size=image_size, split_name=split_name)
         elif task == "semantic_segmentation":
             labels, class_counts = build_segmentation_labels(image_records=image_records, split_name=split_name)
-        elif task == "self_supervised":
-            labels, class_counts = build_shape_count_labels(image_records=image_records, split_name=split_name)
         else:
             labels, class_counts = build_classification_labels(image_records=image_records, split_name=split_name,
                                                                multi_label=task == "multi_label_classification")
@@ -3687,12 +3636,11 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
     classified, shapes appearing and disappearing during a sequence whose every frame is classified with its change, a
     pair of sequences of the same objects whose after member may have lost one of them, or shapes of several sizes whose
     largest circle, triangle and star are the frames to select. Every sequence, and every member of a pair, has its own
-    number of frames between minimum_frames and maximum_frames. The self-supervised dataset holds 5 to maximum_objects
-    shapes per image drawn like a sequence labelling frame, the shape count labelling the k-nearest neighbour
-    evaluation of the self-supervised trainer, and the multi-label classification dataset the same images, labelled
-    with the distinct classes of their shapes, to pretrain the backbone of the sequence labelling model on recognising
-    them. The detection labels leave out the shapes mostly hidden, the instance segmentation labelling the visible part
-    of every shape, and the other tasks keep every shape visible enough to be counted and recognised.
+    number of frames between minimum_frames and maximum_frames. The multi-label classification dataset holds 5 to
+    maximum_objects shapes per image drawn like a sequence labelling frame, labelled with the distinct classes of their
+    shapes, to pretrain the backbone of the sequence labelling model on recognising them. The detection labels leave out
+    the shapes mostly hidden, the instance segmentation labelling the visible part of every shape, and the other tasks
+    keep every shape visible enough to be counted and recognised.
 
     Args:
         output_folder (str): The root folder of the dataset.
@@ -3700,9 +3648,8 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
         split_sizes (Dict[str, int]): The number of images, of sequences or of pairs of every split, keyed by split
             name.
         maximum_objects (int): The maximum number of objects per image (object detection, instance segmentation,
-            keypoint detection, semantic segmentation, self-supervised and multi-label classification, 5 to
-            COUNTED_SHAPES_MAXIMUM_OBJECTS), per frame (sequence labelling, at least 5) or per before member of a pair
-            (sequence comparison).
+            keypoint detection, semantic segmentation, multi-label classification, 5 to COUNTED_SHAPES_MAXIMUM_OBJECTS),
+            per frame (sequence labelling, at least 5) or per before member of a pair (sequence comparison).
         minimum_frames (int): The minimum number of frames of a sequence or of a member of a pair, at least 2, and at
             least the 3 wanted shapes for the frame selection (sequence tasks only).
         maximum_frames (int): The maximum number of frames of a sequence or of a member of a pair, at least
@@ -3710,7 +3657,7 @@ def create_synthetic_dataset(output_folder: str, image_size: int, split_sizes: D
         number_workers (int): The number of worker processes generating the images.
         task (str): "object_detection", "instance_segmentation", "keypoint_detection", "classification",
             "semantic_segmentation", "sequence_classification", "sequence_labelling", "sequence_comparison",
-            "frame_selection", "self_supervised" or "multi_label_classification".
+            "frame_selection" or "multi_label_classification".
         maximum_object_intersection_over_union (float): The largest IoU between two objects of an image, within [0, 1],
             for the images drawn by generate_image (object detection, instance segmentation, keypoint detection,
             semantic segmentation, classification), e.g. 0.6 for the occlusion test split of stage 5b of the detection
@@ -3850,8 +3797,8 @@ def find_default_output_folder(task: str, environment: Optional[Dict[str, str]])
         Path: The root folder of the dataset.
 
     Raises:
-        ValueError: If the task has no default folder (the object detection benchmark dataset, the self-supervised
-            counted shapes), if there is no '.env', or if its DATA_ROOT is missing, empty or not an absolute path.
+        ValueError: If the task has no default folder (the object detection benchmark dataset), if there is no '.env',
+            or if its DATA_ROOT is missing, empty or not an absolute path.
     """
     if task not in TASK_DEFAULT_SUBFOLDERS:
         raise ValueError(f"the {task} dataset has no default folder: give --output_folder")
@@ -3914,10 +3861,9 @@ def parse_synthetic_dataset_arguments(arguments: List[str]) -> argparse.Namespac
     # with its movement direction), "sequence_labelling" (5 to 10 shapes per frame, a shape appearing or disappearing
     # from one frame to the next, labelled per frame), "sequence_comparison" (a before and an after sequence of the same
     # objects, labelled with whether the after member lost one of them), "frame_selection" (one shape per frame, the
-    # largest circle, triangle and star being the frames to select), "self_supervised" (5 to 10 shapes per image drawn
-    # like a sequence labelling frame, labelled with their number of shapes and keeping the classes of their shapes),
-    # "multi_label_classification" (the same images, labelled with the distinct classes of their shapes), or "all"
-    # (the dataset of every task of TASK_DEFAULT_SUBFOLDERS, each in its folder under DATA_ROOT)
+    # largest circle, triangle and star being the frames to select), "multi_label_classification" (5 to 10 shapes per
+    # image drawn like a sequence labelling frame, labelled with the distinct classes of their shapes), or "all" (the
+    # dataset of every task of TASK_DEFAULT_SUBFOLDERS, each in its folder under DATA_ROOT)
     parser.add_argument("--task", required=True, choices=list(TASK_SAMPLE_NAMES) + [ALL_TASKS],
                         help=f"Task of the dataset, or '{ALL_TASKS}' for the dataset of every synthetic configuration "
                              f"(required).")

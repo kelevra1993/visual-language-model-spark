@@ -1,7 +1,7 @@
 """
 Tests of vision_training/data/synthetic/create_synthetic_dataset.py: the synthetic detection, instance segmentation,
 classification, semantic segmentation, sequence classification, sequence labelling, sequence comparison, frame
-selection, self-supervised and multi-label classification datasets are valid, load with the datasets of the framework
+selection and multi-label classification datasets are valid, load with the datasets of the framework
 and follow their labels. Every task draws the shared ingredients (flat or textured backgrounds, shapes of a colour close
 to a flat background, shapes cut by the border and lying over each other, log-uniform sizes placed from the largest),
 a low contrast shape left without a low contrast colour apart from the other shapes gets a contrasting colour instead,
@@ -53,7 +53,7 @@ from vision_training.data.synthetic.create_synthetic_dataset import (
     PAIR_CATEGORIES, PAIR_MINIMUM_OBJECTS, QUICK_SPLIT_SIZES, SAME_CLASS_NEIGHBOUR_MINIMUM_INTERSECTION_OVER_UNION,
     SAME_CLASS_NEIGHBOUR_SIZE_RATIO_RANGE, SELECTION_CATEGORIES, SELECTION_LARGEST_MINIMUM_SIZE,
     SELECTION_SMALLER_AREA_RATIO, SELECTION_SMALLER_SIZE_RATIO, SELECTION_WANTED_SHAPES, SHAPE_CATEGORIES,
-    SHAPE_COLOUR_MINIMUM_DIFFERENCE, SHAPE_COUNT_CATEGORIES, SHAPE_DRAWING_FUNCTIONS, SHAPE_MINIMUM_SIZES,
+    SHAPE_COLOUR_MINIMUM_DIFFERENCE, SHAPE_DRAWING_FUNCTIONS, SHAPE_MINIMUM_SIZES,
     SHAPE_MINIMUM_VISIBLE_FRACTION, SPLIT_NAMES, SUMMARY_PANEL_WIDTH, TASK_DEFAULT_SUBFOLDERS, TASK_IMAGE_SIZES,
     TASK_MAXIMUM_FRAMES, TASK_MAXIMUM_OBJECTS, TASK_MINIMUM_FRAMES, TASK_SAMPLE_NAMES, TASK_SPLIT_SIZES,
     TEXTURE_AMPLITUDE, build_chunk_seed, build_class_count_table, create_synthetic_dataset, draw_background,
@@ -82,8 +82,9 @@ TASK_CONSTANT_PARAMETERS = {"image_size": TASK_IMAGE_SIZES, "maximum_objects": T
 SAMPLE_IMAGE_SIZE = 128
 SAMPLE_FRAMES = 4
 TASK_SAMPLE_MAXIMUM_OBJECTS = {"object_detection": 8, "keypoint_detection": 5, "classification": 1,
-                               "semantic_segmentation": 6, "self_supervised": 7, "sequence_classification": 1,
-                               "sequence_labelling": 6, "sequence_comparison": 4, "frame_selection": 1}
+                               "semantic_segmentation": 6, "multi_label_classification": 7,
+                               "sequence_classification": 1, "sequence_labelling": 6, "sequence_comparison": 4,
+                               "frame_selection": 1}
 
 
 class CallRecorder:
@@ -135,7 +136,7 @@ def draw_task_sample(task: str, image_size: int, maximum_objects: int, random_ge
     and generate_sequence_chunk), so that a test follows the backgrounds, colours, sizes and placements of every task.
 
     Args:
-        task (str): The task of the sample, "self_supervised" standing for the multi-label classification images too.
+        task (str): The task of the sample.
         image_size (int): The height and width of the square images or frames in pixels.
         maximum_objects (int): The largest number of shapes of an image or frame.
         random_generator (np.random.Generator): The random generator of the sample.
@@ -154,7 +155,7 @@ def draw_task_sample(task: str, image_size: int, maximum_objects: int, random_ge
     if task in ["classification", "semantic_segmentation"]:
         return generate_image(image_size=image_size, maximum_objects=maximum_objects, random_generator=random_generator,
                               minimum_visible_fraction=SHAPE_MINIMUM_VISIBLE_FRACTION)
-    if task == "self_supervised":
+    if task == "multi_label_classification":
         return generate_counted_shapes_image(image_size=image_size, maximum_objects=maximum_objects,
                                              random_generator=random_generator)
 
@@ -701,7 +702,8 @@ def test_image_shapes_draw_log_uniform_sizes_from_the_largest(monkeypatch: pytes
 
 
 @pytest.mark.parametrize(argnames=("task", "maximum_objects", "expected_size_range"), argvalues=[
-    ("sequence_labelling", 8, (OBJECT_MINIMUM_SIZE, 181)), ("self_supervised", 10, (OBJECT_MINIMUM_SIZE, 161)),
+    ("sequence_labelling", 8, (OBJECT_MINIMUM_SIZE, 181)),
+    ("multi_label_classification", 10, (OBJECT_MINIMUM_SIZE, 161)),
     ("sequence_comparison", 6, (OBJECT_MINIMUM_SIZE, 209))])
 def test_frame_shapes_get_the_frame_size_range(monkeypatch: pytest.MonkeyPatch, task: str, maximum_objects: int,
                                                expected_size_range: Tuple[int, int]) -> None:
@@ -921,14 +923,17 @@ def test_created_dataset_prints_a_panel_per_split_and_the_generation_times(tmp_p
                          [(["--output_folder", "dataset"], "the following arguments are required: --task"),
                           (["--task", "classifier", "--output_folder", "dataset"],
                            "argument --task: invalid choice: 'classifier'"),
+                          (["--task", "self_supervised", "--output_folder", "dataset", "--quick"],
+                           "argument --task: invalid choice: 'self_supervised'"),
                           (["--task", "object_detection"], "the object_detection dataset has no default folder")])
 def test_generator_takes_its_task_and_folder_from_the_command_line(tmp_path: Path, arguments: List[str],
                                                                    expected_message: str) -> None:
     """
     Verifies the command line of the generator, which takes the task of the dataset as a required argument instead of a
-    variable edited in the file: a missing task, a task that is not one of the generator and a missing folder that the
-    task has no default for stop it before anything is written, its help lists every task of the generator, and launched
-    without any argument it prints that help and stops without writing anything.
+    variable edited in the file: a missing task, a task that is not one of the generator (the removed counted shapes of
+    the self-supervised task among them) and a missing folder that the task has no default for stop it before anything
+    is written, its help lists every task of the generator, and launched without any argument it prints that help and
+    stops without writing anything.
 
     Args:
         tmp_path (Path): The pytest temporary directory, the folder the refused commands run from.
@@ -943,7 +948,7 @@ def test_generator_takes_its_task_and_folder_from_the_command_line(tmp_path: Pat
     assert expected_message in completed_process.stderr
     assert list(tmp_path.iterdir()) == []
 
-    # The help lists the eleven tasks of the generator as the choices of --task
+    # The help lists the ten tasks of the generator as the choices of --task
     help_process = subprocess.run(args=command + ["--help"], cwd=REPOSITORY_FOLDER, capture_output=True, text=True)
     assert help_process.returncode == 0
     assert all(task in help_process.stdout for task in TASK_SAMPLE_NAMES)
@@ -1539,7 +1544,7 @@ def test_created_detection_split_follows_its_overlap_cap(tmp_path: Path) -> None
     ("object_detection", 1.5, "must be within \\[0, 1\\], got 1.5"),
     ("instance_segmentation", float("nan"), "must be within \\[0, 1\\], got nan"),
     ("sequence_labelling", 0.6, "not those of the 'sequence_labelling' task, got 0.6"),
-    ("self_supervised", 0.0, "not those of the 'self_supervised' task, got 0.0")])
+    ("multi_label_classification", 0.0, "not those of the 'multi_label_classification' task, got 0.0")])
 def test_invalid_overlap_cap_is_refused(tmp_path: Path, task: str, overlap_cap: float, expected_message: str) -> None:
     """
     Verifies that the largest IoU between two objects must lie within [0, 1], and that it is refused for the tasks
@@ -1855,49 +1860,12 @@ def test_shape_change_frames_show_their_labelled_change(monkeypatch: pytest.Monk
     assert seen_changes == {"no", "appearing", "disappearing"}
 
 
-def test_created_self_supervised_dataset_counts_its_shapes(tmp_path: Path) -> None:
-    """
-    Verifies the self-supervised mode of the generator: every image lists the categories of its 5 to maximum_objects
-    shapes and is labelled with their number, the label mapping gives the 6 shape counts the classes 0 to 5, and the
-    classification dataset read by the self-supervised trainer loads it (the listed shapes being the visible ones is
-    checked on the drawn images, whose shapes may overlap).
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-    """
-    create_synthetic_dataset(output_folder=str(tmp_path), image_size=IMAGE_SIZE,
-                             split_sizes={"train": 12, "validation": 2, "test": 2}, maximum_objects=7,
-                             minimum_frames=1, maximum_frames=1, number_workers=2, task="self_supervised")
-
-    labels = json.loads((tmp_path / "train" / "labels.json").read_text())
-    assert [category["name"] for category in labels["categories"]] == list(SHAPE_COUNT_CATEGORIES)
-    assert [category["name"] for category in labels["shape_categories"]] == list(SHAPE_CATEGORIES)
-    label_mapping = json.loads((tmp_path / "label_mapping.json").read_text())
-    assert label_mapping == {str(class_index + 1): class_index for class_index in range(6)}
-
-    # The label of every image is the number of its listed shapes
-    for sample in labels["samples"]:
-        object_count = len(sample["shape_category_ids"])
-        assert LABELLING_MINIMUM_OBJECTS <= object_count <= 7
-        assert sample["category_id"] == SHAPE_COUNT_CATEGORIES[f"{object_count}_shapes"]
-        assert all(category_identifier in SHAPE_CATEGORIES.values()
-                   for category_identifier in sample["shape_category_ids"])
-
-    dataset = ClassificationDataset(data_directory=str(tmp_path / "train" / "data"),
-                                    labels_file=str(tmp_path / "train" / "labels.json"), image_size=IMAGE_SIZE,
-                                    keep_ratio=True, label_dictionary={int(category): class_index for category,
-                                                                       class_index in label_mapping.items()},
-                                    output_mode="multi_class")
-    assert dataset.class_names == dict(enumerate(SHAPE_COUNT_CATEGORIES))
-    assert sum(dataset.get_class_counts()) == 12
-
-
 def test_counted_shapes_images_show_every_listed_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    Verifies the images of generate_counted_shapes_image, labelled with their number of shapes (self-supervised) or the
-    distinct classes of their shapes (multi-label classification): the image shows exactly the listed shapes, 5 to
-    maximum_objects of them in the order of the list, each keeping SHAPE_MINIMUM_VISIBLE_FRACTION of its pixels visible
-    in its own colour over the background (check_frame_shows_its_shapes).
+    Verifies the images of generate_counted_shapes_image, labelled with the distinct classes of their shapes
+    (multi-label classification): the image shows exactly the listed shapes, 5 to maximum_objects of them in the order
+    of the list, each keeping SHAPE_MINIMUM_VISIBLE_FRACTION of its pixels visible in its own colour over the background
+    (check_frame_shows_its_shapes).
 
     Args:
         monkeypatch (pytest.MonkeyPatch): The pytest fixture recording the backgrounds and the drawn images.
