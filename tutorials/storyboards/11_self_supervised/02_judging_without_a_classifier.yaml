@@ -192,14 +192,14 @@ scenes:
           - {key: Backbone.pretrained.freeze, sentences: [6]}
           - {key: Backbone.pretrained.freeze_normalization_parameters, sentences: [6]}
           - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [6]}
-      - {type: box, box: [1060, 450, 1720, 700], text: "only the backbone is loaded\nsame modules and normalization\nsame attention_starting_block,\nor only the convolution blocks before it", font: diagram_small, outline: violet, appear: 4, highlight: [4, 5]}
+      - {type: box, box: [1060, 450, 1720, 700], text: "only the backbone is loaded\nsame modules and normalization\nsame attention_starting_block,\nor convolution blocks only", font: diagram_small, outline: violet, appear: 4, highlight: [4, 5]}
     narration:
       - "The export keeps the backbone and the pooling of the trained model in the inference encoder, served by Triton as the image encoder: float32 BGR images of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixels in, L2-normalized representations of {{self_supervised.dino.representation_size}} values out, so that a dot product is a cosine similarity."
       - "Next to the model, the export also writes the input contract of the run: how a photo is resized, padded and laid out before the encoder takes it."
       - "The prototype heads are not in the graph: the export serves the representation, for similarity searches and nearest neighbour classifications."
       - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the PyTorch weights, the TorchScript and ONNX files and the engines all leave the heads out, only the checkpoint keeping them to resume."
       - "To start another task from this backbone, give the run folder as the experiment folder of its backbone pre-trained settings: only the backbone is loaded, from the averaged weights, the teacher, when the new run keeps a moving average too."
-      - "The backbone of the new run needs the same modules and normalization, and the attention blocks count: it sets the same attention starting block, or keeps only the convolution blocks before it, a backbone of the same depth made of convolution blocks alone being refused at launch."
+      - "The backbone of the new run needs the same modules and normalization, and the attention blocks count: it sets the same attention starting block, or it holds convolution blocks only and then takes the convolution blocks of this run, its next blocks starting from random weights."
       - "In a deeper backbone, freezing, the fixed normalization parameters and the learning rate multiplier cover only the blocks loaded from this run, the new blocks learning at the learning rate of the new run."
       - "That closes the export and the transfer; the last topic is the pitfalls."
 
@@ -238,7 +238,7 @@ scenes:
       - {text: "Effective rank: the label-free collapse watch", sentences: [2]}
       - {text: "Views Similarity near 1 proves nothing alone", sentences: [3]}
       - {text: "Export image_encoder: L2-normalized representations, no head", sentences: [4]}
-      - {text: "Transfer through Backbone.pretrained, same attention_starting_block", sentences: [5]}
+      - {text: "Transfer through Backbone.pretrained: same attention blocks, or none", sentences: [5]}
       - {text: "No token for the views: set run_name_suffix", sentences: [6]}
     narration:
       - "To recap: no classifier is trained; every labelled test image is classified by its nearest neighbours among a fixed set of labelled training images, encoded by the same weights."
@@ -246,6 +246,6 @@ scenes:
       - "The effective rank needs no label, so it is the headline of a test split without labels and the warning of a collapse."
       - "The similarity of the two views of a sample image proves nothing alone, a collapsed backbone giving one to every pair."
       - "The export serves the image encoder: L2-normalized representations without the prototype heads, so that a dot product is a cosine similarity."
-      - "Another task starts from this backbone through its backbone pre-trained settings, with the same attention starting block or only the convolution blocks before it."
+      - "Another task starts from this backbone through its backbone pre-trained settings, with the same attention starting block, or with convolution blocks only, which take the convolution blocks of this run."
       - "A relaunch with other views resumes the previous folder unless a run name suffix is set, the views leaving no run name token."
       - "The next chapter opens DINO, the method of the task: a student network and its teacher."

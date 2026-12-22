@@ -1232,9 +1232,9 @@ class BaseTrainer(ABC):
         """
         Gives the part of a transferred component holding the weights of its source run, which is frozen, keeps its
         batch statistics and learns at the learning rate multiplier of the transfer: the whole component, the loaded
-        blocks of a backbone deeper than its source backbone or starting attention blocks after them
-        (loaded_backbone_blocks), whose next blocks start random
-        and learn at the learning rate of the run as the other new layers, or the layers of a classification,
+        blocks of a backbone deeper than its source backbone, starting attention blocks after them or holding
+        convolution blocks where its source has attention blocks (loaded_backbone_blocks), whose next blocks start
+        random and learn at the learning rate of the run as the other new layers, or the layers of a classification,
         detection, mask or keypoint head loaded without its class layers ('pretrained.class_layer' or 'class_layers'
         False), whose class layers do the same.
 

@@ -516,7 +516,7 @@ def test_backbones_sharing_their_first_blocks_are_compared_on_them(source_blocks
                                    "expected_shared_blocks", "expected_difference"],
                          argvalues=[(9, None, 9, 6, 5, None), (7, None, 9, 6, 5, None), (9, None, 7, 6, 5, None),
                                     (9, "missing", 9, 6, 5, None), (9, 6, 9, 6, None, None), (9, 6, 5, None, 5, None),
-                                    (9, 6, 9, None, None, "'Backbone.modules' is"),
+                                    (9, 6, 9, None, 5, None), (7, 6, 9, None, 5, None),
                                     (9, 6, 9, 7, None, "'Backbone.modules' is"),
                                     (9, 8, 9, 6, None, "'Backbone.modules' is")])
 def test_backbones_with_attention_blocks_share_their_convolution_blocks(
@@ -526,9 +526,9 @@ def test_backbones_with_attention_blocks_share_their_convolution_blocks(
     Verifies the architecture check of backbones with attention blocks, whose blocks are compared with their kind: a
     hybrid backbone loads the convolution blocks before its attention blocks from a convolutional source backbone of
     any depth, a source run written before the attention blocks counting as convolutional, a hybrid source loads whole
-    into the same hybrid backbone and gives its first convolution blocks to a shorter convolutional backbone, while a
-    hybrid source is refused by a convolutional backbone of its depth, a hybrid backbone starting attention at another
-    block, or one starting attention earlier, whose attention blocks would leave source attention blocks out.
+    into the same hybrid backbone and gives its convolution blocks to a convolutional backbone, shorter, of its depth
+    or deeper, while a hybrid source is refused by a hybrid backbone starting attention at another block, later or
+    earlier, whose attention blocks would leave source attention blocks out.
 
     Args:
         source_blocks (int): The number of blocks of the source backbone, the first blocks of the fixture.
@@ -614,6 +614,56 @@ def test_convolutional_backbone_initialises_the_convolution_blocks_of_a_hybrid_b
     write_source_run(run_folder=tmp_path / "hybrid_run", configuration=target_configuration, model=target_classifier)
     assert count_loaded_backbone_blocks(model_configuration=point_to_source_run(
         configuration=target_configuration, section_name="Backbone", source_folder=tmp_path / "hybrid_run")) is None
+
+
+def test_hybrid_backbone_initialises_the_convolution_blocks_of_a_convolutional_backbone(
+        tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that a backbone of convolution blocks takes the convolution blocks of a source backbone of its depth
+    holding attention blocks from HYBRID_ATTENTION_STARTING_BLOCK, the backbone of a self-supervised run for
+    instance, exactly, while its blocks at the place of the attention blocks keep the random initialisation they
+    were built with, the console naming them, and that the trainer is told how many blocks were loaded, so that it
+    freezes and fine-tunes these only.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the transfer.
+    """
+    # A hybrid source classifier and a convolutional classifier of the same blocks
+    detection_configuration, _, _ = get_detection_model_configuration()
+    target_configuration = get_classifier_configuration(detection_configuration=detection_configuration)
+    target_configuration["Backbone"]["normalization"]["feature_map_normalization"] = "batch"
+    source_configuration = copy.deepcopy(target_configuration)
+    source_configuration["Backbone"]["modules"]["attention_starting_block"] = HYBRID_ATTENTION_STARTING_BLOCK
+    device, dtype = torch.device("cpu"), torch.float32
+    torch.manual_seed(seed=0)
+    source_classifier = ImageClassifier(configuration=source_configuration, device=device, dtype=dtype)
+    write_source_run(run_folder=tmp_path / "hybrid_run", configuration=source_configuration, model=source_classifier)
+    torch.manual_seed(seed=1)
+    target_classifier = ImageClassifier(configuration=target_configuration, device=device, dtype=dtype)
+    target_backbone_before = copy.deepcopy(target_classifier.backbone.state_dict())
+
+    transfer_configuration = point_to_source_run(configuration=target_configuration, section_name="Backbone",
+                                                 source_folder=tmp_path / "hybrid_run")
+    load_pretrained_component(component=target_classifier.backbone, section_name="Backbone", device=device,
+                              model_configuration=transfer_configuration)
+
+    # The blocks before the attention blocks of the source hold its tensors, the next ones their own random tensors
+    source_backbone_state = source_classifier.backbone.state_dict()
+    number_loaded_tensors = 0
+    for tensor_name, tensor_value in target_classifier.backbone.state_dict().items():
+        block_index = find_backbone_block_index(tensor_name=tensor_name)
+        assert block_index is not None, tensor_name
+        if block_index < HYBRID_ATTENTION_STARTING_BLOCK - 1:
+            assert torch.equal(input=tensor_value, other=source_backbone_state[tensor_name]), tensor_name
+            number_loaded_tensors += 1
+        else:
+            assert torch.equal(input=tensor_value, other=target_backbone_before[tensor_name]), tensor_name
+    assert 0 < number_loaded_tensors < len(target_backbone_before)
+    assert ("The Backbone Of This Run Starts With The First 5 Of The 9 Blocks Of The Pretrained Backbone, Its Blocks 6 "
+            "To 9 Keeping Random Weights" in " ".join(capsys.readouterr().out.split()))
+    assert count_loaded_backbone_blocks(model_configuration=transfer_configuration) == \
+        HYBRID_ATTENTION_STARTING_BLOCK - 1
 
 
 def test_only_the_loaded_blocks_of_a_deeper_backbone_are_frozen() -> None:

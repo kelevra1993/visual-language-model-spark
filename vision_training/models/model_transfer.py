@@ -246,14 +246,16 @@ def count_shared_backbone_blocks(source_backbone_configuration: Dict[str, Any],
                                  target_backbone_configuration: Dict[str, Any]) -> Optional[int]:
     """
     Tells whether the backbone of a transfer loads the first blocks of the other backbone only, and how many: a shorter
-    backbone takes the first blocks of a deeper source backbone (the stem of the keypoint detector taken from a
-    backbone trained on ImageNet, for instance), a deeper backbone starts with the blocks of a shorter source backbone,
-    its blocks after them keeping their random initialisation, and a backbone with attention blocks starts with the
-    convolution blocks of a source backbone holding convolution blocks or no block where it has attention blocks, its
-    attention blocks keeping their random initialisation (section 5 of documentation/improving_grade.md). The blocks
-    are compared on their key, layers, channels and kind (list_backbone_blocks) in order; the residual shortcuts and
-    inception modules of a block follow its position, so that the shared blocks hold the same tensors. The pooling
-    after the last block has no weights, so it may differ.
+    backbone takes the first blocks of a deeper source backbone (the stem of the keypoint detector taken from a backbone
+    trained on ImageNet, for instance), a deeper backbone starts with the blocks of a shorter source backbone, its
+    blocks after them keeping their random initialisation, a backbone with attention blocks starts with the convolution
+    blocks of a source backbone holding convolution blocks or no block where it has attention blocks, its attention
+    blocks keeping their random initialisation, and a backbone of convolution blocks starts with the convolution blocks
+    of a source backbone holding attention blocks after them, the backbone of a self-supervised run for instance, its
+    next blocks keeping their random initialisation (section 5 of documentation/improving_grade.md). The blocks are
+    compared on their key, layers, channels and kind (list_backbone_blocks) in order; the residual shortcuts and
+    inception modules of a block follow its position, so that the shared blocks hold the same tensors. The pooling after
+    the last block has no weights, so it may differ.
 
     Args:
         source_backbone_configuration (Dict[str, Any]): The 'Backbone' section of the source run.
@@ -285,6 +287,13 @@ def count_shared_backbone_blocks(source_backbone_configuration: Dict[str, Any],
     if all(block_kind == ATTENTION_BLOCK_KIND for block_kind in target_kinds) and \
             all(block_kind == CONVOLUTION_BLOCK_KIND for block_kind in source_kinds):
         return number_shared_blocks
+
+    # Convolution blocks of the receiving backbone after the shared ones, where the source has attention blocks only
+    remaining_source_kinds = [block_kind for _, _, block_kind in source_blocks[number_shared_blocks:]]
+    if remaining_source_kinds and \
+            all(block_kind == ATTENTION_BLOCK_KIND for block_kind in remaining_source_kinds) and \
+            all(block_kind == CONVOLUTION_BLOCK_KIND for block_kind in target_kinds):
+        return number_shared_blocks
     return None
 
 
@@ -293,12 +302,13 @@ def compare_backbone_architectures(source_backbone_configuration: Dict[str, Any]
     """
     Lists the differences between the architecture-defining settings of two backbones, so that a backbone is only
     transferred between runs whose backbones have exactly the same layers, or when one backbone loads the first blocks
-    of the other only, shorter, deeper or with attention blocks after them (see count_shared_backbone_blocks, which
-    then compares the blocks and their kinds, 'modules.attention_starting_block' being left out of the modules). Batch
-    and sequence normalization count as the same layers, holding the same tensors, and the batch normalization momentum
-    may differ. A source run written before a module setting of BACKBONE_MODULE_DEFAULTS counts as having its default
-    value, and one written before the removal of a module setting of FIXED_BACKBONE_MODULE_SETTINGS has the same layers
-    only when it used the fixed value.
+    of the other only, shorter, deeper or with other blocks after its convolution blocks, attention blocks in one
+    backbone and convolution blocks or none in the other (see count_shared_backbone_blocks, which then compares the
+    blocks and their kinds, 'modules.attention_starting_block' being left out of the modules). Batch and sequence
+    normalization count as the same layers, holding the same tensors, and the batch normalization momentum may differ. A
+    source run written before a module setting of BACKBONE_MODULE_DEFAULTS counts as having its default value, and one
+    written before the removal of a module setting of FIXED_BACKBONE_MODULE_SETTINGS has the same layers only when it
+    used the fixed value.
 
     Args:
         source_backbone_configuration (Dict[str, Any]): The 'Backbone' section of the source run.
@@ -1365,8 +1375,8 @@ def find_backbone_block_index(tensor_name: str) -> Optional[int]:
 def describe_block_range(first_block: int, last_block: int) -> str:
     """
     Names backbone blocks numbered from 1, as the configuration numbers them, in the console messages of a backbone
-    deeper than its source backbone or with attention blocks after its loaded blocks, whose blocks after the loaded
-    ones start random.
+    deeper than its source backbone, with attention blocks after its loaded blocks or with convolution blocks where its
+    source has attention blocks, whose blocks after the loaded ones start random.
 
     Args:
         first_block (int): The first block of the range.
@@ -1416,12 +1426,12 @@ def select_backbone_prefix_state(component_state: Dict[str, torch.Tensor], targe
 
 def count_loaded_backbone_blocks(model_configuration: Dict[str, Any]) -> Optional[int]:
     """
-    Counts the blocks of the backbone of a new run loaded from a source backbone giving its first blocks only, shorter
-    or without the attention blocks of the new run, read from the configuration saved in the source run folder, so
-    that the trainer freezes, keeps the batch statistics and fine-tunes at the learning rate multiplier only these
-    blocks, the blocks after them starting random and learning at the learning rate of the run as the other new layers
-    (see select_transferred_part). Called once load_pretrained_component has loaded the backbone, which checked both
-    architectures.
+    Counts the blocks of the backbone of a new run loaded from a source backbone giving its first blocks only, shorter,
+    without the attention blocks of the new run or with attention blocks where the new run has convolution blocks, read
+    from the configuration saved in the source run folder, so that the trainer freezes, keeps the batch statistics and
+    fine-tunes at the learning rate multiplier only these blocks, the blocks after them starting random and learning at
+    the learning rate of the run as the other new layers (see select_transferred_part). Called once
+    load_pretrained_component has loaded the backbone, which checked both architectures.
 
     Args:
         model_configuration (Dict[str, Any]): The model configuration of the new run, whose 'Backbone.pretrained'
@@ -1451,9 +1461,9 @@ def select_transferred_part(component: nn.Module, section_name: str, number_load
     Gives the part of a transferred component that holds the weights of its source run, which the trainer freezes
     ('pretrained.freeze'), keeps the batch statistics of, fixes the normalization parameters of
     ('freeze_normalization_parameters') and fine-tunes at the learning rate multiplier of the transfer: the whole
-    component, the first blocks of a backbone deeper than its source backbone or starting attention blocks after them
-    (see count_loaded_backbone_blocks), whose blocks after them start random and learn at the learning rate of the run
-    as the other new layers, or the
+    component, the first blocks of a backbone deeper than its source backbone, starting attention blocks after them or
+    holding convolution blocks where its source has attention blocks (see count_loaded_backbone_blocks), whose blocks
+    after them start random and learn at the learning rate of the run as the other new layers, or the
     layers of a component loaded without its class layers ('pretrained.class_layer' or 'class_layers' False, see
     transfers_class_layers), whose class layers start random and learn at the learning rate of the run too, as does the
     transposed convolution of the higher resolution branch of a keypoint head, whose input rows of the predictions
@@ -1663,8 +1673,8 @@ def load_pretrained_component(component: nn.Module, section_name: str, model_con
                        for tensor_name, tensor_value in model_state.items() if tensor_name.startswith(state_prefix)}
 
     # A backbone sharing its first blocks with the source backbone loads them only: a shorter backbone leaves out the
-    # deeper source blocks, a deeper one or one with attention blocks after them keeps its blocks after them as the new
-    # run initialised them
+    # deeper source blocks, a deeper one, one with attention blocks after them or one with convolution blocks where the
+    # source has attention blocks keeps its blocks after them as the new run initialised them
     target_state = component.state_dict()
     number_shared_blocks = None
     if section_name == "Backbone":

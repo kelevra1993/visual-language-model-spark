@@ -477,7 +477,7 @@ Planned rule:
 - In the second case, the `modules` comparison ignores `modules.attention_starting_block`. `BACKBONE_MODULE_DEFAULTS` gets `attention_starting_block: None`, so that older source runs count as convolutional.
 - The rest follows the deeper-backbone transfer of 2026-11-17. `freeze`, `freeze_normalization_parameters` and `learning_rate_multiplier` act on the loaded blocks only. The attention blocks start random and learn at the run learning rate. The checkpoint stores the loaded count (`pretrained_backbone_blocks`) for resumes.
 
-A hybrid source loads fully into the same hybrid. Loading a hybrid source into a convolutional target is refused.
+A hybrid source loads fully into the same hybrid. Since 2026-12-22 a convolutional target takes the convolution blocks of a hybrid source, its next blocks starting random: the self-supervised runs are always hybrid.
 
 ### Training Recipe
 
@@ -530,7 +530,7 @@ In case you compare the code with the plan above, it differs on these points:
 - `ATTENTION_HEAD_CHANNELS` sits in `attention_block.py`, with the other attention constants. `backbone.py` holds `ATTENTION_MINIMUM_STARTING_BLOCK` and `MAXIMUM_GLOBAL_ATTENTION_TOKENS`.
 - `count_residual_additions` counts 2 additions per layer plus 1 for the position convolution, which adds its output to the tokens.
 - `UNDECAYED_PARAMETER_NAMES` now matches any part of a parameter name, since the weight is `position_convolution.convolution.weight`.
-- A hybrid source gives its first convolution blocks to a shorter convolutional backbone, such as a keypoint stem. A convolutional backbone of the same depth still refuses it.
+- A hybrid source gives its convolution blocks to a convolutional backbone: a shorter one, such as a keypoint stem, and since 2026-12-22 one of the same depth or deeper, whose next blocks start random. A hybrid backbone starting attention at another block still refuses it.
 
 The checks of [Attention Verification](#attention-verification) gave:
 - Layer parity, shapes, receptive field, transfer and refusals: covered by `tests/models/components/test_attention_block.py` and the new cases of the checker, run name, transfer and conversion tests.
