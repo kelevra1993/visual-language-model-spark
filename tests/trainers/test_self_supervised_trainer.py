@@ -8,13 +8,13 @@ evaluation are named after the categories of the three manifests (the validation
 training without validation), the labelled test images are classified by the reference training images and not by each
 other, the evaluation encodes its images and the views of its sample images without the prototype heads, the k-NN
 metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and equal those of the
-dense one, the reference images are the same for every trainer of a run and bounded per class, the k-NN rates of the
-report are written as percentages, and the input viewer of the grouped batches finds the groups of every image of a
-batch by its identifier. The training step follows its schedules: the weights of its losses, the teacher temperature,
-the clipped gradients, the prototype layers left unchanged during the first iterations, and its global and local views
-in the input viewer. The Gram anchoring measures the Gram loss against the teacher before its start, builds the Gram
-teacher at its start (after a skipped iteration too), refreshes it, saves it and restores it when the run resumes,
-stops a run resumed without the Gram teacher it needs, and gives the Gram teacher enlarged views when asked to.
+dense one, the reference images are the same for every trainer of a run and bounded per class, and the k-NN rates of
+the report are written as percentages. The training step follows its schedules: the weights of its losses, the teacher
+temperature, the clipped gradients, the prototype layers left unchanged during the first iterations, and its global and
+local views in the input viewer. The Gram anchoring measures the Gram loss against the teacher before its start, builds
+the Gram teacher at its start (after a skipped iteration too), refreshes it, saves it and restores it when the run
+resumes, stops a run resumed without the Gram teacher it needs, and gives the Gram teacher enlarged views when asked
+to.
 """
 
 import copy
@@ -36,8 +36,6 @@ from unittest.mock import MagicMock, patch
 
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.core.contracts import IGNORED_LABEL_INDEX, SAMPLE_IDENTIFIERS_KEY
-from vision_training.data.classification.classification_dataset import ClassificationDataset
-from vision_training.data.grouped_batch_sampler import build_grouped_batch_sampler
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
 from vision_training.evaluation.classification.classification_metrics import compute_confusion_matrix
 from vision_training.evaluation.report_formatting import build_report_renderables, render_report_text
@@ -78,7 +76,7 @@ SMOKE_HEAD_SETTINGS = {"fully_connected": [32, 16], "fully_connected_normalizati
 
 def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
                               gram_anchoring_settings: Optional[Dict[str, Any]] = None,
-                              grouped_batches_activated: bool = False, run_name_suffix: Optional[str] = None) -> Path:
+                              run_name_suffix: Optional[str] = None) -> Path:
     """
     Writes a copy of the synthetic shapes self-supervised configuration adapted to a quick training smoke test: the
     generated dataset, 64 pixel images, batches of 4 images, a small hybrid backbone of 4 blocks, the last an attention
@@ -93,8 +91,6 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
         gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block replacing the one of
             SMOKE_HEAD_SETTINGS, which is off, or None to keep it. Defaults to None. It gives no run name token, so
             the trainers of one temporary directory share their run folder.
-        grouped_batches_activated (bool): Whether the batches gather blocks of 2 images of the same camera, from the
-            "groups" of the samples. Defaults to False.
         run_name_suffix (Optional[str]): The suffix ending the run name, None for none. Defaults to None.
 
     Returns:
@@ -125,10 +121,6 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     configuration["ProjectionHead"].update(copy.deepcopy(SMOKE_HEAD_SETTINGS))
     if gram_anchoring_settings is not None:
         configuration["ProjectionHead"]["dino"]["gram_anchoring"] = gram_anchoring_settings
-
-    # Grouped batches of two blocks of 2 images of one camera when asked for
-    configuration["Data"]["grouped_batches"].update({"activated": grouped_batches_activated, "block_key": "camera",
-                                                     "images_per_block": 2, "batch_key": None})
 
     configuration_path = temporary_directory / f"configuration_{number_iterations}_iterations.yaml"
     configuration_path.write_text(data=yaml.safe_dump(data=configuration))
@@ -369,9 +361,7 @@ def test_class_names_come_from_the_categories_of_every_split(tmp_path: Path, bui
         experiment_configuration={f"{split_name}_data_folder": str(tmp_path / split_name)
                                   for split_name in split_categories},
         model_configuration={"Data": {"image_settings": {"size": 32, "keep_ratio": True},
-                                      "label_dictionary": {1: 0, 5: 1, 3: 2},
-                                      "grouped_batches": {"activated": False, "block_key": "camera",
-                                                          "images_per_block": 2, "batch_key": None}}}, batch_size=2,
+                                      "label_dictionary": {1: 0, 5: 1, 3: 2}}}, batch_size=2,
         builds_validation_loader=builds_validation_loader)
     loaders = SelfSupervisedTrainer.build_dataloaders(self=trainer)
     assert (loaders[1] is not None) == builds_validation_loader
@@ -587,45 +577,6 @@ def test_reference_images_are_fixed_and_bounded_per_class(tmp_path: Path) -> Non
     assert reference_counts == {class_index: min(count, 2) for class_index, count in training_counts.items()}
     assert (f"k-NN : {trainer.number_neighbours} neighbours among {len(reference_samples)} labelled training images "
             f"of {len(reference_counts)} classes (2 per class at most)") in trainer.reference_notes
-
-
-def test_input_viewer_finds_the_groups_of_the_batch_images(tmp_path: Path) -> None:
-    """
-    Verifies that the input viewer of the grouped batches finds every image of a training batch among the shuffled
-    samples of the training split by its identifier, and describes the batch from the groups of its images, in the
-    order of the batch, every image having groups of its own.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-    """
-    # Eight images of two cameras, shuffled by the dataset, grouped in batches of two blocks of two images of a camera
-    write_split(split_folder=tmp_path, categories=[{"id": 1, "name": "circle"}],
-                samples=[{"id": sample_identifier, "file_name": f"{sample_identifier}.png", "category_id": 1,
-                          "groups": {"camera": f"c{sample_identifier % 2}", "image": f"i{sample_identifier}"}}
-                         for sample_identifier in range(1, 9)])
-    dataset = ClassificationDataset(data_directory=str(tmp_path / "data"), labels_file=str(tmp_path / "labels.json"),
-                                    image_size=32, keep_ratio=True, label_dictionary={1: 0}, output_mode="multi_class",
-                                    keep_unlabelled_samples=True)
-    batch_sampler, _ = build_grouped_batch_sampler(
-        samples=dataset.samples, grouped_batches_configuration={"activated": True, "block_key": "camera",
-                                                                "images_per_block": 2, "batch_key": None},
-        batch_size=4, split_name="train_data_folder")
-
-    # The first batch of a pass as the loader gives it, its images named by their identifiers
-    batch_indices = next(iter(batch_sampler))
-    training_batch = {"images": torch.zeros(size=(4, 3, 32, 32), dtype=torch.uint8),
-                      SAMPLE_IDENTIFIERS_KEY: torch.tensor(data=[dataset.samples[sample_index]["identifier"]
-                                                                 for sample_index in batch_indices])}
-
-    # The viewer of a trainer reduced to its training loader, without window
-    trainer = SimpleNamespace(train_dataloader=SimpleNamespace(batch_sampler=batch_sampler, dataset=dataset),
-                              describe_input_batch=MagicMock(return_value=("Training Batch", [], ["c0", "c1"], None)))
-    with (patch(target="vision_training.trainers.self_supervised_trainer.build_batch_mosaic"),
-          patch(target="vision_training.trainers.self_supervised_trainer.show_viewer_windows", return_value=False)):
-        assert SelfSupervisedTrainer.show_input_batch(self=trainer, training_batch=training_batch,
-                                                      batch_index=0) is False
-    assert trainer.describe_input_batch.call_args.kwargs["image_groups"] == [
-        dataset.samples[sample_index]["groups"] for sample_index in batch_indices]
 
 
 def test_training_step_follows_its_schedules(tmp_path: Path) -> None:

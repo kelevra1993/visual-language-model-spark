@@ -5,7 +5,7 @@ mask heads, heads shared by the levels, transfers, sequence normalization, optim
 with their token, a teacher run adds the 'KD' section before the run name suffix, which ends the name ('KD-U' for a
 classification teacher on the images without labels only), and the
 training settings that can change between two resumptions (augmentation, batch size, learning rate, schedule, moving
-average of the weights, dropout rates, grouped batches, the settings of the distillation) keep it.
+average of the weights, dropout rates, the settings of the distillation) keep it.
 """
 
 import copy
@@ -1074,7 +1074,7 @@ def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictiona
     """
     Verifies the sections of a self-supervised run: the heads (pooling, layers and the normalization of their hidden
     layers), then the prototypes and the local views of the DINO method, its warm-up and freeze iterations and its Gram
-    anchoring, on or off, giving no token, nor the data augmentation drawing the views and the grouped batches.
+    anchoring, on or off, giving no token, nor the data augmentation drawing the views.
 
     Args:
         head_settings (Dict[str, Any]): The 'ProjectionHead' settings replaced for the test.
@@ -1086,7 +1086,6 @@ def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictiona
     model_configuration["Data"]["label_dictionary"] = label_dictionary
     model_configuration["Data"]["data_augmentation"]["types"]["random_rotation"]["probability"] = 0.0
     model_configuration["Data"]["data_augmentation"]["types"]["random_solarize"]["probability"] = 0.5
-    model_configuration["Data"]["grouped_batches"].update({"activated": True, "batch_key": "site"})
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == SELF_SUPERVISED_REFERENCE_RUN_NAME.replace(
         "_PAVG.512.128_DINO-K4096-L8x96", expected_sections)

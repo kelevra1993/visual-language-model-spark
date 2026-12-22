@@ -14,12 +14,11 @@ import torch
 
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 from torch.utils.data import DataLoader, Dataset, DistributedSampler, RandomSampler, Sampler
 
 from vision_training.data.classification.classification_dataset import ClassificationDataset
 from vision_training.data.detection.coco_dataset import CocoDetectionDataset, collate_function
-from vision_training.data.grouped_batch_sampler import GroupedBatchSampler, build_grouped_batch_sampler
 from vision_training.data.segmentation.segmentation_dataset import SegmentationDataset
 from vision_training.data.sequence.sequence_dataset import SequenceDataset, collate_padded_sequences
 from vision_training.data.sequence.sequence_pair_dataset import PAIR_MEMBERS, SequencePairDataset
@@ -51,18 +50,15 @@ def uses_pinned_memory() -> bool:
 
 
 def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Optional[Callable] = None,
-                        drop_last: bool = False, shuffle: bool = True,
-                        batch_sampler: Optional[Sampler[List[int]]] = None,
-                        number_workers: int = NUMBER_LOADER_WORKERS,
+                        drop_last: bool = False, shuffle: bool = True, number_workers: int = NUMBER_LOADER_WORKERS,
                         sampler: Optional[Sampler[int]] = None) -> DataLoader:
     """
     Builds the DataLoader of a Native dataset, shared by the loaders of every task: shuffled samples (in their order
     for the embedding extraction of scripts/embedding/cluster_image_embeddings.py, which writes every batch to its
-    rows), the samples of a sampler (the share of a process of a distributed training), or the batches of a batch
-    sampler (the grouped batches of the self-supervised task), NUMBER_LOADER_WORKERS
-    worker processes each preparing PREFETCH_BATCHES batches in advance and kept alive between epochs and evaluations
-    (no restart at every pass) until the end of the training (BaseTrainer.shutdown_loader_workers), each decoding with
-    a single OpenCV thread, and batches copied to pinned memory for faster transfers to a discrete GPU only
+    rows) or the samples of a sampler (the share of a process of a distributed training), NUMBER_LOADER_WORKERS worker
+    processes each preparing PREFETCH_BATCHES batches in advance and kept alive between epochs and evaluations (no
+    restart at every pass) until the end of the training (BaseTrainer.shutdown_loader_workers), each decoding with a
+    single OpenCV thread, and batches copied to pinned memory for faster transfers to a discrete GPU only
     (uses_pinned_memory). With 0 workers, the samples are loaded in the main process, for debugging. The single OpenCV
     thread is set in this process, which then also runs OpenCV on one thread.
 
@@ -75,9 +71,6 @@ def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Opt
             normalized by batch statistics (classification heads). Defaults to False.
         shuffle (bool): Whether to shuffle the samples at every pass, False to read them in their order. Defaults to
             True.
-        batch_sampler (Optional[Sampler[List[int]]]): The sampler giving the dataset indices of every batch, given to
-            the DataLoader instead of the batch size, the shuffling and drop_last, or None for batches of batch_size
-            samples. Defaults to None.
         number_workers (int): The number of worker processes, 0 loading in the main process, for the embedding
             extraction of scripts/embedding/cluster_image_embeddings.py and the tests. Defaults to
             NUMBER_LOADER_WORKERS, the number of every training.
@@ -96,11 +89,8 @@ def build_native_loader(dataset: Dataset, batch_size: int, collate_function: Opt
     if use_workers:
         cv2.setNumThreads(nthreads=1)
 
-    # The batches of a batch sampler replace the batch size, the shuffling and the last incomplete batch setting, which
-    # the DataLoader refuses next to it, and the samples of a sampler replace the shuffling
-    if batch_sampler is not None:
-        batching_arguments = {"batch_sampler": batch_sampler}
-    elif sampler is not None:
+    # The samples of a sampler replace the shuffling, which the DataLoader refuses next to it
+    if sampler is not None:
         batching_arguments = {"batch_size": batch_size, "sampler": sampler, "drop_last": drop_last}
     else:
         batching_arguments = {"batch_size": batch_size, "shuffle": shuffle, "drop_last": drop_last}
@@ -119,10 +109,9 @@ def shard_loader_across_processes(dataloader: DataLoader, number_processes: int,
     (BaseTrainer), every process reading its own part of every pass, so that the GPUs never train on the same samples
     within a pass: a loader of random or ordered samples is built again with a DistributedSampler, which gives every
     process one sample in number_processes of the same order (the dataset being built in the same order by every
-    process, see shared_python_random_state), and the grouped batches of the self-supervised task give every process
-    one batch in number_processes (GroupedBatchSampler.shard_across_processes). The order of every pass comes from the
-    seed shared by the processes and the index of the pass (start_next_loader_pass), the batch size and the other
-    settings of the loader being kept: every GPU takes the whole batch.
+    process, see shared_python_random_state). The order of every pass comes from the seed shared by the processes and
+    the index of the pass (start_next_loader_pass), the batch size and the other settings of the loader being kept:
+    every GPU takes the whole batch.
 
     Args:
         dataloader (DataLoader): The loader of the split, built by build_native_loader.
@@ -133,12 +122,6 @@ def shard_loader_across_processes(dataloader: DataLoader, number_processes: int,
     Returns:
         DataLoader: The loader of the share of this process.
     """
-    # The grouped batches shared out by their sampler, which the loader keeps
-    if isinstance(dataloader.batch_sampler, GroupedBatchSampler):
-        dataloader.batch_sampler.shard_across_processes(number_processes=number_processes, process_index=process_index,
-                                                        seed=seed)
-        return dataloader
-
     # The samples of the split, shuffled when the loader shuffled them, shared out by a sampler
     sampler = DistributedSampler(dataset=dataloader.dataset, num_replicas=number_processes, rank=process_index,
                                  shuffle=isinstance(dataloader.sampler, RandomSampler), seed=seed)
@@ -160,8 +143,6 @@ def start_next_loader_pass(dataloader: Iterable) -> None:
         return
     if isinstance(dataloader.sampler, DistributedSampler):
         dataloader.sampler.set_epoch(epoch=dataloader.sampler.epoch + 1)
-    if isinstance(dataloader.batch_sampler, GroupedBatchSampler):
-        dataloader.batch_sampler.set_epoch(epoch=dataloader.batch_sampler.epoch + 1)
 
 
 def get_detection_dataloader(split_name: str, split_data_folder: str, model_configuration: Dict[str, Any],
@@ -348,13 +329,11 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
     self-supervised task reads the same layout: every image is kept, labelled or not, the labels of the test images
     only serving its k-nearest neighbour evaluation, and the training and validation loaders leave out the last
     incomplete batch of every pass, since the targets of the teacher and the KoLeo loss compare the images of a batch
-    with each other. With 'Data.grouped_batches' on, their batches gather
-    blocks of images sharing an attribute of their "groups" (GroupedBatchSampler).
-    Once every split is built, the samples without a single mapped category of the splits, then the keys and batches
-    of their grouped batches, are printed in one block each, one line per split and key. The classifier leaves out the
-    last incomplete training batch when its training needs batch statistics or a decorrelation loss over full batches
-    (drop_last_training_batch). The training and validation samples are shuffled; the test samples keep the order of
-    their manifest, so that the evaluation files of two checkpoints list the same images in the same order.
+    with each other. Once every split is built, the samples without a single mapped category of the splits are printed
+    in one block, one line per split. The classifier leaves out the last incomplete training batch when its training
+    needs batch statistics or a decorrelation loss over full batches (drop_last_training_batch). The training and
+    validation samples are shuffled; the test samples keep the order of their manifest, so that the evaluation files
+    of two checkpoints list the same images in the same order.
 
     Args:
         experiment_configuration (Dict[str, Any]): The experiment configuration, giving the split folders.
@@ -377,17 +356,15 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
 
     Raises:
         ValueError: If a split whose batches must be full (self-supervised training and validation splits, training
-            split with drop_last_training_batch) holds fewer images than a batch, or if only some of the samples of a
-            self-supervised split hold the keys of 'Data.grouped_batches' when the grouped batches are on.
+            split with drop_last_training_batch) holds fewer images than a batch.
     """
     data_configuration = model_configuration["Data"]
     output_mode = "multi_class" if self_supervised else model_configuration["ClassificationHead"]["output_mode"]
     loaders = []
 
     # Console lines of the three splits, printed once every split is built so that the samples without a single mapped
-    # category and the grouped batches come in one block each instead of interleaved split by split
+    # category come in one block instead of interleaved split by split
     unlabelled_sample_lines = []
-    grouped_batch_lines = []
 
     # Build the loader of every split with the same settings
     for split_key, split_label in [("train_data_folder", "Train"), ("validation_data_folder", "Validation"),
@@ -421,25 +398,16 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
                              f"{batch_size}: its batches must be full, for the self-supervised losses or for the batch "
                              f"statistics or the decorrelation loss of the classifier.")
 
-        # Batches grouped by the attributes of the images for the self-supervised training and validation splits, when
-        # 'Data.grouped_batches' is on and the split has groups, random batches otherwise
-        batch_sampler, sampler_report_lines = build_grouped_batch_sampler(
-            samples=dataset.samples, grouped_batches_configuration=data_configuration["grouped_batches"],
-            batch_size=batch_size, split_name=split_key) if self_supervised_split else (None, [])
-        grouped_batch_lines.extend(f"{split_label} {report_line}" for report_line in sampler_report_lines)
         loaders.append(build_native_loader(dataset=dataset, batch_size=batch_size, drop_last=drop_last,
-                                           shuffle=shuffled_split, batch_sampler=batch_sampler))
+                                           shuffle=shuffled_split))
 
     # Report the samples without a single mapped category of every split, kept without class by the self-supervised
-    # task and left out by the classifier, then the keys and batches of the grouped batches, one line each
+    # task and left out by the classifier, one line each
     if unlabelled_sample_lines:
         unlabelled_sample_title = ("Samples Without A Single Mapped Category, Kept Without Class" if self_supervised
                                    else "Samples Of Unmapped Categories, Left Out")
         print_color(color="yellow", output=f"{unlabelled_sample_title} :")
         print_color(color="yellow", output="\n".join(unlabelled_sample_lines), indent=1)
-    if grouped_batch_lines:
-        print_color(color="blue", output="Grouped Batches :")
-        print_color(color="blue", output="\n".join(grouped_batch_lines), indent=1)
 
     return loaders[0], loaders[1], loaders[2]
 

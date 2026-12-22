@@ -548,7 +548,7 @@ test          50000 samples ->  196 batches of 256
 It reads the `labels.json` of a split and maps every category to a class index with `label_dictionary`.
 - Unmapped samples are left out and counted in `number_unlabelled_samples`, printed for the three splits in one yellow block, `Samples Of Unmapped Categories, Left Out :`.
 - In `multi_label` mode a sample keeps each class of its mapped categories once, ignores unmapped ones, is left out when none is mapped, and is kept as a negative of every class when it lists no category.
-- The list is shuffled once, except for the test split, which keeps the order of its manifest so that the evaluation files of every checkpoint list the same images in the same order. The class names are built; two classes of one name stop the launch (`check_unique_class_names()`), since `class_thresholds.json` and the exports key the classes by name. Each sample keeps its optional `groups` (read only by the grouped batches of the self-supervised task).
+- The list is shuffled once, except for the test split, which keeps the order of its manifest so that the evaluation files of every checkpoint list the same images in the same order. The class names are built; two classes of one name stop the launch (`check_unique_class_names()`), since `class_thresholds.json` and the exports key the classes by name. The other keys of a sample, such as `groups`, are left unread.
 - The samples are packed as pickled records in one read-only NumPy byte buffer (`SerializedRecords` of `vision_training/data/serialized_records.py`), so forked workers copy no memory pages. `samples[index]` unpickles one; `samples.find_record()` finds one by identifier.
 - No image is opened here (Step 3.9).
 

@@ -1009,9 +1009,9 @@ def summarize_sample_manifest(labels: Dict[str, Any], split_folder: Path, inferr
                               report_progress: Callable[[str, Optional[float]], None]) -> Dict[str, Any]:
     """
     Measures a manifest of samples of the classification, multi-label classification, semantic segmentation and
-    self-supervised tasks: the labelled samples, the classes per image of the multi-label manifests, the groups of the
-    grouped batches, the pixels of every category in a sample of the segmentation masks, and the image sizes of a
-    sample of the image files.
+    self-supervised tasks: the labelled samples, the classes per image of the multi-label manifests, the optional
+    'groups' of the samples, the pixels of every category in a sample of the segmentation masks, and the image sizes
+    of a sample of the image files.
 
     Args:
         labels (Dict[str, Any]): The parsed manifest.
@@ -1036,7 +1036,7 @@ def summarize_sample_manifest(labels: Dict[str, Any], split_folder: Path, inferr
                            "measured": describe_measured_share(measured=len(samples), total=len(samples),
                                                                unit="images")})
 
-    # Groups of the samples read by the grouped batches (same camera, site or device type)
+    # Optional groups of the samples (same camera, site or device type), which no training reads
     group_values: Dict[str, set] = {}
     group_samples: Counter = Counter()
     for sample in samples:
@@ -1045,7 +1045,7 @@ def summarize_sample_manifest(labels: Dict[str, Any], split_folder: Path, inferr
                 group_values.setdefault(group_key, set()).add(str(group_value))
                 group_samples[group_key] += 1
     if group_values:
-        tables.append({"title": "Groups of the samples (Data.grouped_batches)",
+        tables.append({"title": "Groups of the samples",
                        "columns": ["Group", "Distinct values", "Samples with it"],
                        "rows": [[group_key, len(values), group_samples[group_key]]
                                 for group_key, values in sorted(group_values.items())]})

@@ -461,18 +461,6 @@ The evaluated and exported representation is the pooled final feature map, befor
 
 **Data.** The CLS layout. Every image is trained on; categories serve only the k-NN evaluation. A dataset without labels uses an empty mapping file (`{}`).
 
-**Grouped batches.** To fill a batch with images sharing their nuisance attributes (same camera, site or device type), `Data.grouped_batches` builds the batches from related images, read from the optional `groups` of every sample. The targets of the teacher and the KoLeo loss spread the images of a batch apart, so a grouped batch makes them tell related images apart.
-
-```json
-{"id": 17, "file_name": "data/abc.jpg", "groups": {"camera": "c042", "camera_type": "type_a", "site": "s3"}}
-```
-
-- `activated`: grouped batches when True.
-- `block_key`: the attribute shared by a block of `images_per_block` images (at least 2, dividing the batch size).
-- `batch_key`: the attribute shared by a whole batch, or `null`.
-
-`GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) rebuilds batches at every pass. The `N mod batch_size` images left out of a pass are drawn over the whole split, so images of groups smaller than a block are used as often as the others. A split with none of the keys keeps random batches with a warning; one where only some samples hold them stops the launch. The test split is not grouped.
-
 **Views.** Every view is drawn by `Data.data_augmentation`, which must be on, at `SELF_SUPERVISED_AUGMENTATION_STRENGTHS` ([Data Augmentation](training_reference.md#data-augmentation)).
 - `random_crop` is the random resized crop of the views, activated at probability 1.0: 32 % to 100 % of the image area for a global view, 5 % to 32 % for a local view. It is drawn inside the image window of the batch (`image_windows`), so the views never hold the letterbox bars of a `keep_ratio` image.
 - `random_solarize` and `random_black_out` apply to the second global view only (`SECOND_VIEW_ONLY_TYPES`), as DINOv2 solarizes its second global view only.
@@ -482,6 +470,7 @@ The evaluated and exported representation is the pooled final feature map, befor
 - `ProjectionHead`: `global_pooling`, `fully_connected` (the layers of both heads, the bottleneck last), `fully_connected_normalization` and the `dino` block.
 - `batch_size` is at least 2, and each used split holds at least one full batch.
 - `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` are removed settings, refused at launch: SimCLR and Barlow Twins were removed. `scripts/configuration_processing/convert_fixed_settings.py` removes them from a file trained with DINO.
+- `Data.grouped_batches` is a removed setting too: the batches are always random, and the `groups` of the samples of a manifest are left unread. The same script removes the block when it is off.
 - A run trained with SimCLR or Barlow Twins can no longer be resumed, evaluated or exported. Its backbone still initialises another task (`Backbone.pretrained`).
 
 **Method.** The student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:

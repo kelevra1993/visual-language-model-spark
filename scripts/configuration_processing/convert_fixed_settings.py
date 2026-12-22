@@ -7,7 +7,8 @@ of the region proposal network of the detection tasks, then the gradient clippin
 detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off, then the
 'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks, then
 the 'method', 'simclr' and 'barlow_twins' settings of the 'ProjectionHead' section of the self-supervised task, always
-trained with the DINO method), and adds the sections and the settings a task now requires with the values reproducing
+trained with the DINO method, then the 'grouped_batches' block of its 'Data' section, off, its batches always being
+random), and adds the sections and the settings a task now requires with the values reproducing
 the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
 object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
@@ -42,11 +43,11 @@ conversion changing anything else than the removed, added and renamed settings a
 script. A file holding another value than the fixed one is listed with the values its runs change to, except for the
 settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of the region
 proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt blocks,
-SimCLR and Barlow Twins): such a file is reported and left as it is, its runs staying as records. A file whose backbone
-would change (inception modules starting at another block) is refused, the code no longer building its layers. Run as a
-script with the run roots and the configuration folders searched given as arguments (parse_conversion_arguments), at
-least one folder being needed, the files only listed unless --write_files is given, and its help printed when no
-argument is given.
+SimCLR and Barlow Twins, grouped batches): such a file is reported and left as it is, its runs staying as records. A
+file whose backbone would change (inception modules starting at another block) is refused, the code no longer building
+its layers. Run as a script with the run roots and the configuration folders searched given as arguments
+(parse_conversion_arguments), at least one folder being needed, the files only listed unless --write_files is given,
+and its help printed when no argument is given.
 """
 
 import argparse
@@ -83,7 +84,8 @@ FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfigu
                   "Detector.localisation_loss_beta", "RegionProposal.box_loss", "Optimization.gradient_clipping_norm",
                   "RegionProposal.anchor_centres", "MaskHead.mask_scoring", "Backbone.modules.convnext",
                   "Backbone.modules.drop_path_rate", "ProjectionHead.method",
-                  *(f"ProjectionHead.{method_name}" for method_name in REMOVED_SELF_SUPERVISED_METHODS)]
+                  *(f"ProjectionHead.{method_name}" for method_name in REMOVED_SELF_SUPERVISED_METHODS),
+                  "Data.grouped_batches"]
 
 # Value the code always uses for every fixed setting, by the path of the setting in a file: a file holding another
 # value changes the behaviour of its runs once converted. The localisation loss beta is compared as the files write it,
@@ -101,7 +103,8 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
                 "Detector.localisation_loss_beta": "1/9", "RegionProposal.box_loss": "smooth_l1",
                 "Optimization.gradient_clipping_norm": None, "RegionProposal.anchor_centres": "cell_corners",
                 "MaskHead.mask_scoring.activated": False, "Backbone.modules.convnext": False,
-                "Backbone.modules.drop_path_rate": 0.0, "ProjectionHead.method": "dino"}
+                "Backbone.modules.drop_path_rate": 0.0, "ProjectionHead.method": "dino",
+                "Data.grouped_batches.activated": False}
 
 # Fixed settings whose other values trained otherwise than the code now can, with the reason: a file holding another
 # value than the one of FIXED_VALUES is not converted, its runs staying as records (their numbers kept in the results
@@ -117,7 +120,9 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                         "Backbone.modules.convnext": "the ConvNeXt blocks of the backbone were removed, its layers "
                                                      "no longer being built",
                         "ProjectionHead.method": "SimCLR and Barlow Twins were removed, the self-supervised task "
-                                                 "always training with the DINO method"}
+                                                 "always training with the DINO method",
+                        "Data.grouped_batches.activated": "the grouped batches of the self-supervised task were "
+                                                          "removed, its batches always being random"}
 
 # Lines of the 'pretrained' block added to the 'Neck' section of the detection runs written before the neck transfer,
 # whose neck started from random weights
@@ -503,8 +508,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'Backbone.modules.attention_starting_block' added on 2026-12-19, '_before_dino' for the 'ProjectionHead.dino'
 # block of the self-supervised task added on 2026-12-21, then '_before_gram_anchoring' for its 'gram_anchoring'
 # block added on 2026-12-22, then '_before_contrastive_removal' for the removal of the 'ProjectionHead.method',
-# 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22
-DEFAULT_BACKUP_SUFFIX = "_before_contrastive_removal"
+# 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22, then '_before_grouped_batches_removal' for
+# the removal of the 'Data.grouped_batches' of the self-supervised task on 2026-12-22
+DEFAULT_BACKUP_SUFFIX = "_before_grouped_batches_removal"
 
 
 def get_indentation(line: str) -> int:

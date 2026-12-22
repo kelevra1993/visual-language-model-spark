@@ -1100,6 +1100,19 @@ def keep_the_removed_methods(configuration: Dict[str, Any]) -> None:
     configuration["Optimization"]["optimizer"] = "lion"
 
 
+def keep_the_grouped_batches(configuration: Dict[str, Any]) -> None:
+    """
+    Gives the data section the grouped batches block of a file written before its removal, turned off, and an unknown
+    optimizer.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["Data"]["grouped_batches"] = {"activated": False, "block_key": "camera", "images_per_block": 32,
+                                                "batch_key": None}
+    configuration["Optimization"]["optimizer"] = "lion"
+
+
 @pytest.mark.parametrize(argnames=("task_folder", "modify_function", "removed_settings", "hidden_message"), argvalues=[
     ("classification", keep_the_fixed_settings,
      ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfiguration.tracking.log_artifacts",
@@ -1124,6 +1137,8 @@ def keep_the_removed_methods(configuration: Dict[str, Any]) -> None:
      "'Optimization.optimizer' must be one of"),
     ("self_supervised", keep_the_removed_methods,
      ["ProjectionHead.method", "ProjectionHead.simclr", "ProjectionHead.barlow_twins"],
+     "'Optimization.optimizer' must be one of"),
+    ("self_supervised", keep_the_grouped_batches, ["Data.grouped_batches"],
      "'Optimization.optimizer' must be one of")])
 def test_removed_settings_are_refused_alone(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
                                             modify_function: Callable[[Dict[str, Any]], None],
@@ -2814,18 +2829,6 @@ def set_local_views_larger_than_the_images_without_crop(configuration: Dict[str,
     configuration["Data"]["data_augmentation"]["types"]["random_crop"]["activated"] = False
 
 
-def set_invalid_grouped_batches(configuration: Dict[str, Any]) -> None:
-    """
-    Turns the grouped batches on with a block key that is not a string, an empty batch key and blocks of 3 images,
-    which do not divide the batch of 128 images.
-
-    Args:
-        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
-    """
-    configuration["Data"]["grouped_batches"].update({"activated": True, "block_key": 3, "batch_key": "",
-                                                     "images_per_block": 3})
-
-
 def set_invalid_reference_images(configuration: Dict[str, Any]) -> None:
     """
     Asks for no reference training image per class in the k-nearest neighbour evaluation, which would leave the
@@ -2872,11 +2875,6 @@ def set_invalid_reference_images(configuration: Dict[str, Any]) -> None:
     (set_local_views_larger_than_the_images_without_crop, [
         "'Data.data_augmentation.types.random_crop.activated' must be True for the self-supervised task",
         "'ProjectionHead.dino.local_view_size' (512) must be at most 'Data.image_settings.size' (256)"]),
-    (set_invalid_grouped_batches, ["'Data.grouped_batches.block_key' must be a non-empty string, got 3.",
-                                   "'Data.grouped_batches.batch_key' must be null or a non-empty string, got ''.",
-                                   "'Data.grouped_batches.images_per_block' (3) must divide "
-                                   "'ExperimentConfiguration.batch_size' (128) when the grouped batches are on: a "
-                                   "batch holds a whole number of blocks."]),
     (set_invalid_reference_images, ["'ExperimentConfiguration.evaluation.number_reference_images_per_class' must be "
                                     "an integer >= 1, got 0."])])
 def test_inconsistent_self_supervised_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -2884,8 +2882,8 @@ def test_inconsistent_self_supervised_configuration_is_rejected(tmp_path: Path, 
                                                                 expected_messages: List[str]) -> None:
     """
     Verifies that every inconsistency of the self-supervised sections (heads, settings of the DINO method and what it
-    needs from the other sections, grouped batches, reference images of the k-NN evaluation) stops the
-    loading with a short message naming the faulty key.
+    needs from the other sections, reference images of the k-NN evaluation) stops the loading with a short message
+    naming the faulty key.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

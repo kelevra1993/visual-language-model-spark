@@ -37,7 +37,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `Fusion` | CMP |
 | `SegmentationDecoder`, `SegmentationLoss`, `Data.tiling`, `evaluation.save_predicted_masks`, `evaluation.boundary_tolerance` | SEG |
 | `Selection`, `evaluation.top_k` | SEL |
-| `ProjectionHead`, `Data.grouped_batches`, `evaluation.number_neighbours`, `evaluation.number_reference_images_per_class` | SSL |
+| `ProjectionHead`, `evaluation.number_neighbours`, `evaluation.number_reference_images_per_class` | SSL |
 | `HRNet`, `KeypointHead`, `evaluation.default_keypoint_sigma`, `evaluation.keypoint_sigmas` | KPT |
 
 In case a file holds a key its task does not read, the loading lists every such key by its path in one error. The known keys are in `KNOWN_KEY_PATHS` of `vision_training/configuration_processing/configuration_keys.py`. The two messages are:
@@ -125,12 +125,12 @@ Should a file still hold one of these removed settings, it is refused before any
 | `MaskHead.mask_scoring` | Masks are ranked by the class scores of their detections. |
 | `Data.data_augmentation.independent_frames`, `shuffle_frames` | Kept in M2O, M2M, CMP and SEL only. |
 
-`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SSL always trains with the DINO method, SimCLR and Barlow Twins being removed.
+`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SSL always trains with the DINO method, SimCLR and Barlow Twins being removed. `Data.grouped_batches` went with SimCLR: SSL batches are always random.
 
 If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS and DET files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.
 - A file with another value than the fixed one is listed with the values its runs change to.
-- A setting the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `ProjectionHead.method: "simclr"`) is reported and the file left as it is.
+- A setting the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `ProjectionHead.method: "simclr"` or `Data.grouped_batches.activated: True`) is reported and the file left as it is.
 - Without `--write_files`, it only lists the files to convert.
 
 ```bash
@@ -237,7 +237,7 @@ So that the same settings resume in the same folder and changed settings start a
 - A setting identical on every detection level is written once; otherwise the levels are joined with `+`.
 - Class counts are the foreground classes, merged categories counting once.
 
-Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `Data.grouped_batches`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
+Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
 
 The table lists every token, the setting it comes from and its tasks.
 

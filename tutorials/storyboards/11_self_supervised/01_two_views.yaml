@@ -23,7 +23,6 @@ references:
   - "vision_training/data/augmentations.py · SECOND_VIEW_ONLY_TYPES"
   - "vision_training/data/augmentations.py · DataAugmenter.should_apply"
   - "vision_training/configuration_processing/self_supervised_checks.py · check_projection_head_configuration"
-  - "vision_training/configuration_processing/self_supervised_checks.py · check_grouped_batches_configuration"
   - "vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
   - "documentation/task workflows/self_supervised_workflow.md"
 scenes:
@@ -240,12 +239,12 @@ scenes:
           - {match: "random_crop.probability' must|the random resized crop is drawn", sentences: [1]}
           - {match: "number_neighbours' must", sentences: [2]}
           - {match: "batch_size' must|the teacher and the KoLeo loss", sentences: [2]}
-      - {type: text, position: [880, 640], text: "checked the same way: Data.grouped_batches, the layers of the heads, the reference images, what the method requires", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
+      - {type: text, position: [880, 640], text: "checked the same way: the layers of the heads, the reference images, what the method requires", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
     narration:
       - "Last topic, the launch: the self-supervised checks run after the common ones, and every mistake is listed before the run stops: here the launch file, given {{self_supervised.checks.error_count:words}} mistakes."
       - "The augmentation must be on, since its types draw the views, and the random crop must be drawn for every view."
       - "The evaluation needs at least one neighbour, and a batch at least two images, the targets of the teacher comparing the images of a batch with each other."
-      - "The grouped batches, which fill a batch with blocks of images sharing a camera, the layers of the heads and the reference images per class are checked the same way, and so is what the method requires from the backbone and the optimizer, in the third chapter."
+      - "The layers of the heads and the reference images per class are checked the same way, and so is what the method requires from the backbone and the optimizer, in the third chapter."
 
   - kind: html
     page: diagram
@@ -264,12 +263,12 @@ scenes:
       - {type: arrow, points: [[90, 85], [200, 245]], colour: dim}
       - {type: arrow, points: [[700, 155], [760, 245]], colour: dim, appear: 1}
       - {type: arrow, points: [[1060, 155], [1330, 245]], colour: dim, appear: 1}
-      - {type: box, box: [130, 520, 1630, 700], text: "No token: the views, the batch size, the learning rate, the grouped batches, the Gram anchoring\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [130, 520, 1630, 700], text: "No token: the views, the batch size, the learning rate, the Gram anchoring\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
     narration:
       - "Still on the launch: the run name starts with SSL, followed by the input and backbone tokens of every task; it has no class count, since the training reads no label."
       - "The heads give P with the pooling and the layer sizes, followed by PLN when their hidden layers are layer normalized; the method gives DINO, then K with its prototypes and L with its local views and their size."
       - "The optimizer section closes the name, as in every task."
-      - "Say you relaunch with stronger views or larger batches: the views, the batch size, the learning rate, the grouped batches and the Gram anchoring leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set. That closes the last topic."
+      - "Say you relaunch with stronger views or larger batches: the views, the batch size, the learning rate and the Gram anchoring leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set. That closes the last topic."
 
   - kind: summary
     title: "Recap"

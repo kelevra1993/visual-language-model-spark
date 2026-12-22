@@ -1,12 +1,13 @@
 """
 Tests of the classification data of vision_training/data/classification: ClassificationDataset loading multi-class and
 multi-label manifests, keeping the unlabelled samples for the self-supervised task, whose loaders keep full training
-and validation batches, as the training loader of a classifier needing batch statistics does, the validation loader
-left out of a training without validation, the console report of the samples without mapped category of the three
-splits, and the label mapping without background class.
+and validation batches, as the training loader of a classifier needing batch statistics does, the "groups" of the
+samples of a manifest left unread, the validation loader left out of a training without validation, the console report
+of the samples without mapped category of the three splits, and the label mapping without background class.
 """
 
 import json
+import random
 import cv2
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List
 
-from vision_training.core.contracts import IGNORED_LABEL_INDEX
+from vision_training.core.contracts import IGNORED_LABEL_INDEX, SAMPLE_IDENTIFIERS_KEY
 from vision_training.data.classification.classification_dataset import ClassificationDataset
 from vision_training.data.label_mapping import build_label_dictionary
 from vision_training.data.loaders import get_classification_dataloaders
@@ -152,9 +153,7 @@ def test_self_supervised_loaders_keep_full_batches(tmp_path: Path) -> None:
                     samples=[{"id": sample_identifier, "file_name": f"{sample_identifier}.png"}
                              for sample_identifier in range(1, number_samples + 1)])
     experiment_configuration = {f"{split_name}_data_folder": str(tmp_path / split_name) for split_name in split_sizes}
-    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0},
-                                    "grouped_batches": {"activated": False, "block_key": "camera",
-                                                        "images_per_block": 2, "batch_key": None}}}
+    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0}}}
 
     # Batches of 2 images: 2 full training batches, 1 full validation batch, and the 3 test images in 2 batches
     training_loader, validation_loader, test_loader = get_classification_dataloaders(
@@ -170,6 +169,58 @@ def test_self_supervised_loaders_keep_full_batches(tmp_path: Path) -> None:
                                                             "than the batch size 4"):
         get_classification_dataloaders(experiment_configuration=experiment_configuration,
                                        model_configuration=model_configuration, batch_size=4, self_supervised=True)
+
+
+def test_groups_of_the_samples_are_left_unread(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that the splits written for the grouped batches, removed from the self-supervised task, still load: the
+    "groups" of their samples, a dictionary of attributes or anything else, are left unread, the records of the samples
+    holding their identifier, file name and classes only, and the self-supervised loaders draw their batches at random,
+    the batches of a seed being those of the same splits written without groups, with no console block about them.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+    """
+    # The same splits written twice: with the groups of two cameras, the last sample holding groups that are not a
+    # dictionary, and without groups
+    categories = [{"id": 1, "name": "circle"}]
+    split_sizes = {"train": 8, "validation": 4, "test": 4}
+    for dataset_name, with_groups in [("grouped", True), ("plain", False)]:
+        for split_name, number_samples in split_sizes.items():
+            samples = [{"id": sample_identifier, "file_name": f"{sample_identifier}.png", "category_id": 1}
+                       for sample_identifier in range(1, number_samples + 1)]
+            if with_groups:
+                for sample in samples:
+                    sample["groups"] = {"camera": f"c{sample['id'] % 2}", "site": "s0"}
+                samples[-1]["groups"] = "c0"
+            write_split(split_folder=tmp_path / dataset_name / split_name, categories=categories, samples=samples)
+
+    # Records of the samples without their groups
+    dataset = ClassificationDataset(data_directory=str(tmp_path / "grouped" / "train" / "data"),
+                                    labels_file=str(tmp_path / "grouped" / "train" / "labels.json"), image_size=32,
+                                    keep_ratio=True, label_dictionary={1: 0}, output_mode="multi_class", shuffle=False,
+                                    keep_unlabelled_samples=True)
+    assert list(dataset.samples) == [
+        {"identifier": sample_identifier, "file_name": f"{sample_identifier}.png", "class_indices": [0]}
+        for sample_identifier in range(1, 9)]
+
+    # Batches of the three loaders for one seed, with and without the groups in the manifests
+    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0}}}
+    batch_identifiers = {}
+    for dataset_name in ["grouped", "plain"]:
+        random.seed(a=7)
+        torch.manual_seed(seed=7)
+        loaders = get_classification_dataloaders(
+            experiment_configuration={f"{split_name}_data_folder": str(tmp_path / dataset_name / split_name)
+                                      for split_name in split_sizes},
+            model_configuration=model_configuration, batch_size=4, self_supervised=True)
+        assert [loader.batch_size for loader in loaders] == [4, 4, 4]
+        batch_identifiers[dataset_name] = [[batch[SAMPLE_IDENTIFIERS_KEY].tolist() for batch in loader]
+                                           for loader in loaders]
+    assert batch_identifiers["grouped"] == batch_identifiers["plain"]
+    assert sorted(sum(batch_identifiers["grouped"][0], [])) == list(range(1, 9))
+    assert "Grouped Batches" not in capsys.readouterr().out
 
 
 def test_validation_loader_is_left_out_without_validation(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -192,9 +243,7 @@ def test_validation_loader_is_left_out_without_validation(tmp_path: Path, capsys
                               "category_id": 2 if sample_identifier == 1 and split_name != "test" else 1}
                              for sample_identifier in range(1, number_samples + 1)])
     experiment_configuration = {f"{split_name}_data_folder": str(tmp_path / split_name) for split_name in split_sizes}
-    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0},
-                                    "grouped_batches": {"activated": False, "block_key": "camera",
-                                                        "images_per_block": 2, "batch_key": None}}}
+    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0}}}
 
     # Batches of 4 images, more than the 3 validation images, with and without the validation loader
     with pytest.raises(expected_exception=ValueError, match="'validation_data_folder' split holds 3 images"):
@@ -233,9 +282,7 @@ def test_loaders_report_the_samples_without_mapped_category(tmp_path: Path, caps
                              for sample_identifier in range(1, 5)])
     experiment_configuration = {f"{split_name}_data_folder": str(tmp_path / split_name)
                                 for split_name in ["train", "validation", "test"]}
-    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0},
-                                    "grouped_batches": {"activated": False, "block_key": "camera",
-                                                        "images_per_block": 2, "batch_key": None}},
+    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0}},
                            "ClassificationHead": {"output_mode": "multi_class"}}
 
     # The classifier leaves the samples out, the self-supervised task keeps them, both reporting them in one block
@@ -268,9 +315,7 @@ def test_classifier_needing_batch_statistics_drops_its_last_training_batch(tmp_p
                     samples=[{"id": sample_identifier, "file_name": f"{sample_identifier}.png", "category_id": 1}
                              for sample_identifier in range(1, number_samples + 1)])
     experiment_configuration = {f"{split_name}_data_folder": str(tmp_path / split_name) for split_name in split_sizes}
-    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0},
-                                    "grouped_batches": {"activated": False, "block_key": "camera",
-                                                        "images_per_block": 2, "batch_key": None}},
+    model_configuration = {"Data": {"image_settings": {"size": 32, "keep_ratio": True}, "label_dictionary": {1: 0}},
                            "ClassificationHead": {"output_mode": "multi_class"}}
 
     # Batches of 2 images: the fifth training image is left out only for the training needing batch statistics

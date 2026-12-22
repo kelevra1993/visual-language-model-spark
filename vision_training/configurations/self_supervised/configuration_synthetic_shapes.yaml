@@ -61,7 +61,7 @@ ExperimentConfiguration:
   diagnosis_modes:
       # Computes the receptive field
       compute_receptive_field: True
-      # Shows the network input: global and local view windows, plus a Training Batch window with Data.grouped_batches.
+      # Shows the network input: the global and local view windows of every image.
       # SPACE: next images, ENTER: exit without training (False to train); needs a display, creates no run folder.
       view_input_images: False
       # Times the training step and the inference (PyTorch, TorchScript, ONNX Runtime, TensorRT) on one training batch,
@@ -108,18 +108,6 @@ Data:
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
     mapping_file_path: "${DATA_ROOT}/classifier_data/synthetic_shapes/label_mapping.json"
-  # Grouped batches (related images): rebuilt every pass from blocks of images_per_block images sharing a labels.json
-  # "groups" value (e.g. {"camera": "c042"}); no keys: random batches, partial keys: error; test not grouped.
-  grouped_batches:
-    # Turns grouped batches on, random batches otherwise.
-    activated: False
-    # Attribute shared by the images of a block.
-    block_key: "camera"
-    # Images per block, an integer >= 2 dividing the batch size (batch_size / images_per_block blocks per batch).
-    images_per_block: 32
-    # Attribute shared by every image of a batch (e.g. "site", its blocks from cameras of one site), or null for blocks
-    # of any value.
-    batch_key: null
   # Self-supervised views: two global views and the local views of every training and validation image, each drawing its
   # types; strengths fixed (augmentations.py); solarize, black-out on global view 2 only. Can change on resume.
   data_augmentation:

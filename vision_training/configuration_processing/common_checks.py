@@ -63,9 +63,9 @@ REMOVED_SELF_SUPERVISED_METHODS = {"simclr": "SimCLR", "barlow_twins": "Barlow T
 
 # Settings and sections removed from the configuration files, refused with what replaced them so that the settings of
 # a file written before are never silently ignored, as (replacement, tasks still holding the setting): the random views
-# of the self-supervised task, now drawn by the types of 'Data.data_augmentation', its methods other than DINO, the
-# view losses of the image classifier, the settings that always took the same value, now fixed in the code, and the
-# renamed settings
+# of the self-supervised task, now drawn by the types of 'Data.data_augmentation', its methods other than DINO, its
+# grouped batches, the view losses of the image classifier, the settings that always took the same value, now fixed in
+# the code, and the renamed settings
 REMOVED_SETTINGS = {
     "Data.view_augmentation": ("the self-supervised task draws its views with the types of "
                                "'Data.data_augmentation', whose strengths are hard-coded "
@@ -78,6 +78,9 @@ REMOVED_SETTINGS = {
     **{f"ProjectionHead.{method_name}": (f"the self-supervised task no longer trains with {display_name}, always "
                                          f"with the DINO method ('ProjectionHead.dino')", [])
        for method_name, display_name in REMOVED_SELF_SUPERVISED_METHODS.items()},
+    "Data.grouped_batches": ("the self-supervised task always draws its batches at random, the batches grouped by the "
+                             "\"groups\" of the samples having been removed with SimCLR, whose negatives they made "
+                             "harder", []),
     "ExperimentConfiguration.evaluation.top_k": (f"the top-k accuracy counts the {TOP_K_ACCURACY_CLASSES} most "
                                                  f"probable classes (TOP_K_ACCURACY_CLASSES), the frame selection "
                                                  f"alone keeping the setting as the number of candidate frames of its "

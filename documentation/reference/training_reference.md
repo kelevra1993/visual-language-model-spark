@@ -227,7 +227,7 @@ uv run python -m scripts.data.visualize_augmentation_strengths \
 
 ## Viewing The Input Images
 Before a long training, `ExperimentConfiguration.diagnosis_modes.view_input_images: True` shows what the network receives. It opens a Training and a Validation window, each image with a panel of its targets and drawn augmentations.
-- SSL runs show the two global views and the first 2 local views of every image. With `Data.grouped_batches` on, every training batch is first shown whole.
+- SSL runs show the two global views and the first 2 local views of every image.
 - SPACE shows the next samples, ENTER exits without training.
 - It needs a display and creates no run folder. Without a display, use the `Input_Samples/` of a run ([Run Folder](#run-folder)).
 

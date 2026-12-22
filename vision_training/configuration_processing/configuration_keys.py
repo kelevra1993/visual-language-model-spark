@@ -85,15 +85,13 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     **{f"Data.data_augmentation.types.{augmentation_type}.{key_name}": ALL_TASKS
        for augmentation_type in AUGMENTATION_TYPES for key_name in ["activated", "probability"]},
 
-    # Data settings of some tasks only: the frames of the sequence tasks, the index maps of the instance segmentation,
-    # the tiles of the semantic segmentation and the grouped batches of the self-supervised task
+    # Data settings of some tasks only: the frames of the sequence tasks, the index maps of the instance segmentation
+    # and the tiles of the semantic segmentation
     **{f"Data.{key_name}": tuple(SEQUENCE_TASKS) for key_name in [
         "sequence_settings.maximum_sequence_length", "data_augmentation.independent_frames",
         "data_augmentation.shuffle_frames.activated", "data_augmentation.shuffle_frames.probability"]},
     "Data.instance_index_maps": ("instance_segmentation",),
     **{f"Data.tiling.{key_name}": ("semantic_segmentation",) for key_name in ["activated", "scale", "overlap"]},
-    **{f"Data.grouped_batches.{key_name}": ("self_supervised",) for key_name in [
-        "activated", "batch_key", "block_key", "images_per_block"]},
 
     # Backbone of every task, its blocks keyed by their numbers
     **{f"Backbone.{key_name}": ALL_TASKS for key_name in [

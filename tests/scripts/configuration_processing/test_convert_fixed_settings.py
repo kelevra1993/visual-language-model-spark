@@ -14,8 +14,9 @@ the training target viewer (off) added to the diagnosis modes of the detection t
 the classification heads and to the detection, mask and keypoint heads (True for heads transferred from another run,
 False otherwise), the class layer flag of the segmentation decoder renamed, and the refusals of a conversion changing
 another setting or the backbone. The self-supervised files trained with the DINO method lose the settings of SimCLR and
-Barlow Twins and get the Gram anchoring, off, those trained with SimCLR or Barlow Twins being left as they are. The
-script prints its help when launched without arguments, reads every setting of
+Barlow Twins and get the Gram anchoring, off, those trained with SimCLR or Barlow Twins being left as they are, and
+the self-supervised files lose their grouped batches block, off, a file trained with grouped batches being left as it
+is. The script prints its help when launched without arguments, reads every setting of
 convert_fixed_settings from its command line, only listing the files and taking DEFAULT_BACKUP_SUFFIX unless told
 otherwise, refuses a command line without any folder or with a missing one, and converts the folders its arguments name.
 """
@@ -1520,9 +1521,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'gram_anchoring' block of the DINO method of the self-supervised
-    # task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_contrastive_removal"
+    # The default names the latest conversion, the removal of the grouped batches of the self-supervised task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_grouped_batches_removal"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1981,3 +1981,83 @@ def test_files_trained_with_simclr_or_barlow_twins_stay_as_records(tmp_path: Pat
     printed_output = capsys.readouterr().out
     assert "ProjectionHead.method 'simclr'" in printed_output
     assert "ProjectionHead.method 'barlow_twins'" in printed_output
+
+
+# Data section of a self-supervised file written before the removal of the grouped batches, off, with their comments
+GROUPED_BATCHES_DATA_TEXT = """ExperimentConfiguration:
+  task: self_supervised
+Data:
+  label_mapping:
+    # Must be "multi_class" (self-supervised).
+    mode: "multi_class"
+  # Grouped batches (related images): rebuilt every pass from blocks of images_per_block images sharing a labels.json
+  # "groups" value (e.g. {"camera": "c042"}); no keys: random batches, partial keys: error; test not grouped.
+  grouped_batches:
+    # Turns grouped batches on, random batches otherwise.
+    activated: False
+    # Attribute shared by the images of a block.
+    block_key: "camera"
+    # Images per block, an integer >= 2 dividing the batch size (batch_size / images_per_block blocks per batch).
+    images_per_block: 32
+    # Attribute shared by every image of a batch (e.g. "site", its blocks from cameras of one site), or null for blocks
+    # of any value.
+    batch_key: null
+  # Self-supervised views: two global views and the local views of every training and validation image.
+  data_augmentation:
+    activated: True
+"""
+
+# The same file once converted: the block gone with the comment lines above it, the settings around it untouched
+DATA_TEXT_WITHOUT_GROUPED_BATCHES = """ExperimentConfiguration:
+  task: self_supervised
+Data:
+  label_mapping:
+    # Must be "multi_class" (self-supervised).
+    mode: "multi_class"
+  # Self-supervised views: two global views and the local views of every training and validation image.
+  data_augmentation:
+    activated: True
+"""
+
+
+def test_conversion_removes_the_grouped_batches(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that the conversion removes the 'grouped_batches' block of the 'Data' section of a self-supervised file,
+    off, with its comment lines, so that its runs load again, no value of the run changing and a converted file being
+    left as it is, and that a file of a run trained with grouped batches, which the code no longer builds, is
+    reported and left as it was, next to a file without them, which is converted with its backup.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    converted_text = remove_fixed_settings(configuration_text=GROUPED_BATCHES_DATA_TEXT, task="self_supervised")
+    assert converted_text == DATA_TEXT_WITHOUT_GROUPED_BATCHES
+    assert check_conversion(original_text=GROUPED_BATCHES_DATA_TEXT, converted_text=converted_text,
+                            task="self_supervised", configuration_path=configuration_path) == []
+    assert remove_fixed_settings(configuration_text=converted_text, task="self_supervised") == converted_text
+
+    # A conversion keeping the block is refused
+    with pytest.raises(expected_exception=ValueError, match=r"than the fixed ones: Data\.grouped_batches"):
+        check_conversion(original_text=GROUPED_BATCHES_DATA_TEXT, converted_text=GROUPED_BATCHES_DATA_TEXT,
+                         task="self_supervised", configuration_path=configuration_path)
+
+    # A launch folder with a file trained with grouped batches, a record, and a file without them, converted
+    grouped_text = GROUPED_BATCHES_DATA_TEXT.replace("    activated: False\n", "    activated: True\n")
+    configuration_folder = tmp_path / "launch_files"
+    configuration_folder.mkdir()
+    (configuration_folder / "run-1.yaml").write_text(data=grouped_text, encoding="utf-8")
+    (configuration_folder / "run-2.yaml").write_text(data=GROUPED_BATCHES_DATA_TEXT, encoding="utf-8")
+    converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
+                                             write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
+    assert converted_paths == [configuration_folder / "run-2.yaml"]
+    assert (configuration_folder / "run-2.yaml").read_text(encoding="utf-8") == DATA_TEXT_WITHOUT_GROUPED_BATCHES
+    backup_folder = configuration_folder / "previous_configurations"
+    assert (backup_folder / "run-2_before_grouped_batches_removal.yaml").read_text(encoding="utf-8") == \
+        GROUPED_BATCHES_DATA_TEXT
+    assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == grouped_text
+    assert not (backup_folder / "run-1_before_grouped_batches_removal.yaml").exists()
+    printed_output = capsys.readouterr().out
+    assert "Not converted, its runs staying as records" in printed_output
+    assert "Data.grouped_batches.activated True" in printed_output

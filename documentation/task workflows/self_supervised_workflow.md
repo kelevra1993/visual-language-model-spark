@@ -7,8 +7,6 @@ The examples come from real runs on the CPU, made on 2026-12-22:
 - **Stages 3, 4 and 5**: the same configuration shortened to 128 pixel images, local views of 64 pixels, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a console summary every 4, a validation batch every 10, no learning rate warm-up, the first 1000 test images, MLflow on, seeded with 0. Stage 5 evaluates on the first 200 test images. After 12 iterations nothing is learned yet, so the metrics are poor on purpose.
 - **Gram anchoring**: a 64 pixel run of 2,000 images, resumed twice ([Gram Anchoring](#gram-anchoring)).
 
-The grouped batches example of Step 2.10 was checked against the code only.
-
 ## Read This First
 
 The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels, with the DINO method. Every image gives two global views and `number_local_views` smaller local views, drawn by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). The **teacher**, the moving average of the weights, scores the whole global views against the prototypes of its two heads. The **student**, the trained model, sees the global views with some patches hidden and the local views. It learns to give the scores of the teacher: for the image (the two DINO losses) and for the hidden patches (the iBOT loss). The KoLeo loss spreads the images of a batch apart. The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
@@ -68,7 +66,7 @@ Should you need to change one part of the task, this table gives the file holdin
 |---|---|---|
 | Trainer | `vision_training/trainers/self_supervised_trainer.py` | `SelfSupervisedTrainer`: `build_reference_dataloader`, `run_training_step`, `forward_pass`, `apply_optimizer_step`, `predict_batch`, `compute_nearest_neighbour_results`, `compute_evaluation_results`, `build_sample_image` |
 | Shared training loop | `vision_training/trainers/base_trainer.py` | `BaseTrainer`: `run_training_iterations`, `run_model_iteration`, `run_test_evaluation` |
-| Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/loaders.py`, `vision_training/data/grouped_batch_sampler.py` | `ClassificationDataset(keep_unlabelled_samples=True)`, `get_classification_dataloaders(self_supervised=True)`, `GroupedBatchSampler` |
+| Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/loaders.py` | `ClassificationDataset(keep_unlabelled_samples=True)`, `get_classification_dataloaders(self_supervised=True)` |
 | Views | `vision_training/data/augmentations.py` | `DataAugmenter.create_views`, `DataAugmenter.create_local_views`, `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`, `SECOND_VIEW_ONLY_TYPES`, `MULTI_CROP_GLOBAL_AREA_RANGE`, `MULTI_CROP_LOCAL_AREA_RANGE` |
 | Model and heads | `vision_training/models/self_supervised/self_supervised_model.py`, `vision_training/models/self_supervised/prototype_head.py` | `SelfSupervisedModel` (`represent`, `compute_tokens`, `compute_teacher_targets`, `compute_dino_losses`, `forward`), `PrototypeHead` |
 | Masks and schedules | `vision_training/data/token_masks.py`, `vision_training/trainers/dino_schedules.py` | `draw_token_masks`, `compute_teacher_temperature`, `compute_dino_loss_weights`, `compute_ramped_weight`, `count_gram_teacher_updates` |
@@ -117,7 +115,6 @@ Before changing the synthetic configuration, this table lists the keys that chan
 | `ExperimentConfiguration.batch_size` | `128` | N images, so 2N = 256 global views and 8N = 1024 local views per step; at least 2 |
 | `ExperimentConfiguration.evaluation.number_neighbours` | `20` | k of the k-NN |
 | `ExperimentConfiguration.evaluation.number_reference_images_per_class` | `50` | reference training images per class, the same at every evaluation |
-| `Data.grouped_batches.activated` | `False` | True builds batches from blocks of `images_per_block` (32) images sharing `groups[block_key]` (`"camera"`) |
 
 ### What A Run Writes
 
@@ -141,7 +138,7 @@ Suppose a self-supervised run behaves unexpectedly: these behaviours are the fir
 - **Both DINO losses start near ln(`number_prototypes`)**, the loss of a student scoring every prototype equally: 8.32 for 4,096 prototypes. They stay near it during the first hundreds of iterations, then fall ([metrics reference](../reference/metrics_reference.md#dino-losses)).
 - **Early checkpoints sit at chance.** The evaluation uses the running statistics of the batch normalization of the convolution blocks (momentum 0.1, `BATCH_NORMALIZATION_MOMENTUM`), far from the data after a few iterations, so the test representations are closer to each other than in training mode (Step 4.9).
 - **A local view can miss a small object.** Local crops go down to 5 % of the area: on a small shape such a view holds background only, and the loss pulls it towards the image all the same.
-- **Views, batch size, learning rate, grouped batches and Gram anchoring give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set.
+- **Views, batch size, learning rate and Gram anchoring give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set.
 - **The k-NN only predicts the classes of its reference images.** A test class without labelled training image is never right (yellow note). The reference images are encoded again at every evaluation, once for the student and once for the teacher: 1,750 for the 35 classes of the synthetic configuration.
 
 ### Gram Anchoring
@@ -203,7 +200,7 @@ main()                                          reads --configuration_path, buil
 │   └── BaseTrainer.__init__()
 │       ├── get_device() / get_run_name() / DataAugmenter(self_supervised=True) / setup_training_paths()
 │       ├── build_dataloaders() -> get_classification_dataloaders(self_supervised=True)
-│       │       ClassificationDataset(keep_unlabelled_samples=True), build_grouped_batch_sampler(), build_native_loader()
+│       │       ClassificationDataset(keep_unlabelled_samples=True), build_native_loader()
 │       ├── choose_sample_identifiers()          8 fixed test images
 │       ├── build_model() -> SelfSupervisedModel: build_backbone(), global_pooling, build_dino_heads()
 │       ├── initialize_weights()               'Optimization.weight_initialization', "pytorch" here
@@ -293,7 +290,6 @@ The common checks run first, then `check_self_supervised_configuration()` (`visi
 | Part | Checks |
 |---|---|
 | data | `check_self_supervised_data_configuration()`: `multi_class` label mode, classes 0 to K-1; `Data.data_augmentation.activated` True (its types draw the views); `random_crop` activated, at probability 1.0; no sequence settings (`check_image_task_sequence_settings()`) |
-| grouped batches | `check_grouped_batches_configuration()`: `activated` a boolean, `block_key` a non-empty string, `batch_key` null or a non-empty string, `images_per_block` at least 2, and dividing the batch size when `activated` is True |
 | heads | `check_projection_head_configuration()`: pooling `"average"` or `"max"`, layers (positive integers, bottleneck size last), normalization `"layer"` or `"none"` (`"none"` with the bottleneck layer only), at least 2 prototypes, a positive `local_view_size`, and `number_local_views`, `teacher_temperature_warmup_iterations` and `prototype_freeze_iterations` at 0 or more |
 | Gram anchoring | `check_gram_anchoring_configuration()`: `start_iteration` and `maximum_updates` at 0 or more, `update_interval` at least 1, `teacher_iteration` null or a checkpoint no later than `start_iteration`, the two weights at 0 or more, `teacher_resolution_factor` 1 or 2 |
 | method | `check_dino_method_configuration()`: the moving average of the weights on (the teacher), `Backbone.modules.attention_starting_block` set, a `local_view_size` every pooling halves and at most the image size |
@@ -309,7 +305,7 @@ Invalid Configuration File : configuration_wrong.yaml
   - 'ProjectionHead.dino.local_view_size' (100) must be a multiple of 32, 2 to the power of the Backbone pooling layers, like 'Data.image_settings.size'.
 ```
 
-Before these checks, `check_removed_settings()` refuses removed sections such as `Data.view_augmentation` (its probabilities go to the types of `Data.data_augmentation`), the fixed settings (`resume_training`, `mixed_precision`, `Data.loading`...) and the keys of the two removed methods: `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`. `check_unknown_keys()` then refuses keys the task does not read, such as a leftover `ClassificationHead` section.
+Before these checks, `check_removed_settings()` refuses removed sections such as `Data.view_augmentation` (its probabilities go to the types of `Data.data_augmentation`), the fixed settings (`resume_training`, `mixed_precision`, `Data.loading`...) and the keys of the two removed methods: `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`. It also refuses `Data.grouped_batches`, removed with SimCLR: the batches are always random. `check_unknown_keys()` then refuses keys the task does not read, such as a leftover `ClassificationHead` section.
 
 **Example output: a configuration still naming its method**
 ```text
@@ -408,9 +404,7 @@ class_names: 35 names, ['square', 'circle', 'triangle', 'rectangle', 'pentagon',
 
 ### Step 2.8 — `get_classification_dataloaders(self_supervised=True)`
 
-The classification loaders (`vision_training/data/loaders.py`) with three differences: the mode is always `multi_class`, the datasets keep unlabelled images (Step 2.9), and the training and validation loaders drop their last incomplete batch. The unlabelled images of every split are printed in one yellow block, the grouped batches in one blue block.
-
-With `Data.grouped_batches` on, `build_grouped_batch_sampler()` builds a `GroupedBatchSampler` for the training and validation splits. At every pass, the `N mod batch_size` images left out are drawn at random over the whole split, so that images of small groups are used as often as the others. The other images sharing a (batch value, block value) are cut into blocks of `images_per_block`, joined into full batches; leftovers form random batches. A pass still gives `floor(N / batch_size)` batches, a few of them random instead of grouped when an image left out breaks a block. The console gives the batches of a pass and the most of them that are grouped (`Train batches per pass : <batches>, at most <grouped> grouped`). A split without the keys keeps random batches with a yellow warning; a split where only some samples hold them stops the launch.
+The classification loaders (`vision_training/data/loaders.py`) with three differences: the mode is always `multi_class`, the datasets keep unlabelled images (Step 2.9), and the training and validation loaders drop their last incomplete batch. The unlabelled images of every split are printed in one yellow block.
 
 This table shows the three splits of the synthetic dataset.
 
@@ -421,7 +415,7 @@ This table shows the three splits of the synthetic dataset.
 | test | 50000 | 391 | False |
 
 ### Step 2.9 — `ClassificationDataset.__init__()`
-The classification dataset (`vision_training/data/classification/classification_dataset.py`) with `keep_unlabelled_samples=True`: an image without a mapped category is kept with the label -100 (`IGNORED_LABEL_INDEX`) and counted in `number_unlabelled_samples`. Every record keeps the optional `groups` of its sample. The kept samples are shuffled once, then packed into `SerializedRecords` (`classification_workflow.md`, Step 2.9). `samples.find_record()` finds a record by its identifier (used by the input viewer, Step 2.21).
+The classification dataset (`vision_training/data/classification/classification_dataset.py`) with `keep_unlabelled_samples=True`: an image without a mapped category is kept with the label -100 (`IGNORED_LABEL_INDEX`) and counted in `number_unlabelled_samples`. The other keys of a sample, such as `groups`, are left unread. The kept samples are shuffled once, then packed into `SerializedRecords` (`classification_workflow.md`, Step 2.9). `samples.find_record()` finds a record by its identifier, to name the samples in the evaluation files.
 
 **Example: the manifest and `dataset[0]`**
 ```text
@@ -434,7 +428,7 @@ dataset[0]:       images [3, 256, 256] torch.uint8 in [21, 199]   labels () torc
 
 ### Step 2.10 — `build_native_loader()`
 
-The torch DataLoader of the classification: 3906 training batches of 128, `drop_last` True. With grouped batches, it receives the `GroupedBatchSampler` as `batch_sampler`, so it reads `batch_size None` and `drop_last False`, its length being the number of batches of the sampler (2 for 10 images in two cameras, batches of 4, blocks of 2). Every loader has 1 worker (`NUMBER_LOADER_WORKERS`) and pins only on a discrete GPU.
+The torch DataLoader of the classification: 3906 training batches of 128, `drop_last` True. Every loader has 1 worker (`NUMBER_LOADER_WORKERS`) and pins only on a discrete GPU.
 
 ### Step 2.11 — `get_test_sample_classes()` + `choose_sample_identifiers()`
 `get_test_sample_classes()` gives the class of every test image (unlabelled images form their own group), so `choose_sample_identifiers()` spreads the 8 sample images over the classes.
@@ -579,9 +573,7 @@ The backbone panel (Step 2.14), the DINO And iBOT Heads panel (Step 2.15) and th
 ```
 
 ### Step 2.21 — `view_input_batches()`
-Only with `diagnosis_modes.view_input_images`, then the program exits. `augment_input_batch()` draws the views as the training step does (`draw_dino_views()`, Step 3.12) and keeps the two global views and the first 2 local views (`MAXIMUM_DISPLAYED_LOCAL_VIEWS`). `build_input_windows()` shows them as "Global View 1", "Global View 2", "Local View 1 Of 8" and "Local View 2 Of 8" (`get_view_title()`), each next to a panel with the class and, under "View augmentations", the drawn augmentations (`describe_report()`). The input samples written at every launch (`classification_workflow.md`, Step 3.1) draw the training and validation images the same way (`AUGMENTED_INPUT_SPLITS`) and the test images whole.
-
-With `Data.grouped_batches` on, `show_input_batch()` first shows every training batch whole: `build_batch_mosaic()` (`vision_training/utilities/visualization.py`) lays out its thumbnails cut into blocks, up to 16 per row. `describe_input_batch()` writes its header (position, grouped or random, batch and block values). SPACE goes to the views of the first image, ENTER stops. It needs a display and was not run for this document.
+Only with `diagnosis_modes.view_input_images`, then the program exits. `augment_input_batch()` draws the views as the training step does (`draw_dino_views()`, Step 3.12) and keeps the two global views and the first 2 local views (`MAXIMUM_DISPLAYED_LOCAL_VIEWS`). `build_input_windows()` shows them as "Global View 1", "Global View 2", "Local View 1 Of 8" and "Local View 2 Of 8" (`get_view_title()`), each next to a panel with the class and, under "View augmentations", the drawn augmentations (`describe_report()`). The input samples written at every launch (`classification_workflow.md`, Step 3.1) draw the training and validation images the same way (`AUGMENTED_INPUT_SPLITS`) and the test images whole. The viewer needs a display and was not run for this document.
 
 ### Step 2.22 — `restore_last_model()` → `get_last_checkpoint_iteration()` / `load_model()`
 **Example output** (a new run folder)

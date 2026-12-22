@@ -156,7 +156,7 @@ Before editing `BaseTrainer` or the loaders, account for these real details veri
 5. **Synchronized error and Ctrl+C handling (deadlock prevention)**: In `base_trainer.py:2840-2876`, if rank 0 hits `NonFiniteLossError` or `KeyboardInterrupt` while rank 1 proceeds to `backward()` or the next step, NCCL will hang until timeout. After computing the loss (before `step_optimizer`), all-reduce a 1-element `int8` flag across ranks for non-finite loss (so **both** ranks skip the optimizer step together) and install a SIGINT/SIGTERM handler that sets a flag all-reduced at the end of the iteration so **both** ranks exit cleanly and rank 0 saves the final checkpoint.
 6. **Data sharding across infinite iteration loops**:
    - `build_native_loader` (`vision_training/data/loaders.py:52`) must accept an optional `DistributedSampler` for the training split when distributed, and `BaseTrainer.get_next_batch` must call `sampler.set_epoch(epoch)` each time the training iterator wraps so both Sparks see distinct shards every epoch.
-   - `GroupedBatchSampler` (`vision_training/data/grouped_batch_sampler.py`) for SSL needs a simple rank-strided slice (`batches[rank::world_size]` with a shared epoch seed) so both Sparks never train on identical groups.
+   - Since 2026-12-22 `Data.grouped_batches` and its `GroupedBatchSampler` are gone, removed with SimCLR: the SSL batches are random and shared out like those of the other tasks.
    - `unlabelled_dataloader` (KD) must also use a `DistributedSampler`.
    - `batch_size` semantics: decide clearly whether `Data.batch_size` means **per-rank** or **global** batch size. Keeping `Data.batch_size` as **global batch size** (asserting `batch_size % world_size == 0` and giving each rank `batch_size // world_size`) keeps run names, learning rates, iteration counts, and resuming a 1-Spark checkpoint on 2 Sparks 100 % consistent!
 7. **Single-writer discipline (`rank == 0` only)**: Only rank 0 creates the run folder, writes `training_configuration.yaml`, `data.json`, `input_samples`, `Results.txt`, TensorBoard events, MLflow logs, checkpoints, and runs test evaluation. Rank 1 skips all filesystem writes and waits at a barrier after checkpoint saves and test evaluations (set NCCL timeout generous enough, e.g. 60 minutes, so long test evaluations on ImageNet/Open Images never time out rank 1).
@@ -182,8 +182,8 @@ To keep distributed logic isolated and easy to maintain, confine changes to thes
    - Update `ExponentialMovingAverage` on `self.raw_model` (weights are identical on both ranks after `optimizer.step()`, so EMA stays identical on rank 0 without extra communication).
 4. **`vision_training/trainers/detection_trainer.py` & `vision_training/models/detection/two_stage_detector.py`**:
    - Add `return_detection_stages: bool = False` to `TwoStageDetector.forward` and use `self.model(..., return_detection_stages=True)` in `forward_distillation_pass` so DDP gradient hooks fire during detection distillation.
-5. **`vision_training/data/loaders.py` & `vision_training/data/grouped_batch_sampler.py`**:
-   - Pass `distributed` into `build_native_loader` and `build_grouped_batch_sampler` to shard the training and unlabelled splits cleanly across ranks with deterministic epoch seeding.
+5. **`vision_training/data/loaders.py`**:
+   - Pass `distributed` into `build_native_loader` to shard the training and unlabelled splits cleanly across ranks with deterministic epoch seeding.
    - Keep `uses_pinned_memory()` returning `False` on integrated GB10 GPUs.
 
 ### Two-Spark Launch Commands

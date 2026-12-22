@@ -1,10 +1,10 @@
 """
 Checks of the configuration sections specific to the self-supervised task, trained with the DINO method: the data
 settings (label mapping of the k-nearest neighbour evaluation, and the data augmentation whose types draw the views of
-every image, with the random resized crop of random_crop cutting every view), the grouped batches of
-'Data.grouped_batches', the prototype heads of the 'ProjectionHead' section with their Gram anchoring, what the method
-needs from the other sections (its teacher, the attention blocks, the size of its local views) and the evaluation
-settings. Run by configuration_checker.py for the self-supervised task.
+every image, with the random resized crop of random_crop cutting every view), the prototype heads of the
+'ProjectionHead' section with their Gram anchoring, what the method needs from the other sections (its teacher, the
+attention blocks, the size of its local views) and the evaluation settings. Run by configuration_checker.py for the
+self-supervised task.
 """
 
 from typing import Any, Dict, List
@@ -232,48 +232,6 @@ def check_dino_method_configuration(model_configuration: Dict[str, Any]) -> List
     return errors
 
 
-def check_grouped_batches_configuration(experiment_configuration: Dict[str, Any],
-                                        model_configuration: Dict[str, Any]) -> List[str]:
-    """
-    Verifies the 'Data.grouped_batches' section of the self-supervised task, whose batches gather blocks of images
-    sharing an attribute of their "groups" (vision_training/data/grouped_batch_sampler.py): the activated flag, the
-    block key (a string), the batch key (null or a string) and the number of images of a block, an integer of at least
-    2 that divides the batch size when the section is on, so that a batch holds a whole number of blocks while a batch
-    size changed with the section off needs no change of the section.
-
-    Args:
-        experiment_configuration (Dict[str, Any]): The processed experiment configuration, giving the batch size.
-        model_configuration (Dict[str, Any]): The processed model sections.
-
-    Returns:
-        List[str]: The description of every inconsistency found.
-    """
-    errors = check_boolean_flags(configuration=model_configuration, key_paths=["Data.grouped_batches.activated"])
-    activated = get_configuration_value(configuration=model_configuration, key_path="Data.grouped_batches.activated")
-
-    # Attribute shared by the images of a block, and the one shared by every image of a batch when given
-    block_key = get_configuration_value(configuration=model_configuration, key_path="Data.grouped_batches.block_key")
-    if not isinstance(block_key, str) or not block_key:
-        errors.append(f"'Data.grouped_batches.block_key' must be a non-empty string, got {block_key!r}.")
-    batch_key = get_configuration_value(configuration=model_configuration, key_path="Data.grouped_batches.batch_key")
-    if batch_key is not None and (not isinstance(batch_key, str) or not batch_key):
-        errors.append(f"'Data.grouped_batches.batch_key' must be null or a non-empty string, got {batch_key!r}.")
-
-    # Images of a block, a whole number of blocks filling a batch when the section is on, the batch size being checked
-    # by the common checks
-    images_per_block = get_configuration_value(configuration=model_configuration,
-                                               key_path="Data.grouped_batches.images_per_block")
-    batch_size = experiment_configuration["batch_size"]
-    batch_size_valid = isinstance(batch_size, int) and not isinstance(batch_size, bool) and batch_size >= 1
-    if isinstance(images_per_block, bool) or not isinstance(images_per_block, int) or images_per_block < 2:
-        errors.append(f"'Data.grouped_batches.images_per_block' must be an integer >= 2, got {images_per_block!r}.")
-    elif activated is True and batch_size_valid and batch_size % images_per_block != 0:
-        errors.append(f"'Data.grouped_batches.images_per_block' ({images_per_block}) must divide "
-                      f"'ExperimentConfiguration.batch_size' ({batch_size}) when the grouped batches are on: a batch "
-                      f"holds a whole number of blocks.")
-    return errors
-
-
 def check_self_supervised_evaluation_configuration(experiment_configuration: Dict[str, Any]) -> List[str]:
     """
     Verifies the settings of the self-supervised task in 'ExperimentConfiguration': the number of neighbours voting
@@ -303,8 +261,8 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
                                         model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the self-supervised task: its data settings with the data augmentation drawing its
-    views, without the sequence settings, its grouped batches, its prototype heads, what the DINO method needs from
-    the other sections, and its evaluation settings.
+    views, without the sequence settings, its prototype heads, what the DINO method needs from the other sections, and
+    its evaluation settings.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -316,8 +274,6 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
     errors = []
     errors += check_self_supervised_data_configuration(model_configuration=model_configuration)
     errors += check_image_task_sequence_settings(model_configuration=model_configuration)
-    errors += check_grouped_batches_configuration(experiment_configuration=experiment_configuration,
-                                                  model_configuration=model_configuration)
     errors += check_projection_head_configuration(model_configuration=model_configuration)
     errors += check_dino_method_configuration(model_configuration=model_configuration)
     errors += check_self_supervised_evaluation_configuration(experiment_configuration=experiment_configuration)
