@@ -386,8 +386,8 @@ def build_console_metric_tracker(run_folder: Path, trainer_class: Type[BaseTrain
             knowledge distillation is active.
         trainer_class (Type[BaseTrainer]): The trainer of the run, e.g. DetectionTrainer.
         trainer_attributes (Dict[str, Any]): The attributes read by get_tracked_metrics and get_percent_tracked_metrics
-            of the trainer, e.g. {"method": "simclr"} for the self-supervised trainer,
-            {"decorrelation_activated": False} for the sequence trainers, {} for the detection trainers.
+            of the trainer, e.g. {"decorrelation_activated": False} for the sequence trainers, {} for the detection
+            trainers.
 
     Returns:
         MetricTracker: The tracker, without previous or best values.

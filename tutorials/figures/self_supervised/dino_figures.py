@@ -1,7 +1,7 @@
 """
-DINO figures of the self-supervised series of the tutorial videos (chapters 4 to 6), made by
-tutorials/figures/self_supervised/figures.py without any trained run, from the code of the repository and the DINO
-launch file of tutorial_sources.yaml (repository file self_supervised_dino_configuration): the sizes of a training
+DINO figures of the self-supervised series of the tutorial videos (chapters 3 to 5), made by
+tutorials/figures/self_supervised/figures.py without any trained run, from the code of the repository and the launch
+file of the task (read_launch_configuration of ssl_sources.py): the sizes of a training
 step (views, tokens, parameters), the two global views and the local views of the star as a training step draws them,
 the token masks of a batch of global views, a made-up batch of teacher scores before and after the Sinkhorn-Knopp
 normalization, two made-up batches of image tokens with their KoLeo loss, the teacher temperature and the weights of
@@ -24,13 +24,12 @@ from typing import Any, Dict, List
 
 from tutorial_builder.figure_context import read_thread_count
 from tutorial_builder.layout import CARD_COLOUR, NAMED_COLOURS
-from tutorials.figures.figure_utilities import find_repository_file, round_fact
+from tutorials.figures.figure_utilities import round_fact
 from tutorials.figures.foundations.listings import capture_printed_text
 from tutorials.figures.object_detection.proposal_selection import make_axis_ticks
-from tutorials.figures.self_supervised.ssl_sources import find_sample, read_images, read_test_samples
+from tutorials.figures.self_supervised.ssl_sources import read_sample_image, read_star_sample
 from tutorials.figures.self_supervised.view_figures import write_image
-from vision_training.configuration_processing.configuration_loader import load_configuration
-from vision_training.data.augmentations import MULTI_CROP_GLOBAL_AREA_RANGE, NUMBER_VIEWS, DataAugmenter
+from vision_training.data.augmentations import NUMBER_VIEWS, DataAugmenter
 from vision_training.data.token_masks import MASK_RATIO_RANGE, MASKED_VIEW_PROBABILITY, draw_token_masks
 from vision_training.losses.self_supervised_losses import (compute_gram_loss, compute_koleo_loss,
                                                            compute_patch_similarities,
@@ -39,14 +38,8 @@ from vision_training.models.self_supervised.self_supervised_model import SelfSup
 from vision_training.trainers.dino_schedules import (GRAM_WEIGHT_RAMP_ITERATIONS, TEACHER_TEMPERATURE_RANGE,
                                                      compute_dino_loss_weights, compute_ramped_weight,
                                                      compute_teacher_temperature, count_gram_teacher_updates)
-from vision_training.trainers.self_supervised_trainer import METHOD_TRACKED_METRICS, SelfSupervisedTrainer
+from vision_training.trainers.self_supervised_trainer import TRACKED_METRICS, SelfSupervisedTrainer
 from vision_training.utilities.tensor_utilities import fork_random_state
-
-# Name of the DINO launch file under 'repository_files' of tutorial_sources.yaml
-DINO_CONFIGURATION_KEY = "self_supervised_dino_configuration"
-
-# Test image whose views and patch similarities the figures draw: the star of the sample images of the series
-STAR_SAMPLE_NAME = "test_000000.png"
 
 # Seeds of the draws of the figures, so that a build draws the views, masks, scores and weights of the previous one
 VIEWS_SEED = 2
@@ -88,24 +81,13 @@ GRAM_CURVE_SHARE_BEFORE = 0.5
 GRAM_CURVE_SHARE_AFTER = 1.0
 
 
-def read_dino_configuration() -> Dict[str, Any]:
-    """
-    Reads the DINO launch file of the repository, whose settings the DINO chapters show and whose model and views the
-    figures build, as it is written (its '${DATA_ROOT}' paths are not read: no figure opens its data folders).
-
-    Returns:
-        Dict[str, Any]: The configuration, with its ExperimentConfiguration, Optimization, Data and model sections.
-    """
-    return load_configuration(configuration_path=find_repository_file(file_key=DINO_CONFIGURATION_KEY))
-
-
 def build_dino_model(configuration: Dict[str, Any]) -> SelfSupervisedModel:
     """
-    Builds the untrained model of the DINO launch file on the CPU, in evaluation mode, with fixed random weights: the
+    Builds the untrained model of the launch file on the CPU, in evaluation mode, with fixed random weights: the
     figures read its sizes and its launch panels, and draw the patch similarities of its final map before any training.
 
     Args:
-        configuration (Dict[str, Any]): The configuration of the DINO launch file.
+        configuration (Dict[str, Any]): The configuration of the launch file.
 
     Returns:
         SelfSupervisedModel: The model with its DINO and iBOT heads.
@@ -132,12 +114,12 @@ def count_parameters(module: torch.nn.Module) -> int:
 
 def describe_dino_sizes(configuration: Dict[str, Any], model: SelfSupervisedModel) -> Dict[str, Any]:
     """
-    Gives the sizes of a training step of the DINO launch file the narration quotes: the views of a batch, the tokens
+    Gives the sizes of a training step of the launch file the narration quotes: the views of a batch, the tokens
     of a global and of a local view, the hidden tokens of a masked view, the parameters of the backbone and of the
     heads, the loss of a student scoring every prototype equally, and the weights of the losses.
 
     Args:
-        configuration (Dict[str, Any]): The configuration of the DINO launch file.
+        configuration (Dict[str, Any]): The configuration of the launch file.
         model (SelfSupervisedModel): The model of the launch file.
 
     Returns:
@@ -196,8 +178,8 @@ def describe_dino_sizes(configuration: Dict[str, Any], model: SelfSupervisedMode
     bar_names = ["dino_global_loss", "dino_local_loss", "ibot_loss", "koleo_loss"]
     facts.update({f"dino.weights.{name}": round_fact(value=loss_weights[name]) for name in bar_names})
     facts.update({"dino.weights.bar_values": [round_fact(value=loss_weights[name]) for name in bar_names],
-                  "dino.weights.bar_names": [METHOD_TRACKED_METRICS["dino"][name] for name in bar_names],
-                  "dino.tracked_metric_names": list(METHOD_TRACKED_METRICS["dino"].values()),
+                  "dino.weights.bar_names": [TRACKED_METRICS[name] for name in bar_names],
+                  "dino.tracked_metric_names": list(TRACKED_METRICS.values()),
                   "dino.weights.bar_labels": [f"{loss_weights[name]:.2f}" for name in bar_names],
                   "dino.weights.global_pair_count": NUMBER_VIEWS * (NUMBER_VIEWS - 1),
                   "dino.weights.local_pair_count": NUMBER_VIEWS * number_local_views,
@@ -208,13 +190,14 @@ def describe_dino_sizes(configuration: Dict[str, Any], model: SelfSupervisedMode
 def make_dino_view_figures(output_folder: Path, image: torch.Tensor, configuration: Dict[str, Any]) -> Dict[str, Any]:
     """
     Writes the star with the views a DINO training step draws for it into dino/views/: its two global views at the
-    image size (SelfSupervisedTrainer.draw_dino_views: create_views with MULTI_CROP_GLOBAL_AREA_RANGE) and its local
-    views at their own size (create_local_views), drawn by the augmenter of the launch file from a fixed seed.
+    image size (SelfSupervisedTrainer.draw_dino_views: create_views, whose crop keeps MULTI_CROP_GLOBAL_AREA_RANGE) and
+    its local views at their own size (create_local_views), drawn by the augmenter of the launch file from a fixed
+    seed.
 
     Args:
         output_folder (Path): The figures folder of the series.
         image (torch.Tensor): The [1, 3, H, W] float BGR star in [0, 255].
-        configuration (Dict[str, Any]): The configuration of the DINO launch file.
+        configuration (Dict[str, Any]): The configuration of the launch file.
 
     Returns:
         Dict[str, Any]: The number of local views written, named dino.views.local_view_count.
@@ -228,8 +211,7 @@ def make_dino_view_figures(output_folder: Path, image: torch.Tensor, configurati
     with fork_random_state(device=torch.device("cpu")):
         torch.manual_seed(seed=VIEWS_SEED)
         random.seed(VIEWS_SEED)
-        first_view, second_view, _, _ = augmenter.create_views(images=image, image_windows=image_windows,
-                                                               crop_area_range=MULTI_CROP_GLOBAL_AREA_RANGE)
+        first_view, second_view, _, _ = augmenter.create_views(images=image, image_windows=image_windows)
         local_views, _ = augmenter.create_local_views(images=image, image_windows=image_windows,
                                                       number_views=int(dino_configuration["number_local_views"]),
                                                       view_size=int(dino_configuration["local_view_size"]))
@@ -445,7 +427,7 @@ def describe_gram_schedule(configuration: Dict[str, Any]) -> Dict[str, Any]:
     (count_gram_teacher_updates).
 
     Args:
-        configuration (Dict[str, Any]): The configuration of the DINO launch file.
+        configuration (Dict[str, Any]): The configuration of the launch file.
 
     Returns:
         Dict[str, Any]: The points, ranges and ticks of the two curves, the first trained iteration, the end of the
@@ -548,25 +530,21 @@ def make_patch_similarity_figure(output_folder: Path, image: torch.Tensor,
             "dino.patch_similarity.row_height": int(similarity_row.shape[0])}
 
 
-def make_dino_figures(output_folder: Path, run_folder: Path) -> Dict[str, Any]:
+def make_dino_figures(output_folder: Path, configuration: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Makes every DINO figure of the series into the dino/ subfolder of its output folder and gives their facts. The
-    run folder only gives the star of its test split: the model, the views and the schedules come from the DINO launch
-    file and the code.
+    Makes every DINO figure of the series into the dino/ subfolder of its output folder and gives their facts: the
+    model, the views and the schedules come from the launch file and the code, and the star from the dataset files
+    committed in the run snapshots.
 
     Args:
         output_folder (Path): The figures folder of the series.
-        run_folder (Path): The folder of the self-supervised run of the series, whose test split holds the star.
+        configuration (Dict[str, Any]): The configuration of the launch file.
 
     Returns:
         Dict[str, Any]: The facts, named dino.*.
     """
-    configuration = read_dino_configuration()
     model = build_dino_model(configuration=configuration)
-    image_settings = configuration["Data"]["image_settings"]
-    samples, _ = read_test_samples(run_folder=run_folder)
-    star = read_images(samples=[find_sample(samples=samples, file_name=STAR_SAMPLE_NAME)],
-                       image_size=int(image_settings["size"]), keep_ratio=bool(image_settings["keep_ratio"]))
+    star = read_sample_image(sample=read_star_sample(), configuration=configuration)
     write_launch_panels(output_folder=output_folder, model=model)
     return {**describe_dino_sizes(configuration=configuration, model=model),
             **make_dino_view_figures(output_folder=output_folder, image=star, configuration=configuration),

@@ -1,0 +1,251 @@
+# Self-supervised learning, chapter 2: how a checkpoint is judged without any classifier (the k-NN of the test images
+# among reference training images, with a made-up vote, and the effective rank), what an evaluation writes, the
+# standalone evaluation, the export of the encoder with its input contract and the parameters its Export Sizes panel
+# counts, the transfer of the backbone and the pitfalls of the task. Coordinates of the html scenes are in pixels of
+# the content area (1760 x 740, origin at its top left corner); the facts self_supervised.* are made by
+# tutorials/figures/self_supervised from the code and the launch file of the task, without a trained run: no run of a
+# real size exists yet for the task, so the chapter shows no metric of a run.
+series: self_supervised
+series_title: "Self-Supervised Learning (SSL)"
+chapter: 2
+title: "Judging without a classifier"
+output_name: self_supervised_02_judging_without_a_classifier
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_evaluation_results"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_nearest_neighbour_results"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_reference_dataloader"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_sample_image"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.predict_batch"
+  - "vision_training/deployment/export_specifications.py · TASK_MODEL_NAMES"
+  - "vision_training/deployment/export_size_estimates.py · estimate_export_sizes"
+  - "vision_training/models/model_transfer.py · load_pretrained_component"
+  - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
+  - "documentation/task workflows/self_supervised_workflow.md"
+scenes:
+  - kind: title_card
+    heading: "Judging without a classifier"
+    subheading: "k-NN, effective rank, export, transfer and pitfalls"
+    footnote: "Self-Supervised Learning (SSL) · chapter 2"
+    # The number of the chapter in the footnote
+    literal_numbers: ["2"]
+    narration:
+      - "A self-supervised run has no classifier to score, so every evaluated checkpoint is judged by its representations: whether their nearest neighbours share a class, and how many directions they use."
+      - "This chapter reads the code of that evaluation, then how the backbone is exported and transferred, and the pitfalls of the task."
+      - "No run of a real size exists yet for this task, so the chapter shows the code and a made-up vote, never the metrics of a run."
+
+  - kind: html
+    page: diagram
+    title: "Chapter agenda"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_evaluation_results"
+    # Positions of the topics in the agenda of the chapter, and the pitfalls of its last topic, counted by hand
+    literal_numbers: ["1", "2", "3", "4", "four", "three"]
+    elements:
+      - {type: box, box: [40, 40, 1720, 170], text: "Topic 1 of 4 · The k-nearest neighbour vote: classifying the test images without a classifier", font: diagram_text, outline: blue, highlight: [0, 2]}
+      - {type: box, box: [40, 200, 1720, 330], text: "Topic 2 of 4 · The effective rank and the report: what an evaluation computes and writes", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 1720, 490], text: "Topic 3 of 4 · Export and transfer: the encoder that is served, the backbone another task loads", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 520, 1720, 650], text: "Topic 4 of 4 · Pitfalls: three readings that mislead, and what to do", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "This chapter has four topics. The first one is the vote that classifies the test images without training anything."
+      - "Then come the effective rank with the report of an evaluation, the export and the transfer of the backbone, and the pitfalls."
+      - "We start with the first topic: the k-nearest neighbour vote."
+
+  - kind: code
+    title: "Topic 1 of 4 · The vote in code"
+    code_reference: "vision_training/evaluation/self_supervised/representation_metrics.py · compute_nearest_neighbour_predictions"
+    # Position of the topic in the agenda
+    literal_numbers: ["1", "4"]
+    source:
+      file: vision_training/evaluation/self_supervised/representation_metrics.py
+      function: compute_nearest_neighbour_predictions
+      start: "normalized_queries = "
+    highlights:
+      - {match: "normalize\\(", sentences: [1]}
+      - {match: "^\\s*similarities = ", sentences: [1]}
+      - {match: "topk|torch.exp", sentences: [2]}
+      - {match: "scatter_add_|argmax", sentences: [3]}
+    narration:
+      - "Every test image is encoded without views, as in deployment, into its representation only: the prototype heads never run in the evaluation."
+      - "Every labelled test image is then compared by cosine similarity with the reference images, at most {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_reference_images_per_class}} labelled training images per class in the launch file, the same at every evaluation and encoded by the same weights, never with the other test images."
+      - "Its {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} nearest training images vote for their class, each weighing the exponential of its similarity over {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}}."
+      - "The class with the most weight is the prediction, scored like a classifier with the accuracy, the balanced accuracy, the macro F1 and the metrics of every class; no classifier is ever trained."
+
+  - kind: html
+    page: diagram
+    title: "Topic 1 of 4 · A vote on made-up numbers"
+    code_reference: "vision_training/evaluation/self_supervised/representation_metrics.py · compute_nearest_neighbour_predictions"
+    # Made-up neighbours of a test image (VOTE_NEIGHBOURS of evaluation_facts.py), classified by the function of the
+    # repository
+    example: true
+    elements:
+      - {type: text, position: [40, 20], text: "made-up test image: its {{self_supervised.vote.neighbour_count}} nearest reference images, nearest first", font: diagram_bold}
+      - {type: text, position: [40, 75], text: "row: class of the neighbour · its cosine similarity to the test image", font: diagram_small, colour: dim}
+      - {type: text, position: [40, 115], text: "bar: its share of the total weight, exp(similarity / {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}})", font: diagram_small, colour: dim, appear: 2}
+      - {type: bars, box: [40, 180, 1100, 620], orientation: horizontal, values: "{{self_supervised.vote.shares}}", labels: "{{self_supervised.vote.labels}}", value_labels: "{{self_supervised.vote.share_labels}}", colours: "{{self_supervised.vote.colours}}", maximum: 1.0, label_width: 240, highlight: [0, 2]}
+      - {type: box, box: [1180, 180, 1720, 320], text: "plain majority\n{{self_supervised.vote.circle_count}} circles against {{self_supervised.vote.star_count}} stars: circle", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1180, 360, 1720, 500], text: "weighted vote\nstars {{self_supervised.vote.star_share:percent_label}} · circles {{self_supervised.vote.circle_share:percent_label}}", font: diagram_small, outline: blue, appear: 3, highlight: [3]}
+      - {type: text, position: [1450, 560], text: "prediction: {{self_supervised.vote.prediction}}", font: diagram_text, colour: accent, anchor: ma, appear: 3}
+    narration:
+      - "Still on the vote, with a made-up test image and its {{self_supervised.vote.neighbour_count:words}} nearest reference images: every row gives the class of a neighbour and its cosine similarity to the test image."
+      - "A plain majority would answer circle, {{self_supervised.vote.circle_count:words}} neighbours against {{self_supervised.vote.star_count:words}}."
+      - "But each neighbour weighs the exponential of its similarity over {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}}, and the length of its bar is its share of the total weight: the nearest star, at {{self_supervised.vote.nearest_similarity:.2f}}, weighs {{self_supervised.vote.weight_ratio:.0f}} times the farthest circle, at {{self_supervised.vote.farthest_similarity:.2f}}."
+      - "The stars gather {{self_supervised.vote.star_share:percent_label}} of the weight, so the prediction is the star: the nearest neighbours decide, not their number, and the k-NN accuracy is the share of the labelled test images whose vote gives their own class."
+      - "That closes the vote; we move on to the second topic, the effective rank and the report of an evaluation."
+
+  - kind: code
+    title: "Topic 2 of 4 · The effective rank"
+    code_reference: "vision_training/evaluation/self_supervised/representation_metrics.py · compute_effective_rank"
+    # Position of the topic in the agenda, and the spread of collapsed representations
+    literal_numbers: ["2", "4", "zero"]
+    source:
+      file: vision_training/evaluation/self_supervised/representation_metrics.py
+      function: compute_effective_rank
+    highlights:
+      - {match: "svdvals|singular_value_distribution = ", sentences: [0]}
+      - {match: "entropy = |torch.exp", sentences: [0]}
+      - {match: "isfinite|\\bnan\\b", sentences: [2]}
+    narration:
+      - "The effective rank is the exponential of the entropy of the singular values of the representations, normalized to sum to one: one when they all lie along one direction, {{self_supervised.dino.representation_size}} with the launch file when they use every direction evenly."
+      - "A collapse, the failure where every image gets almost the same representation, drives it towards one, and the standard deviation of the representations towards zero with it."
+      - "It needs no label, so it is the headline metric of a test split without labels; diverged weights give not a number instead of stopping the run."
+
+  - kind: html
+    page: diagram
+    title: "Topic 2 of 4 · What an evaluation writes"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_evaluation_results"
+    # Position of the topic in the agenda, the global metrics of SelfSupervisedTrainer.compute_evaluation_results
+    # (the three of the k-NN, accuracy, balanced accuracy and macro F1, then the effective rank and the representation
+    # standard deviation), counted by hand, and the two views of a sample image
+    literal_numbers: ["2", "4", "five", "three", "two"]
+    elements:
+      - {type: box, box: [40, 30, 860, 250], outline: blue, highlight: [0]}
+      - {type: text, position: [70, 50], text: "Results.txt · one block per evaluation", font: diagram_bold}
+      - {type: text, position: [70, 105], text: "k-NN Accuracy · k-NN Balanced Accuracy · k-NN Macro F1\nEffective Rank · Representation Standard Deviation", font: diagram_small, colour: dim}
+      - {type: text, position: [70, 195], text: "trained weights, then their moving average (the teacher)", font: diagram_small, colour: dim}
+      - {type: box, box: [900, 30, 1720, 250], outline: aqua, appear: 1, highlight: [1]}
+      - {type: text, position: [930, 50], text: "the classes · evaluation.per_class_report", font: diagram_bold, appear: 1}
+      - {type: text, position: [930, 105], text: "table of the classes, worst F1 first\nk-NN recall with its {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} interval, worst recall first\nclass_metrics.csv: the same metrics in class order", font: diagram_small, colour: dim, appear: 1}
+      - {type: box, box: [40, 290, 860, 510], outline: violet, appear: 2, highlight: [2, 3]}
+      - {type: text, position: [70, 310], text: "Samples/ · {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_sample_images}} fixed test images", font: diagram_bold, appear: 2}
+      - {type: text, position: [70, 365], text: "the image next to two views drawn from its seed\ncaption: class | Views Similarity\na row of patch similarities below", font: diagram_small, colour: dim, appear: 2}
+      - {type: box, box: [900, 290, 1720, 510], outline: yellow, appear: 4, highlight: [4]}
+      - {type: text, position: [930, 310], text: "test split without labels", font: diagram_bold, appear: 4}
+      - {type: text, position: [930, 365], text: "k-NN skipped, said in the report\nheadline metric: Effective Rank\ninstead of k-NN Accuracy", font: diagram_small, colour: dim, appear: 4}
+      - {type: box, box: [40, 560, 1720, 690], text: "No run of a real size yet: this series shows no metric of a run", font: diagram_text, outline: magenta, appear: 5, highlight: [5]}
+    narration:
+      - "Still on the report: every evaluation adds one block to Results.txt, with five global metrics, the three of the vote, the effective rank and the standard deviation of the representations, for the trained weights then for their moving average, the teacher."
+      - "With the per class report on, the table of the classes follows, worst F1 first, then the k-NN recall of every class with its exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} confidence interval, and the class metrics file holds the same rows in class order."
+      - "It also saves {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_sample_images}} fixed test images, each next to two views drawn from a seed of the image, so that every checkpoint and both sets of weights compare the same two views."
+      - "The caption gives the cosine similarity of the representations of the two views, and a row of patch similarities is drawn below, read in the last chapter."
+      - "Suppose the test split holds no labelled image: the vote is skipped, the report says so, and the effective rank becomes the headline metric."
+      - "These are the files a run writes; no run of a real size exists yet, so there is no number to read here."
+
+  - kind: code
+    title: "Topic 2 of 4 · Evaluating checkpoints again"
+    code_reference: "scripts/evaluation/evaluate_checkpoint.py · parse_evaluation_arguments"
+    # Position of the topic in the agenda
+    literal_numbers: ["2", "4"]
+    source:
+      file: scripts/evaluation/evaluate_checkpoint.py
+      start: "^    # The error images and the class thresholds"
+      end: "Detector.nms_distance_exponent of the run"
+    highlights:
+      - {match: 'add_argument\("--maximum_error_images_per_class_pair"', sentences: [0, 1]}
+      - {match: "error_dumps", sentences: [1]}
+      - {match: 'add_argument\("--target_precisions"|add_argument\("--nms_criterion"|add_argument\("--nms_distance_exponent"', sentences: [2]}
+    narration:
+      - "The evaluate checkpoint script scores the checkpoints of a run again, its settings given as arguments, as the foundations series showed."
+      - "Say you leave the maximum number of error images per pair of classes as it is: a self-supervised configuration has no error dumps section, so the script skips that limit with a yellow warning and evaluates the run without error images."
+      - "Target precisions and the non-maximum suppression settings, when given, are skipped the same way, a self-supervised run having neither class thresholds nor a detector."
+      - "That closes the report; we move on to the third topic, the export and the transfer."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · Export and transfer"
+    code_reference: "vision_training/models/self_supervised/inference_encoder.py · InferenceEncoder.forward"
+    # Position of the topic in the agenda, and the range of the 8-bit pixel values the encoder takes
+    literal_numbers: ["3", "4", "0", "255"]
+    elements:
+      # The exported encoder
+      - {type: text, position: [40, 30], text: "export: image_encoder (InferenceEncoder)", font: diagram_bold}
+      - {type: box, box: [40, 90, 380, 230], text: "images\n[B, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Backbone.input_channels}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}}]\nfloat32 BGR, 0 to 255", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[390, 160], [460, 160]], colour: dim}
+      - {type: box, box: [470, 90, 830, 230], text: "backbone\n+ average pooling", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: arrow, points: [[840, 160], [910, 160]], colour: dim}
+      - {type: box, box: [920, 90, 1200, 230], text: "L2\nnormalization", font: diagram_small, outline: aqua, highlight: [0]}
+      - {type: arrow, points: [[1210, 160], [1280, 160]], colour: dim}
+      - {type: box, box: [1290, 90, 1720, 230], text: "representations\n[B, {{self_supervised.dino.representation_size}}]\ndot product = cosine", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [920, 260, 1720, 330], text: "preprocessing.json: the input contract", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [470, 260, 830, 330], text: "no prototype head", font: diagram_small, outline: red, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 260, 380, 330], text: "Export Sizes at launch:\nbackbone parameters only", font: diagram_tiny, outline: magenta, appear: 3, highlight: [3]}
+      # The transfer to another task
+      - {type: text, position: [40, 400], text: "transfer: Backbone.pretrained of any task", font: diagram_bold, appear: 4}
+      - type: listing
+        box: [40, 450, 1000, 700]
+        font: diagram_monospace_small
+        appear: 4
+        source: {file: vision_training/configurations/classification/configuration_synthetic_shapes.yaml, keys: [Backbone.pretrained.experiment_folder, Backbone.pretrained.iteration, Backbone.pretrained.freeze, Backbone.pretrained.freeze_normalization_parameters, Backbone.pretrained.learning_rate_multiplier], comments: false}
+        highlights:
+          - {key: Backbone.pretrained.experiment_folder, sentences: [4]}
+          - {key: Backbone.pretrained.freeze, sentences: [6]}
+          - {key: Backbone.pretrained.freeze_normalization_parameters, sentences: [6]}
+          - {key: Backbone.pretrained.learning_rate_multiplier, sentences: [6]}
+      - {type: box, box: [1060, 450, 1720, 700], text: "only the backbone is loaded\nsame modules and normalization\nsame attention_starting_block,\nor only the convolution blocks before it", font: diagram_small, outline: violet, appear: 4, highlight: [4, 5]}
+    narration:
+      - "The export keeps the backbone and the pooling of the trained model in the inference encoder, served by Triton as the image encoder: float32 BGR images of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixels in, L2-normalized representations of {{self_supervised.dino.representation_size}} values out, so that a dot product is a cosine similarity."
+      - "Next to the model, the export also writes the input contract of the run: how a photo is resized, padded and laid out before the encoder takes it."
+      - "The prototype heads are not in the graph: the export serves the representation, for similarity searches and nearest neighbour classifications."
+      - "At launch, the Export Sizes panel counts only the parameters this graph reads, those of the backbone: the PyTorch weights, the TorchScript and ONNX files and the engines all leave the heads out, only the checkpoint keeping them to resume."
+      - "To start another task from this backbone, give the run folder as the experiment folder of its backbone pre-trained settings: only the backbone is loaded, from the averaged weights, the teacher, when the new run keeps a moving average too."
+      - "The backbone of the new run needs the same modules and normalization, and the attention blocks count: it sets the same attention starting block, or keeps only the convolution blocks before it, a backbone of the same depth made of convolution blocks alone being refused at launch."
+      - "In a deeper backbone, freezing, the fixed normalization parameters and the learning rate multiplier cover only the blocks loaded from this run, the new blocks learning at the learning rate of the new run."
+      - "That closes the export and the transfer; the last topic is the pitfalls."
+
+  - kind: html
+    page: diagram
+    title: "Topic 4 of 4 · Pitfalls"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_reference_dataloader"
+    # Position of the topic in the agenda, and the largest cosine similarity, which a collapsed backbone gives to
+    # every pair of views
+    literal_numbers: ["4", "1", "one"]
+    elements:
+      - {type: box, box: [40, 30, 1720, 230], outline: red, highlight: [0, 1]}
+      - {type: text, position: [70, 50], text: "Views Similarity near 1 in the sample images", font: diagram_bold}
+      - {type: text, position: [70, 105], text: "a collapsed backbone gives 1 to every pair of views\nread it with the k-NN accuracy and the effective rank, never alone", font: diagram_small, colour: dim}
+      - {type: box, box: [40, 260, 1720, 460], outline: yellow, appear: 2, highlight: [2, 3]}
+      - {type: text, position: [70, 280], text: "a relaunch with other views trains in the folder of the previous run", font: diagram_bold, appear: 2}
+      - {type: text, position: [70, 335], text: "the views, the batch size and the learning rate leave no run name token\nset run_name_suffix before the relaunch", font: diagram_small, colour: dim, appear: 2}
+      - {type: box, box: [40, 490, 1720, 690], outline: violet, appear: 4, highlight: [4, 5]}
+      - {type: text, position: [70, 510], text: "a class of the test split is never predicted", font: diagram_bold, appear: 4}
+      - {type: text, position: [70, 565], text: "no labelled training image of that class among the reference images: yellow warning at launch\nlabel some training images of the class", font: diagram_small, colour: dim, appear: 4}
+    narration:
+      - "First pitfall: imagine a sample image whose caption reads a views similarity near one, which looks like a backbone that ignores the augmentations."
+      - "It proves nothing alone, since a collapsed backbone gives one to every pair of views: read it with the k-NN accuracy and the effective rank, which a collapse brings down."
+      - "Second pitfall: say you change the views, the batch size or the learning rate and launch again; none of them leaves a token in the run name, so the run resumes the checkpoints of the previous one."
+      - "The comparison you wanted is lost, the new settings continuing the old weights: set a run name suffix before the relaunch, which gives the run a folder of its own."
+      - "Third pitfall: a class of the test split with no labelled training image has no reference image, so the vote can never give it, and its test images all count as errors."
+      - "The launch names such classes in a yellow warning; label a few training images of each, the training itself never reading those labels."
+
+  - kind: summary
+    title: "Recap"
+    # The two views of a sample image, and the largest cosine similarity
+    literal_numbers: ["two", "1"]
+    items:
+      - {text: "No classifier: a k-NN of test images among training images", sentences: [0]}
+      - {text: "{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} neighbours, each weighing exp(cosine / {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}})", sentences: [1]}
+      - {text: "Effective rank: the label-free collapse watch", sentences: [2]}
+      - {text: "Views Similarity near 1 proves nothing alone", sentences: [3]}
+      - {text: "Export image_encoder: L2-normalized representations, no head", sentences: [4]}
+      - {text: "Transfer through Backbone.pretrained, same attention_starting_block", sentences: [5]}
+      - {text: "No token for the views: set run_name_suffix", sentences: [6]}
+    narration:
+      - "To recap: no classifier is trained; every labelled test image is classified by its nearest neighbours among a fixed set of labelled training images, encoded by the same weights."
+      - "The {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} nearest ones vote for their class, each weighing the exponential of its cosine similarity over {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}}, so that the nearest decide."
+      - "The effective rank needs no label, so it is the headline of a test split without labels and the warning of a collapse."
+      - "The similarity of the two views of a sample image proves nothing alone, a collapsed backbone giving one to every pair."
+      - "The export serves the image encoder: L2-normalized representations without the prototype heads, so that a dot product is a cosine similarity."
+      - "Another task starts from this backbone through its backbone pre-trained settings, with the same attention starting block or only the convolution blocks before it."
+      - "A relaunch with other views resumes the previous folder unless a run name suffix is set, the views leaving no run name token."
+      - "The next chapter opens DINO, the method of the task: a student network and its teacher."

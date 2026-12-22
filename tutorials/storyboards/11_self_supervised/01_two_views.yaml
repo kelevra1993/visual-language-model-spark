@@ -1,9 +1,12 @@
 # Self-supervised learning, chapter 1: what the task is for and when to choose it, how a run is generated, trained and
-# evaluated, the keys of the projection head and of the views, how create_views draws the two views (with the views of
-# a real sample image of the run and their drawn augmentations), the checks at launch and the run name. Coordinates of
-# the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the figures named
-# figures:self_supervised/... are made by tutorials/figures/self_supervised from the SimCLR run of
-# tutorial_sources.yaml (key self_supervised).
+# evaluated, the keys of the projection head section and of the views, how create_views draws the two global views
+# (with the views of the star of the series and their drawn augmentations), the checks at launch and the run name.
+# The chapter follows the navigation rules of narrated videos: an agenda, a marker "Topic n of 4" in every title, every
+# topic announced and closed.
+# Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the
+# figures named figures:self_supervised/... and the facts self_supervised.* are made by
+# tutorials/figures/self_supervised from the code and the launch file of the task (tutorial_sources.yaml, repository
+# file self_supervised_configuration), without a trained run: no run of a real size exists yet for the task.
 series: self_supervised
 series_title: "Self-Supervised Learning (SSL)"
 chapter: 1
@@ -21,36 +24,53 @@ references:
   - "vision_training/data/augmentations.py · DataAugmenter.should_apply"
   - "vision_training/configuration_processing/self_supervised_checks.py · check_projection_head_configuration"
   - "vision_training/configuration_processing/self_supervised_checks.py · check_grouped_batches_configuration"
-  - "tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml"
+  - "vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
   - "documentation/task workflows/self_supervised_workflow.md"
 scenes:
   - kind: title_card
     heading: "Two views of one image"
     subheading: "A backbone trained without labels"
     footnote: "Self-Supervised Learning (SSL) · chapter 1"
-    # The two views of the methods, the number of the chapter in the footnote, and the three chapters on DINO
+    # The two global views of an image, the number of the chapter in the footnote, and the three chapters on DINO
     literal_numbers: ["two", "1", "three"]
     narration:
-      - "The self-supervised task, SSL, trains the backbone without a single label, from two random views of every image."
-      - "This chapter covers what it is for, how a run is launched, the keys of its views and of its projection head, the checks at launch and its run name."
-      - "The first three chapters follow a SimCLR run; the last three cover DINO, the third method of the task."
+      - "The self-supervised task, SSL, trains the backbone without a single label, from random views of every image."
+      - "This first chapter covers what it is for, how a run is launched, the keys of its views and of its heads, the checks at launch and its run name."
+      - "The second chapter judges a checkpoint without a classifier, and the last three cover DINO, the method of the task."
 
   - kind: html
     page: diagram
-    title: "When to choose it"
+    title: "Chapter agenda"
+    code_reference: "vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
+    # Positions of the topics in the agenda of the chapter, and the chapters of the series, counted in series.yaml
+    literal_numbers: ["1", "2", "3", "4", "four", "five"]
+    elements:
+      - {type: box, box: [40, 40, 1720, 170], text: "Topic 1 of 4 · The task: when to choose it, and the commands of a run", font: diagram_text, outline: blue, highlight: [1, 3]}
+      - {type: box, box: [40, 200, 1720, 330], text: "Topic 2 of 4 · The projection head section: the keys the task adds", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 360, 1720, 490], text: "Topic 3 of 4 · The views: the keys that draw them, the code, the views of one star", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 520, 1720, 650], text: "Topic 4 of 4 · The launch: its checks and the run name", font: diagram_text, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "A word on finding your way: the footnote of every title card gives the chapter, of the five of this series, and the title of every screen gives the topic at hand with its position."
+      - "This chapter has four topics. The first one is the task itself: when to choose it, and the commands of a run."
+      - "Then come the section the task adds to a configuration, the views with their keys and their code, and the launch with its checks and its run name."
+      - "We start with the first topic: the task."
+
+  - kind: html
+    page: diagram
+    title: "Topic 1 of 4 · When to choose it"
     code_reference: "vision_training/models/model_transfer.py · load_pretrained_component"
-    # The two views of the methods
-    literal_numbers: ["two"]
+    # Position of the topic in the agenda
+    literal_numbers: ["1", "4"]
     elements:
       # Unlabelled images, the self-supervised training, the backbone it produces
       - {type: box, box: [30, 80, 330, 220], text: "many images,\nfew or no labels", font: diagram_bold, outline: violet, highlight: [0]}
       - {type: arrow, points: [[340, 150], [430, 150]], colour: violet}
       - {type: box, box: [440, 50, 900, 250], outline: violet, highlight: [0]}
       - {type: text, position: [670, 70], text: "SSL training", font: diagram_bold, anchor: ma}
-      - {type: text, position: [670, 125], text: "two random views of every image\nbackbone + projection head\nloss pulls the two views together", font: diagram_small, colour: dim, anchor: ma, align: center}
+      - {type: text, position: [670, 125], text: "random views of every image\nbackbone + prototype heads\na student learns the answers of its teacher", font: diagram_small, colour: dim, anchor: ma, align: center}
       - {type: arrow, points: [[910, 150], [1010, 150]], colour: violet}
       - {type: cuboid, box: [1030, 95, 1150, 205], depth: 26, fill: blue, label: "backbone", appear: 0}
-      - {type: box, box: [1240, 60, 1730, 140], text: "projection head: thrown away", font: diagram_small, outline: red, appear: 1, highlight: [1]}
+      - {type: box, box: [1240, 60, 1730, 140], text: "prototype heads: thrown away", font: diagram_small, outline: red, appear: 1, highlight: [1]}
       - {type: arrow, points: [[1090, 250], [1090, 330]], colour: blue, appear: 1, label: "Backbone.pretrained", label_position: [1250, 290], label_font: diagram_monospace_small, label_colour: key}
       # The other tasks it initialises
       - {type: box, box: [700, 340, 960, 410], text: "CLS", font: diagram_small, outline: blue, appear: 1}
@@ -66,59 +86,62 @@ scenes:
       - {type: text, position: [930, 560], text: "kept, label IGNORED_LABEL_INDEX = {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}\ntrained on like the others", font: diagram_small, colour: dim, appear: 3}
     narration:
       - "Imagine a team whose images far outnumber its labels: with this task, the backbone learns from all of them, then initialises another task through the pre-trained settings of its backbone section."
-      - "Only the backbone is transferred; the projection head that served the loss is thrown away."
+      - "Only the backbone is transferred; the prototype heads that served the loss are thrown away."
       - "The task reads the data set layout and the loaders of the image classifier, and the categories of the labels files only serve the evaluation, a nearest neighbour classification of the labelled test images among labelled training images."
       - "An image without a mapped category is not dropped: it gets the ignored label, {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX:words}}, and is trained on like the others; should every image be labelled, train the classifier directly."
 
   - kind: terminal
-    title: "Generate, train, evaluate"
+    title: "Topic 1 of 4 · Generate, train, evaluate"
     code_reference: "vision_training/data/synthetic/create_synthetic_dataset.py · create_synthetic_dataset"
+    # Position of the topic in the agenda
+    literal_numbers: ["1", "4"]
     lines:
       - {role: comment, text: "# The synthetic shapes of the classifier: task as argument, folder under DATA_ROOT, --seed for the draws"}
       - {role: command, text: "uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification"}
-      - {role: comment, text: "# SimCLR on the synthetic shapes: folders under DATA_ROOT and EXPERIMENTS_ROOT"}
+      - {role: comment, text: "# The self-supervised training on the synthetic shapes: folders under DATA_ROOT and EXPERIMENTS_ROOT"}
       - {role: command, text: "uv run python -m vision_training.main --configuration_path=\"vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml\""}
       - {role: comment, text: "# The checkpoints scored again: the run folder and the iteration as arguments"}
       - {role: command, text: "uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder=<run folder>"}
     narration:
-      - "The synthetic configuration reads the shapes data set of the classifier under the data root, so the generator runs with classification as its task argument; given self supervised, it draws the counted shapes of the SimCLR and Barlow Twins counted shapes configurations instead."
+      - "Still on the task, with its commands: the synthetic configuration reads the shapes data set of the classifier under the data root, so the generator runs with classification as its task argument."
       - "Its seed argument, {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#DEFAULT_SEED:words}} by default, fixes every image, so that a deleted data set comes back file for file."
-      - "The training takes the self-supervised configuration, and the standalone evaluation scores its checkpoints again, as the third chapter shows."
-      - "The run of this series is that configuration stopped at {{self_supervised.run.number_iterations:,}} iterations, with batches of {{self_supervised.run.batch_size}} images of {{self_supervised.run.image_size}} pixels."
-      - "It evaluated a checkpoint every {{self_supervised.run.early_evaluation_step}} iterations up to iteration {{self_supervised.run.evaluation_step_change_iteration:,}}, then every {{self_supervised.run.late_evaluation_step:,}} once its training was extended."
+      - "The training takes the self-supervised configuration, and the standalone evaluation scores its checkpoints again, as the next chapter shows."
+      - "As written, the file trains batches of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} images of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixels, and evaluates a checkpoint every {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.weight_saving_iterations}} iterations."
+      - "No run of a real size exists yet for this task, so this series draws its figures from the code and from this launch file, never from a trained run. That closes the first topic."
 
   - kind: yaml
-    title: "The projection head"
-    code_reference: "vision_training/models/self_supervised/projection_head.py · ProjectionHead"
+    title: "Topic 2 of 4 · The projection head section"
+    code_reference: "vision_training/models/self_supervised/prototype_head.py · PrototypeHead"
+    # Position of the topic in the agenda
+    literal_numbers: ["2", "4"]
     source:
       file: vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml
-      keys: [ExperimentConfiguration.batch_size, ExperimentConfiguration.evaluation.number_neighbours,
+      keys: [ExperimentConfiguration.evaluation.number_neighbours,
              ExperimentConfiguration.evaluation.number_reference_images_per_class,
              ProjectionHead.global_pooling, ProjectionHead.fully_connected, ProjectionHead.fully_connected_normalization,
-             ProjectionHead.method, ProjectionHead.simclr,
-             ProjectionHead.barlow_twins]
+             ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
+             ProjectionHead.dino.local_view_size]
       comments: false
     highlights:
       - {key: ProjectionHead.global_pooling, sentences: [0]}
       - {key: ProjectionHead.fully_connected, sentences: [1]}
       - {key: ProjectionHead.fully_connected_normalization, sentences: [1]}
-      - {key: ProjectionHead.method, sentences: [2]}
-      - {key: ProjectionHead.simclr.temperature, sentences: [2]}
-      - {key: ProjectionHead.barlow_twins.off_diagonal_weight, sentences: [2]}
-      - {key: ExperimentConfiguration.batch_size, sentences: [3]}
+      - {key: ProjectionHead.dino.number_prototypes, sentences: [2]}
+      - {key: ProjectionHead.dino.number_local_views, sentences: [2]}
+      - {key: ProjectionHead.dino.local_view_size, sentences: [2]}
       - {key: ExperimentConfiguration.evaluation.number_neighbours, sentences: [3]}
       - {key: ExperimentConfiguration.evaluation.number_reference_images_per_class, sentences: [3]}
     narration:
-      - "The task adds one section, the projection head: its global pooling turns the last feature map into the representation, the vector that is evaluated, exported and transferred."
-      - "Its fully connected layers map the representation to the embedding the loss compares: here one hidden layer of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[0]}} units, normalized as fully connected normalization sets, then an embedding of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[1]}} values."
-      - "The first chapters use SimCLR or Barlow Twins, each with one setting, the temperature of SimCLR, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.simclr.temperature}} here, or the off-diagonal weight of Barlow Twins; both are checked whatever the method, so that one key switches between them."
-      - "The batch size weighs more than in a supervised task, every view being compared with the {{self_supervised.curves.other_view_count}} other views of its batch, and the evaluation votes with {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} neighbours among {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_reference_images_per_class}} training images per class."
+      - "Second topic: the task adds one section, the projection head. Its global pooling turns the last feature map into the representation, the vector that is evaluated, exported and transferred."
+      - "Its fully connected layers are those of the prototype heads, which serve the loss alone: here hidden layers of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[0]}} units, normalized as fully connected normalization sets, then a bottleneck of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[2]}} values."
+      - "Its dino block sets the method: the prototypes the heads score, and the local views drawn next to the global ones, both explained in the third chapter."
+      - "The evaluation reads no head: it votes with {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} neighbours among {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_reference_images_per_class}} training images per class, the subject of the next chapter. That closes the section."
 
   - kind: yaml
-    title: "The views come from the augmentation"
+    title: "Topic 3 of 4 · The views come from the augmentation"
     code_reference: "vision_training/data/augmentations.py · SELF_SUPERVISED_AUGMENTATION_STRENGTHS"
-    # The two views of the methods
-    literal_numbers: ["two"]
+    # Position of the topic in the agenda, and the two global views of an image
+    literal_numbers: ["3", "4", "two"]
     source:
       file: vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml
       keys: [Data.data_augmentation.activated, Data.data_augmentation.probability, Data.data_augmentation.types.random_crop,
@@ -138,16 +161,16 @@ scenes:
       - {key: Data.data_augmentation.types.random_solarize, sentences: [3]}
       - {key: Data.data_augmentation.types.random_black_out, sentences: [3]}
     narration:
-      - "The views are drawn by the data augmentation section every task has, and it must be on; its global probability is ignored, every image getting its two views."
-      - "When activated, the random crop must stay at a probability of one: {{self_supervised.views.crop_minimum_area:percent_label}} of the area or more, at an aspect ratio between {{self_supervised.views.crop_minimum_aspect_ratio:.2g}} and {{self_supervised.views.crop_maximum_aspect_ratio:.2g}}, it is the main difference between the views."
-      - "Every activated type is then drawn for each view on its own, with its probability: {{self_supervised.run.activated_type_count}} of the {{self_supervised.run.type_count}} types in the run, at the stronger self-supervised strengths of the code, compared in the foundations series."
-      - "The solarization and the black-out are drawn for the second view only, as in the asymmetric views of Barlow Twins."
+      - "We move on to the third topic, the views. They are drawn by the data augmentation section every task has, and it must be on; its global probability is ignored, every image getting its views."
+      - "The random crop must be activated at a probability of one, since it cuts every view: for a global view, {{self_supervised.views.crop_minimum_area:percent_label}} of the area or more, at an aspect ratio between {{self_supervised.views.crop_minimum_aspect_ratio:.2g}} and {{self_supervised.views.crop_maximum_aspect_ratio:.2g}}."
+      - "Every activated type is then drawn for each view on its own, with its probability: {{self_supervised.launch.activated_type_count}} of the {{self_supervised.launch.type_count}} types in the launch file, at the stronger self-supervised strengths of the code, compared in the foundations series."
+      - "The solarization and the black-out are drawn for the second global view only, so that the two global views of an image never share them."
 
   - kind: code
-    title: "Drawing the views"
+    title: "Topic 3 of 4 · Drawing the views"
     code_reference: "vision_training/data/augmentations.py · DataAugmenter.create_views"
-    # The two views of the methods
-    literal_numbers: ["two"]
+    # Position of the topic in the agenda, and the two global views of an image
+    literal_numbers: ["3", "4", "two"]
     source:
       file: vision_training/data/augmentations.py
       function: DataAugmenter.create_views
@@ -158,20 +181,21 @@ scenes:
       - {match: "pixel_windows = |image_window=pixel_window", sentences: [2]}
       - {match: "with torch.autocast", sentences: [3]}
     narration:
-      - "The trainer calls create views in its forward pass, for the training and the validation batches alike, so that the validation loss is measured on views too."
-      - "It loops over the two views and calls draw view for each, which draws every image and receives the index of the view: the first view never draws the second view types, so the two views of an image never share them."
+      - "Still on the views, with their code: the trainer calls create views in its forward pass, for the training and the validation batches alike, so that the validation loss is measured on views too."
+      - "It loops over the two global views and calls draw view for each, which draws every image and receives the index of the view: the first view never draws the second view types, so the two views of an image never share them."
       - "It also passes the window of every image, the part of the input left once the black bars of a keep ratio resize are set aside, and the random crop is drawn inside it, so that a view never holds those bars."
       - "The views are computed in float32 with the autocast off, so that the crops, blurs and interpolations keep their precision under the bfloat16 mixed precision of the run."
+      - "The smaller local views come from a second function, create local views, shown in the third chapter."
 
   - kind: html
     page: diagram
-    title: "Two views of one star"
+    title: "Topic 3 of 4 · Two views of one star"
     code_reference: "vision_training/data/augmentations.py · DataAugmenter.describe_report"
-    # The two views of the methods and their labels
-    literal_numbers: ["two", "1", "2"]
+    # Position of the topic in the agenda, the two global views of an image and their labels
+    literal_numbers: ["3", "4", "two", "1", "2"]
     elements:
       # The test image and its two views, as the sample images of the evaluation draw them
-      - {type: image, path: "figures:self_supervised/views/test_000000_image.png", box: [30, 230, 270, 470], border: border, caption: "{{self_supervised.views.sample_0.name}} · {{self_supervised.views.sample_0.class}}", highlight: [0]}
+      - {type: image, path: "figures:self_supervised/views/test_000000_image.png", box: [30, 230, 270, 470], border: border, caption: "{{self_supervised.views.star.name}} · {{self_supervised.views.star.class}}", highlight: [0]}
       - {type: arrow, points: [[285, 320], [375, 175]], colour: dim}
       - {type: arrow, points: [[285, 380], [375, 545]], colour: dim}
       - {type: image, path: "figures:self_supervised/views/test_000000_view_1.png", box: [390, 25, 690, 325], border: blue, highlight: [1]}
@@ -193,18 +217,18 @@ scenes:
         highlights:
           - {match: ".", sentences: [2]}
     narration:
-      - "Here is a star of the test split and the two views its sample image draws at every evaluation, from a seed of the image, each listed with the augmentations it drew."
+      - "Still on the views: here is a star of the test split and the two global views its sample image draws at every evaluation, from a seed of the image, each listed with the augmentations it drew."
       - "The first view is a crop of {{self_supervised.views.crop_minimum_area:percent_label}} to {{self_supervised.views.crop_maximum_area:percent_label}} of the area, followed by the geometric and photometric changes its draw picked, listed beside it."
       - "The second view draws again from the same image, so its crop and its changes differ, and the black-out and solarization types only ever appear in this second view."
-      - "The shape is what both views keep, and the loss pulls their embeddings together, so the backbone has to learn what survives these changes, and nothing else."
+      - "The shape is what both views keep: the student must give for one view the answer its teacher gives for the other, so the backbone has to learn what survives these changes, and nothing else. That closes the views."
 
   - kind: html
     page: diagram
-    title: "The checks at launch"
+    title: "Topic 4 of 4 · The checks at launch"
     code_reference: "vision_training/configuration_processing/self_supervised_checks.py · check_self_supervised_configuration"
-    # The smallest batch of check_self_supervised_configuration (a batch of one refused, no constant) and the positive
-    # numbers of neighbours and of reference images
-    literal_numbers: ["two", "0"]
+    # Position of the topic in the agenda, and the smallest batch of check_self_supervised_evaluation_configuration (a
+    # batch of one refused, no constant)
+    literal_numbers: ["4", "two"]
     elements:
       - type: listing
         box: [30, 60, 1740, 560]
@@ -212,51 +236,59 @@ scenes:
         source: {file: "figures:self_supervised/listings/configuration_checks.txt"}
         highlights:
           - {match: "Invalid Configuration File", sentences: [0]}
-          - {match: "data_augmentation.activated' must|views of every image, which", sentences: [1]}
-          - {match: "random_crop.probability' must|random_crop.activated' is True|drawn for every view", sentences: [1]}
-          - {match: "ProjectionHead.method", sentences: [2]}
-          - {match: "batch_size' must|compare the views", sentences: [2]}
-      - {type: text, position: [880, 640], text: "checked the same way: Data.grouped_batches, the head layers, the k-NN neighbours and reference images > 0", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
+          - {match: "data_augmentation.activated' must|of every image, which", sentences: [1]}
+          - {match: "random_crop.probability' must|the random resized crop is drawn", sentences: [1]}
+          - {match: "number_neighbours' must", sentences: [2]}
+          - {match: "batch_size' must|the teacher and the KoLeo loss", sentences: [2]}
+      - {type: text, position: [880, 640], text: "checked the same way: Data.grouped_batches, the layers of the heads, the reference images, what the method requires", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
     narration:
-      - "At launch, the self-supervised checks run after the common ones, and every mistake is listed before the run stops: here the saved configuration of the run, given {{self_supervised.checks.error_count:words}} mistakes."
-      - "The augmentation must be on, since its types draw the views, and the crop must be drawn for every view or turned off."
-      - "The method must be one the key accepts, and a batch must hold at least two images, the losses comparing the images of a batch with each other."
-      - "The grouped batches, which fill a batch with blocks of images sharing a camera as hard negatives, the layers of the head, and the numbers of neighbours and of reference images per class are checked the same way."
+      - "Last topic, the launch: the self-supervised checks run after the common ones, and every mistake is listed before the run stops: here the launch file, given {{self_supervised.checks.error_count:words}} mistakes."
+      - "The augmentation must be on, since its types draw the views, and the random crop must be drawn for every view."
+      - "The evaluation needs at least one neighbour, and a batch at least two images, the targets of the teacher comparing the images of a batch with each other."
+      - "The grouped batches, which fill a batch with blocks of images sharing a camera, the layers of the heads and the reference images per class are checked the same way, and so is what the method requires from the backbone and the optimizer, in the third chapter."
 
   - kind: html
     page: diagram
-    title: "The run name"
+    title: "Topic 4 of 4 · The run name"
     code_reference: "vision_training/configuration_processing/run_name.py · build_self_supervised_sections"
+    # Position of the topic in the agenda
+    literal_numbers: ["4"]
     elements:
-      - {type: text, position: [148, 110], font: code_text, segments: [{text: "SSL", highlight: [0]}, {text: "_", colour: dim}, {text: "IN-KAR-{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#Data.image_settings.size}}_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128", dim: [1, 2]}, {text: "_", colour: dim}, {text: "PAVG.{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[0]}}.{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[1]}}-PBN", highlight: [1]}, {text: "_", colour: dim}, {text: "SIMCLR-T{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.simclr.temperature}}", highlight: [1]}]}
-      - {type: box, box: [60, 230, 470, 430], text: "SSL\n\ntask: self_supervised\nno class count:\nno label is trained", font: diagram_small, outline: violet, highlight: [0]}
-      - {type: box, box: [560, 230, 1030, 430], text: "PAVG.{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[0]}}.{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[1]}}-PBN\n\naverage pooling,\nlayers {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[0]}} then {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.fully_connected[1]}},\nbatch normalization", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
-      - {type: box, box: [1120, 230, 1700, 430], text: "SIMCLR-T{{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.simclr.temperature}}\n\nSimCLR, temperature {{config:tutorials/run_configurations/self_supervised_synthetic_shapes_tutorial.yaml#ProjectionHead.simclr.temperature}}\nor BT-OD<weight>\nfor Barlow Twins", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
-      - {type: arrow, points: [[230, 130], [260, 225]], colour: dim}
-      - {type: arrow, points: [[1140, 130], [800, 225]], colour: dim, appear: 1}
-      - {type: arrow, points: [[1450, 130], [1410, 225]], colour: dim, appear: 1}
-      - {type: box, box: [130, 520, 1630, 700], text: "No token: the views, the batch size, the learning rate, the grouped batches\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 2, highlight: [2]}
+      # The name a run of the launch file gets, on two lines, its sections read from the run name functions
+      # (ssl_sources.py: describe_launch_settings)
+      - {type: text, position: [60, 50], font: code_text, segments: [{text: "{{self_supervised.launch.name.task}}", highlight: [0]}, {text: "_", colour: dim}, {text: "{{self_supervised.launch.name.input}}_{{self_supervised.launch.name.backbone}}", dim: [1, 2, 3]}, {text: "_", colour: dim}]}
+      - {type: text, position: [560, 120], font: code_text, segments: [{text: "{{self_supervised.launch.name.heads}}", highlight: [1]}, {text: "_", colour: dim}, {text: "{{self_supervised.launch.name.method}}", highlight: [1]}, {text: "_", colour: dim}, {text: "{{self_supervised.launch.name.optimizer}}", highlight: [2]}]}
+      - {type: box, box: [60, 250, 470, 450], text: "{{self_supervised.launch.name.task}}\n\ntask: self_supervised\nno class count:\nno label is trained", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [560, 250, 1030, 450], text: "{{self_supervised.launch.name.heads}}\n\naverage pooling,\nthe layers of the heads,\nthen PLN when layer normalized", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [1120, 250, 1700, 450], text: "{{self_supervised.launch.name.method}}\n\nDINO, K: {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes\nL: {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_local_views}} local views of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.local_view_size}} pixels", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[90, 85], [200, 245]], colour: dim}
+      - {type: arrow, points: [[700, 155], [760, 245]], colour: dim, appear: 1}
+      - {type: arrow, points: [[1060, 155], [1330, 245]], colour: dim, appear: 1}
+      - {type: box, box: [130, 520, 1630, 700], text: "No token: the views, the batch size, the learning rate, the grouped batches, the Gram anchoring\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
     narration:
-      - "The run name starts with SSL, followed by the input and backbone tokens of every task; it has no class count, since the training reads no label."
-      - "The head gives P with the pooling and the layer sizes, then PBN for its batch normalization; the method gives SIMCLR with its temperature, or BT with its off-diagonal weight."
-      - "Say you relaunch with stronger views or larger batches: the views, the batch size, the learning rate and the grouped batches leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set."
+      - "Still on the launch: the run name starts with SSL, followed by the input and backbone tokens of every task; it has no class count, since the training reads no label."
+      - "The heads give P with the pooling and the layer sizes, followed by PLN when their hidden layers are layer normalized; the method gives DINO, then K with its prototypes and L with its local views and their size."
+      - "The optimizer section closes the name, as in every task."
+      - "Say you relaunch with stronger views or larger batches: the views, the batch size, the learning rate, the grouped batches and the Gram anchoring leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set. That closes the last topic."
 
   - kind: summary
     title: "Recap"
+    # The two global views of an image
+    literal_numbers: ["two"]
     items:
       - {text: "Pre-train the backbone on unlabelled images, transfer it with Backbone.pretrained", sentences: [0]}
       - {text: "Labels only serve the k-NN evaluation; unmapped images get {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}", sentences: [1]}
-      - {text: "ProjectionHead: pooling to the representation, layers to the embedding", sentences: [2]}
-      - {text: "simclr (temperature) or barlow_twins (off-diagonal weight)", sentences: [3]}
-      - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}} in the image window", sentences: [4]}
-      - {text: "Solarize and black-out on the second view only", sentences: [5]}
+      - {text: "ProjectionHead: pooling to the representation, layers of the prototype heads", sentences: [2]}
+      - {text: "No run of a real size yet: figures from the code and the launch file", sentences: [3]}
+      - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}}", sentences: [4]}
+      - {text: "Solarize and black-out on the second global view only", sentences: [5]}
       - {text: "No token for the views, batch or learning rate: set run_name_suffix", sentences: [6]}
     narration:
       - "To recap: the task pre-trains the backbone on images without labels, and another task starts from it through the pre-trained settings of its backbone section."
       - "The labels only serve the nearest neighbour evaluation; an image without a mapped category gets the ignored label and is trained on like the others."
-      - "The projection head pools the last map into the representation, the vector that is evaluated and transferred, and its layers map it to the embedding the loss compares."
-      - "The method key switches between SimCLR, set by its temperature, and Barlow Twins, set by its off-diagonal weight, both settings being checked whatever the method; its third value, DINO, has the last chapters of the series."
-      - "The data augmentation section draws the views and must be on, and the random crop, when activated, stays at a probability of one, drawn inside the window of the image: it is the main difference between the views."
-      - "Solarization and black-out are drawn for the second view only, as in the asymmetric views of Barlow Twins."
+      - "The projection head section pools the last map into the representation, the vector that is evaluated and transferred, and sets the layers of the prototype heads, which serve the loss alone."
+      - "No run of a real size exists yet for the task, so the figures of this series come from the code and from the launch file."
+      - "The data augmentation section draws the views and must be on, and the random crop is activated at a probability of one, since it cuts every view inside the window of its image."
+      - "Solarization and black-out are drawn for the second global view only, so that the two global views of an image never share them."
       - "The views, the batch size and the learning rate leave no run name token, so a relaunch with stronger views resumes the previous folder unless a run name suffix is set."
-      - "The next chapter follows the views through the network to the InfoNCE and Barlow Twins losses, and reads the training curves of the run."
+      - "The next chapter judges a checkpoint without a classifier, then exports and transfers its backbone."

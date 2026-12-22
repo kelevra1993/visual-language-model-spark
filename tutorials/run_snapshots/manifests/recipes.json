@@ -231,41 +231,8 @@
       "source_kind": "run",
       "source_path": "tutorials/M2M_IN-KAR-256_SE-RES-BN-B1x16.2x16.2x16.4x32.5x32.5x32-PT_T50_LSTM2x96-BI_HFLAT.96.96-HLN-CWB_MC71/training_configuration.yaml",
       "source_sha256": "031c13bdd3d675a38190d81f7d423c2885aedac5c1527e5cd7e56aba4f2ec947"
-    },
-    {
-      "options": {},
-      "reduction": "copy",
-      "snapshot_bytes": 18560,
-      "snapshot_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration.yaml",
-      "snapshot_sha256": "2f8b0d43ed6ddfc6c67048ccba4371cbdad249724b95c0b694c2643d305e317b",
-      "source_bytes": 15842,
-      "source_kind": "run",
-      "source_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration.yaml",
-      "source_sha256": "f46bae605189061a4202b5b89c3abe51c120109953f3ccfe931937ad3e096fda"
-    },
-    {
-      "options": {},
-      "reduction": "copy",
-      "snapshot_bytes": 15568,
-      "snapshot_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration_until_iteration_10000.yaml",
-      "snapshot_sha256": "5fb6e98b3a2b234f34ed20833ffc6c39336f4980d17efdb3983dd44e151c2fda",
-      "source_bytes": 15568,
-      "source_kind": "run",
-      "source_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration_until_iteration_10000.yaml",
-      "source_sha256": "5fb6e98b3a2b234f34ed20833ffc6c39336f4980d17efdb3983dd44e151c2fda"
-    },
-    {
-      "options": {},
-      "reduction": "copy",
-      "snapshot_bytes": 15612,
-      "snapshot_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration_until_iteration_2000.yaml",
-      "snapshot_sha256": "50fbc4a1c636018bc09593c35493dacf94c81b4209dafa86409afc189066d14e",
-      "source_bytes": 15612,
-      "source_kind": "run",
-      "source_path": "tutorials/SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_SIMCLR-T0.2/training_configuration_until_iteration_2000.yaml",
-      "source_sha256": "50fbc4a1c636018bc09593c35493dacf94c81b4209dafa86409afc189066d14e"
     }
   ],
   "series": "recipes",
-  "snapshot_bytes": 413280
+  "snapshot_bytes": 401717
 }

@@ -20,7 +20,7 @@ right tool, how they differ and what they share), a foundations series covers wh
 and a first run, the configuration and the training loop, the data pipeline, the backbone, the optimization, the
 evaluation and the deployment), then one series per task covers its data, model, targets, losses, evaluation outputs
 and pitfalls, and a deployment series covers the export and its checks, the serving with Triton and the serving
-benchmark: 13 series of 41 chapters in all, in the order of `storyboards/series.yaml`.
+benchmark: 13 series of 40 chapters in all, in the order of `storyboards/series.yaml`.
 
 The videos are not stored in the repository: everything needed to rebuild them is. The builder is the private
 repository [tutorial-video-builder](https://github.com/kelevra1993/tutorial-video-builder), installed in the environment
@@ -169,7 +169,7 @@ screen, once its placeholders are removed.
 | A number of a run | `{{<series>.<fact>}}`, a fact written by the figure script of the series |
 | A rate written as the reports write it | the `percent` format for a rate between 0 and 1 (`{{<series>.<fact>:percent}}`, "94.03 %"), `percent_label` for a round setting such as a target precision ("99 %"), `points` for the difference of two rates ("+0.52 points") |
 | A number said in words | any of the above with the `words` format: `{{config:...#Temporal.number_layers:words}}` |
-| A number of the method, not a setting | listed in `literal_numbers` of the scene, or of the storyboard ("two" views of SimCLR) |
+| A number of the method, not a setting | listed in `literal_numbers` of the scene, or of the storyboard ("two" global views of an image) |
 | A worked example with made-up values | the scene marked `example: true` |
 
 - In a narration sentence, a placeholder prints two decimals at most (`.2f`, `.1%`, `.2%`, `percent`, `percent_label`, `points`), so that a re-evaluated run moving by 0.0002 changes no spoken sentence; a value whose point needs more is listed in `exact_facts` of the scene, with a comment saying why. The texts shown on screen keep every decimal.

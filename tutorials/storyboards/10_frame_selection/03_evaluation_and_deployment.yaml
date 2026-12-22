@@ -201,4 +201,4 @@ scenes:
       - "With save predictions on, the selections file gives one row per sequence and wanted class, with the true frames, their probabilities and ranks, and the picks of both decodings."
       - "The export writes the network, a Python decoder run on the CPU with a copy of the decoding file, and the ensemble chaining them, the model the clients query, all installed together or not at all."
       - "The decoder reads the thresholds of the evaluation of the exported iteration and weights; without one, every threshold is zero and no pick is ever flagged, so evaluate before exporting."
-      - "The next series, self-supervised learning, trains the backbone without labels from two views of every image: SimCLR and Barlow Twins, the projection head, and the nearest neighbor evaluation."
+      - "The next series, self-supervised learning, trains the backbone without labels from views of every image: a student network and its teacher, the nearest neighbor evaluation, and the transfer to the other tasks."

@@ -1,4 +1,4 @@
-# Self-supervised learning, chapter 5: the DINO method, second of three chapters. The positions of the final map
+# Self-supervised learning, chapter 4: the DINO method, second of three chapters. The positions of the final map
 # hidden from the student (token masks in blocks, the mask token entering at the first attention block) and the iBOT
 # loss on them, the KoLeo loss spreading the image tokens (worked on two made-up batches), the weights of the four
 # losses, the optimizer step of the method (gradient clipping per group, prototypes frozen during the first
@@ -6,12 +6,12 @@
 # of narrated videos: an agenda, a marker "Topic n of 4" in every title, every topic announced and closed.
 # Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the
 # figures named figures:self_supervised/dino/... and the facts self_supervised.dino.* are made by
-# tutorials/figures/self_supervised/dino_figures.py from the code and the DINO launch file, without a trained run.
+# tutorials/figures/self_supervised/dino_figures.py from the code and the launch file of the task, without a trained run.
 series: self_supervised
 series_title: "Self-Supervised Learning (SSL)"
-chapter: 5
+chapter: 4
 title: "Hidden patches and the training step"
-output_name: self_supervised_05_hidden_patches
+output_name: self_supervised_04_hidden_patches
 pace: 1.0
 voice: {name: af_heart, language: en-us}
 figures: [self_supervised]
@@ -24,7 +24,7 @@ references:
   - "vision_training/losses/self_supervised_losses.py · compute_koleo_loss"
   - "vision_training/trainers/dino_schedules.py · compute_dino_loss_weights"
   - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.apply_optimizer_step"
-  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.run_dino_forward_pass"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.forward_pass"
   - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.compute_dino_losses"
   - "documentation/reference/metrics_reference.md"
   - "documentation/improving_grade.md"
@@ -32,9 +32,9 @@ scenes:
   - kind: title_card
     heading: "Hidden patches and the training step"
     subheading: "DINO: iBOT, KoLeo, the weights of the losses and the optimizer step"
-    footnote: "Self-Supervised Learning (SSL) · chapter 5"
+    footnote: "Self-Supervised Learning (SSL) · chapter 4"
     # The number of the chapter in the footnote, and the four losses of the method
-    literal_numbers: ["5", "four"]
+    literal_numbers: ["4", "four"]
     narration:
       - "The DINO loss of the previous chapter works on one token per view, the image token. This chapter adds what the method asks of the single positions of the final map, then follows a training step to its end."
       - "It covers the hidden patches with their iBOT loss, the KoLeo loss, the weights of the four losses with the optimizer step, and how to read a DINO run."
@@ -117,11 +117,11 @@ scenes:
     literal_numbers: ["1", "4"]
     elements:
       # A global view through the convolution blocks, the mask enlarged to the first attention block, the final map
-      - {type: cuboid, box: [40, 150, 200, 310], depth: 18, fill: blue, label: "global view\n[{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Backbone.input_channels}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Data.image_settings.size}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Data.image_settings.size}}]"}
+      - {type: cuboid, box: [40, 150, 200, 310], depth: 18, fill: blue, label: "global view\n[{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Backbone.input_channels}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}}]"}
       - {type: arrow, points: [[240, 230], [320, 230]], colour: dim}
       - {type: box, box: [330, 150, 620, 310], text: "convolution blocks\nread the whole view", font: diagram_small, outline: blue, highlight: [0]}
       - {type: arrow, points: [[630, 230], [710, 230]], colour: dim, appear: 1}
-      - {type: box, box: [720, 110, 1150, 350], text: "attention blocks, from block {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Backbone.modules.attention_starting_block}}\nmap of {{self_supervised.dino.masks.block_grid_size}} × {{self_supervised.dino.masks.block_grid_size}} positions\nhidden positions ← mask token", font: diagram_small, outline: magenta, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [720, 110, 1150, 350], text: "attention blocks, from block {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Backbone.modules.attention_starting_block}}\nmap of {{self_supervised.dino.masks.block_grid_size}} × {{self_supervised.dino.masks.block_grid_size}} positions\nhidden positions ← mask token", font: diagram_small, outline: magenta, appear: 1, highlight: [1, 2]}
       - {type: arrow, points: [[1160, 230], [1240, 230]], colour: dim, appear: 1}
       - {type: cuboid, box: [1260, 180, 1360, 280], depth: 50, fill: aqua, label: "final map\n[{{self_supervised.dino.patch_channels}}, {{self_supervised.dino.global_grid_size}}, {{self_supervised.dino.global_grid_size}}]", appear: 1}
       - {type: arrow, points: [[1440, 230], [1510, 230]], colour: dim, appear: 1}
@@ -133,7 +133,7 @@ scenes:
       - {type: box, box: [1340, 450, 1740, 680], text: "the teacher sees\nthe same views\nwithout any mask", font: diagram_small, outline: violet, appear: 4, highlight: [4]}
     narration:
       - "Still on the hidden patches: a position is not hidden in the image. The convolution blocks of the backbone read the whole view."
-      - "At the first attention block, block {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Backbone.modules.attention_starting_block:words}} in the launch file, the mask drawn on the final map is enlarged to the map of that block, {{self_supervised.dino.masks.block_grid_size}} positions a side: one hidden position covers {{self_supervised.dino.masks.block_positions_per_token:words}} of its positions."
+      - "At the first attention block, block {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Backbone.modules.attention_starting_block:words}} in the launch file, the mask drawn on the final map is enlarged to the map of that block, {{self_supervised.dino.masks.block_grid_size}} positions a side: one hidden position covers {{self_supervised.dino.masks.block_positions_per_token:words}} of its positions."
       - "There, the hidden positions lose their vector for the mask token, one learned vector of {{self_supervised.dino.mask_token_channels}} values, a parameter of the model trained with the backbone. This is why the launch requires attention blocks."
       - "It also differs from a vision transformer: the convolutions before the mask have already mixed neighbouring pixels, so a hidden position leaks into its neighbours more than a hidden patch does."
       - "The teacher sees the same global views without any mask."
@@ -213,7 +213,7 @@ scenes:
       - {type: box, box: [40, 530, 1740, 690], text: "not settings: compute_dino_loss_weights derives them from the number of local views\nthe tracked losses are written before their weights", font: diagram_small, outline: yellow, appear: 4, highlight: [0, 4]}
     narration:
       - "Third topic: the training step, starting with its total loss. It is a weighted sum of the four losses, and the weights are not settings: compute dino loss weights derives them."
-      - "The two DINO losses share a weight of one in proportion to their pairs of views: {{self_supervised.dino.weights.global_pair_count:words}} pairs between the global views and {{self_supervised.dino.weights.local_pair_count:words}} between a local and a global view, so {{self_supervised.dino.weights.dino_global_loss:.2f}} and {{self_supervised.dino.weights.dino_local_loss:.2f}} with {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_local_views:words}} local views."
+      - "The two DINO losses share a weight of one in proportion to their pairs of views: {{self_supervised.dino.weights.global_pair_count:words}} pairs between the global views and {{self_supervised.dino.weights.local_pair_count:words}} between a local and a global view, so {{self_supervised.dino.weights.dino_global_loss:.2f}} and {{self_supervised.dino.weights.dino_local_loss:.2f}} with {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_local_views:words}} local views."
       - "Most of the image-level signal therefore comes from the local views."
       - "The iBOT loss weighs {{constant:vision_training/trainers/dino_schedules.py#IBOT_LOSS_WEIGHT}}, and the KoLeo loss {{constant:vision_training/trainers/dino_schedules.py#KOLEO_LOSS_WEIGHT}} per global view, {{self_supervised.dino.weights.koleo_loss}} in all: the weights of DINOv2."
       - "The losses a run tracks are written before their weights, so their curves compare directly with the reference values of the last topic."
@@ -233,15 +233,15 @@ scenes:
       - {match: "if iteration > self.dino_configuration", sentences: [2]}
       - {match: "self.frozen_prototype_weights = \\[parameter.detach|parameter.copy_\\(starting_value\\)", sentences: [3]}
     narration:
-      - "Still on the step: the optimizer step of a DINO run differs from the other methods in two ways. First, the gradients are clipped to a norm of {{constant:vision_training/trainers/dino_schedules.py#GRADIENT_CLIPPING_NORM}}."
+      - "Still on the step: the optimizer step of this task differs from the step of the other tasks in two ways. First, the gradients are clipped to a norm of {{constant:vision_training/trainers/dino_schedules.py#GRADIENT_CLIPPING_NORM}}."
       - "The clipping is done per group, {{self_supervised.dino.clipping_group_count:words}} groups: the backbone with its mask token, the DINO head, and the iBOT head. A burst of gradient in one head does not shrink the gradients of the backbone."
-      - "Second, the prototypes do not move during the first iterations, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.prototype_freeze_iterations:,}} in the launch file: the layers below first learn to place the views among fixed prototypes."
+      - "Second, the prototypes do not move during the first iterations, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.prototype_freeze_iterations:,}} in the launch file: the layers below first learn to place the views among fixed prototypes."
       - "Their starting values are copied once and put back after every step. The official code sets the learning rate of that layer to zero instead; here the optimizer is left as it is."
 
   - kind: html
     page: diagram
     title: "Topic 3 of 4 · One step, from end to end"
-    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.run_dino_forward_pass"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.forward_pass"
     # Position of the topic in the agenda, and the four losses
     literal_numbers: ["3", "4", "four"]
     elements:
@@ -268,44 +268,44 @@ scenes:
   - kind: html
     page: diagram
     title: "Topic 4 of 4 · The metrics of a DINO run"
-    code_reference: "vision_training/trainers/self_supervised_trainer.py · METHOD_TRACKED_METRICS"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · TRACKED_METRICS"
     # Position of the topic in the agenda, and losses going below zero
     literal_numbers: ["4", "zero"]
     elements:
-      # Display names of the tracked metrics, read from METHOD_TRACKED_METRICS (dino_figures.py)
+      # Display names of the tracked metrics, read from TRACKED_METRICS (dino_figures.py)
       - {type: box, box: [40, 40, 560, 190], text: "{{self_supervised.dino.tracked_metric_names[1]}}\n{{self_supervised.dino.tracked_metric_names[2]}}", font: diagram_small, outline: blue, highlight: [1, 2]}
-      - {type: box, box: [600, 40, 1740, 190], text: "read against ln({{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes) = {{self_supervised.dino.uniform_loss:.2f}}, the loss of a uniform prediction\na loss rising back to it: a collapse", font: diagram_small, outline: border, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [600, 40, 1740, 190], text: "read against ln({{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes) = {{self_supervised.dino.uniform_loss:.2f}}, the loss of a uniform prediction\na loss rising back to it: a collapse", font: diagram_small, outline: border, appear: 1, highlight: [1, 2]}
       - {type: box, box: [40, 220, 560, 350], text: "{{self_supervised.dino.tracked_metric_names[3]}}", font: diagram_small, outline: violet, appear: 3, highlight: [3]}
       - {type: box, box: [600, 220, 1740, 350], text: "starts near half of the DINO losses:\nhalf of the global views hide nothing", font: diagram_small, outline: border, appear: 3, highlight: [3]}
       - {type: box, box: [40, 380, 560, 510], text: "{{self_supervised.dino.tracked_metric_names[4]}}", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
       - {type: box, box: [600, 380, 1740, 510], text: "falls, below zero too,\nwhile the image tokens of a batch move apart", font: diagram_small, outline: border, appear: 3, highlight: [3]}
       - {type: box, box: [40, 540, 560, 670], text: "{{self_supervised.dino.tracked_metric_names[5]}}", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
-      - {type: box, box: [600, 540, 1740, 670], text: "the collapse signal of the other methods,\non the image tokens of the first global views", font: diagram_small, outline: border, appear: 4, highlight: [4]}
+      - {type: box, box: [600, 540, 1740, 670], text: "the collapse signal of the training curves,\non the image tokens of the first global views", font: diagram_small, outline: border, appear: 4, highlight: [4]}
     narration:
       - "Last topic: reading a DINO run. Say your run has trained for an hour and you open its curves: it tracks the total loss and these metrics, every loss before its weight."
       - "Both DINO losses are read against the logarithm of the number of prototypes, {{self_supervised.dino.uniform_loss:.2f}} here, their value for a uniform prediction. On the verification runs of the design document they stayed near it at first, then fell."
       - "The targets being balanced by Sinkhorn-Knopp, a collapse onto one prototype shows as a loss rising back to that value, not as a falling one."
       - "The iBOT loss starts near half of the DINO losses, and the KoLeo loss falls, below zero too, while the image tokens of a batch move apart."
-      - "The image token standard deviation is the collapse signal of the other methods, computed on the image tokens of the first global views: it should not fall towards zero."
+      - "The image token standard deviation is the collapse signal of the training curves, computed on the image tokens of the first global views: it should not fall towards zero."
 
   - kind: html
     page: diagram
     title: "Topic 4 of 4 · Judging the backbone"
     code_reference: "documentation/improving_grade.md"
-    # Position of the topic in the agenda, and chapter 3 of the series
-    literal_numbers: ["4", "three", "3"]
+    # Position of the topic in the agenda, and chapter 2 of the series
+    literal_numbers: ["4", "two", "2"]
     elements:
-      - {type: box, box: [40, 60, 840, 250], text: "evaluation of chapter 3, unchanged:\nk-NN accuracy and view retrieval\non the backbone", font: diagram_small, outline: blue, highlight: [0, 1]}
+      - {type: box, box: [40, 60, 840, 250], text: "evaluation of chapter 2:\nk-NN accuracy and effective rank\non the backbone", font: diagram_small, outline: blue, highlight: [0, 1]}
       - {type: box, box: [900, 60, 1300, 250], text: "Test\nthe student", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
       - {type: box, box: [1340, 60, 1740, 250], text: "Test_EMA\nthe teacher:\nthe curve to follow", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 330, 840, 600], text: "measured so far: short CPU runs on small images\nlosses falling\nk-NN accuracy at the level of an untrained model,\nas for a SimCLR run of the same size", font: diagram_small, outline: red, appear: 3, highlight: [3, 4]}
+      - {type: box, box: [40, 330, 840, 600], text: "measured so far: short CPU runs on small images\nlosses falling\nk-NN accuracy at the level of an untrained model:\nthe data set is too small to tell", font: diagram_small, outline: red, appear: 3, highlight: [3, 4]}
       - {type: box, box: [900, 330, 1740, 600], text: "falling losses: the method trains\ngood features: only the evaluation\nof a run of a real size will tell", font: diagram_small, outline: yellow, appear: 5, highlight: [5]}
     narration:
       - "Still on reading a run: the losses of a self-supervised run do not say whether the features are good."
-      - "The evaluation does, and it is the one of chapter three, unchanged: the nearest neighbour accuracy and the view retrieval, on the backbone alone."
+      - "The evaluation does, and it is the one of chapter two: the nearest neighbour accuracy and the effective rank, on the backbone alone."
       - "It scores the student as Test and the teacher as Test EMA. The teacher is the model another task loads first, so Test EMA is the curve to follow."
       - "One caution on what has been measured so far: the method was verified on short CPU runs with small images."
-      - "Their losses fell, but their nearest neighbour accuracy stayed at the level of an untrained model, as it did for a SimCLR run of the same size."
+      - "Their losses fell, but their nearest neighbour accuracy stayed at the level of an untrained model, the data set of these runs being too small to tell."
       - "So falling losses tell you the method trains, nothing more: a run of a real size on the GPU has not been made yet, and its curves will join this series once it exists. That closes the last topic."
 
   - kind: summary

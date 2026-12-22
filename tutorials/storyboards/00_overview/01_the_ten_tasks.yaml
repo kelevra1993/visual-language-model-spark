@@ -75,7 +75,7 @@ scenes:
   - kind: html
     page: diagram
     title: "Self-supervised: learning without labels"
-    # The million images of the situation, and the two views of every image the self-supervised methods compare
+    # The million images of the situation, and the two views of the image shown among those the task draws
     literal_numbers: [million, two, "1", "2"]
     elements:
       - {type: image, path: "figures:foundations/augmentation_examples/random_crop.png", crop: "{{foundations.augmentation_examples.random_crop.image_1.original_box}}", box: [20, 250, 260, 490], caption: "one image, no label"}
@@ -87,11 +87,11 @@ scenes:
       - {type: arrow, points: [[590, 560], [720, 440]], colour: violet}
       - {type: box, box: [730, 280, 1010, 460], text: "same\nbackbone", font: diagram_bold, outline: violet}
       - {type: arrow, points: [[1020, 370], [1110, 370]], colour: violet}
-      - {type: box, box: [1120, 280, 1400, 460], text: "both views\npulled to the\nsame embedding", font: diagram_small, outline: violet, highlight: [0]}
+      - {type: box, box: [1120, 280, 1400, 460], text: "the views of\none image\ndescribed alike", font: diagram_small, outline: violet, highlight: [0]}
       - {type: arrow, points: [[1410, 370], [1490, 370]], colour: aqua, appear: 1}
       - {type: box, box: [1500, 250, 1740, 490], text: "pre-trained\nweights for\nevery other\ntask", font: diagram_small, outline: aqua, appear: 1, highlight: [1]}
     narration:
-      - "Finally, picture a million images and no time to label them: the self-supervised task makes two random views of every image and trains the backbone so that both views give the same embedding."
+      - "Finally, picture a million images and no time to label them: the self-supervised task draws random views of every image, two of them shown here, and trains the backbone to describe the views of one image the same way."
       - "No label is needed, and the backbone it learns can be the starting point of any other task, which then begins from learnt features instead of random weights."
 
   - kind: html

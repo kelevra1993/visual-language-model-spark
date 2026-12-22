@@ -41,7 +41,7 @@ series:
     description: "The frames of every wanted class in a sequence: the selection problem, the Hungarian and greedy decoding, the ranking and selection metrics."
   - name: self_supervised
     title: "Self-Supervised Learning (SSL)"
-    description: "A backbone learnt without labels from views of every image: SimCLR and Barlow Twins, the projection head, the k-NN evaluation and the transfer to the other tasks, then DINO with its hidden patches and its Gram anchoring."
+    description: "A backbone learnt without labels from views of every image: the task with its views and its launch, the k-NN evaluation and the transfer to the other tasks, then DINO with its student and teacher, its hidden patches and its Gram anchoring."
   - name: deployment
     title: "Export And Deployment"
     description: "From a checkpoint to a served model: the export and its checks against the eager model, the Triton configuration and the input contract, serving with Triton, and what the serving benchmark measured and decided."

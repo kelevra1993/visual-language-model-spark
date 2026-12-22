@@ -127,7 +127,7 @@ scenes:
     narration:
       - "The strengths of the types are fixed in the code, so that a configuration file only switches the types on and sets their probabilities."
       - "The supervised tasks take slight changes that keep every object recognisable: the crop keeps {{foundations.data.supervised_strengths.crop_side_minimum:percent_label}} or more of each side, the brightness moves by up to {{foundations.data.supervised_strengths.brightness_maximum_delta:words}} levels, and the noise has a standard deviation of {{foundations.data.supervised_strengths.noise_standard_deviation:words}} levels."
-      - "The self-supervised task takes stronger strengths of its own, the views of SimCLR toned down for the images of the project, and every augmenter takes the set of its task."
+      - "The self-supervised task takes stronger strengths of its own, the usual views of self-supervised trainings toned down for the images of the project, and every augmenter takes the set of its task."
 
   - kind: html
     page: 01_foundations/augmentation_draw

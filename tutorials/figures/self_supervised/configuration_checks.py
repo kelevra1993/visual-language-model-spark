@@ -1,17 +1,17 @@
 """
 Listings of the configuration checks of the self-supervised series of the tutorial videos, made by
-tutorials/figures/self_supervised/figures.py: the saved configuration of the SimCLR run is written again with the
-mistakes of a listing of CHECK_LISTINGS (for chapter 1, the augmentation turned off, the crop of the views at a
-probability of 0.5, an unknown method and a batch of one image; for chapter 4, the method alone switched to "dino"),
-loaded by load_experiment_configuration of the repository, and the red block its checks print before the launch stops
-is kept, its colours removed and its long lines wrapped to the width of the scene, as the listing of a checks scene:
-the real messages of the current code, not a copy that could drift from it. For a run read from the run snapshots,
-the file written keeps the dataset paths the run saved, and the checks read a copy pointing at the dataset files
-committed in the snapshots (its label mapping file), so that the listing and the file stay those of a build from the
-real run.
+tutorials/figures/self_supervised/figures.py: the launch file of the task is written again with the mistakes of a
+listing of CHECK_LISTINGS (for chapter 1, the augmentation turned off, the crop of the views at a probability of 0.5,
+a batch of one image and no neighbour for the evaluation; for chapter 3, what the DINO method needs taken away: the
+moving average off, no attention block and batch-normalized heads), loaded by load_experiment_configuration of the
+repository, and the red block its checks print before the launch stops is kept, its colours removed and its long lines
+wrapped to the width of the scene, as the listing of a checks scene: the real messages of the current code, not a copy
+that could drift from it. The checked file points at the dataset files committed in the run snapshots (its label
+mapping file), so that no dataset of the machine is read.
 """
 
 import contextlib
+import copy
 import io
 import re
 import tempfile
@@ -22,22 +22,24 @@ import yaml
 from pathlib import Path
 from typing import Any, Dict
 
-from tutorials.figures.figure_utilities import is_snapshot_folder, read_run_configuration
-from vision_training.configuration_processing.configuration_loader import (load_configuration,
-                                                                         load_experiment_configuration)
+from tutorials.figures.figure_utilities import remap_recorded_dataset_paths, replace_recorded_placeholders
+from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 
 # Listings of the checks scenes, by the name of their file in listings/: the name of the configuration written with
 # the mistakes, shown in the title of the printed block, the fact counting its errors, and the mistakes, the dotted
-# keys of the saved configuration of the SimCLR run with the values written in their place
+# keys of the launch file with the values written in their place
 CHECK_LISTINGS = {
     "configuration_checks": {
         "file_name": "configuration_wrong.yaml", "fact_name": "checks.error_count",
         "mistakes": {"Data.data_augmentation.activated": False,
                      "Data.data_augmentation.types.random_crop.probability": 0.5,
-                     "ProjectionHead.method": "byol", "ExperimentConfiguration.batch_size": 1}},
+                     "ExperimentConfiguration.batch_size": 1,
+                     "ExperimentConfiguration.evaluation.number_neighbours": 0}},
     "dino_configuration_checks": {
-        "file_name": "configuration_switched_to_dino.yaml", "fact_name": "checks.dino_error_count",
-        "mistakes": {"ProjectionHead.method": "dino"}}}
+        "file_name": "configuration_without_requirements.yaml", "fact_name": "checks.dino_error_count",
+        "mistakes": {"Optimization.exponential_moving_average.activated": False,
+                     "Backbone.modules.attention_starting_block": None,
+                     "ProjectionHead.fully_connected_normalization": "batch"}}}
 
 # Width of the lines of the listing, in characters of the monospace font of the scene
 LISTING_WIDTH = 104
@@ -48,41 +50,42 @@ ESCAPE_SEQUENCE_PATTERN = re.compile(pattern=r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\
 
 def write_wrong_configuration(configuration: Dict[str, Any], output_path: Path, mistakes: Dict[str, Any]) -> None:
     """
-    Writes the saved configuration of the run with the mistakes of a checks listing, which the self-supervised checks
-    refuse: for instance the data augmentation turned off, or the method switched to "dino" on a file made for SimCLR.
+    Writes the launch file of the task with the mistakes of a checks listing, which the self-supervised checks refuse:
+    for instance the data augmentation turned off, or the moving average of the weights, the teacher of the method,
+    turned off.
 
     Args:
-        configuration (Dict[str, Any]): The saved configuration of the self-supervised run, changed in place.
+        configuration (Dict[str, Any]): The configuration of the launch file, changed in place.
         output_path (Path): The YAML file written, its folder created if missing.
         mistakes (Dict[str, Any]): The dotted keys of the configuration with the values written in their place.
 
     Raises:
-        KeyError: If a mistake names a key the saved configuration does not hold.
+        KeyError: If a mistake names a key the launch file does not hold.
     """
     for dotted_key, wrong_value in mistakes.items():
-        # Section holding the key, every part of the path having to exist in the saved configuration
+        # Section holding the key, every part of the path having to exist in the launch file
         *section_names, key = dotted_key.split(".")
         section = configuration
         for section_name in section_names:
             section = section[section_name]
         if key not in section:
-            raise KeyError(f"No key {dotted_key} in the saved configuration of the self-supervised run.")
+            raise KeyError(f"No key {dotted_key} in the launch file of the self-supervised task.")
         section[key] = wrong_value
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(data=yaml.safe_dump(data=configuration, sort_keys=False), encoding="utf-8")
 
 
-def make_check_listing(output_folder: Path, run_folder: Path, listing_name: str) -> Dict[str, Any]:
+def make_check_listing(output_folder: Path, configuration: Dict[str, Any], listing_name: str) -> Dict[str, Any]:
     """
-    Loads the configuration with the mistakes of a listing of CHECK_LISTINGS through the loader of every training and
+    Loads the launch file with the mistakes of a listing of CHECK_LISTINGS through the loader of every training and
     keeps what its checks print, as the listing listings/<listing name>.txt, every error message wrapped and its
     continuation lines indented.
 
     Args:
         output_folder (Path): The figures folder of the series.
-        run_folder (Path): The folder of the self-supervised run.
+        configuration (Dict[str, Any]): The configuration of the launch file, as it is written.
         listing_name (str): The name of the listing in CHECK_LISTINGS, "configuration_checks" for the checks scene of
-            chapter 1 or "dino_configuration_checks" for the launch requirements of the DINO method in chapter 4.
+            chapter 1 or "dino_configuration_checks" for the launch requirements of the DINO method in chapter 3.
 
     Returns:
         Dict[str, Any]: The number of errors listed, under the fact name of the listing (checks.error_count or
@@ -92,30 +95,25 @@ def make_check_listing(output_folder: Path, run_folder: Path, listing_name: str)
         ValueError: If the loader accepted the configuration, the checks having changed.
     """
     listing = CHECK_LISTINGS[listing_name]
-    # The configuration with mistakes, written with the dataset paths the run saved
-    configuration_path = output_folder / "checks" / listing["file_name"]
-    write_wrong_configuration(configuration=load_configuration(configuration_path=run_folder /
-                                                               "training_configuration.yaml"),
-                              output_path=configuration_path, mistakes=listing["mistakes"])
 
-    # The block printed by the loader before it stops the launch; a run read from the snapshots is checked from a copy
-    # whose dataset paths point at the committed dataset files, under the same file name in a temporary folder, so that
-    # the printed block names the same file and no dataset of the machine is read
+    # The block printed by the loader before it stops the launch, for a copy of the launch file whose placeholders
+    # take the recorded roots and whose dataset paths point at the committed dataset files, written with the mistakes
+    # in a temporary folder
+    checked_configuration = remap_recorded_dataset_paths(value=replace_recorded_placeholders(
+        value=copy.deepcopy(configuration)))
     printed_output = io.StringIO()
     stopped = False
     with tempfile.TemporaryDirectory() as temporary_folder:
-        checked_path = configuration_path
-        if is_snapshot_folder(folder=run_folder):
-            checked_path = Path(temporary_folder) / listing["file_name"]
-            write_wrong_configuration(configuration=read_run_configuration(run_folder=run_folder),
-                                      output_path=checked_path, mistakes=listing["mistakes"])
+        checked_path = Path(temporary_folder) / listing["file_name"]
+        write_wrong_configuration(configuration=checked_configuration, output_path=checked_path,
+                                  mistakes=listing["mistakes"])
         with contextlib.redirect_stdout(new_target=printed_output):
             try:
                 load_experiment_configuration(configuration_path=checked_path)
             except SystemExit:
                 stopped = True
     if not stopped:
-        raise ValueError(f"The configuration {configuration_path} with mistakes was accepted: update "
+        raise ValueError(f"The launch file with the mistakes of {listing_name} was accepted: update "
                          f"{Path(__file__).name} to the current checks.")
 
     # Colours removed, the separators kept as long as the title, and every message wrapped under its dash
