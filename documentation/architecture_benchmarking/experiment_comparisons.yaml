@@ -680,7 +680,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "0"
     title: Reference
-    plan_lines: "95-115"
+    plan_lines: "96-116"
     last_iteration: 10000
     compared_weights: ema
     arms:
