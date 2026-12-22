@@ -646,7 +646,7 @@ class SelfSupervisedTrainer(BaseTrainer):
         teacher_iteration = self.gram_configuration["teacher_iteration"]
         if teacher_iteration is not None:
             gram_teacher.load_state_dict(state_dict=self.read_teacher_backbone_state(iteration=teacher_iteration))
-        self.gram_teacher = gram_teacher.requires_grad_(False).eval()
+        self.gram_teacher = gram_teacher.requires_grad_(requires_grad=False).eval()
         self.gram_teacher_updates = 0
         source_iteration = self.last_stepped_iteration if teacher_iteration is None else teacher_iteration
         print_color(color="green", output=f"Gram Anchoring Starts : The Gram Teacher Is The Teacher Of Iteration "
@@ -764,7 +764,7 @@ class SelfSupervisedTrainer(BaseTrainer):
         gram_teacher_state = checkpoint[GRAM_TEACHER_STATE_KEY]
         gram_teacher = copy.deepcopy(self.exponential_moving_average.averaged_model.backbone)
         gram_teacher.load_state_dict(state_dict=gram_teacher_state["backbone_state"])
-        self.gram_teacher = gram_teacher.requires_grad_(False).eval()
+        self.gram_teacher = gram_teacher.requires_grad_(requires_grad=False).eval()
         self.gram_teacher_updates = int(gram_teacher_state["number_updates"])
 
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
