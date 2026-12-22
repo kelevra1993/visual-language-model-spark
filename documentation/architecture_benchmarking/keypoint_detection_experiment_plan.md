@@ -96,8 +96,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
-| `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; about 2.85 seconds per iteration over its first 223 iterations, while three other trainings shared the GPU |
-| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | not yet | After the user has seen the results of `run_1` |
+| `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; finished on 2026-12-22 at 09:19, after 10 h 42 min (about 2.8 seconds per iteration and 9 minutes per evaluated checkpoint, other trainings sharing the GPU). At 10,000: OKS mAP@[0.5:0.95] 91.91 % with the averaged weights (its score) and 90.77 % with the trained ones, mAP@0.95 79.19 %, PCK@0.05 96.03 %, mean keypoint error 2.68 pixels with the averaged weights |
+| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | 2026-12-22 15:27 | Launched once the video inference of the acquisition project had left the GPU; about 1.9 seconds per iteration over its first 140 iterations, one other training sharing the GPU |
 
 ## Not Planned
 
