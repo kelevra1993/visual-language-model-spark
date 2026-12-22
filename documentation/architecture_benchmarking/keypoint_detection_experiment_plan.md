@@ -12,6 +12,8 @@
   - [The Test Split](#the-test-split)
 - [Starting Values](#starting-values)
 - [Stages](#stages)
+- [The Stages](#the-stages)
+  - [Stage 0: Reference](#stage-0-reference)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -90,6 +92,26 @@ So that the order and the reason of every stage are seen at once, the table list
 
 The time of a pair, 640,000 training images and 20 evaluations of the test split per launch, is measured by stage 0 on the DGX Spark before the other stages are planned in time; stage 0b only evaluates saved checkpoints.
 
+## The Stages
+
+For a stage to be read without the git-ignored run folders, `keypoint_detection_results.csv` next to this plan is a copy of the `results.csv` of the launches (test OKS mAP@[0.5:0.95] at every evaluation, trained and averaged weights).
+
+### Stage 0: Reference
+
+Before any comparison, the pair of the starting values gives the score to beat. It ended on 2026-12-22 at 23:03:
+
+| Launch | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Trained weights | Test_EMA mAP@0.95 | Test_EMA PCK@0.05 | Test_EMA mean keypoint error |
+|---|---|---|---|---|---|
+| `run_1` | 91.91 % | 90.77 % | 79.19 % | 96.03 % | 2.68 pixels |
+| `run_2` | 92.26 % | 90.88 % | 79.01 % | 96.10 % | 2.57 pixels |
+| Pair | **92.08 %** | 90.82 % | 79.10 % | 96.06 % | 2.62 pixels |
+
+- **Noise:** the two launches are 0.35 points apart, so a later value closer than that to the best one is a tie (Strategy).
+- **Still rising:** the pair gained 0.58 points over the last 2,000 iterations.
+- **By object size:** the pair reads 90.63 % for the extra small objects, 96.32 % small, 94.14 % medium, 89.29 % large and 77.19 % extra large. The extra large objects are the weak point, which stage 3 (tag weights) addresses.
+- **Time:** 7 h 36 min for `run_2` with one other training on the GPU, 10 h 42 min for `run_1` with several.
+- **Memory:** a launch takes about 35 GiB of the Spark at its peak, 27 GiB of it on the GPU during the evaluation. Two launches at once would leave about 20 GiB while the ImageNet Tiny training runs, under the 25 GB to keep free, so the launches run one after the other until it ends.
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -97,7 +119,7 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
 | `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; finished on 2026-12-22 at 09:19, after 10 h 42 min (about 2.8 seconds per iteration and 9 minutes per evaluated checkpoint, other trainings sharing the GPU). At 10,000: OKS mAP@[0.5:0.95] 91.91 % with the averaged weights (its score) and 90.77 % with the trained ones, mAP@0.95 79.19 %, PCK@0.05 96.03 %, mean keypoint error 2.68 pixels with the averaged weights |
-| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | 2026-12-22 15:27 | Launched once the video inference of the acquisition project had left the GPU; about 1.9 seconds per iteration over its first 140 iterations, one other training sharing the GPU |
+| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | 2026-12-22 15:27 | Launched once the video inference of the acquisition project had left the GPU; finished on 2026-12-22 at 23:03, after 7 h 36 min (about 2 seconds per iteration, one other training sharing the GPU) |
 
 ## Not Planned
 
