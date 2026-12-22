@@ -17,6 +17,10 @@ from vision_training.configuration_processing.configuration_values import (check
                                                                            get_configuration_value, is_number)
 from vision_training.losses.self_supervised_losses import SELF_SUPERVISED_METHODS
 
+# Factors of 'ProjectionHead.dino.gram_anchoring.teacher_resolution_factor': the Gram teacher sees the global views
+# at their size, or enlarged twice as in the DINOv3 refinement recipe
+VALID_GRAM_TEACHER_RESOLUTION_FACTORS = [1, 2]
+
 
 def check_self_supervised_data_configuration(model_configuration: Dict[str, Any]) -> List[str]:
     """
@@ -66,7 +70,8 @@ def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> 
     """
     Verifies the 'ProjectionHead' section: the global pooling, the layers (at least the embedding layer), the
     normalization of the hidden layers, the self-supervised method and the settings of the three
-    methods, every one of them being required whatever the method so that a run can switch method by one key.
+    methods, the Gram anchoring of the DINO method included (check_gram_anchoring_configuration), every one of
+    them being required whatever the method so that a run can switch method by one key.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections.
@@ -121,6 +126,62 @@ def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> 
                                                 key_path="ProjectionHead.dino.number_prototypes")
     if isinstance(number_prototypes, bool) or not isinstance(number_prototypes, int) or number_prototypes < 2:
         errors.append(f"'ProjectionHead.dino.number_prototypes' must be an integer >= 2, got {number_prototypes!r}.")
+    errors += check_gram_anchoring_configuration(model_configuration=model_configuration)
+    return errors
+
+
+def check_gram_anchoring_configuration(model_configuration: Dict[str, Any]) -> List[str]:
+    """
+    Verifies the 'ProjectionHead.dino.gram_anchoring' settings, the late phase of a DINO run that keeps the
+    similarities between the positions of the final feature map close to those of an earlier teacher, read by the
+    self-supervised trainer at every step once activated: the switch, the iteration the anchoring starts after,
+    the checkpoint giving the first Gram teacher (null, or an iteration up to the start), the weights of the Gram
+    loss and of the DINO loss of the local views, the refreshes of the Gram teacher and the factor of its input
+    size.
+
+    Args:
+        model_configuration (Dict[str, Any]): The processed model sections.
+
+    Returns:
+        List[str]: The description of every inconsistency found.
+    """
+    section_path = "ProjectionHead.dino.gram_anchoring"
+    errors = check_boolean_flags(configuration=model_configuration, key_paths=[f"{section_path}.activated"])
+
+    # Iterations and counts: the start and the number of refreshes from 0, an interval of at least one iteration
+    errors += check_positive_integers(configuration=model_configuration,
+                                      key_paths=[f"{section_path}.start_iteration",
+                                                 f"{section_path}.maximum_updates"], allow_zero=True)
+    errors += check_positive_integers(configuration=model_configuration,
+                                      key_paths=[f"{section_path}.update_interval"], allow_zero=False)
+
+    # Checkpoint of the first Gram teacher: none, or one saved no later than the start of the anchoring
+    start_iteration = get_configuration_value(configuration=model_configuration,
+                                              key_path=f"{section_path}.start_iteration")
+    teacher_iteration = get_configuration_value(configuration=model_configuration,
+                                                key_path=f"{section_path}.teacher_iteration")
+    if teacher_iteration is not None:
+        if isinstance(teacher_iteration, bool) or not isinstance(teacher_iteration, int) or teacher_iteration < 1:
+            errors.append(f"'{section_path}.teacher_iteration' must be null or an integer >= 1, the iteration of "
+                          f"a checkpoint of the run, got {teacher_iteration!r}.")
+        elif isinstance(start_iteration, int) and not isinstance(start_iteration, bool) and \
+                teacher_iteration > start_iteration:
+            errors.append(f"'{section_path}.teacher_iteration' ({teacher_iteration}) must be at most "
+                          f"'{section_path}.start_iteration' ({start_iteration}): the first Gram teacher is a "
+                          f"checkpoint saved before the anchoring starts.")
+
+    # Weights of the Gram loss and of the DINO loss of the local views once the anchoring has started
+    for key_name in ["weight", "local_loss_weight"]:
+        value = get_configuration_value(configuration=model_configuration, key_path=f"{section_path}.{key_name}")
+        if not is_number(value=value) or value < 0.0:
+            errors.append(f"'{section_path}.{key_name}' must be a number >= 0, got {value!r}.")
+
+    # Input of the Gram teacher: the global views at their size, or enlarged twice
+    resolution_factor = get_configuration_value(configuration=model_configuration,
+                                                key_path=f"{section_path}.teacher_resolution_factor")
+    if isinstance(resolution_factor, bool) or resolution_factor not in VALID_GRAM_TEACHER_RESOLUTION_FACTORS:
+        errors.append(f"'{section_path}.teacher_resolution_factor' must be one of "
+                      f"{VALID_GRAM_TEACHER_RESOLUTION_FACTORS}, got {resolution_factor!r}.")
     return errors
 
 

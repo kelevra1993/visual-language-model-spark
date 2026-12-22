@@ -292,3 +292,20 @@ ProjectionHead:
     teacher_temperature_warmup_iterations: 30000
     # First iterations keeping the prototype layers of both heads at their starting weights.
     prototype_freeze_iterations: 1000
+    # Gram anchoring of DINOv3, a late phase keeping the similarities between the final map positions of a view
+    # close to those of an earlier teacher, the Gram teacher (documentation/improving_grade.md section 6). No token.
+    gram_anchoring:
+      activated: False
+      # Last iteration before the anchoring, and the checkpoint iteration of the run giving the first Gram
+      # teacher (null: the teacher as it is after start_iteration).
+      start_iteration: 100000
+      teacher_iteration: null
+      # Weight of the Gram loss (0.0 measures it without training on it) and of the DINO loss of the local views,
+      # both reached on a cosine over the 1,000 iterations after start_iteration.
+      weight: 2.0
+      local_loss_weight: 0.5
+      # Iterations between two refreshes of the Gram teacher from the teacher, and their largest number (0: none).
+      update_interval: 10000
+      maximum_updates: 3
+      # 1, or 2 for a Gram teacher seeing the global views enlarged twice, its final map resized back (bicubic).
+      teacher_resolution_factor: 1

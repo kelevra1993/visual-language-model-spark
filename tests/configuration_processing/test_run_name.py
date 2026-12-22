@@ -15,6 +15,7 @@ import yaml
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from tests.fixtures.configuration_fixtures import get_gram_anchoring_settings
 from vision_training.configuration_processing.run_name import (DISTILLATION_TOKEN, UNLABELLED_IMAGES_ONLY_TOKEN,
                                                               build_run_name)
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
@@ -1053,7 +1054,8 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
                                                   "dino": {"number_prototypes": 4096, "number_local_views": 8,
                                                            "local_view_size": 96,
                                                            "teacher_temperature_warmup_iterations": 30000,
-                                                           "prototype_freeze_iterations": 1000}})
+                                                           "prototype_freeze_iterations": 1000,
+                                                           "gram_anchoring": get_gram_anchoring_settings()}})
     model_configuration["Optimization"].update({"optimizer": "adam", "weight_decay": 0.0})
     model_configuration["Data"]["label_mode"] = "multi_class"
     model_configuration["Data"]["label_dictionary"] = {1: 0, 2: 1, 3: 2, 4: 3}
@@ -1067,15 +1069,17 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
      "_PAVG.512.128-PLN_DINO-K4096-L8x96"),
     ({"method": "dino", "fully_connected_normalization": "none",
       "dino": {"number_prototypes": 65536, "number_local_views": 0, "local_view_size": 128,
-               "teacher_temperature_warmup_iterations": 0, "prototype_freeze_iterations": 5}}, {},
+               "teacher_temperature_warmup_iterations": 0, "prototype_freeze_iterations": 5,
+               "gram_anchoring": get_gram_anchoring_settings(activated=True, start_iteration=50, weight=1.0)}}, {},
      "_PAVG.512.128_DINO-K65536-L0x128")])
 def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictionary: Dict[Any, int],
                                    expected_sections: str) -> None:
     """
     Verifies the sections of a self-supervised run: the projection head (pooling, layers and the normalization of its
     hidden layers), then the method with the setting changing its loss (the temperature of SimCLR, the off-diagonal
-    weight of Barlow Twins, the prototypes and the local views of DINO, its warm-up and freeze iterations giving no
-    token), the data augmentation drawing the views and the grouped batches giving no token.
+    weight of Barlow Twins, the prototypes and the local views of DINO, its warm-up and freeze iterations and its
+    Gram anchoring, on or off, giving no token), the data augmentation drawing the views and the grouped batches
+    giving no token.
 
     Args:
         head_settings (Dict[str, Any]): The 'ProjectionHead' settings replaced for the test.

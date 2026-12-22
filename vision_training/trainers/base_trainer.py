@@ -3781,8 +3781,9 @@ class BaseTrainer(ABC):
         'pretrained_high_resolution_network', 'pretrained_keypoint_head', 'pretrained_neck', None without transfer), the
         backbone blocks loaded from a source backbone giving the first blocks only, shorter or without the attention
         blocks of the run ('pretrained_backbone_blocks', None when the whole backbone or none of it comes from another
-        run, read back when the run resumes) and the moving average of the
-        weights of a run keeping one, and records it in the checkpoint registry of the run used to resume the training.
+        run, read back when the run resumes), the moving average of the
+        weights of a run keeping one and the extra state of the task (get_extra_checkpoint_state), and records it in
+        the checkpoint registry of the run used to resume the training.
 
         Args:
             iteration (int): The current training iteration, used for naming the weight file.
@@ -3797,6 +3798,9 @@ class BaseTrainer(ABC):
 
         # Backbone blocks loaded from a source backbone giving the first blocks only, read back when the run resumes
         metadata[LOADED_BACKBONE_BLOCKS_METADATA_KEY] = self.loaded_backbone_blocks
+
+        # State a task keeps outside its model, its optimizer and the moving average of its weights
+        metadata.update(self.get_extra_checkpoint_state())
         exponential_moving_average_state = None
         if self.exponential_moving_average is not None:
             exponential_moving_average_state = self.exponential_moving_average.state_dict()
@@ -3853,8 +3857,8 @@ class BaseTrainer(ABC):
     def load_model(self, iteration: int) -> None:
         """
         Loads the model weights and optimizer state from a specified iteration checkpoint of the run, with the tensors
-        mapped to the currently active device (CPU, CUDA, or MPS), and the moving average of the weights of a run
-        keeping one.
+        mapped to the currently active device (CPU, CUDA, or MPS), the moving average of the weights of a run
+        keeping one, and the extra state of the task (load_extra_checkpoint_state).
 
         Args:
             iteration (int): The exact iteration number identifying the checkpoint to load.
@@ -3864,6 +3868,29 @@ class BaseTrainer(ABC):
         self.model.load_state_dict(state_dict=checkpoint["model_state"])
         self.optimizer.load_state_dict(state_dict=checkpoint["optimizer_state"])
         self.load_exponential_moving_average(checkpoint=checkpoint, iteration=iteration)
+        self.load_extra_checkpoint_state(checkpoint=checkpoint, iteration=iteration)
+
+    def get_extra_checkpoint_state(self) -> Dict[str, Any]:
+        """
+        Gives the state a task keeps outside its model, its optimizer and the moving average of its weights, stored in
+        every checkpoint of the run (save_model) and given back to load_extra_checkpoint_state when the run resumes:
+        none by default. The self-supervised trainer stores the Gram teacher of the DINO method this way.
+
+        Returns:
+            Dict[str, Any]: The checkpoint keys of the state with their values: tensors, numbers, texts and lists or
+                dictionaries of them, which a checkpoint loads back.
+        """
+        return {}
+
+    def load_extra_checkpoint_state(self, checkpoint: Dict[str, Any], iteration: int) -> None:
+        """
+        Restores the state of get_extra_checkpoint_state from a loaded checkpoint of the run (load_model), once its
+        weights, its optimizer and the moving average of its weights are restored: nothing by default.
+
+        Args:
+            checkpoint (Dict[str, Any]): The loaded checkpoint.
+            iteration (int): The iteration of the checkpoint.
+        """
 
     def load_exponential_moving_average(self, checkpoint: Dict[str, Any], iteration: int) -> None:
         """

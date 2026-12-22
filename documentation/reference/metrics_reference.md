@@ -652,7 +652,7 @@ A diagonal near 0 means disagreeing views or a collapse; near 1 with a high off-
 This applies the [representation standard deviation](#representation-standard-deviation) to the embeddings of the first views. A healthy run sits near 1 (0.9751 at the end of the tutorial run). A fall towards 0 with a stuck loss is a collapse.
 
 ### DINO Losses (DINO)
-Whenever a DINO run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`).
+Whenever a DINO run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`). A run with `gram_anchoring.activated` tracks a fifth loss, the Gram loss.
 
 | Metric | What it measures | Weight in the total loss |
 |---|---|---|
@@ -660,6 +660,7 @@ Whenever a DINO run trains, it tracks four losses, each before its weight, and o
 | `DINO Local Loss` | The same for every local view against both global views; absent with `number_local_views: 0` | G·L / (G·(G-1) + G·L) |
 | `iBOT Loss` | Cross-entropy on the tokens hidden from the student, averaged per view, then over all the global views | 1 |
 | `KoLeo Loss` | Minus the mean log distance of every image token to its nearest neighbour in the batch, averaged over the global views | 0.1·G |
+| `Gram Loss` | Mean squared difference between the patch similarities of the student and of the Gram teacher, over every pair of final map positions of a global view | 0 up to `start_iteration`, then towards `gram_anchoring.weight` |
 | `Image Token Standard Deviation` | The [representation standard deviation](#representation-standard-deviation) of the image tokens of the first global views | not a loss |
 
 G is the number of global views (2) and L the number of local views (`compute_dino_loss_weights` of `vision_training/trainers/dino_schedules.py`). With 8 local views the weights are 0.11, 0.89, 1 and 0.2.
@@ -668,3 +669,13 @@ G is the number of global views (2) and L the number of local views (`compute_di
 - The iBOT loss reads about half of the DINO losses at the start: half of the global views hide no token and count for 0.
 - The KoLeo loss falls, below 0 too, while the image tokens of a batch move apart.
 - The teacher targets are balanced over the prototypes by Sinkhorn-Knopp, so a collapse onto one prototype shows as a rising loss, not a falling one.
+- The patch similarity of two positions is the cosine similarity of their final map vectors (`compute_patch_similarities`). The Gram loss is 0 when the student and the Gram teacher give every pair of positions the same similarity, and at most 4.
+- Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. The curve restarts from a higher value at the next iteration, the Gram teacher no longer following the student.
+- During the anchoring the weight of `DINO Local Loss` goes from its value above towards that value times `gram_anchoring.local_loss_weight`.
+
+### Patch Similarity Images (DINO)
+If you are looking for a view of the final map that needs no label, the sample images of a DINO evaluation hold a second row of three panels (`build_patch_similarity_row` of `vision_training/trainers/self_supervised_trainer.py`, `draw_patch_similarity_maps` of `vision_training/utilities/visualization.py`).
+
+- Each panel takes one reference position of the final map, outlined in white: at 25 %, 50 % and 75 % of its diagonal.
+- Every position of the map is coloured by its cosine similarity to the reference, from dark purple (0 or below) to yellow (1), over the image.
+- A map that tells the parts of an image apart colours the positions of the same object as the reference and leaves the rest dark. A panel that is yellow everywhere shows positions that all hold the same vector.

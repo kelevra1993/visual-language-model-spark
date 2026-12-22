@@ -22,6 +22,7 @@ import inspect
 import pytest
 import runpy
 import sys
+import yaml
 
 from pathlib import Path
 from typing import List
@@ -29,7 +30,8 @@ from typing import List
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
     BACKBONE_ATTENTION_STARTING_BLOCK_LINES, BACKBONE_RESIDUAL_PROJECTIONS_LINES,
-    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_LINES)
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES,
+    PROJECTION_HEAD_DINO_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -1517,8 +1519,9 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'ProjectionHead.dino' block of the self-supervised task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_dino"
+    # The default names the latest conversion, the 'gram_anchoring' block of the DINO method of the self-supervised
+    # task
+    assert DEFAULT_BACKUP_SUFFIX == "_before_gram_anchoring"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1867,7 +1870,7 @@ def test_conversion_removes_the_convnext_settings(tmp_path: Path, capsys: pytest
 
 
 # Projection head of a self-supervised file written before the DINO method, and the block the conversion adds after
-# the settings of Barlow Twins
+# the settings of Barlow Twins: the 'dino' block, then its 'gram_anchoring' block after its last setting
 PROJECTION_HEAD_TEXT = """ExperimentConfiguration:
   task: self_supervised
 ProjectionHead:
@@ -1878,15 +1881,20 @@ ProjectionHead:
     # Weight of the off-diagonal terms.
     off_diagonal_weight: 0.005
 """
-PROJECTION_HEAD_DINO_TEXT = "".join(f"  {line}\n" for line in PROJECTION_HEAD_DINO_LINES)
+PROJECTION_HEAD_GRAM_ANCHORING_TEXT = "".join(f"    {line}\n" for line in
+                                              PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES)
+PROJECTION_HEAD_DINO_TEXT = "".join(f"  {line}\n" for line in PROJECTION_HEAD_DINO_LINES) + \
+    PROJECTION_HEAD_GRAM_ANCHORING_TEXT
 
 
 def test_conversion_adds_the_dino_block_to_the_projection_head(tmp_path: Path) -> None:
     """
-    Verifies that the conversion writes the 'dino' block, with its comment lines, right after the settings of Barlow
-    Twins in the 'ProjectionHead' section of a self-supervised file written before the DINO method, that a file
-    already holding the block is left as it is, that the files of the other tasks get nothing, and that the check
-    refuses a converted file lacking the block or giving it other values.
+    Verifies that the conversion writes the 'dino' block, with its comment lines and its 'gram_anchoring' block,
+    right after the settings of Barlow Twins in the 'ProjectionHead' section of a self-supervised file written
+    before the DINO method, that a file holding the 'dino' block without Gram anchoring only gets the
+    'gram_anchoring' block, off, after the last setting of the 'dino' block, that a file already holding both is
+    left as it is, that the files of the other tasks get nothing, and that the check refuses a converted file
+    lacking a block or giving it other values.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -1900,12 +1908,32 @@ def test_conversion_adds_the_dino_block_to_the_projection_head(tmp_path: Path) -
     assert check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=converted_text,
                             task="self_supervised", configuration_path=configuration_path) == []
 
+    # A file written between the DINO method and its Gram anchoring only gets the 'gram_anchoring' block
+    text_without_gram_anchoring = expected_text.replace(PROJECTION_HEAD_GRAM_ANCHORING_TEXT, "")
+    assert "gram_anchoring" not in text_without_gram_anchoring
+    assert add_required_settings(configuration_text=text_without_gram_anchoring, task="self_supervised",
+                                 configuration_path=configuration_path) == expected_text
+    assert yaml.safe_load(expected_text)["ProjectionHead"]["dino"]["gram_anchoring"] == {
+        "activated": False, "start_iteration": 100000, "teacher_iteration": None, "weight": 2.0,
+        "local_loss_weight": 0.5, "update_interval": 10000, "maximum_updates": 3,
+        "teacher_resolution_factor": 1}
+
     # A converted file is not converted twice, and the classification files hold no projection head to complete
     assert add_required_settings(configuration_text=converted_text, task="self_supervised",
                                  configuration_path=configuration_path) == converted_text
     classification_text = PROJECTION_HEAD_TEXT.replace("task: self_supervised", "task: classification")
     assert add_required_settings(configuration_text=classification_text, task="classification",
                                  configuration_path=configuration_path) == classification_text
+
+    # Conversions without the Gram anchoring block or turning the anchoring on are refused
+    with pytest.raises(expected_exception=ValueError, match=r"ProjectionHead\.dino\.gram_anchoring"):
+        check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=text_without_gram_anchoring,
+                         task="self_supervised", configuration_path=configuration_path)
+    with pytest.raises(expected_exception=ValueError,
+                       match=r"than the fixed ones: ProjectionHead\.dino\.gram_anchoring\.activated\.$"):
+        check_conversion(original_text=PROJECTION_HEAD_TEXT,
+                         converted_text=expected_text.replace("activated: False", "activated: True"),
+                         task="self_supervised", configuration_path=configuration_path)
 
     # Conversions without the block, or with another number of prototypes, are refused
     with pytest.raises(expected_exception=ValueError, match=r"ProjectionHead\.dino\.number_local_views"):

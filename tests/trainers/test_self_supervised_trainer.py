@@ -12,9 +12,13 @@ k-NN rates of the report and the positive pair accuracy of the SimCLR console su
 the input viewer of the grouped batches finds the groups of every image of a batch by its identifier. A DINO training
 on a small hybrid backbone saves, evaluates its trained and averaged weights and resumes with its teacher, and its
 step follows its schedules: the weights of its losses, the teacher temperature, the clipped gradients, the prototype
-layers left unchanged during the first iterations, and its global and local views in the input viewer.
+layers left unchanged during the first iterations, and its global and local views in the input viewer. Its Gram
+anchoring measures the Gram loss against the teacher before its start, builds the Gram teacher at its start (after
+a skipped iteration too), refreshes it, saves it and restores it when the run resumes, stops a run resumed without
+the Gram teacher it needs, and gives the Gram teacher enlarged views when asked to.
 """
 
+import copy
 import csv
 import json
 import pytest
@@ -41,13 +45,16 @@ from vision_training.evaluation.report_formatting import build_report_renderable
 from vision_training.models.self_supervised.self_supervised_model import SelfSupervisedModel
 from vision_training.tracking.tensorboard_tags import build_training_tag
 from vision_training.trainers import self_supervised_trainer
+from vision_training.trainers.base_trainer import TrainingStopError
+from vision_training.trainers.checkpointing import GRAM_TEACHER_STATE_KEY
 from vision_training.trainers.dino_schedules import (GRADIENT_CLIPPING_NORM, TEACHER_TEMPERATURE_RANGE,
-                                                     compute_dino_loss_weights)
-from vision_training.trainers.self_supervised_trainer import (METHOD_PERCENT_TRACKED_METRICS, METHOD_TRACKED_METRICS,
-                                                              SelfSupervisedTrainer)
+                                                     compute_dino_loss_weights, compute_ramped_weight)
+from vision_training.trainers.self_supervised_trainer import (GRAM_LOSS_DISPLAY_NAME, METHOD_PERCENT_TRACKED_METRICS,
+                                                              METHOD_TRACKED_METRICS, SelfSupervisedTrainer)
 from vision_training.utilities.visualization import CAPTION_BAR_HEIGHT
 from tests.data.classification.test_classification_dataset import write_split
-from tests.fixtures.configuration_fixtures import get_self_supervised_model_configuration
+from tests.fixtures.configuration_fixtures import (get_gram_anchoring_settings,
+                                                   get_self_supervised_model_configuration)
 from tests.fixtures.evaluation_checks import check_sample_images, read_results_blocks
 
 SYNTHETIC_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" / "self_supervised" /
@@ -62,10 +69,12 @@ LABELLED_EVALUATION_METRICS = ["k-NN Accuracy", "k-NN Balanced Accuracy", "k-NN 
 NEAREST_NEIGHBOUR_RATES = LABELLED_EVALUATION_METRICS[:3]
 
 # 'ProjectionHead' settings of the DINO smoke tests: heads without normalization, 32 prototypes, 2 local views of 32
-# pixels, a teacher temperature warmed up over 4 iterations and prototype layers left unchanged for 2
+# pixels, a teacher temperature warmed up over 4 iterations, prototype layers left unchanged for 2 and no Gram
+# anchoring
 DINO_HEAD_SETTINGS = {"method": "dino", "fully_connected_normalization": "none",
                       "dino": {"number_prototypes": 32, "number_local_views": 2, "local_view_size": 32,
-                               "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2}}
+                               "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2,
+                               "gram_anchoring": get_gram_anchoring_settings()}}
 
 
 def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
@@ -394,7 +403,7 @@ def test_evaluation_encodes_the_images_without_the_projection_head() -> None:
     projection_head_calls = []
     model.projection_head.register_forward_hook(hook=partial(record_module_call, calls=projection_head_calls))
     trainer = SimpleNamespace(model=model, dtype=dtype, device=device, class_names=["circle", "square"],
-                              data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
+                              method="barlow_twins", data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
     trainer.get_label_caption = MethodType(SelfSupervisedTrainer.get_label_caption, trainer)
     batch = {"images": torch.rand(size=(2, 3, 64, 64)) * 255.0, "labels": torch.tensor(data=[0, 1]),
              SAMPLE_IDENTIFIERS_KEY: torch.tensor(data=[3, 7]),
@@ -598,7 +607,8 @@ def test_input_viewer_finds_the_groups_of_the_batch_images(tmp_path: Path) -> No
         dataset.samples[sample_index]["groups"] for sample_index in batch_indices]
 
 
-def build_dino_trainer(temporary_directory: Path, number_iterations: int) -> SelfSupervisedTrainer:
+def build_dino_trainer(temporary_directory: Path, number_iterations: int,
+                       gram_anchoring_settings: Optional[Dict[str, Any]] = None) -> SelfSupervisedTrainer:
     """
     Builds the trainer of a DINO smoke run on a generated synthetic dataset, created at the first call: the small
     hybrid backbone, the heads and schedules of DINO_HEAD_SETTINGS, and the moving average of the weights, its teacher.
@@ -606,6 +616,9 @@ def build_dino_trainer(temporary_directory: Path, number_iterations: int) -> Sel
     Args:
         temporary_directory (Path): The pytest temporary directory.
         number_iterations (int): The number of training iterations of the run.
+        gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block replacing the one of
+            DINO_HEAD_SETTINGS, which is off, or None to keep it. Defaults to None. It gives no run name token, so
+            the trainers of one temporary directory share their run folder.
 
     Returns:
         SelfSupervisedTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
@@ -615,9 +628,12 @@ def build_dino_trainer(temporary_directory: Path, number_iterations: int) -> Sel
         create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
                                  split_sizes={"train": 8, "validation": 4, "test": 6}, maximum_objects=1,
                                  minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+    head_settings = copy.deepcopy(DINO_HEAD_SETTINGS)
+    if gram_anchoring_settings is not None:
+        head_settings["dino"]["gram_anchoring"] = gram_anchoring_settings
     return build_trainer(configuration_path=write_smoke_configuration(
         temporary_directory=temporary_directory, dataset_folder=dataset_folder, number_iterations=number_iterations,
-        head_settings=DINO_HEAD_SETTINGS, moving_average_activated=True, attention_backbone=True))
+        head_settings=head_settings, moving_average_activated=True, attention_backbone=True))
 
 
 def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -625,8 +641,9 @@ def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytes
     Verifies the training pipeline of the DINO method on a generated synthetic dataset: 5 iterations save the
     intermediate, evaluated and final checkpoints with the four losses of the method and the image token standard
     deviation in TensorBoard for the training and the validation batches, the test split is evaluated with the trained
-    weights and with the averaged ones, the teacher, and a second run resumes from the last checkpoint with exactly
-    its weights and its teacher. No training step may fail silently.
+    weights and with the averaged ones, the teacher, each sample image holding the patch similarities of its image
+    under its two views, and a second run resumes from the last checkpoint with exactly its weights and its teacher.
+    No training step may fail silently.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -660,6 +677,16 @@ def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytes
     assert all(list(results["metrics"]) == LABELLED_EVALUATION_METRICS for results in evaluated_results)
     assert (trainer.experiment_folder / "Evaluation" / "Iteration_4" / "class_metrics.csv").exists()
 
+    # Sample images of a DINO run: the image and its two views, then the three patch similarity panels below
+    for results in evaluated_results:
+        assert len(results["sample_images"]) == 6
+        for sample_image in results["sample_images"].values():
+            assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + 2 * SMOKE_IMAGE_SIZE
+            assert sample_image.shape[1] >= 3 * SMOKE_IMAGE_SIZE
+
+    # A run without Gram anchoring keeps no Gram teacher and saves none
+    assert trainer.gram_teacher is None and "gram_loss" not in trainer.loss_weights
+
     # Second run with the same settings: same run folder, resumed from iteration 5 with its weights and its teacher
     resumed_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=7)
     assert resumed_trainer.experiment_folder == trainer.experiment_folder
@@ -672,6 +699,7 @@ def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytes
     for parameter_name, parameter_value in checkpoint["exponential_moving_average_state"]["model_state"].items():
         assert torch.equal(input=teacher_state[parameter_name].cpu(), other=parameter_value)
     assert resumed_trainer.exponential_moving_average.number_updates == 5
+    assert GRAM_TEACHER_STATE_KEY not in checkpoint
     resumed_trainer.run_training_loop()
     assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
 
@@ -771,4 +799,274 @@ def test_dino_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> N
                                                     "Local View 2 Of 2"]
     assert [window.display_input_size for window in windows] == [64, 64, 32, 32]
     assert all("View augmentations" in window.augmentation_lines for window in windows)
+    trainer.shutdown_loader_workers()
+
+
+def check_backbone_states(first_state: Dict[str, torch.Tensor], second_state: Dict[str, torch.Tensor],
+                          expected_equal: bool) -> None:
+    """
+    Verifies that two states of a backbone, the Gram teacher of a DINO run and the backbone of a teacher or of a
+    checkpoint, hold the same tensors, or that at least one of them differs.
+
+    Args:
+        first_state (Dict[str, torch.Tensor]): The first state.
+        second_state (Dict[str, torch.Tensor]): The second state, with the same tensor names.
+        expected_equal (bool): True when every tensor must be equal, False when at least one must differ.
+    """
+    assert set(first_state) == set(second_state)
+    equal_tensors = [torch.equal(input=tensor.cpu(), other=second_state[tensor_name].cpu())
+                     for tensor_name, tensor in first_state.items()]
+    assert all(equal_tensors) if expected_equal else not all(equal_tensors)
+
+
+def clone_backbone_state(backbone: nn.Module) -> Dict[str, torch.Tensor]:
+    """
+    Copies the state of a backbone at one moment of a test, the teacher of a DINO run moving after every step.
+
+    Args:
+        backbone (nn.Module): The backbone of the teacher or of the Gram teacher.
+
+    Returns:
+        Dict[str, torch.Tensor]: A copy of every tensor of its state.
+    """
+    return {tensor_name: tensor.detach().clone() for tensor_name, tensor in backbone.state_dict().items()}
+
+
+def test_gram_anchoring_starts_refreshes_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the Gram anchoring of a DINO run starting after iteration 2, refreshed every 2 iterations at most once:
+    the Gram loss is tracked after the KoLeo loss; up to iteration 2 there is no Gram teacher, the Gram loss weighs 0,
+    is measured against the patch tokens of the teacher without training the student and nothing is added to the
+    checkpoints; at iteration 3 the Gram teacher is the backbone of the teacher as iteration 2 left it, frozen and in
+    evaluation mode, the Gram loss and the DINO loss of the local views take their ramped weights and the student is
+    trained on the Gram loss; after iteration 4 the Gram teacher is refreshed from the teacher, and not again after
+    iteration 5; the checkpoint holds the Gram teacher and its number of refreshes, which a resumed run restores
+    before training on with the Gram loss in TensorBoard. A run resumed without the anchoring, or with an
+    anchoring starting after its last checkpoint, leaves the saved Gram teacher out and says so.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
+    """
+    gram_anchoring_settings = get_gram_anchoring_settings(activated=True, start_iteration=2, weight=2.0,
+                                                          local_loss_weight=0.5, update_interval=2, maximum_updates=1)
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=5,
+                                 gram_anchoring_settings=gram_anchoring_settings)
+    teacher = trainer.exponential_moving_average.averaged_model
+    assert list(trainer.tracked_metrics_mapping) == ["total_loss", "dino_global_loss", "dino_local_loss", "ibot_loss",
+                                                     "koleo_loss", "gram_loss", "image_token_standard_deviation"]
+    assert trainer.tracked_metrics_mapping["gram_loss"] == GRAM_LOSS_DISPLAY_NAME
+    assert trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32")
+    batch = next(iter(trainer.train_dataloader))
+
+    with patch.object(target=trainer.model, attribute="compute_dino_losses",
+                      wraps=trainer.model.compute_dino_losses) as losses_mock, \
+            patch.object(target=teacher, attribute="compute_teacher_targets",
+                         wraps=teacher.compute_teacher_targets) as targets_mock:
+        # Up to the start: no Gram teacher, a Gram loss of weight 0 measured against the teacher of the step
+        for iteration in [1, 2]:
+            trainer.run_training_step(batch=batch, iteration=iteration, tracker_dictionary=None)
+            assert trainer.loss_weights == compute_dino_loss_weights(number_local_views=2, local_loss_weight=1.0,
+                                                                     gram_loss_weight=0.0)
+            assert trainer.gram_teacher is None and trainer.get_extra_checkpoint_state() == {}
+            assert losses_mock.call_args.kwargs["train_gram_loss"] is False
+            assert losses_mock.call_args.kwargs["gram_patch_tokens"].shape == (8, 64, 64)
+        teacher_state_at_start = clone_backbone_state(backbone=teacher.backbone)
+
+        # First step of the anchoring: the Gram teacher is the teacher as the start iteration left it
+        trainer.run_training_step(batch=batch, iteration=3, tracker_dictionary=None)
+        gram_weight = compute_ramped_weight(iteration=3, start_iteration=2, starting_weight=0.0, final_weight=2.0)
+        local_weight = compute_ramped_weight(iteration=3, start_iteration=2, starting_weight=1.0, final_weight=0.5)
+        assert 0.0 < gram_weight < 2.0 and 0.5 < local_weight < 1.0
+        assert trainer.loss_weights == compute_dino_loss_weights(number_local_views=2, local_loss_weight=local_weight,
+                                                                 gram_loss_weight=gram_weight)
+        assert losses_mock.call_args.kwargs["train_gram_loss"] is True
+        assert losses_mock.call_args.kwargs["gram_patch_tokens"].shape == (8, 64, 64)
+        assert not losses_mock.call_args.kwargs["gram_patch_tokens"].requires_grad
+        assert targets_mock.call_count == 3
+    gram_teacher = trainer.gram_teacher
+    assert not gram_teacher.training and all(not parameter.requires_grad for parameter in gram_teacher.parameters())
+    check_backbone_states(first_state=gram_teacher.state_dict(), second_state=teacher_state_at_start,
+                          expected_equal=True)
+    check_backbone_states(first_state=gram_teacher.state_dict(), second_state=teacher.backbone.state_dict(),
+                          expected_equal=False)
+    assert trainer.gram_teacher_updates == 0
+
+    # One update interval after the start: the Gram teacher becomes the teacher of the moment, once
+    trainer.run_training_step(batch=batch, iteration=4, tracker_dictionary=None)
+    assert trainer.gram_teacher_updates == 1
+    check_backbone_states(first_state=trainer.gram_teacher.state_dict(), second_state=teacher.backbone.state_dict(),
+                          expected_equal=True)
+    refreshed_state = clone_backbone_state(backbone=trainer.gram_teacher)
+    trainer.run_training_step(batch=batch, iteration=5, tracker_dictionary=None)
+    assert trainer.gram_teacher_updates == 1
+    check_backbone_states(first_state=trainer.gram_teacher.state_dict(), second_state=refreshed_state,
+                          expected_equal=True)
+    check_backbone_states(first_state=trainer.gram_teacher.state_dict(), second_state=teacher.backbone.state_dict(),
+                          expected_equal=False)
+
+    # The checkpoint holds the Gram teacher and its number of refreshes
+    trainer.save_model(iteration=5)
+    weights_directory = trainer.weights_directory
+    checkpoint = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
+                            weights_only=True)
+    assert checkpoint[GRAM_TEACHER_STATE_KEY]["number_updates"] == 1
+    check_backbone_states(first_state=checkpoint[GRAM_TEACHER_STATE_KEY]["backbone_state"],
+                          second_state=refreshed_state, expected_equal=True)
+    trainer.shutdown_loader_workers()
+
+    # A resumed run restores it, then trains on with the Gram loss tracked for its training and validation batches
+    resumed_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=7,
+                                         gram_anchoring_settings=gram_anchoring_settings)
+    assert resumed_trainer.experiment_folder == trainer.experiment_folder and resumed_trainer.start_iteration == 6
+    assert resumed_trainer.gram_teacher_updates == 1 and not resumed_trainer.gram_teacher.training
+    check_backbone_states(first_state=resumed_trainer.gram_teacher.state_dict(), second_state=refreshed_state,
+                          expected_equal=True)
+    resumed_trainer.run_training_loop()
+    assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
+    for split_name in ["Train", "Validation"]:
+        split_events = EventAccumulator(path=str(resumed_trainer.tensorboard_directory / split_name))
+        split_events.Reload()
+        gram_events = split_events.Scalars(tag=build_training_tag(metric_key="gram_loss",
+                                                                  display_name=GRAM_LOSS_DISPLAY_NAME))
+        assert gram_events and all(0.0 <= event.value < float("inf") for event in gram_events), split_name
+
+    # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
+    console_output = capsys.readouterr().out
+    assert "Gram Anchoring Starts : The Gram Teacher Is The Teacher Of Iteration 2." in console_output
+    assert "Gram Teacher Refreshed From The Teacher Of Iteration 4 (Refresh 1 Of 1)." in console_output
+    assert "Error encountered during iteration" not in console_output
+    assert "Critical Error" not in console_output
+    assert "Left Out" not in console_output
+
+    # Saved Gram teacher left out: by a run resumed without the anchoring, and by one starting it later
+    left_out_cases = [(get_gram_anchoring_settings(), "Left Out : The Gram Anchoring Is Not Activated."),
+                      (get_gram_anchoring_settings(activated=True, start_iteration=7),
+                       "Left Out : The Gram Anchoring Now Starts After Iteration 7.")]
+    for left_out_settings, expected_note in left_out_cases:
+        other_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=8,
+                                           gram_anchoring_settings=left_out_settings)
+        assert other_trainer.start_iteration == 8 and other_trainer.gram_teacher is None
+        assert other_trainer.gram_teacher_updates == 0
+        assert f"The Checkpoint Of Iteration 7 Holds A Gram Teacher, {expected_note}" in capsys.readouterr().out
+        other_trainer.shutdown_loader_workers()
+
+
+def test_gram_anchoring_of_a_resumed_run_needs_its_gram_teacher(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the Gram anchoring turned on when a DINO run trained without it resumes from its checkpoint of iteration
+    4: an anchoring said to start after iteration 1 stops the training, the checkpoint holding no Gram teacher, with
+    the start iteration to set; one starting after iteration 4 with the checkpoint of iteration 2 as first Gram
+    teacher takes the backbone of the teacher saved there, not the one of iteration 4, and with a weight of 0 only
+    measures the Gram loss; and a first Gram teacher named at an iteration the run did not save stops the training.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
+    """
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    trainer.run_training_loop()
+    weights_directory = trainer.weights_directory
+    assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4"]
+    saved_teacher_states = {}
+    for iteration in [2, 4]:
+        checkpoint = torch.load(f=weights_directory / f"Iteration_{iteration}" / f"model_{iteration:06}.pt",
+                                map_location="cpu", weights_only=True)
+        assert GRAM_TEACHER_STATE_KEY not in checkpoint
+        saved_teacher_states[iteration] = {
+            tensor_name.removeprefix("backbone."): tensor for tensor_name, tensor in
+            checkpoint["exponential_moving_average_state"]["model_state"].items()
+            if tensor_name.startswith("backbone.")}
+
+    # Anchoring started before the checkpoint, which holds no Gram teacher: the training stops at once
+    late_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=6,
+                                      gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
+                                                                                          start_iteration=1))
+    assert late_trainer.start_iteration == 5 and late_trainer.gram_teacher is None
+    batch = next(iter(late_trainer.train_dataloader))
+    assert late_trainer.last_stepped_iteration == 4
+    with pytest.raises(expected_exception=TrainingStopError,
+                       match=r"checkpoint of iteration 4, which holds no Gram teacher.*set 'start_iteration' to "
+                             r"4\.$"):
+        late_trainer.run_training_step(batch=batch, iteration=5, tracker_dictionary=None)
+    late_trainer.shutdown_loader_workers()
+
+    # Anchoring starting at the checkpoint, its first Gram teacher the teacher saved at iteration 2, measured only
+    measuring_trainer = build_dino_trainer(
+        temporary_directory=tmp_path, number_iterations=6, gram_anchoring_settings=get_gram_anchoring_settings(
+            activated=True, start_iteration=4, teacher_iteration=2, weight=0.0, local_loss_weight=1.0))
+    with patch.object(target=measuring_trainer.model, attribute="compute_dino_losses",
+                      wraps=measuring_trainer.model.compute_dino_losses) as losses_mock:
+        total_loss = measuring_trainer.run_training_step(batch=batch, iteration=5, tracker_dictionary=None)
+    check_backbone_states(first_state=measuring_trainer.gram_teacher.state_dict(),
+                          second_state=saved_teacher_states[2], expected_equal=True)
+    check_backbone_states(first_state=measuring_trainer.gram_teacher.state_dict(),
+                          second_state=saved_teacher_states[4], expected_equal=False)
+    assert measuring_trainer.loss_weights == compute_dino_loss_weights(number_local_views=2, local_loss_weight=1.0,
+                                                                       gram_loss_weight=0.0)
+    assert losses_mock.call_args.kwargs["train_gram_loss"] is False
+    assert bool(torch.isfinite(input=total_loss))
+    measuring_trainer.shutdown_loader_workers()
+
+    # First Gram teacher named at an iteration the run did not save
+    missing_trainer = build_dino_trainer(
+        temporary_directory=tmp_path, number_iterations=6, gram_anchoring_settings=get_gram_anchoring_settings(
+            activated=True, start_iteration=4, teacher_iteration=3))
+    with pytest.raises(expected_exception=TrainingStopError, match=r"teacher_iteration' \(3\) names no checkpoint"):
+        missing_trainer.run_training_step(batch=batch, iteration=5, tracker_dictionary=None)
+    missing_trainer.shutdown_loader_workers()
+    assert "Gram Anchoring Starts : The Gram Teacher Is The Teacher Of Iteration 2." in capsys.readouterr().out
+
+
+def test_gram_teacher_sees_enlarged_views_when_asked_to(tmp_path: Path) -> None:
+    """
+    Verifies 'gram_anchoring.teacher_resolution_factor' on an anchoring starting at the first iteration: with a
+    factor of 2 the Gram teacher is given the 64 pixel global views enlarged to 128 pixels, and its 16x16 final
+    feature map comes back as the 64 patch tokens of the 8x8 grid of the student; with a factor of 1 it sees the
+    views at their size.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    for resolution_factor, expected_view_size in [(2, 128), (1, 64)]:
+        trainer = build_dino_trainer(
+            temporary_directory=tmp_path / f"factor_{resolution_factor}", number_iterations=2,
+            gram_anchoring_settings=get_gram_anchoring_settings(activated=True, start_iteration=0,
+                                                                teacher_resolution_factor=resolution_factor))
+        batch = next(iter(trainer.train_dataloader))
+        trainer.run_training_step(batch=batch, iteration=1, tracker_dictionary=None)
+        global_views = torch.rand(size=(8, 3, SMOKE_IMAGE_SIZE, SMOKE_IMAGE_SIZE), device=trainer.device) * 255.0
+        with patch.object(target=trainer.gram_teacher, attribute="forward",
+                          wraps=trainer.gram_teacher.forward) as forward_mock:
+            gram_patch_tokens = trainer.compute_gram_patch_tokens(
+                global_views=global_views, teacher_patch_tokens=torch.zeros(size=(8, 64, 64)))
+        assert forward_mock.call_args.kwargs["input_tensor"].shape == (8, 3, expected_view_size, expected_view_size)
+        assert gram_patch_tokens.shape == (8, 64, 64) and not gram_patch_tokens.requires_grad
+        assert bool(torch.isfinite(input=gram_patch_tokens).all()) and float(gram_patch_tokens.abs().sum()) > 0.0
+        trainer.shutdown_loader_workers()
+
+
+def test_gram_teacher_is_built_after_a_skipped_iteration(tmp_path: Path) -> None:
+    """
+    Verifies the start of the Gram anchoring when the training loop skips the first iteration after
+    'start_iteration', as it does for a step whose batch could not be read: no step having moved the teacher
+    since iteration 1, the Gram teacher is still built at iteration 3, from the teacher as iteration 1 left it.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=3,
+                                 gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
+                                                                                     start_iteration=1))
+    batch = next(iter(trainer.train_dataloader))
+    assert trainer.last_stepped_iteration == 0
+    trainer.run_training_step(batch=batch, iteration=1, tracker_dictionary=None)
+    teacher_state = clone_backbone_state(backbone=trainer.exponential_moving_average.averaged_model.backbone)
+    assert trainer.last_stepped_iteration == 1 and trainer.gram_teacher is None
+
+    # Iteration 2 never reaches its training step
+    trainer.run_training_step(batch=batch, iteration=3, tracker_dictionary=None)
+    check_backbone_states(first_state=trainer.gram_teacher.state_dict(), second_state=teacher_state,
+                          expected_equal=True)
+    assert trainer.last_stepped_iteration == 3
     trainer.shutdown_loader_workers()

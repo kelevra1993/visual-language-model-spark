@@ -578,7 +578,7 @@ So that the first version stays small, these options are left for later:
 
 Suppose you want the self-supervised task to train the hybrid backbone with DINOv2, and then to switch on what DINOv3 adds, so that both can be compared on the same run.
 
-**Status (2026-12-22): the DINOv2 method is selectable with `ProjectionHead.method: "dino"`; the Gram anchoring key is not built yet.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
+**Status (2026-12-22): the DINOv2 method is selectable with `ProjectionHead.method: "dino"`, and the Gram anchoring of DINOv3 with `ProjectionHead.dino.gram_anchoring.activated`.** On 2026-12-21 the user chose the order below: the DINOv2 method first, as a third `ProjectionHead.method`, then one key for the Gram anchoring of DINOv3. SimCLR and Barlow Twins stay. Everything DINOv3 changes besides its loss is listed in [Left Out Of The DINO Method](#left-out-of-the-dino-method), so that it is not forgotten.
 
 ### What DINOv3 Adds To DINOv2
 
@@ -626,10 +626,15 @@ In case you turn `gram_anchoring` on, this is what it does. The paper observes t
 | Weight | 2.0 (`:67`) | `weight` |
 | First Gram teacher | An earlier checkpoint of the teacher (`ckpt`, `:51`) | `teacher_iteration`, null for the teacher at the start |
 | Refresh | From the EMA teacher every 10,000 iterations, 3 times (`:53-55`) | `update_interval`, `maximum_updates` |
-| Gram teacher input | Global crops at 512 pixels for 256 pixel student crops, its features resized by bicubic interpolation (`:165`, `ssl_meta_arch.py:493-510`) | `teacher_resolution_factor`, 1 or 2 |
+| Gram teacher input | Global crops at 512 pixels for 256 pixel student crops, its features resized by bicubic interpolation (`:165`, `ssl_meta_arch.py:493-510`) | `teacher_resolution_factor`, 1 (default) or 2; with 2 the global views are enlarged by interpolation, the images being loaded at the input size |
 | Local DINO loss | Weight 1 to 0.5 over the same ramp (`:25-31`) | `local_loss_weight` |
 | Negative similarities | Kept (`remove_neg: false`, `:59`) | Kept |
 | Tokens compared | All the patch tokens of the masked student views (`tokens_used: all`, `:61`) | Same |
+| Before the start | No Gram loss; a separate mode compares with the EMA teacher (`gram.ema_teacher`, `ssl_meta_arch.py:204`) | The Gram loss is measured against the teacher of the step, with a weight of 0 and without gradient |
+| Run name | A new configuration file resuming the pretrained checkpoint | No token: the same run resumes with `activated: True` |
+| Teacher momentum | 0.999 instead of 0.994 during the phase (`:199-203`) | Not changed by the key: raise `Optimization.exponential_moving_average.decay` when the phase starts, the run name not holding it |
+
+The tracked configurations keep `activated: False`, with the official values for the other keys (`start_iteration: 100000` is a placeholder to set to the last checkpoint of the run). The Gram teacher is saved in every checkpoint written after the start (`gram_teacher_state`) and left out of the published models.
 
 Paper ablation on ViT-7B (Fig. 9b): ADE20k goes from 50.3 to 53.6 mIoU with the Gram loss, and to 55.7 with the 2x teacher. ImageNet linear accuracy goes from 88.2 % to 88.0 %. The gain is on the dense features only.
 
@@ -637,7 +642,7 @@ Paper ablation on ViT-7B (Fig. 9b): ADE20k goes from 50.3 to 53.6 mIoU with the 
 
 Before reading a difference between the two, keep these points in mind:
 - **Model size**: the paper says the degradation "appears in longer training runs with models above ViT-Large size (300M parameters)" (§1). Its distilled ViT-S, ViT-B and ViT-L skip the loss: "We do not observe patch-level consistency issues and therefore do not apply the Gram anchoring technique" (§5.2). The ViT-L recipe of the DINOv3 repository has no `gram` block (`configs/train/vitl_im1k_lin834.yaml`). The backbones of this repository are far smaller, so the key may change little.
-- **Protocol**: Gram anchoring is a late phase of one run. Train one DINO run to iteration N, copy its run folder, then continue both for the same number of iterations: one with `weight: 0.0` (the Gram loss is measured, not trained), one with `weight: 2.0`.
+- **Protocol**: Gram anchoring is a late phase of one run. Train one DINO run to iteration N and copy its run folder to `<run folder>_<suffix>`. Then continue both for the same number of iterations with `start_iteration: N`: the run with `weight: 2.0`, the copy with `run_name_suffix: "<suffix>"`, `weight: 0.0` and `local_loss_weight: 1.0` (the Gram loss is measured, not trained, and the local views keep their weight).
 - **Metric**: the k-NN accuracy is an image-level score and should not move. Compare the tracked `Gram Loss`, the patch similarity images of the evaluation, and a segmentation or detection training started from each backbone.
 
 ### DINO Files And Changes
@@ -650,9 +655,9 @@ To keep the change in the places that build the self-supervised task, edit these
 4. **`vision_training/models/components/attention_block.py`, `vision_training/models/backbones/backbone.py`**: optional token mask and mask token at the first attention block.
 5. **`vision_training/models/self_supervised/prototype_head.py` (new), `self_supervised_model.py`**: the DINO and iBOT heads with their weight-normalized prototypes, the mask token, the teacher targets and the DINO forward pass.
 6. **`vision_training/trainers/dino_schedules.py` (new)**: the teacher temperature warm-up, the loss weight ramp of the Gram anchoring and the refresh count of the Gram teacher, each a function of the iteration.
-7. **`vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`**: multi-crop views, teacher targets from the averaged model, loss weights by iteration, gradient clipping, prototype freeze, the Gram teacher with its checkpoint state, the tracked losses and the patch similarity images; the base trainer gets the hooks they need (the optimizer step, the extra state of a checkpoint).
-8. **`vision_training/configuration_processing/`**: the `ProjectionHead.dino` keys, their checks (averaged model on, attention blocks, view sizes, head normalization) and the `DINO-K<prototypes>` run name tokens.
-9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block into older self-supervised files (backups `_before_dino`).
+7. **`vision_training/trainers/self_supervised_trainer.py`, `vision_training/trainers/base_trainer.py`**: multi-crop views, teacher targets from the averaged model, loss weights by iteration, gradient clipping, prototype freeze, the Gram teacher with its checkpoint state, the tracked losses and the patch similarity images; the base trainer gets the hooks they need (the optimizer step, the extra state of a checkpoint), `checkpointing.py` the `gram_teacher_state` key, `pretrained_models.py` its removal from the published models and `utilities/visualization.py` the drawing of the patch similarities.
+8. **`vision_training/configuration_processing/`**: the `ProjectionHead.dino` keys, `gram_anchoring` included, their checks (averaged model on, attention blocks, view sizes, head normalization) and the `DINO-K<prototypes>` run name tokens.
+9. **`scripts/configuration_processing/convert_fixed_settings.py`**: write the `dino` block, then its `gram_anchoring` block, into older self-supervised files (backups `_before_gram_anchoring`).
 10. **Configuration files, tests and documentation**: the tracked self-supervised configurations and the new `configuration_synthetic_shapes_dino.yaml`, the tutorial run file and snapshots, the tests mirroring each file above, `configuration_reference.md`, `tasks_reference.md`, `metrics_reference.md` and the self-supervised workflow.
 
 ### DINO Verification
@@ -664,9 +669,17 @@ To know what was checked on a small input, this list gives each point with its r
 - **Mask token**: the backbone output changes only when tokens are masked. Done (`tests/models/components/test_attention_block.py`).
 - **Training**: a tiny hybrid trains, saves, evaluates and resumes with the method. Done: `test_dino_training_saves_evaluates_and_resumes`, and a run through `main()` on 2,000 synthetic shapes of 64 pixels (batch 16, 256 prototypes), interrupted at iteration 186 and resumed from its checkpoint of iteration 185, the total loss continuing (7.948 then 8.044).
 - **Schedules**: loss weights, teacher temperature, clipping at 3.0 and prototype freeze. Done (`test_dino_step_follows_its_schedules`).
-- **Learning**: the losses fall on synthetic shapes. Partly: over the first 300 iterations of a float32 run (batch 32), the total loss goes from 9.65 to 7.5, iBOT from 3.12 to 2.0 and KoLeo from 1.28 to 0.43, while both DINO losses only reach 5.3 to 5.45, just under ln(256) = 5.545. A k-NN accuracy above chance is not shown yet.
-- **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged.
-- **Full suite**: compared with the baseline taken before the change.
+- **Learning**: the losses fall on synthetic shapes. Partly, on a float32 run of 2,000 shapes of 64 pixels (batch 32, 256 prototypes, 2 local views of 32 pixels, learning rate 0.0002), stopped at iteration 1,150:
+  - The total loss goes from 9.65 to 7.5, iBOT from 3.12 to 2.0, KoLeo from 1.28 to about 0.2, and the image token standard deviation from 0.60 to 0.89.
+  - Both DINO losses fall to 5.39 by iteration 300, then stay near 5.48 while the teacher temperature rises to 0.07, just under ln(256) = 5.545.
+  - At iteration 1,000 the teacher gives the two views of an image closer image tokens than the views of two images (cosine similarity 0.32 against 0.10), and the same strongest prototype for 8.3 % of the images against 0.5 %.
+  - The k-NN accuracy does not rise above the untrained model, 5.4 % on the 35 classes: 5.0 % and 4.2 % at iterations 500 and 1,000, 4.6 % and 5.4 % for the teacher. A k-NN accuracy that rises is not shown yet.
+- **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged. Done: four tests of `tests/trainers/test_self_supervised_trainer.py` (start, refresh, checkpoint and resume; a resume without Gram teacher; the enlarged views; a skipped iteration), each behaviour removed in turn to see its test fail. The 64 pixel run above, stopped at iteration 1,150, was continued three ways with `start_iteration: 1150`, `update_interval: 20` and `maximum_updates: 2`:
+  - `weight: 2.0`, stopped at 1,180 and resumed to 1,210: the Gram teacher is built at 1,151, refreshed at 1,170 and, after the resume, at 1,190; `Gram Loss` stays between 0.015 and 0.017.
+  - `weight: 0.0` and `local_loss_weight: 1.0` in a copy of the run folder (`run_name_suffix: "control"`): same refreshes, `Gram Loss` between 0.016 and 0.017.
+  - `teacher_resolution_factor: 2` in a second copy, to 1,170: `Gram Loss` 0.12, the Gram teacher of enlarged views agreeing less with the student.
+  - Not shown: an effect of the loss on the final map. Over 60 iterations the Gram weight only reaches 0.018 of its 2.0, and the backbones here are far below the size where the paper sees the problem.
+- **Full suite**: run on every pushed commit, in a clean checkout. Done: 1,902 passed and 52 skipped with the building blocks, 1,924 and 52 with the method, without failure.
 
 ### Left Out Of The DINO Method
 

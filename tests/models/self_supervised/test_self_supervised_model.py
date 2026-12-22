@@ -172,7 +172,8 @@ def test_dino_teacher_gives_targets_for_both_views_and_the_hidden_positions() ->
     """
     Verifies the targets of the teacher: one distribution over the 24 prototypes for each of the two global views of
     every image and for every hidden position, each summing to 1, without gradient, and unchanged by the mask token,
-    the teacher seeing the whole views.
+    the teacher seeing the whole views, whose patch tokens it also returns for the Gram loss measured before the
+    Gram anchoring starts.
     """
     teacher = build_dino_model().eval()
     global_views, _, token_masks = create_dino_batch(number_images=4)
@@ -189,6 +190,10 @@ def test_dino_teacher_gives_targets_for_both_views_and_the_hidden_positions() ->
     assert torch.allclose(input=targets["patch_targets"].sum(dim=-1),
                           other=torch.ones(size=(int(token_masks.sum()),)), atol=1e-5)
     assert torch.equal(targets["patch_targets"], targets_with_other_token["patch_targets"])
+
+    # Patch tokens of the whole global views: every position of the 8x8 final map of the 8 views, 32 channels
+    assert targets["patch_tokens"].shape == (8, 64, 32) and not targets["patch_tokens"].requires_grad
+    assert torch.equal(targets["patch_tokens"], teacher.compute_tokens(images=global_views)[1])
 
 
 def test_dino_student_losses_reach_every_parameter() -> None:
@@ -221,7 +226,8 @@ def test_dino_student_without_local_views_and_with_the_gram_teacher() -> None:
     """
     Verifies the optional losses of the student: without local views it gives no DINO loss of the local views, and
     with the patch tokens of a Gram teacher it gives the Gram loss, 0 when these are its own patch tokens on the same
-    masked views and above 0 for those of another model.
+    masked views and above 0 for those of another model. The Gram loss reaches the backbone when the student is
+    trained on it and holds no gradient when it is only measured.
     """
     model = build_dino_model().eval()
     global_views, _, token_masks = create_dino_batch(number_images=3)
@@ -239,6 +245,16 @@ def test_dino_student_without_local_views_and_with_the_gram_teacher() -> None:
     assert own_patch_tokens.shape == (6, 64, 32)
     assert float(own_gram_outputs["gram_loss"]) == pytest.approx(expected=0.0, abs=1e-10)
     assert float(other_gram_outputs["gram_loss"]) > 1e-4
+
+    # With gradients: a trained Gram loss reaches the backbone, a measured one is cut from it at the same value
+    trained_loss = model.compute_dino_losses(**loss_arguments, gram_patch_tokens=other_patch_tokens)["gram_loss"]
+    measured_loss = model.compute_dino_losses(**loss_arguments, gram_patch_tokens=other_patch_tokens,
+                                              train_gram_loss=False)["gram_loss"]
+    assert trained_loss.requires_grad and not measured_loss.requires_grad
+    assert float(measured_loss) == pytest.approx(expected=float(trained_loss.detach()), rel=1e-6)
+    trained_loss.backward()
+    assert any(parameter.grad is not None and float(parameter.grad.abs().sum()) > 0.0
+               for parameter in model.backbone.parameters())
 
 
 def test_dino_student_does_not_see_the_hidden_positions() -> None:

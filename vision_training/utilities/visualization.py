@@ -29,6 +29,10 @@ from vision_training.utilities.os_utilities import print_color
 # Height in pixels of the caption bar written above the error images of the evaluation
 CAPTION_BAR_HEIGHT = 24
 
+# Share of the similarity colours in the patch similarity images of the self-supervised evaluation, the image keeping
+# the rest so that its objects stay visible under the colours
+PATCH_SIMILARITY_COLOUR_SHARE = 0.65
+
 # Information panel of the input viewer: its width and text margin in pixels, the font scale and height of its title
 # and of its lines (the augmentations of the sample), the stroke thickness of its lines, sized to be read on a 4K
 # screen at full scale, and the BGR colours of the title, of the group lines, of the indented lines and of the hint
@@ -865,6 +869,46 @@ def add_caption_bar(image: np.ndarray, caption: str,
     cv2.putText(img=captioned_image, text=caption, org=(4, 17), fontFace=cv2.FONT_HERSHEY_SIMPLEX, fontScale=0.45,
                 color=caption_colour, thickness=1)
     return captioned_image
+
+
+def draw_patch_similarity_maps(image: np.ndarray, similarity_maps: np.ndarray,
+                               reference_positions: List[Tuple[int, int]]) -> np.ndarray:
+    """
+    Draws the patch similarity images of the evaluation of a DINO self-supervised run, a view of the dense features of
+    its backbone that needs no label: for every reference position of the final feature map, the image under the
+    cosine similarity between the token of that position and the token of every position (dark for 0 and below,
+    bright for 1), each position enlarged to its square of the image without smoothing and the reference position
+    outlined in white. An object standing out in the colours of a position lying on it shows patch tokens that agree
+    within the object, the consistency the Gram anchoring keeps.
+
+    Args:
+        image (np.ndarray): The [H, W, 3] uint8 BGR image.
+        similarity_maps (np.ndarray): The [R, h, w] cosine similarities of the R reference positions with every
+            position of the final feature map, in [-1, 1].
+        reference_positions (List[Tuple[int, int]]): The (row, column) of every reference position in the feature
+            map.
+
+    Returns:
+        np.ndarray: The [H, R * W, 3] uint8 BGR image, one panel per reference position, side by side.
+    """
+    image_height, image_width = image.shape[:2]
+    panels = []
+    for similarity_map, (reference_row, reference_column) in zip(similarity_maps, reference_positions):
+        # Similarities as colours, one square of the image per position of the feature map
+        map_height, map_width = similarity_map.shape
+        colour_levels = np.round(np.clip(a=similarity_map, a_min=0.0, a_max=1.0) * 255.0).astype(np.uint8)
+        colour_map = cv2.resize(src=cv2.applyColorMap(src=colour_levels, colormap=cv2.COLORMAP_VIRIDIS),
+                                dsize=(image_width, image_height), interpolation=cv2.INTER_NEAREST)
+        panel = cv2.addWeighted(src1=colour_map, alpha=PATCH_SIMILARITY_COLOUR_SHARE, src2=image,
+                                beta=1.0 - PATCH_SIMILARITY_COLOUR_SHARE, gamma=0.0)
+
+        # Square of the reference position, outlined
+        cell_height, cell_width = image_height / map_height, image_width / map_width
+        top_left = (round(reference_column * cell_width), round(reference_row * cell_height))
+        bottom_right = (round((reference_column + 1) * cell_width) - 1, round((reference_row + 1) * cell_height) - 1)
+        cv2.rectangle(img=panel, pt1=top_left, pt2=bottom_right, color=(255, 255, 255), thickness=1)
+        panels.append(panel)
+    return np.concatenate(panels, axis=1)
 
 
 def build_class_colours(number_classes: int) -> np.ndarray:

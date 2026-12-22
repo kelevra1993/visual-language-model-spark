@@ -31,8 +31,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.data.data_record import DATA_RECORD_FILE_NAME
 from vision_training.data.label_mapping import RUN_LABEL_DICTIONARY_FILE_NAME
 from vision_training.trainers.checkpointing import (CHECKPOINT_REGISTRY_NAME, EXPONENTIAL_MOVING_AVERAGE_STATE_KEY,
-                                                    find_non_finite_tensors, get_checkpoint_file,
-                                                    update_checkpoint_registry)
+                                                    GRAM_TEACHER_STATE_KEY, find_non_finite_tensors,
+                                                    get_checkpoint_file, update_checkpoint_registry)
 from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
@@ -180,8 +180,8 @@ def build_published_checkpoint(checkpoint: Dict[str, Any]) -> Dict[str, Any]:
     """
     Trims a checkpoint of a run to what a published model needs: its chosen weights as 'model_state' (see
     select_published_weights), named under PUBLISHED_WEIGHTS_KEY, and the values stored with them (iteration, task,
-    run name, loaded backbone blocks...), without the optimizer state and the second copy of the weights, about a
-    quarter of the training checkpoint.
+    run name, loaded backbone blocks...), without the optimizer state, the second copy of the weights and the Gram
+    teacher of a DINO run, about a quarter of the training checkpoint.
 
     Args:
         checkpoint (Dict[str, Any]): The checkpoint of the run.
@@ -198,9 +198,11 @@ def build_published_checkpoint(checkpoint: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"The {published_weights} weights of iteration {checkpoint['iteration']} hold NaN or infinite "
                          f"values (in {', '.join(non_finite_names[:5])}), they are not published.")
 
-    # Every stored value but the optimizer state and the moving average, the chosen weights replacing the trained ones
+    # Every stored value but the optimizer state, the moving average and the Gram teacher, which only a resumed
+    # training reads, the chosen weights replacing the trained ones
     published_checkpoint = {key: value for key, value in checkpoint.items()
-                            if key not in ["optimizer_state", EXPONENTIAL_MOVING_AVERAGE_STATE_KEY]}
+                            if key not in ["optimizer_state", EXPONENTIAL_MOVING_AVERAGE_STATE_KEY,
+                                           GRAM_TEACHER_STATE_KEY]}
     published_checkpoint.update({"model_state": model_state, PUBLISHED_WEIGHTS_KEY: published_weights})
     return published_checkpoint
 

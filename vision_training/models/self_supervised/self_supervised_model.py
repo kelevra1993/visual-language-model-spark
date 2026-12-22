@@ -193,8 +193,10 @@ class SelfSupervisedModel(TaskModel):
             temperature (float): The teacher temperature of the iteration.
 
         Returns:
-            Dict[str, torch.Tensor]: The [2, N, K] 'image_targets' of both views of the images and the [M, K]
-                'patch_targets' of the M hidden positions, in the order of the flattened masks, without gradient.
+            Dict[str, torch.Tensor]: The [2, N, K] 'image_targets' of both views of the images, the [M, K]
+                'patch_targets' of the M hidden positions, in the order of the flattened masks, and the
+                [2 * N, h * w, C] 'patch_tokens' of the whole global views, which the Gram loss is measured
+                against before the Gram anchoring starts, without gradient.
         """
         number_images = global_views.shape[0] // NUMBER_VIEWS
         image_tokens, patch_tokens = self.compute_tokens(images=global_views)
@@ -204,11 +206,12 @@ class SelfSupervisedModel(TaskModel):
             teacher_logits=self.ibot_head(tokens=patch_tokens[token_masks.flatten(start_dim=1)]),
             temperature=temperature)
         return {"image_targets": image_targets.unflatten(dim=0, sizes=(NUMBER_VIEWS, number_images)),
-                "patch_targets": patch_targets}
+                "patch_targets": patch_targets, "patch_tokens": patch_tokens}
 
     def compute_dino_losses(self, global_views: torch.Tensor, local_views: Optional[torch.Tensor],
                             token_masks: torch.Tensor, image_targets: torch.Tensor, patch_targets: torch.Tensor,
-                            gram_patch_tokens: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
+                            gram_patch_tokens: Optional[torch.Tensor] = None,
+                            train_gram_loss: bool = True) -> Dict[str, torch.Tensor]:
         """
         Computes the losses of the DINO method, called by the trainer on the trained model, the student: it sees the
         global views with the positions of the token masks hidden, and the local views whole, in a second pass of the
@@ -217,8 +220,9 @@ class SelfSupervisedModel(TaskModel):
         loss of the global views (a view against the other view of the image), the DINO loss of the local views
         (against both global views), the iBOT loss of the hidden positions, and the KoLeo regularizer of the image
         tokens of each global view, averaged over the two. With the patch tokens of the Gram teacher, the Gram loss
-        compares the patch similarities of the student on its masked global views with theirs. The trainer weights
-        the losses (SelfSupervisedTrainer.get_loss_weights).
+        compares the patch similarities of the student on its masked global views with theirs, the student being
+        trained on it or, for a Gram loss weighing nothing in the total loss, only measured against it. The trainer
+        weights the losses (SelfSupervisedTrainer.get_loss_weights).
 
         Args:
             global_views (torch.Tensor): The [2 * N, 3, H, W] global views of N images, every first view then every
@@ -230,6 +234,8 @@ class SelfSupervisedModel(TaskModel):
             patch_targets (torch.Tensor): The [M, K] targets of the teacher for the hidden positions.
             gram_patch_tokens (Optional[torch.Tensor]): The [2 * N, h * w, C] patch tokens of the Gram teacher on the
                 global views, or None without Gram anchoring. Defaults to None.
+            train_gram_loss (bool): False to compute the Gram loss on patch tokens cut from the gradients, when its
+                weight is 0, so that measuring it changes nothing in the training. Defaults to True.
 
         Returns:
             Dict[str, torch.Tensor]: The 'dino_global_loss', 'ibot_loss' and 'koleo_loss', the 'dino_local_loss' with
@@ -265,9 +271,10 @@ class SelfSupervisedModel(TaskModel):
             outputs["dino_local_loss"] = compute_dino_loss(student_logits=local_logits,
                                                            teacher_targets=image_targets, ignore_same_view=False)
 
-        # Patch similarities of the student kept close to those of the Gram teacher
+        # Patch similarities of the student kept close to those of the Gram teacher, or only measured against them
         if gram_patch_tokens is not None:
-            outputs["gram_loss"] = compute_gram_loss(student_patch_tokens=global_patch_tokens,
+            student_patch_tokens = global_patch_tokens if train_gram_loss else global_patch_tokens.detach()
+            outputs["gram_loss"] = compute_gram_loss(student_patch_tokens=student_patch_tokens,
                                                      teacher_patch_tokens=gram_patch_tokens)
         outputs["image_token_standard_deviation"] = compute_embedding_standard_deviation(
             embeddings=view_image_tokens[0])

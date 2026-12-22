@@ -7,7 +7,7 @@ dtype, shared by the model, export and transfer tests. Every configuration keeps
 
 import torch
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 def get_detection_model_configuration(mask_head: bool = False, neck_type: str = "none",
@@ -216,6 +216,35 @@ def get_sequence_comparison_model_configuration(temporal_type: str, fusion_type:
     return configuration, device, dtype
 
 
+def get_gram_anchoring_settings(activated: bool = False, start_iteration: int = 100000,
+                                teacher_iteration: Optional[int] = None, weight: float = 2.0,
+                                local_loss_weight: float = 0.5, update_interval: int = 10000,
+                                maximum_updates: int = 3, teacher_resolution_factor: int = 1) -> Dict[str, Any]:
+    """
+    Supplies the 'ProjectionHead.dino.gram_anchoring' block of the self-supervised test configurations, with the
+    values of the tracked files (off) unless a test gives others, so that the model, trainer, run name and checker
+    tests all name the same settings.
+
+    Args:
+        activated (bool): Whether the Gram anchoring is on. Defaults to False.
+        start_iteration (int): The last iteration before the anchoring. Defaults to 100000.
+        teacher_iteration (Optional[int]): The checkpoint iteration of the first Gram teacher, or None for the
+            teacher of the start iteration. Defaults to None.
+        weight (float): The weight of the Gram loss. Defaults to 2.0.
+        local_loss_weight (float): The weight of the DINO loss of the local views during the anchoring. Defaults
+            to 0.5.
+        update_interval (int): The iterations between two refreshes of the Gram teacher. Defaults to 10000.
+        maximum_updates (int): The largest number of refreshes. Defaults to 3.
+        teacher_resolution_factor (int): The factor of the input size of the Gram teacher. Defaults to 1.
+
+    Returns:
+        Dict[str, Any]: The 'gram_anchoring' block.
+    """
+    return {"activated": activated, "start_iteration": start_iteration, "teacher_iteration": teacher_iteration,
+            "weight": weight, "local_loss_weight": local_loss_weight, "update_interval": update_interval,
+            "maximum_updates": maximum_updates, "teacher_resolution_factor": teacher_resolution_factor}
+
+
 def get_self_supervised_model_configuration(method: str, global_pooling: str) -> Tuple[
         Dict[str, Any], torch.device, torch.dtype]:
     """
@@ -241,7 +270,8 @@ def get_self_supervised_model_configuration(method: str, global_pooling: str) ->
                                        'barlow_twins': {'off_diagonal_weight': 0.005},
                                        'dino': {'number_prototypes': 24, 'number_local_views': 2,
                                                 'local_view_size': 32, 'teacher_temperature_warmup_iterations': 10,
-                                                'prototype_freeze_iterations': 2}}
+                                                'prototype_freeze_iterations': 2,
+                                                'gram_anchoring': get_gram_anchoring_settings()}}
 
     # The DINO method reads its patch tokens from attention blocks and keeps batch normalization out of its heads
     if method == "dino":

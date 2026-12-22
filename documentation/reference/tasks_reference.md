@@ -504,13 +504,27 @@ The `dino` block holds its settings:
 - `number_local_views`, `local_view_size`: `L<views>x<size>` token. 0 views trains on the global views only.
 - `teacher_temperature_warmup_iterations`: length of the teacher temperature warm-up.
 - `prototype_freeze_iterations`: the prototypes keep their starting values during these first iterations.
+- `gram_anchoring`: the late phase of DINOv3, described in the **Gram anchoring** paragraph below. It gives no run name token.
 
 The gradient norm is clipped to 3.0 on the backbone and on each head. A step runs the backbone on 2 + `number_local_views` views per image for the student and on 2 for the teacher, so it costs several SimCLR steps. The design, its differences with DINOv2 and DINOv3 and what is left out are in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
+
+**Gram anchoring.** In case a long DINO run keeps its k-NN accuracy while its final map gets worse for segmentation or detection, `ProjectionHead.dino.gram_anchoring` adds the Gram loss of DINOv3 to the run. The loss keeps the similarities between the final map positions of a view close to those of an earlier teacher, the Gram teacher.
+- `activated`: tracks `Gram Loss`. Up to `start_iteration` it is measured against the teacher of the step and never trained on.
+- `start_iteration`: the last iteration without anchoring. At the next one the Gram teacher is a frozen copy of the backbone of the teacher. `teacher_iteration` names an earlier checkpoint of the run to copy instead.
+- `weight`, `local_loss_weight`: weights of the Gram loss and of the DINO loss of the local views, reached on a cosine over 1,000 iterations (2.0 and 0.5 in DINOv3). `weight: 0.0` measures the Gram loss without training on it.
+- `update_interval`, `maximum_updates`: the Gram teacher becomes the teacher of the moment every `update_interval` iterations after the start, at most `maximum_updates` times.
+- `teacher_resolution_factor`: `2` gives the Gram teacher the global views enlarged twice, its final map resized back. The views are enlarged by interpolation, so `1` is the default.
+
+To start the phase on a trained run, set `activated: True` and `start_iteration` to its last checkpoint, raise `number_iterations`, and launch the same file: the run resumes in its folder.
+- Every checkpoint saved after the start holds the Gram teacher, so a resumed run keeps it.
+- A run resumed after `start_iteration` from a checkpoint without Gram teacher stops, and names the `start_iteration` to set.
+- To compare with and without, copy the run folder to `<run folder>_<suffix>` and continue it with `run_name_suffix: "<suffix>"`, `weight: 0.0` and `local_loss_weight: 1.0`.
+- DINOv3 also raises the teacher momentum to 0.999 for this phase. The key leaves it alone: raise `Optimization.exponential_moving_average.decay` yourself.
 
 **Training metrics**, next to the loss:
 - `Positive Pair Accuracy` (SimCLR): views whose most similar view is their partner. Near 100 % quickly while the evaluation stays poor shows a shortcut.
 - `Diagonal Correlation` and `Off-Diagonal Correlation` (Barlow Twins), towards 1 and 0; `Embedding Standard Deviation`, 0 when the embeddings collapse.
-- `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss`, `KoLeo Loss` and `Image Token Standard Deviation` (DINO): [DINO Losses](metrics_reference.md#dino-losses-dino).
+- `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss`, `KoLeo Loss` and `Image Token Standard Deviation` (DINO), and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses-dino).
 
 **Evaluation**, without training a classifier:
 - `k-NN Accuracy` (headline), `k-NN Balanced Accuracy` and `k-NN Macro F1`: every labelled test image is classified by its `number_neighbours` nearest reference images, at most `number_reference_images_per_class` labelled training images per class. Test images are never compared with each other.
@@ -518,6 +532,6 @@ The gradient norm is clipped to 3.0 on the backbone and on each head. A step run
 - `Effective Rank`: the number of directions the representations spread in, about 1 when they collapse; the headline metric without labels.
 - `Representation Standard Deviation`: a fall towards 0 shows a collapse.
 
-The sample images show every test image next to two views, with the cosine similarity of their representations.
+The sample images show every test image next to two views, with the cosine similarity of their representations. A DINO run adds a second row, the [patch similarity images](metrics_reference.md#patch-similarity-images-dino) of the image.
 
 **Using the backbone.** A run of any task sets `Backbone.pretrained.experiment_folder` to the SSL run ([Transfer Between Runs](training_reference.md#transfer-between-runs)). To measure the gain, compare with a run from random weights on 1 %, 10 % and 100 % of the labels.

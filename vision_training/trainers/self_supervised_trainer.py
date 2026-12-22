@@ -8,7 +8,9 @@ images, encoded with the evaluated weights, effective rank and standard deviatio
 DINO method, the step also draws the local views and the token masks, asks the moving average of the weights, the
 teacher, for the targets of the student (run_dino_forward_pass), weights the losses for the iteration
 (get_loss_weights), clips the gradients of the backbone and of each head and leaves the prototype layers unchanged
-during the first iterations (apply_optimizer_step). The rates
+during the first iterations (apply_optimizer_step). Once its Gram anchoring has started, the step also compares the
+patch similarities of the student with those of the Gram teacher, a frozen copy of the backbone of the teacher kept
+by the trainer, refreshed from the teacher (refresh_gram_teacher) and saved in the checkpoints. The rates
 read by a person (the k-NN metrics of the report and the positive pair accuracy of the SimCLR console summary) are
 written as percentages ("94.03 %"), while class_metrics.csv, TensorBoard and the checkpoint selection keep them between
 0 and 1; the effective rank, the standard deviations, the correlations of Barlow Twins and the cosine similarity of the
@@ -16,6 +18,7 @@ sample images keep their values. Registered for the "self_supervised" task; the 
 the other tasks through 'Backbone.pretrained'.
 """
 
+import copy
 import numpy as np
 import os
 import random
@@ -49,16 +52,22 @@ from vision_training.evaluation.recall_intervals import (CLOPPER_PEARSON_DESCRIP
 from vision_training.evaluation.self_supervised.representation_metrics import (compute_effective_rank,
                                                                                compute_nearest_neighbour_predictions,
                                                                                select_reference_samples)
-from vision_training.losses.self_supervised_losses import compute_embedding_standard_deviation
+from vision_training.losses.self_supervised_losses import (compute_embedding_standard_deviation,
+                                                            compute_patch_similarities)
 from vision_training.models.model_registry import TASK_MODEL_CLASSES
 from vision_training.models.task_model import TaskModel
-from vision_training.trainers.base_trainer import AVERAGED_WEIGHTS_LABEL, BaseTrainer
+from vision_training.trainers.base_trainer import AVERAGED_WEIGHTS_LABEL, BaseTrainer, TrainingStopError
+from vision_training.trainers.checkpointing import (EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, GRAM_TEACHER_STATE_KEY,
+                                                    get_checkpoint_file, load_checkpoint)
 from vision_training.trainers.dino_schedules import (GRADIENT_CLIPPING_NORM, compute_dino_loss_weights,
-                                                     compute_teacher_temperature)
+                                                     compute_ramped_weight, compute_teacher_temperature,
+                                                     count_gram_teacher_updates)
+from vision_training.trainers.weight_averaging import AVERAGED_MODEL_STATE_KEY
 from vision_training.utilities.os_utilities import print_color
 from vision_training.utilities.tensor_utilities import fork_random_state
 from vision_training.utilities.visualization import (ViewerWindow, add_caption_bar, build_batch_mosaic,
-                                                     convert_image_to_array, show_viewer_windows, view_input_data)
+                                                     convert_image_to_array, draw_patch_similarity_maps,
+                                                     show_viewer_windows, view_input_data)
 
 # Metrics tracked on every training and validation batch for each self-supervised method, with their display names
 METHOD_TRACKED_METRICS = {"simclr": {"total_loss": "Total Loss", "info_nce_loss": "InfoNCE Loss",
@@ -80,6 +89,13 @@ METHOD_PERCENT_TRACKED_METRICS = {"simclr": ["positive_pair_accuracy"], "barlow_
 # Largest number of local views of the DINO method shown for an image by the input viewer and the input samples of a
 # training launch, next to its two global views
 MAXIMUM_DISPLAYED_LOCAL_VIEWS = 2
+
+# Display name of the Gram loss, tracked by the DINO runs whose Gram anchoring is activated
+GRAM_LOSS_DISPLAY_NAME = "Gram Loss"
+
+# Positions of the final feature map whose patch similarities the sample images of a DINO evaluation draw, as
+# shares of its height and of its width: three positions on its diagonal
+PATCH_SIMILARITY_REFERENCE_SHARES = (0.25, 0.5, 0.75)
 
 # Names of the per-class table and of the per-class recall table of the k-nearest neighbour classification, worst
 # classes first
@@ -142,6 +158,14 @@ class SelfSupervisedTrainer(BaseTrainer):
         self.dino_configuration = model_configuration["ProjectionHead"]["dino"]
         self.current_iteration = 1
         self.frozen_prototype_weights = None
+
+        # Gram anchoring of the DINO method: its settings, the Gram teacher, a frozen copy of the backbone of the
+        # teacher built when the anchoring starts or read from a checkpoint, the number of its refreshes, and the
+        # last iteration whose step moved the teacher (the iteration of the checkpoint for a resumed run)
+        self.gram_configuration = self.dino_configuration["gram_anchoring"]
+        self.gram_teacher = None
+        self.gram_teacher_updates = 0
+        self.last_stepped_iteration = 0
         self.number_neighbours = experiment_configuration["evaluation"]["number_neighbours"]
         self.number_reference_images_per_class = experiment_configuration["evaluation"][
             "number_reference_images_per_class"]
@@ -297,21 +321,32 @@ class SelfSupervisedTrainer(BaseTrainer):
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
         Lists the loss and the batch metrics of the method of the run, tracked on every training and validation batch,
-        without the DINO loss of the local views for a DINO run drawing none.
+        without the DINO loss of the local views for a DINO run drawing none, and with the Gram loss, after the
+        other losses, for a DINO run whose Gram anchoring is activated.
 
         Returns:
             Dict[str, str]: The display name of every tracked metric.
         """
         tracked_metrics = dict(METHOD_TRACKED_METRICS[self.method])
-        if self.method == "dino" and self.dino_configuration["number_local_views"] == 0:
+        if self.method != "dino":
+            return tracked_metrics
+        if self.dino_configuration["number_local_views"] == 0:
             del tracked_metrics["dino_local_loss"]
+
+        # Gram loss written after the KoLeo loss, before the standard deviation of the image tokens
+        if self.gram_configuration["activated"]:
+            standard_deviation_name = tracked_metrics.pop("image_token_standard_deviation")
+            tracked_metrics.update({"gram_loss": GRAM_LOSS_DISPLAY_NAME,
+                                    "image_token_standard_deviation": standard_deviation_name})
         return tracked_metrics
 
     def get_loss_weights(self) -> Optional[Dict[str, float]]:
         """
         Gives the weight of every loss of the DINO method in the total loss of the current iteration
         (compute_dino_loss_weights), read again at every training step (run_training_step); every loss of the other
-        methods counts once.
+        methods counts once. With the Gram anchoring activated, the Gram loss weighs 0 up to
+        'gram_anchoring.start_iteration', then rises to 'gram_anchoring.weight' while the DINO loss of the local
+        views goes from 1 to 'gram_anchoring.local_loss_weight' (compute_ramped_weight).
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output of the DINO method, or None for the other
@@ -319,7 +354,20 @@ class SelfSupervisedTrainer(BaseTrainer):
         """
         if self.method != "dino":
             return None
-        return compute_dino_loss_weights(number_local_views=self.dino_configuration["number_local_views"])
+        number_local_views = self.dino_configuration["number_local_views"]
+        if not self.gram_configuration["activated"]:
+            return compute_dino_loss_weights(number_local_views=number_local_views)
+
+        # Weights moving to their values of the Gram anchoring once it has started
+        start_iteration = self.gram_configuration["start_iteration"]
+        return compute_dino_loss_weights(
+            number_local_views=number_local_views,
+            local_loss_weight=compute_ramped_weight(
+                iteration=self.current_iteration, start_iteration=start_iteration, starting_weight=1.0,
+                final_weight=self.gram_configuration["local_loss_weight"]),
+            gram_loss_weight=compute_ramped_weight(
+                iteration=self.current_iteration, start_iteration=start_iteration, starting_weight=0.0,
+                final_weight=self.gram_configuration["weight"]))
 
     def run_training_step(self, batch: Dict[str, Any], iteration: int,
                           tracker_dictionary: Optional[Dict[str, Any]]) -> torch.Tensor:
@@ -495,7 +543,10 @@ class SelfSupervisedTrainer(BaseTrainer):
         (draw_dino_views), positions of the final feature map are hidden in half of the global views
         (draw_token_masks), the teacher, the moving average of the weights kept in evaluation mode, gives its targets
         for the whole global views at the teacher temperature of the iteration, without gradient, and the trained
-        model, the student, returns its losses against them (SelfSupervisedModel.compute_dino_losses).
+        model, the student, returns its losses against them (SelfSupervisedModel.compute_dino_losses). With the
+        Gram anchoring activated, the patch tokens the Gram loss compares the student with are added
+        (compute_gram_patch_tokens), the student being trained on the Gram loss only when it weighs in the total
+        loss.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
@@ -516,10 +567,205 @@ class SelfSupervisedTrainer(BaseTrainer):
             warmup_iterations=self.dino_configuration["teacher_temperature_warmup_iterations"])
         teacher_targets = self.exponential_moving_average.averaged_model.compute_teacher_targets(
             global_views=global_views, token_masks=token_masks, temperature=teacher_temperature)
+        # Patch tokens the patch similarities of the student are compared with, for a run with Gram anchoring
+        gram_patch_tokens, train_gram_loss = None, False
+        if self.gram_configuration["activated"]:
+            gram_patch_tokens = self.compute_gram_patch_tokens(global_views=global_views,
+                                                               teacher_patch_tokens=teacher_targets[
+                                                                   "patch_tokens"])
+            train_gram_loss = self.loss_weights["gram_loss"] > 0.0
         return self.training_model(method_name="compute_dino_losses", global_views=global_views,
                                    local_views=local_views, token_masks=token_masks,
                                    image_targets=teacher_targets["image_targets"],
-                                   patch_targets=teacher_targets["patch_targets"])
+                                   patch_targets=teacher_targets["patch_targets"],
+                                   gram_patch_tokens=gram_patch_tokens, train_gram_loss=train_gram_loss)
+
+    @torch.no_grad()
+    def compute_gram_patch_tokens(self, global_views: torch.Tensor,
+                                  teacher_patch_tokens: torch.Tensor) -> torch.Tensor:
+        """
+        Gives the patch tokens the Gram loss of a step compares the patch tokens of the student with. Up to
+        'gram_anchoring.start_iteration' they are those of the teacher of the step, the Gram loss being then only
+        measured; from the next iteration on they are those of the Gram teacher, built at the first of these
+        steps (build_gram_teacher), on the whole global views, enlarged by 'teacher_resolution_factor' with its
+        final feature map resized back to the grid of the student by a bicubic interpolation, as the DINOv3
+        refinement recipe does.
+
+        Args:
+            global_views (torch.Tensor): The [2 * N, 3, H, W] global views of the batch.
+            teacher_patch_tokens (torch.Tensor): The [2 * N, h * w, C] patch tokens of the teacher of the step on
+                the whole global views.
+
+        Returns:
+            torch.Tensor: The [2 * N, h * w, C] patch tokens the student is compared with, without gradient.
+        """
+        if self.current_iteration <= self.gram_configuration["start_iteration"]:
+            return teacher_patch_tokens
+        if self.gram_teacher is None:
+            self.build_gram_teacher()
+
+        # Whole global views at the size of the student, or enlarged for the Gram teacher
+        resolution_factor = self.gram_configuration["teacher_resolution_factor"]
+        teacher_views = global_views
+        if resolution_factor > 1:
+            teacher_views = torch_functional.interpolate(input=global_views, scale_factor=float(resolution_factor),
+                                                         mode="bilinear", align_corners=False)
+        final_feature_map, _ = self.gram_teacher(input_tensor=teacher_views)
+
+        # Final feature map of the enlarged views brought back to the grid of the student
+        if resolution_factor > 1:
+            final_feature_map = torch_functional.interpolate(
+                input=final_feature_map.float(), size=(self.model.token_grid_size, self.model.token_grid_size),
+                mode="bicubic", align_corners=False)
+        return final_feature_map.flatten(start_dim=2).transpose(dim0=1, dim1=2)
+
+    def build_gram_teacher(self) -> None:
+        """
+        Builds the Gram teacher of the DINO method at the first training step after
+        'gram_anchoring.start_iteration': a frozen copy, in evaluation mode, of the backbone of the teacher as the
+        start iteration left it, or of the teacher saved in the checkpoint of 'gram_anchoring.teacher_iteration'
+        of the run (read_teacher_backbone_state). A run resumed from a checkpoint of the start iteration builds
+        the same Gram teacher, its teacher being restored first, and a step skipped by the training loop around
+        the start only delays the build, the teacher not having moved since.
+
+        Raises:
+            TrainingStopError: If the teacher moved after the start of the anchoring: the run resumed from a
+                later checkpoint holding no Gram teacher (the anchoring was activated, or its start moved back,
+                after it was saved), which no later iteration can repair.
+        """
+        start_iteration = self.gram_configuration["start_iteration"]
+        if self.last_stepped_iteration > start_iteration:
+            raise TrainingStopError(
+                f"The Gram anchoring of this run starts after iteration {start_iteration} "
+                f"('ProjectionHead.dino.gram_anchoring.start_iteration'), but the run resumed from its "
+                f"checkpoint of iteration {self.last_stepped_iteration}, which holds no Gram teacher. To start "
+                f"the anchoring from that checkpoint, set 'start_iteration' to {self.last_stepped_iteration}.")
+
+        # Frozen copy of the backbone of the teacher, with its weights of an earlier checkpoint when one is named
+        gram_teacher = copy.deepcopy(self.exponential_moving_average.averaged_model.backbone)
+        teacher_iteration = self.gram_configuration["teacher_iteration"]
+        if teacher_iteration is not None:
+            gram_teacher.load_state_dict(state_dict=self.read_teacher_backbone_state(iteration=teacher_iteration))
+        self.gram_teacher = gram_teacher.requires_grad_(False).eval()
+        self.gram_teacher_updates = 0
+        source_iteration = self.last_stepped_iteration if teacher_iteration is None else teacher_iteration
+        print_color(color="green", output=f"Gram Anchoring Starts : The Gram Teacher Is The Teacher Of Iteration "
+                                          f"{source_iteration}.")
+
+    def read_teacher_backbone_state(self, iteration: int) -> Dict[str, torch.Tensor]:
+        """
+        Reads the weights of the backbone of the teacher, the moving average of the weights, saved in a checkpoint
+        of the run, for the first Gram teacher of a run naming one ('gram_anchoring.teacher_iteration').
+
+        Args:
+            iteration (int): The iteration of the checkpoint.
+
+        Returns:
+            Dict[str, torch.Tensor]: The state of the backbone of the saved teacher, on the device of the run.
+
+        Raises:
+            TrainingStopError: If the run has no checkpoint of that iteration, or if the checkpoint holds no moving
+                average of the weights.
+        """
+        checkpoint_file = get_checkpoint_file(weights_directory=self.weights_directory, iteration=iteration)
+        if not checkpoint_file.is_file():
+            raise TrainingStopError(
+                f"'ProjectionHead.dino.gram_anchoring.teacher_iteration' ({iteration}) names no checkpoint of this "
+                f"run: {checkpoint_file} does not exist. Name an iteration the run saved, or null for the teacher "
+                f"of the start iteration.")
+        checkpoint = load_checkpoint(weights_directory=self.weights_directory, iteration=iteration,
+                                     device=self.device)
+        if EXPONENTIAL_MOVING_AVERAGE_STATE_KEY not in checkpoint:
+            raise TrainingStopError(f"The checkpoint of iteration {iteration} holds no moving average of the weights, "
+                                    f"the teacher of the DINO method: it cannot give the first Gram teacher.")
+        averaged_state = checkpoint[EXPONENTIAL_MOVING_AVERAGE_STATE_KEY][AVERAGED_MODEL_STATE_KEY]
+        return {parameter_name.removeprefix("backbone."): parameter
+                for parameter_name, parameter in averaged_state.items() if parameter_name.startswith("backbone.")}
+
+    def step_optimizer(self, iteration: int) -> None:
+        """
+        Updates the model parameters and the moving average of the weights (BaseTrainer.step_optimizer), keeps
+        the iteration as the last one that moved the teacher, then refreshes the Gram teacher of a DINO run from
+        the updated teacher when the iteration calls for it.
+
+        Args:
+            iteration (int): The training iteration.
+        """
+        super().step_optimizer(iteration=iteration)
+        self.last_stepped_iteration = iteration
+        self.refresh_gram_teacher(iteration=iteration)
+
+    def refresh_gram_teacher(self, iteration: int) -> None:
+        """
+        Replaces the Gram teacher by the teacher of the moment once a training step is done, every
+        'gram_anchoring.update_interval' iterations after the start of the anchoring and at most
+        'gram_anchoring.maximum_updates' times (count_gram_teacher_updates), as the DINOv3 refinement recipe
+        does. The count only depends on the iteration, so a resumed run refreshes at the same iterations.
+
+        Args:
+            iteration (int): The training iteration just done.
+        """
+        if self.gram_teacher is None:
+            return
+        due_updates = count_gram_teacher_updates(iteration=iteration,
+                                                 start_iteration=self.gram_configuration["start_iteration"],
+                                                 update_interval=self.gram_configuration["update_interval"],
+                                                 maximum_updates=self.gram_configuration["maximum_updates"])
+        if due_updates <= self.gram_teacher_updates:
+            return
+        self.gram_teacher.load_state_dict(
+            state_dict=self.exponential_moving_average.averaged_model.backbone.state_dict())
+        self.gram_teacher_updates = due_updates
+        print_color(color="green", output=f"Gram Teacher Refreshed From The Teacher Of Iteration {iteration} "
+                                          f"(Refresh {due_updates} Of "
+                                          f"{self.gram_configuration['maximum_updates']}).")
+
+    def get_extra_checkpoint_state(self) -> Dict[str, Any]:
+        """
+        Gives the Gram teacher of a DINO run to its checkpoints once the Gram anchoring has started: the weights
+        of its backbone and the number of its refreshes, which no other part of the checkpoint can give back.
+
+        Returns:
+            Dict[str, Any]: The state of the Gram teacher under GRAM_TEACHER_STATE_KEY, or nothing before the
+                anchoring and for the other runs.
+        """
+        if self.gram_teacher is None:
+            return {}
+        return {GRAM_TEACHER_STATE_KEY: {"backbone_state": self.gram_teacher.state_dict(),
+                                         "number_updates": self.gram_teacher_updates}}
+
+    def load_extra_checkpoint_state(self, checkpoint: Dict[str, Any], iteration: int) -> None:
+        """
+        Restores the Gram teacher saved in a checkpoint of a DINO run, so that a resumed run keeps anchoring to the
+        same teacher, and keeps the iteration of the checkpoint as the last one that moved the teacher. A
+        checkpoint without Gram teacher leaves the run without one (build_gram_teacher decides
+        at the next training step whether the anchoring can start from it), and the Gram teacher of a checkpoint
+        is left out, with a note, when the run no longer activates the anchoring or starts it after that
+        checkpoint ('start_iteration' moved later): the Gram teacher is then built again at the new start.
+
+        Args:
+            checkpoint (Dict[str, Any]): The loaded checkpoint.
+            iteration (int): The iteration of the checkpoint.
+        """
+        self.gram_teacher, self.gram_teacher_updates, self.last_stepped_iteration = None, 0, iteration
+        if GRAM_TEACHER_STATE_KEY not in checkpoint:
+            return
+        if self.method != "dino" or not self.gram_configuration["activated"]:
+            print_color(color="yellow", output=f"The Checkpoint Of Iteration {iteration} Holds A Gram Teacher, "
+                                               f"Left Out : The Gram Anchoring Is Not Activated.")
+            return
+        if iteration <= self.gram_configuration["start_iteration"]:
+            print_color(color="yellow", output=f"The Checkpoint Of Iteration {iteration} Holds A Gram Teacher, "
+                                               f"Left Out : The Gram Anchoring Now Starts After Iteration "
+                                               f"{self.gram_configuration['start_iteration']}.")
+            return
+
+        # Frozen copy of the backbone of the teacher, given the saved weights of the Gram teacher
+        gram_teacher_state = checkpoint[GRAM_TEACHER_STATE_KEY]
+        gram_teacher = copy.deepcopy(self.exponential_moving_average.averaged_model.backbone)
+        gram_teacher.load_state_dict(state_dict=gram_teacher_state["backbone_state"])
+        self.gram_teacher = gram_teacher.requires_grad_(False).eval()
+        self.gram_teacher_updates = int(gram_teacher_state["number_updates"])
 
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -742,7 +988,8 @@ class SelfSupervisedTrainer(BaseTrainer):
         invariant to the views brings close to 1. The views are drawn from a seed of the image, in a copy of the random
         state that leaves the one of the training unchanged, so that every evaluation and both the trained and the
         averaged weights compare the same two views. The augmentation draws with Python's random module and the noise
-        and the plasma maps with PyTorch, so both generators are seeded and both training states restored.
+        and the plasma maps with PyTorch, so both generators are seeded and both training states restored. A DINO
+        run adds a second row under them, the patch similarities of the image (build_patch_similarity_row).
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
@@ -773,7 +1020,40 @@ class SelfSupervisedTrainer(BaseTrainer):
                                        convert_image_to_array(image=second_view[0])], axis=1)
         caption = (f"{self.get_label_caption(label=batch['labels'][sample_index])} | Views Similarity "
                    f"{view_similarity:.3f}")
+
+        # Patch similarities of the whole image under the views, for the dense features of a DINO run
+        if self.method == "dino":
+            sample_image = np.concatenate([sample_image, self.build_patch_similarity_row(image=image)], axis=0)
+            caption += " | Patch Similarities Below"
         return add_caption_bar(image=sample_image, caption=caption)
+
+    def build_patch_similarity_row(self, image: torch.Tensor) -> np.ndarray:
+        """
+        Draws the patch similarities of a test image for the sample images of a DINO evaluation, a view of the
+        dense features of the backbone that needs no label, to compare a run with and a run without Gram
+        anchoring: the image is encoded whole by the evaluated weights and, for each position of
+        PATCH_SIMILARITY_REFERENCE_SHARES on the diagonal of its final feature map, the cosine similarity of its
+        token with the token of every position is drawn over the image (draw_patch_similarity_maps).
+
+        Args:
+            image (torch.Tensor): The [1, 3, H, W] test image.
+
+        Returns:
+            np.ndarray: The [H, 3 * W, 3] uint8 BGR row of the similarity panels, one per reference position.
+        """
+        _, patch_tokens = self.model.compute_tokens(images=image.to(dtype=self.dtype))
+        patch_similarities = compute_patch_similarities(patch_tokens=patch_tokens)[0]
+
+        # Similarities of every position with each reference position, laid out as the final feature map
+        grid_size = self.model.token_grid_size
+        reference_positions = [(int(share * grid_size), int(share * grid_size))
+                               for share in PATCH_SIMILARITY_REFERENCE_SHARES]
+        similarity_maps = torch.stack(tensors=[
+            patch_similarities[reference_row * grid_size + reference_column].reshape(grid_size, grid_size)
+            for reference_row, reference_column in reference_positions], dim=0)
+        return draw_patch_similarity_maps(image=convert_image_to_array(image=image[0]),
+                                          similarity_maps=similarity_maps.cpu().numpy(),
+                                          reference_positions=reference_positions)
 
     def show_input_batch(self, training_batch: Dict[str, Any], batch_index: int) -> bool:
         """

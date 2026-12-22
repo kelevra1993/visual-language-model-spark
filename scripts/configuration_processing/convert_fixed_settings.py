@@ -28,7 +28,7 @@ image; the 'residual_projections' setting of the 'modules' of the 'Backbone' sec
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
 PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
 every task, null, convolution blocks only; the 'dino' block of the 'ProjectionHead' section of the self-supervised
-task, the settings of a method its runs written before it do not use), and
+task, the settings of a method its runs written before it do not use, and its 'gram_anchoring' block, off), and
 renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
 so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
 scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
@@ -207,6 +207,27 @@ PROJECTION_HEAD_DINO_LINES = [
     '  teacher_temperature_warmup_iterations: 30000',
     '  # First iterations keeping the prototype layers of both heads at their starting weights.',
     '  prototype_freeze_iterations: 1000']
+
+# Lines of the 'gram_anchoring' block added to the 'dino' block of the self-supervised runs written before the Gram
+# anchoring, off, so that they train as before
+PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES = [
+    '# Gram anchoring of DINOv3, a late phase keeping the similarities between the final map positions of a view',
+    '# close to those of an earlier teacher, the Gram teacher (documentation/improving_grade.md section 6). No token.',
+    'gram_anchoring:',
+    '  activated: False',
+    '  # Last iteration before the anchoring, and the checkpoint iteration of the run giving the first Gram',
+    '  # teacher (null: the teacher as it is after start_iteration).',
+    '  start_iteration: 100000',
+    '  teacher_iteration: null',
+    '  # Weight of the Gram loss (0.0 measures it without training on it) and of the DINO loss of the local views,',
+    '  # both reached on a cosine over the 1,000 iterations after start_iteration.',
+    '  weight: 2.0',
+    '  local_loss_weight: 0.5',
+    '  # Iterations between two refreshes of the Gram teacher from the teacher, and their largest number (0: none).',
+    '  update_interval: 10000',
+    '  maximum_updates: 3',
+    '  # 1, or 2 for a Gram teacher seeing the global views enlarged twice, its final map resized back (bicubic).',
+    '  teacher_resolution_factor: 1']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -447,7 +468,10 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.squeeze_and_excite",
                       "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES},
                   "ProjectionHead.dino": {"tasks": ["self_supervised"], "after": "ProjectionHead.barlow_twins",
-                                          "lines": PROJECTION_HEAD_DINO_LINES}}
+                                          "lines": PROJECTION_HEAD_DINO_LINES},
+                  "ProjectionHead.dino.gram_anchoring": {
+                      "tasks": ["self_supervised"], "after": "ProjectionHead.dino.prototype_freeze_iterations",
+                      "lines": PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -489,9 +513,10 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # '_before_weight_initialization' for the 'Optimization.weight_initialization' added on 2026-12-10, then
 # '_before_convnext' for the 'Backbone.modules.convnext' and 'Backbone.modules.drop_path_rate' added on 2026-12-13, then
 # '_before_convnext_removal' for their removal on 2026-12-17, then '_before_attention_blocks' for the
-# 'Backbone.modules.attention_starting_block' added on 2026-12-19, then '_before_dino' for the 'ProjectionHead.dino'
-# block of the self-supervised task added on 2026-12-21
-DEFAULT_BACKUP_SUFFIX = "_before_dino"
+# 'Backbone.modules.attention_starting_block' added on 2026-12-19, '_before_dino' for the 'ProjectionHead.dino'
+# block of the self-supervised task added on 2026-12-21, then '_before_gram_anchoring' for its 'gram_anchoring'
+# block added on 2026-12-22
+DEFAULT_BACKUP_SUFFIX = "_before_gram_anchoring"
 
 
 def get_indentation(line: str) -> int:

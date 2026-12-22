@@ -90,7 +90,7 @@ Before changing the synthetic configuration, this table lists the keys that chan
 |---|---|---|
 | `ProjectionHead.method` | `"simclr"` | InfoNCE (`SIMCLR-T<temperature>`), `"barlow_twins"` (`BT-OD<weight>`) or `"dino"` (`DINO-K<prototypes>-L<views>x<size>`); selects the batch metrics |
 | `ProjectionHead.simclr.temperature`, `ProjectionHead.barlow_twins.off_diagonal_weight` | `0.2`, `0.005` | divides the InfoNCE cosines; weighs the Barlow Twins off-diagonal terms; both checked > 0 |
-| `ProjectionHead.dino.*` | `4096` prototypes, `8` local views of `96` pixels | read by the `dino` method only, required and checked whatever the method ([The DINO Method](#the-dino-method)) |
+| `ProjectionHead.dino.*` | `4096` prototypes, `8` local views of `96` pixels, `gram_anchoring` off | read by the `dino` method only, required and checked whatever the method ([The DINO Method](#the-dino-method)) |
 | `ProjectionHead.global_pooling` | `"average"` | the 128-value representation of the k-NN and the export; `"flatten"` gives 8,192 values tied to the image size |
 | `ProjectionHead.fully_connected` | `[512, 128]` | hidden layers, then the embedding size (`PAVG.512.128`) |
 | `ProjectionHead.fully_connected_normalization` | `"batch"` | `PBN`; `"layer"` gives `PLN`; `"none"` when the list holds the embedding layer only |
@@ -147,6 +147,38 @@ To follow one training step in the code, this table lists its functions in the o
 | Step 3.19 | `apply_optimizer_step()` | clips the gradient norm of the backbone and of each head to `GRADIENT_CLIPPING_NORM` (`list_gradient_clipping_groups()`), steps, and puts the prototypes back to their starting values during `prototype_freeze_iterations` |
 
 The validation batches run the same forward pass without the optimizer step. The test evaluation is unchanged (Stage 4): `represent()` on the whole test images, for the trained weights (`Test`) and for the teacher (`Test_EMA`).
+
+Should you turn `ProjectionHead.dino.gram_anchoring.activated` on, these functions join the step. The Gram teacher is a frozen copy of the backbone of the teacher, kept by the trainer (`self.gram_teacher`).
+
+| Order | Function | What it does |
+|---|---|---|
+| Step 2.18 | `get_tracked_metrics()` | adds `gram_loss` (`Gram Loss`) after `koleo_loss` |
+| Step 3.9 | `get_loss_weights()` → `compute_ramped_weight()` | weights of `gram_loss` and of `dino_local_loss` for the iteration: 0 and 1 up to `start_iteration`, then a cosine over `GRAM_WEIGHT_RAMP_ITERATIONS` towards `weight` and `local_loss_weight` |
+| Step 3.12 | `compute_gram_patch_tokens()` | up to `start_iteration`, returns the patch tokens of the teacher of the step; after it, those of the Gram teacher on the whole global views, enlarged by `teacher_resolution_factor` |
+| | `build_gram_teacher()` | at iteration `start_iteration` + 1, copies the backbone of the teacher, or reads the one saved at `teacher_iteration` (`read_teacher_backbone_state()`); stops the training (`TrainingStopError`) when the run resumed later without a saved Gram teacher |
+| Step 3.13 | `compute_dino_losses()` → `compute_gram_loss()` | `gram_loss` on the `[2N, grid², C]` patch tokens of the masked global views; with a weight of 0 the student tokens are detached (`train_gram_loss=False`) |
+| Step 3.19 | `step_optimizer()` → `refresh_gram_teacher()` | after the update of the teacher, copies its backbone into the Gram teacher when `count_gram_teacher_updates()` gives one more refresh |
+| Step 3.5 | `get_extra_checkpoint_state()` | adds `gram_teacher_state` (`backbone_state`, `number_updates`) to the checkpoint |
+| Step 2.22 | `load_extra_checkpoint_state()` | restores the Gram teacher of the checkpoint, or leaves it out with a note when the anchoring is off or starts later |
+
+**Example output: a 64 pixel run resumed from its checkpoint of iteration 1,150 with `start_iteration: 1150`, `update_interval: 20`, `maximum_updates: 2`, stopped at 1,180 and resumed to 1,210**
+```text
+compute_ramped_weight() at iterations 1150, 1151, 1210, 1650, 2150
+  gram_loss        0.0       0.000005  0.017713  1.0   2.0
+  local views      1.0       0.999999  0.995572  0.75  0.5
+We Loaded A Model That Was Previously Saved At Iteration 1150
+Gram Anchoring Starts : The Gram Teacher Is The Teacher Of Iteration 1150.
+Gram Teacher Refreshed From The Teacher Of Iteration 1170 (Refresh 1 Of 2).
+We Loaded A Model That Was Previously Saved At Iteration 1180
+Gram Teacher Refreshed From The Teacher Of Iteration 1190 (Refresh 2 Of 2).
+Moving Average of Train Gram Loss                      :     0.0162
+Moving Average of Valid Gram Loss                      :     0.0158
+model_001150.pt  3,617,217 bytes  no gram_teacher_state
+model_001160.pt  4,119,063 bytes  gram_teacher_state: backbone_state 57 tensors, number_updates 0
+model_001180.pt  4,119,063 bytes  gram_teacher_state: backbone_state 57 tensors, number_updates 1
+model_001200.pt  4,119,063 bytes  gram_teacher_state: backbone_state 57 tensors, number_updates 2
+```
+The Gram teacher adds one copy of the backbone to every checkpoint saved after the start, 14 % here.
 
 **Example output: the heads panel, the tracked metrics and the schedules of `configuration_synthetic_shapes_dino.yaml`**
 ```text
@@ -484,7 +516,7 @@ Adam, 1 parameter group, learning rate 0.0005, weight decay 0.0   exponential mo
 With `Optimization.weight_decay` above 0, `split_weight_decay_groups()` splits every group so that only the weights are decayed, never the biases and normalization layers.
 
 ### Step 2.18 — `get_tracked_metrics()` + `MetricTracker.__init__()`
-The tracked metrics depend on the method (`METHOD_TRACKED_METRICS`): its loss, its batch metrics and the embedding standard deviation. `get_percent_tracked_metrics()` (`METHOD_PERCENT_TRACKED_METRICS`) gives the rates printed as percentages: the positive pair accuracy of SimCLR, none for Barlow Twins and DINO. The metrics of `dino` are its four losses and the image token standard deviation ([The DINO Method](#the-dino-method)); a run without local views does not track `DINO Local Loss`.
+The tracked metrics depend on the method (`METHOD_TRACKED_METRICS`): its loss, its batch metrics and the embedding standard deviation. `get_percent_tracked_metrics()` (`METHOD_PERCENT_TRACKED_METRICS`) gives the rates printed as percentages: the positive pair accuracy of SimCLR, none for Barlow Twins and DINO. The metrics of `dino` are its four losses and the image token standard deviation ([The DINO Method](#the-dino-method)); a run without local views does not track `DINO Local Loss`, and a run with `gram_anchoring.activated` also tracks `Gram Loss`.
 
 **Example: the tracked metrics of SimCLR and Barlow Twins**
 ```text
@@ -791,7 +823,7 @@ representations   [8, 128] torch.float32 in [0, 0.084]
 Keeps the representations (`.detach().float().cpu()`), labels and identifiers: the representation is what is evaluated.
 
 ### Step 4.6 — `save_sample_images()` → `build_sample_image()`
-For each fixed test image of Step 2.11: the image next to two random views, captioned with its class (or `unlabelled`) and the cosine similarity of the two view representations (`represent()`, without the projection head). The views are drawn from the seed `SAMPLE_VIEWS_SEED` (20000) plus the sample identifier, inside `fork_random_state()` (copies of the Python and PyTorch random states), so every evaluation compares the same views and the training random state is unchanged. `add_caption_bar()` writes the caption in a 24 pixel black bar (`CAPTION_BAR_HEIGHT`).
+For each fixed test image of Step 2.11: the image next to two random views, captioned with its class (or `unlabelled`) and the cosine similarity of the two view representations (`represent()`, without the projection head). The views are drawn from the seed `SAMPLE_VIEWS_SEED` (20000) plus the sample identifier, inside `fork_random_state()` (copies of the Python and PyTorch random states), so every evaluation compares the same views and the training random state is unchanged. `add_caption_bar()` writes the caption in a 24 pixel black bar (`CAPTION_BAR_HEIGHT`). A DINO run adds a second row under the views (`build_patch_similarity_row()` → `draw_patch_similarity_maps()`): three panels colouring every final map position by its cosine similarity to an outlined reference position (`PATCH_SIMILARITY_REFERENCE_SHARES`), so its sample images are twice as high.
 
 **Example: the sample images of iteration 12**
 ```text

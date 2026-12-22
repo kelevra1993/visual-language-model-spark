@@ -9,7 +9,8 @@ without a display, and its information panel draws a table of the objects per cl
 and tables of more rows. The captions of the detections give their overlaps with their object, and the training target
 viewer draws the anchors, proposals and sampled regions of interest of an image in three panels, dashing the ground
 truth copies, and the mask targets of a few regions next to their predicted masks, the image cropped to every region as
-RoIAlign maps it.
+RoIAlign maps it. The patch similarity images of the self-supervised evaluation draw one panel per reference position,
+coloured square by square and outlining the position.
 """
 
 import cv2
@@ -20,6 +21,7 @@ import torch
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.utilities.visualization import (CAPTION_BAR_HEIGHT, GRID_GAP, HEAT_MAP_ROW_HEIGHT,
                                                      IGNORED_PIXEL_COLOUR, INFORMATION_PANEL_WIDTH,
+                                                     PATCH_SIMILARITY_COLOUR_SHARE,
                                                      KEYPOINT_SIDE_COLOURS, LEGEND_BAR_HEIGHT, MASK_TARGET_CELL_SIZE,
                                                      MASK_TARGET_SPACING, PANEL_LINE_HEIGHT, PANEL_MARGIN,
                                                      PANEL_TABLE_GAP, PANEL_TABLE_ROW_HEIGHT, PANEL_TITLE_HEIGHT,
@@ -30,7 +32,8 @@ from vision_training.utilities.visualization import (CAPTION_BAR_HEIGHT, GRID_GA
                                                      build_detection_sample_grid, build_frame_selection_image,
                                                      build_information_panel, build_mask_target_strip,
                                                      build_training_target_grid, crop_box_region,
-                                                     draw_keypoint_objects, format_detection_caption,
+                                                     draw_keypoint_objects, draw_patch_similarity_maps,
+                                                     format_detection_caption,
                                                      overlay_segmentation_mask, split_panel_table, view_input_data)
 
 # Classes of the keypoint drawing tests on a 96 x 96 image: a figure of 4 keypoints and a marker of a single centre
@@ -420,3 +423,32 @@ def test_mask_target_strip_places_every_region_with_its_cells() -> None:
     probability_cell = strip[cell_top:cell_top + MASK_TARGET_CELL_SIZE, 2 * (MASK_TARGET_CELL_SIZE + GRID_GAP):
                              3 * MASK_TARGET_CELL_SIZE + 2 * GRID_GAP]
     assert probability_cell[5, 5].tolist() == [127, 127, 127]
+
+
+def test_patch_similarity_maps_colour_every_position_and_outline_the_reference() -> None:
+    """
+    Verifies the patch similarity images of the evaluation of a DINO run on a 2x2 feature map over a 32 pixel gray
+    image: one panel of the size of the image per reference position, each position of the map filling its 16 pixel
+    square with one colour, the colour of its similarity blended with the image (a similarity of 1 and one of 0 or
+    below giving the two ends of the colour map, a negative one being drawn as 0), and the square of the reference
+    position outlined in white.
+    """
+    image = np.full(shape=(32, 32, 3), fill_value=100, dtype=np.uint8)
+    similarity_maps = np.array(object=[[[1.0, 0.0], [-0.5, 0.5]], [[0.25, 0.25], [0.25, 1.0]]], dtype=np.float32)
+    panels = draw_patch_similarity_maps(image=image, similarity_maps=similarity_maps,
+                                        reference_positions=[(0, 0), (1, 1)])
+    assert panels.shape == (32, 64, 3) and panels.dtype == np.uint8
+
+    # Inside of the squares of the first panel, away from the outline of its reference square
+    colour_levels = np.array(object=[[255, 0, 0, 128]], dtype=np.uint8)
+    colours = cv2.applyColorMap(src=colour_levels, colormap=cv2.COLORMAP_VIRIDIS)[0].astype(np.float64)
+    expected_colours = np.round(PATCH_SIMILARITY_COLOUR_SHARE * colours +
+                                (1.0 - PATCH_SIMILARITY_COLOUR_SHARE) * 100.0)
+    for (row, column), expected_colour in zip([(0, 0), (0, 1), (1, 0), (1, 1)], expected_colours):
+        square = panels[16 * row + 2:16 * row + 14, 16 * column + 2:16 * column + 14]
+        assert np.all(np.abs(square.astype(np.float64) - expected_colour) <= 1.0), (row, column)
+
+    # Reference squares outlined in white: the top left one of the first panel, the bottom right one of the second
+    assert np.all(panels[0, 0:16] == 255) and np.all(panels[0:16, 0] == 255) and np.all(panels[15, 0:16] == 255)
+    assert np.all(panels[16, 32 + 16:64] == 255) and np.all(panels[31, 32 + 16:64] == 255)
+    assert not np.all(panels[0, 16:32] == 255) and not np.all(panels[0, 32:48] == 255)

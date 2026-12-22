@@ -24,6 +24,10 @@ CHECKPOINT_REGISTRY_NAME = "full-checkpoint"
 # Key of the exponential moving average of the weights in the checkpoints of the runs that keep one
 EXPONENTIAL_MOVING_AVERAGE_STATE_KEY = "exponential_moving_average_state"
 
+# Key of the Gram teacher of a DINO self-supervised run in its checkpoints saved once its Gram anchoring has
+# started: the weights of the backbone of the Gram teacher and the number of its refreshes, read back by a resume
+GRAM_TEACHER_STATE_KEY = "gram_teacher_state"
+
 
 def get_checkpoint_file(weights_directory: Path, iteration: int) -> Path:
     """

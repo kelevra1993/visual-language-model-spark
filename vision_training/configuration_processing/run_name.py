@@ -679,8 +679,9 @@ def build_self_supervised_sections(model_configuration: Dict[str, Any]) -> List[
     batch or layer normalized, then the method with its setting, SIMCLR-T<temperature>, BT-OD<off-diagonal weight> or
     DINO-K<prototypes>-L<local views>x<local view size>, e.g. 'PAVG.2048.128-PBN_SIMCLR-T0.1',
     'PAVG.2048.2048.2048-PBN_BT-OD0.005' or 'PAVG.2048.256-PLN_DINO-K4096-L8x96'. The data augmentation drawing the
-    views, the batch normalization momentum and the warm-up and freeze iterations of the DINO method give no token, so
-    that they can change between two resumptions of a run.
+    views, the batch normalization momentum, the warm-up and freeze iterations of the DINO method and its Gram
+    anchoring, a late phase turned on when a run resumes, give no token, so that they can change between two
+    resumptions of a run.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration.

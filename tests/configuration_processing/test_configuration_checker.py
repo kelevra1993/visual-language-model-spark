@@ -26,6 +26,7 @@ import yaml
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from tests.fixtures.configuration_fixtures import get_gram_anchoring_settings
 from vision_training.configuration_processing.common_checks import (PRETRAINED_COMPONENT_NAMES, REMOVED_SETTINGS,
                                                                     check_removed_settings)
 from vision_training.configuration_processing.configuration_checker import TASK_CONFIGURATION_CHECKS
@@ -2746,6 +2747,34 @@ def set_invalid_dino_settings(configuration: Dict[str, Any]) -> None:
                                                     "prototype_freeze_iterations": True})
 
 
+def set_invalid_gram_anchoring_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Gives the Gram anchoring settings of the DINO method invalid values in a SimCLR file, which checks them whatever
+    the method: a switch given as text, a negative start, a first Gram teacher of iteration 0, a negative weight of
+    the Gram loss, a weight of the local views given as text, an interval of 0 iterations, a number of refreshes
+    that is not whole and a factor of 3.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["dino"]["gram_anchoring"].update({
+        "activated": "yes", "start_iteration": -1, "teacher_iteration": 0, "weight": -2.0,
+        "local_loss_weight": "half", "update_interval": 0, "maximum_updates": 1.5,
+        "teacher_resolution_factor": 3})
+
+
+def set_gram_teacher_after_the_start(configuration: Dict[str, Any]) -> None:
+    """
+    Names a checkpoint saved after the start of the Gram anchoring as its first Gram teacher, which the anchoring
+    could not have started from.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["dino"]["gram_anchoring"].update({"start_iteration": 1000,
+                                                                    "teacher_iteration": 1500})
+
+
 def set_dino_method_without_its_requirements(configuration: Dict[str, Any]) -> None:
     """
     Selects the DINO method in the shipped SimCLR file without anything it needs: no moving average of the weights, no
@@ -2824,6 +2853,20 @@ def set_invalid_reference_images(configuration: Dict[str, Any]) -> None:
                                  "'ProjectionHead.dino.prototype_freeze_iterations' must be an integer >= 0, got "
                                  "True.",
                                  "'ProjectionHead.dino.number_prototypes' must be an integer >= 2, got 1."]),
+    (set_invalid_gram_anchoring_settings, [
+        "'ProjectionHead.dino.gram_anchoring.activated' must be True or False, got 'yes'.",
+        "'ProjectionHead.dino.gram_anchoring.start_iteration' must be an integer >= 0, got -1.",
+        "'ProjectionHead.dino.gram_anchoring.maximum_updates' must be an integer >= 0, got 1.5.",
+        "'ProjectionHead.dino.gram_anchoring.update_interval' must be an integer >= 1, got 0.",
+        "'ProjectionHead.dino.gram_anchoring.teacher_iteration' must be null or an integer >= 1, the iteration of "
+        "a checkpoint of the run, got 0.",
+        "'ProjectionHead.dino.gram_anchoring.weight' must be a number >= 0, got -2.0.",
+        "'ProjectionHead.dino.gram_anchoring.local_loss_weight' must be a number >= 0, got 'half'.",
+        "'ProjectionHead.dino.gram_anchoring.teacher_resolution_factor' must be one of [1, 2], got 3."]),
+    (set_gram_teacher_after_the_start, [
+        "'ProjectionHead.dino.gram_anchoring.teacher_iteration' (1500) must be at most "
+        "'ProjectionHead.dino.gram_anchoring.start_iteration' (1000): the first Gram teacher is a checkpoint saved "
+        "before the anchoring starts."]),
     (set_dino_method_without_its_requirements, [
         "'Optimization.exponential_moving_average.activated' must be True for the DINO method",
         "'Backbone.modules.attention_starting_block' must be set for the DINO method",
@@ -2886,7 +2929,8 @@ def test_dino_method_with_its_requirements_is_accepted(tmp_path: Path) -> None:
     assert model_configuration["ProjectionHead"]["dino"] == {"number_prototypes": 4096, "number_local_views": 8,
                                                              "local_view_size": 96,
                                                              "teacher_temperature_warmup_iterations": 30000,
-                                                             "prototype_freeze_iterations": 1000}
+                                                             "prototype_freeze_iterations": 1000,
+                                                             "gram_anchoring": get_gram_anchoring_settings()}
 
     # Shipped DINO file: a hybrid backbone, heads without normalization and the moving average on
     shipped_path = write_task_configuration(temporary_directory=tmp_path, task_folder="self_supervised",

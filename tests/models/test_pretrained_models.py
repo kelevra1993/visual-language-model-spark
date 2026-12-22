@@ -26,7 +26,8 @@ from vision_training.models.pretrained_models import (CHECKPOINT_REGISTRY_NAME, 
                                                       ensure_pretrained_model, ensure_pretrained_models,
                                                       is_model_up_to_date, read_manifest, resolve_pretrained_path,
                                                       write_manifest)
-from vision_training.trainers.checkpointing import EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, get_checkpoint_path
+from vision_training.trainers.checkpointing import (EXPONENTIAL_MOVING_AVERAGE_STATE_KEY, GRAM_TEACHER_STATE_KEY,
+                                                    get_checkpoint_path)
 from tests.fixtures.configuration_fixtures import get_detection_model_configuration
 from tests.fixtures.pretrained_model_fixtures import (FIRST_RUN_ITERATION, LOCAL_DRIVE_FOLDER, list_models_folder,
                                                       move_models_folder, publish_to_local_drive,
@@ -44,8 +45,8 @@ def test_published_folder_keeps_the_chosen_weights_only(tmp_path: Path, averaged
     """
     Verifies that a published model keeps the files the transfer reads and one checkpoint, named by its registry,
     holding the averaged weights of a run that kept a moving average and the trained weights otherwise, without the
-    optimizer state and the second copy of the weights, its record of the data without the image lists of its splits,
-    its files described by their size and SHA-256.
+    optimizer state, the second copy of the weights and the Gram teacher a DINO run saves for its resumes, its record
+    of the data without the image lists of its splits, its files described by their size and SHA-256.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -61,6 +62,10 @@ def test_published_folder_keeps_the_chosen_weights_only(tmp_path: Path, averaged
         checkpoint_path = get_checkpoint_path(experiment_folder=tmp_path / "run", iteration=FIRST_RUN_ITERATION + 1)
         checkpoint = torch.load(f=checkpoint_path, weights_only=True)
         checkpoint.pop(EXPONENTIAL_MOVING_AVERAGE_STATE_KEY)
+
+        # State only a resumed training reads, as a DINO run saves its Gram teacher
+        checkpoint[GRAM_TEACHER_STATE_KEY] = {"backbone_state": {"weight": torch.ones(size=(2,))},
+                                              "number_updates": 1}
         torch.save(obj=checkpoint, f=checkpoint_path)
     iteration = FIRST_RUN_ITERATION if averaged else FIRST_RUN_ITERATION + 1
 
@@ -74,6 +79,7 @@ def test_published_folder_keeps_the_chosen_weights_only(tmp_path: Path, averaged
     published_checkpoint = torch.load(f=published_checkpoint_path, weights_only=True)
     assert "optimizer_state" not in published_checkpoint
     assert EXPONENTIAL_MOVING_AVERAGE_STATE_KEY not in published_checkpoint
+    assert GRAM_TEACHER_STATE_KEY not in published_checkpoint
     assert published_checkpoint[PUBLISHED_WEIGHTS_KEY] == published_folder["weights"]
     expected_state = (averaged_classifier if averaged else classifier).state_dict()
     assert set(published_checkpoint["model_state"]) == set(expected_state)
