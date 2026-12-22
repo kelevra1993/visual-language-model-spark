@@ -35,6 +35,7 @@ For every launch to see the same data and be judged the same way, these settings
 - a constant learning rate from the first iteration (`learning_rate_schedule` "constant", `warmup_iterations` 0), as in the earlier benchmarks;
 - the channels capped by the user: at most 16 at the start, then 32 and 64, at most 128 anywhere and never 256, so `HRNet.base_width` 16 with four branches (16, 32, 64, 128 channels at strides 4, 8, 16, 32), not tested;
 - one evaluation every 500 iterations (`weight_saving_iterations` 500, `intermediate_weight_saving_iterations` 0), 20 per launch, on the test split as fixed below, and no validation evaluation (`validation_iteration_ratio` 0);
+- from `run_2` on, the global metrics only in the console and `Results.txt` (`evaluation.per_class_report` False, the user's choice of 2026-12-22, `run_1` having kept the class and keypoint tables): the scores are the same, and every checkpoint still saves `class_metrics.csv` and `keypoint_metrics.csv`;
 - Adam without weight decay, a moving average of the weights with a decay of 0.999;
 - the augmentation of `configuration_synthetic_shapes.yaml` (probability 0.4: crop, zoom-out, translation, rotation of at most 5 degrees and the photometric types), one loader worker per loader;
 - both flips off: a flip moves the keypoints but never renames them (`augmentations.py`), while the dataset names them on the upright shape (a square's `top_left`, the stick figure's `left_elbow`), so a flipped image would teach wrong names.
@@ -96,7 +97,7 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
 | `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; about 2.85 seconds per iteration over its first 223 iterations, while three other trainings shared the GPU |
-| `run_2` | 0, B | `run-1.yaml` (folder `run_2`) | not yet | After the user has seen the results of `run_1` |
+| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | not yet | After the user has seen the results of `run_1` |
 
 ## Not Planned
 
