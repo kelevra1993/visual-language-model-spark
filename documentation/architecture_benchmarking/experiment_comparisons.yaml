@@ -674,3 +674,17 @@ comparisons:
     kept: "shared, tied on the score and ahead elsewhere, kept by the user (2026-11-21)"
     verdict: "Shared: 87.17 % (87.24 %, 87.09 %) against 86.67 % for the per-level heads at 10,000 (+0.50 points, inside the reference launch gap of 0.53 points), a tie that led at every evaluation (+2.92 points at 4000, +0.94 at 8000); large objects +1.69 points, box mAP@[0.5:0.95] 80.27 % against 79.35 %, one head of 224,548 parameters instead of four and an export mask branch of 12.9 instead of 42.7 billion multiply-accumulates per image."
     notes: "run_15, run_16 (stage 4, bilinear, per level) are reused without training, read at 10,000, the stages training 10,000 iterations from stage 5 on. Other jobs of the user shared the GPU from about 02:00 to 06:25 and from about 11:45 to the end, slowing the pair without changing its iterations. The mask mAP by IoU, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
+
+  # Keypoint detection: keypoint_detection_experiment_plan.md and keypoint_detection_results.csv, oks_map_50_95_<iteration> columns.
+  - experiment: keypoint_detection
+    results_file: keypoint_detection_results.csv
+    stage: "0"
+    title: Reference
+    plan_lines: "95-115"
+    last_iteration: 10000
+    compared_weights: ema
+    arms:
+      - {label: "starting values", launches: [run_1, run_2], reference: true, trained_as_averaged: false}
+    kept: "starting values"
+    verdict: "Reference pair: Test_EMA OKS mAP@[0.5:0.95] 92.08 % at 10,000 (91.91 %, 92.26 %, launch gap 0.35 points), still rising (+0.58 points since 8,000); trained weights 90.82 %."
+    notes: "One setting, the starting values of the plan (learning rate 1e-3); the launches trained one after the other, from 2026-12-21 22:37 to 2026-12-22 09:19 and from 15:27 to 23:03, the 10,000 test images evaluated every 500 iterations. The mAP@0.95, the object sizes and the keypoint accuracy of the plan cannot be drawn from the CSV, which holds the OKS mAP@[0.5:0.95] only."

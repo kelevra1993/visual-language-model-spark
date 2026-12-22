@@ -94,7 +94,7 @@ The time of a pair, 640,000 training images and 20 evaluations of the test split
 
 ## The Stages
 
-For a stage to be read without the git-ignored run folders, `keypoint_detection_results.csv` next to this plan is a copy of the `results.csv` of the launches (test OKS mAP@[0.5:0.95] at every evaluation, trained and averaged weights).
+For a stage to be read without the git-ignored run folders, `keypoint_detection_results.csv` next to this plan is a copy of the `results.csv` of the launches (test OKS mAP@[0.5:0.95] at every evaluation, trained and averaged weights), from which `scripts/evaluation/plot_experiment_comparisons.py` draws the figure of every stage.
 
 ### Stage 0: Reference
 
@@ -111,6 +111,8 @@ Before any comparison, the pair of the starting values gives the score to beat. 
 - **By object size:** the pair reads 90.63 % for the extra small objects, 96.32 % small, 94.14 % medium, 89.29 % large and 77.19 % extra large. The extra large objects are the weak point, which stage 3 (tag weights) addresses.
 - **Time:** 7 h 36 min for `run_2` with one other training on the GPU, 10 h 42 min for `run_1` with several.
 - **Memory:** a launch takes about 35 GiB of the Spark at its peak, 27 GiB of it on the GPU during the evaluation. Two launches at once would leave about 20 GiB while the ImageNet Tiny training runs, under the 25 GB to keep free, so the launches run one after the other until it ends.
+
+![Keypoint detection, stage 0: Reference](figures/keypoint_detection/stage_0_reference.png)
 
 ## Launches
 

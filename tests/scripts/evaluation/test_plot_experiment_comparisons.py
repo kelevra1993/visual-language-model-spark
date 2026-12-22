@@ -294,12 +294,13 @@ def test_draw_weights_column_writes_rates_as_percentages(in_percent: bool, expec
 
 @pytest.mark.parametrize(argnames="experiment, metric_prefix",
                          argvalues=[("classification", "accuracy"), ("sequence_labelling", "macro_f1"),
-                                    ("object_detection", "map_50_95"), ("instance_segmentation", "mask_map_50_95")])
+                                    ("object_detection", "map_50_95"), ("instance_segmentation", "mask_map_50_95"),
+                                    ("keypoint_detection", "oks_map_50_95")])
 def test_every_compared_metric_is_drawn_as_a_percentage(tmp_path: Path, experiment: str, metric_prefix: str) -> None:
     """
-    Verifies that the figure of a stage writes its metric as a percentage whatever the experiment, the detection mAP
-    and the mask mAP of the instance segmentation included: the direct labels of the settings "40.00 %" and their gap
-    "+20.00 points".
+    Verifies that the figure of a stage writes its metric as a percentage whatever the experiment, the detection mAP,
+    the mask mAP of the instance segmentation and the OKS mAP of the keypoint detection included: the direct labels of
+    the settings "40.00 %" and their gap "+20.00 points".
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -423,7 +424,7 @@ def test_comparison_script_refuses_an_unknown_experiment(capsys: pytest.CaptureF
         capsys (pytest.CaptureFixture): The captured console output.
     """
     with pytest.raises(expected_exception=SystemExit) as exit_information:
-        parse_comparison_arguments(arguments=["--experiment", "keypoint_detection"])
+        parse_comparison_arguments(arguments=["--experiment", "unknown_experiment"])
     assert exit_information.value.code == 2
     assert "error:" in capsys.readouterr().err
 

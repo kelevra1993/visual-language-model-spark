@@ -1,18 +1,19 @@
 """
-When run, draws one figure per comparison of the hyperparameter experiments (classification, sequence labelling,
-object detection and instance segmentation), so that the verdict of every stage and the noise of a single launch can be
-seen at a glance. The stages are listed in documentation/architecture_benchmarking/experiment_comparisons.yaml (the
-settings compared, their launches, the reference setting, the verdict of the plan), and the test curves of their
-launches are read from the results files kept next to the experiment plans (collect_experiment_results.py and the
-detection driver write them in the git-ignored hyperparameter_experiments folder, the plans keep a copy, the instance
-segmentation results giving the test mask mAP). Each figure shows, for the trained and the averaged weights, every
-launch as a thin line and the mean of the launches of each setting as a thick one, with the gap of every setting to the
-reference setting of the stage below; the figures are written to
-documentation/architecture_benchmarking/figures/<experiment>/ and linked from the experiment plans. Every compared
-metric is a rate written as the percentages of the reports (labels "85.81 %", gaps "+0.95 points", axes "86 %"): the
-accuracy of the classification, the macro F1 of the sequence labelling, the mAP of the detection and the mask mAP of
-the instance segmentation. Run as a script with the registry, the figures folder, the experiment and the stage given as
-optional arguments (parse_comparison_arguments), every stage of every experiment being drawn when none is given.
+When run, draws one figure per comparison of the hyperparameter experiments (classification, sequence labelling, object
+detection, instance segmentation and keypoint detection), so that the verdict of every stage and the noise of a single
+launch can be seen at a glance. The stages are listed in
+documentation/architecture_benchmarking/experiment_comparisons.yaml (the settings compared, their launches, the
+reference setting, the verdict of the plan), and the test curves of their launches are read from the results files kept
+next to the experiment plans (collect_experiment_results.py and the detection driver write them in the git-ignored
+hyperparameter_experiments folder, the plans keep a copy, the instance segmentation results giving the test mask mAP).
+Each figure shows, for the trained and the averaged weights, every launch as a thin line and the mean of the launches
+of each setting as a thick one, with the gap of every setting to the reference setting of the stage below; the figures
+are written to documentation/architecture_benchmarking/figures/<experiment>/ and linked from the experiment plans.
+Every compared metric is a rate written as the percentages of the reports (labels "85.81 %", gaps "+0.95 points", axes
+"86 %"): the accuracy of the classification, the macro F1 of the sequence labelling, the mAP of the detection, the mask
+mAP of the instance segmentation and the OKS mAP of the keypoint detection. Run as a script with the registry, the
+figures folder, the experiment and the stage given as optional arguments (parse_comparison_arguments), every stage of
+every experiment being drawn when none is given.
 """
 
 import argparse
@@ -45,13 +46,14 @@ DEFAULT_OUTPUT_FOLDER = BENCHMARKING_FOLDER / "figures"
 # Titles of the experiments, of the test metric of their results files (the prefix of the metric columns) and of the
 # evaluated weights, in the order of the figure columns
 EXPERIMENT_TITLES = {"classification": "Classification", "sequence_labelling": "Sequence labelling",
-                     "object_detection": "Object detection", "instance_segmentation": "Instance segmentation"}
+                     "object_detection": "Object detection", "instance_segmentation": "Instance segmentation",
+                     "keypoint_detection": "Keypoint detection"}
 METRIC_TITLES = {"accuracy": "accuracy", "macro_f1": "Macro F1", "map_50_95": "mAP@[0.5:0.95]",
-                 "mask_map_50_95": "Mask mAP@[0.5:0.95]"}
+                 "mask_map_50_95": "Mask mAP@[0.5:0.95]", "oks_map_50_95": "OKS mAP@[0.5:0.95]"}
 
 # Metric prefixes written as the percentages of the reports, their gaps in points: every metric of METRIC_TITLES, the
-# classification and sequence labelling rates and the detection and mask mAP
-PERCENT_METRICS = ["accuracy", "macro_f1", "map_50_95", "mask_map_50_95"]
+# classification and sequence labelling rates and the detection, mask and OKS mAP
+PERCENT_METRICS = ["accuracy", "macro_f1", "map_50_95", "mask_map_50_95", "oks_map_50_95"]
 WEIGHTS_TITLES = {"trained": "Trained weights", "ema": "Averaged weights (EMA)"}
 
 # Metric column of a results file, the metric prefix followed by the evaluated iteration (map_50_95_15000)
