@@ -1,0 +1,415 @@
+# Self-supervised learning, chapter 4: the DINO method, first of three chapters. The student and its teacher (the
+# moving average of the weights), the keys of the method and what the launch checks, the two global and the local
+# views of a step (drawn for the star of the series), the prototype head and the panel it prints at launch, the
+# Sinkhorn-Knopp targets of the teacher (worked on a made-up batch), the teacher temperature and the DINO loss. The
+# chapter follows the navigation rules of narrated videos: an agenda, a marker "Topic n of 4" in every title, every
+# topic announced and closed. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at
+# its top left corner); the figures named figures:self_supervised/dino/... and the facts self_supervised.dino.* are
+# made by tutorials/figures/self_supervised/dino_figures.py from the code and the DINO launch file, without a trained
+# run: the run of the series was trained with SimCLR.
+series: self_supervised
+series_title: "Self-Supervised Learning (SSL)"
+chapter: 4
+title: "A student and its teacher"
+output_name: self_supervised_04_student_and_teacher
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.build_dino_heads"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.compute_teacher_targets"
+  - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.compute_dino_losses"
+  - "vision_training/models/self_supervised/prototype_head.py · PrototypeHead.compute_prototypes"
+  - "vision_training/configuration_processing/self_supervised_checks.py · check_dino_method_configuration"
+  - "vision_training/data/augmentations.py · DataAugmenter.create_local_views"
+  - "vision_training/data/augmentations.py · MULTI_CROP_LOCAL_AREA_RANGE"
+  - "vision_training/trainers/dino_schedules.py · compute_teacher_temperature"
+  - "vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+  - "documentation/improving_grade.md"
+  - "documentation/task workflows/self_supervised_workflow.md"
+scenes:
+  - kind: title_card
+    heading: "A student and its teacher"
+    subheading: "DINO: views, prototypes and balanced targets"
+    footnote: "Self-Supervised Learning (SSL) · chapter 4"
+    # The number of the chapter in the footnote, and the three chapters on the method
+    literal_numbers: ["4", "three"]
+    narration:
+      - "DINO is the third method of the self-supervised task: a student network learns to give the scores of a teacher, a slow copy of itself, on other views of the same image."
+      - "It takes three chapters: this one covers the student and the teacher, the views, the prototype head and the targets of the DINO loss; the next one the hidden patches, and the last one the Gram anchoring."
+      - "The run of this series was trained with SimCLR, so these chapters draw their figures from the code and from the DINO launch file of the repository, not from a trained run."
+
+  - kind: html
+    page: diagram
+    title: "Chapter agenda"
+    code_reference: "vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+    # Positions of the topics in the agenda of the chapter
+    literal_numbers: ["1", "2", "3", "4", "four"]
+    elements:
+      - {type: box, box: [40, 40, 1720, 170], text: "Topic 1 of 4 · The student and the teacher: who is trained, and what the launch requires", font: diagram_text, outline: blue, highlight: [0, 2]}
+      - {type: box, box: [40, 200, 1720, 330], text: "Topic 2 of 4 · The views of a step: global views for both networks, local views for the student", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 1720, 490], text: "Topic 3 of 4 · The prototype head: from a view to the scores of the prototypes", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 520, 1720, 650], text: "Topic 4 of 4 · The targets and the DINO loss: Sinkhorn-Knopp, the temperatures, the pairs of views", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "This chapter has four topics. The first one sets the scene: which network is trained, which one is copied, and what a configuration needs before the method launches."
+      - "Then come the views of a step, the prototype head that scores them, and the targets the teacher gives with the loss that compares them."
+      - "We start with the first topic: the student and the teacher."
+
+  - kind: html
+    page: diagram
+    title: "Topic 1 of 4 · The student and the teacher"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.run_dino_forward_pass"
+    # Position of the topic in the agenda, and the two networks of the method
+    literal_numbers: ["1", "4", "two"]
+    # The decay is a setting read as it is set
+    exact_facts: ["config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Optimization.exponential_moving_average.decay"]
+    elements:
+      # One image, its views sent to both networks
+      - {type: image, path: "figures:self_supervised/dino/views/star_image.png", box: [40, 250, 250, 460], border: border, caption: "one image"}
+      - {type: arrow, points: [[265, 320], [500, 180]], colour: dim, label: "views", label_position: [350, 215], appear: 1}
+      - {type: arrow, points: [[265, 400], [500, 540]], colour: dim, label: "views", label_position: [350, 500], appear: 1}
+      # The student, trained, and the teacher, its moving average
+      - {type: box, box: [510, 90, 900, 260], text: "student\nbackbone + head\ntrained by the gradients", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [510, 460, 900, 630], text: "teacher\nsame architecture\nno gradient", font: diagram_small, outline: violet, appear: 1, highlight: [1, 2, 3]}
+      - {type: arrow, points: [[705, 270], [705, 450]], colour: violet, appear: 2, label: "moving average of the weights\ndecay {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Optimization.exponential_moving_average.decay}}", label_position: [300, 335], label_anchor: la, flow: true}
+      # Scores of the student, targets of the teacher, and the loss comparing them
+      - {type: arrow, points: [[910, 175], [1000, 175]], colour: dim, appear: 1}
+      - {type: arrow, points: [[910, 545], [1000, 545]], colour: dim, appear: 1}
+      - {type: box, box: [1010, 100, 1330, 250], text: "scores of\n{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes", font: diagram_small, outline: blue, appear: 1}
+      - {type: box, box: [1010, 470, 1330, 620], text: "targets over\n{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes", font: diagram_small, outline: violet, appear: 1}
+      - {type: arrow, points: [[1340, 190], [1450, 300]], colour: dim, appear: 1}
+      - {type: arrow, points: [[1340, 530], [1450, 420]], colour: dim, appear: 1}
+      - {type: box, box: [1400, 300, 1740, 420], text: "cross entropy:\nthe student learns\nthe targets", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: text, position: [510, 650], text: "scored as Test_EMA, loaded first by Backbone.pretrained", font: diagram_tiny, colour: violet, appear: 3}
+      - {type: text, position: [1010, 20], text: "no negatives: no image is pushed\naway from another", font: diagram_small, colour: dim, appear: 4}
+    narration:
+      - "Suppose a batch holds two images of the same star: SimCLR pushes their embeddings apart, since every other image of the batch counts as a negative."
+      - "DINO compares nothing across the images. Two networks of the same architecture see views of one image, and the student is trained to give the scores the teacher gives."
+      - "The teacher receives no gradient: its weights are the moving average of those of the student, with a decay of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Optimization.exponential_moving_average.decay}} in the launch file."
+      - "That average is the model the run keeps: the evaluation scores it as Test EMA next to the student, and another task starting from the run loads it first."
+      - "Without negatives, what keeps both networks from giving the same answer for every image is the way the targets are built, the last topic of this chapter."
+
+  - kind: yaml
+    title: "Topic 1 of 4 · The keys of the method"
+    code_reference: "vision_training/configuration_processing/self_supervised_checks.py · check_dino_method_configuration"
+    # Position of the topic in the agenda, and the two sizes of the views
+    literal_numbers: ["1", "4", "two"]
+    source:
+      file: vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml
+      keys: [Optimization.exponential_moving_average, Backbone.modules.attention_starting_block,
+             ProjectionHead.global_pooling, ProjectionHead.fully_connected, ProjectionHead.fully_connected_normalization,
+             ProjectionHead.method, ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
+             ProjectionHead.dino.local_view_size, ProjectionHead.dino.teacher_temperature_warmup_iterations,
+             ProjectionHead.dino.prototype_freeze_iterations]
+      comments: false
+    highlights:
+      - {key: ProjectionHead.method, sentences: [0]}
+      - {key: ProjectionHead.dino.number_prototypes, sentences: [0]}
+      - {key: ProjectionHead.dino.number_local_views, sentences: [0]}
+      - {key: ProjectionHead.dino.local_view_size, sentences: [0]}
+      - {key: ProjectionHead.dino.teacher_temperature_warmup_iterations, sentences: [0]}
+      - {key: ProjectionHead.dino.prototype_freeze_iterations, sentences: [0]}
+      - {key: Optimization.exponential_moving_average.activated, sentences: [1]}
+      - {key: Optimization.exponential_moving_average.decay, sentences: [1]}
+      - {key: Backbone.modules.attention_starting_block, sentences: [2]}
+      - {key: ProjectionHead.global_pooling, sentences: [3]}
+      - {key: ProjectionHead.fully_connected_normalization, sentences: [3]}
+    narration:
+      - "Still on the first topic: the method key takes dino, and its settings live in the dino block, the prototypes, the local views, and the lengths of a warm-up and of a freeze, each explained in its topic."
+      - "The moving average of the weights must be activated, since it is the teacher, and its decay is the teacher momentum."
+      - "The backbone must end with attention blocks, the hybrid backbone of the foundations series: the hidden patches of the next chapter enter at the first attention block."
+      - "The pooling is average or max, never flatten, the views coming in two sizes; and the layers of the head take a layer normalization or none, never a batch normalization."
+
+  - kind: html
+    page: diagram
+    title: "Topic 1 of 4 · What the launch checks"
+    code_reference: "vision_training/configuration_processing/self_supervised_checks.py · check_dino_method_configuration"
+    # Position of the topic in the agenda
+    literal_numbers: ["1", "4"]
+    elements:
+      # Block printed by the checks for the SimCLR configuration of the series switched to "dino" by its method key
+      # alone (configuration_checks.py)
+      - type: listing
+        box: [20, 20, 1740, 430]
+        font: diagram_monospace_small
+        source: {file: "figures:self_supervised/listings/dino_configuration_checks.txt"}
+        highlights:
+          - {match: "Invalid Configuration File", sentences: [0]}
+          - {match: "exponential_moving_average", sentences: [1]}
+          - {match: "attention_starting_block", sentences: [1]}
+          - {match: "fully_connected_normalization", sentences: [1]}
+      - {type: box, box: [20, 480, 860, 690], text: "also checked for the method:\nrandom_crop activated\nlocal_view_size a multiple of {{self_supervised.dino.backbone_stride}},\nat most the image size", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 480, 1740, 690], text: "every setting of every method is checked\nwhatever the method:\none key switches between them", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "Say you switch the SimCLR file of this series to DINO by changing the method alone: the launch stops and lists {{self_supervised.checks.dino_error_count:words}} requirements, each with its reason."
+      - "The moving average is off in that file, its backbone has no attention block, and its head uses batch normalization."
+      - "The checks also want the random crop activated, since it cuts the views, and a local view size that is a multiple of the backbone stride, {{self_supervised.dino.backbone_stride}} pixels here, and at most the image size."
+      - "That closes the first topic: DINO is one key away from SimCLR and Barlow Twins, provided the file meets what the method requires."
+
+  - kind: html
+    page: diagram
+    title: "Topic 2 of 4 · The views of a step"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_dino_views"
+    # Position of the topic in the agenda, and the two global views
+    literal_numbers: ["2", "4", "two"]
+    elements:
+      # The star, its two global views and its local views, drawn by the augmenter of the launch file (dino_figures.py)
+      - {type: image, path: "figures:self_supervised/dino/views/star_image.png", box: [40, 60, 300, 320], border: border, caption: "the image"}
+      - {type: image, path: "figures:self_supervised/dino/views/star_global_1.png", box: [400, 60, 660, 320], border: blue, appear: 1, highlight: [1]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_global_2.png", box: [690, 60, 950, 320], border: blue, appear: 1, highlight: [1]}
+      - {type: text, position: [400, 20], text: "global views", font: diagram_bold, colour: blue, appear: 1}
+      - {type: text, position: [400, 335], text: "{{constant:vision_training/data/augmentations.py#MULTI_CROP_GLOBAL_AREA_RANGE[0]:percent_label}} to {{constant:vision_training/data/augmentations.py#MULTI_CROP_GLOBAL_AREA_RANGE[1]:percent_label}} of the image area · {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Data.image_settings.size}} pixels\nteacher and student", font: diagram_small, colour: dim, appear: 1}
+      - {type: text, position: [1060, 20], text: "local views", font: diagram_bold, colour: violet, appear: 2}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_1.png", box: [1060, 60, 1210, 210], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_2.png", box: [1230, 60, 1380, 210], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_3.png", box: [1400, 60, 1550, 210], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_4.png", box: [1570, 60, 1720, 210], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_5.png", box: [1060, 230, 1210, 380], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_6.png", box: [1230, 230, 1380, 380], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_7.png", box: [1400, 230, 1550, 380], border: violet, appear: 2, highlight: [2]}
+      - {type: image, path: "figures:self_supervised/dino/views/star_local_8.png", box: [1570, 230, 1720, 380], border: violet, appear: 2, highlight: [2]}
+      - {type: text, position: [1060, 395], text: "{{constant:vision_training/data/augmentations.py#MULTI_CROP_LOCAL_AREA_RANGE[0]:percent_label}} to {{constant:vision_training/data/augmentations.py#MULTI_CROP_LOCAL_AREA_RANGE[1]:percent_label}} of the image area · {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.local_view_size}} pixels\nstudent only", font: diagram_small, colour: dim, appear: 2}
+      - {type: box, box: [40, 500, 860, 690], text: "a local view must give the scores\nthe teacher gives for the global views:\na piece has to tell what the image holds", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 500, 1720, 690], text: "small objects on a large background:\nseveral local views hold background only", font: diagram_small, outline: red, appear: 4, highlight: [4]}
+    narration:
+      - "We move on to the second topic, the views. A DINO step draws {{self_supervised.dino.views_per_image:words}} views of every image instead of two; here they are for the star of this series."
+      - "The two global views are the two views of the other methods, their crop keeping {{constant:vision_training/data/augmentations.py#MULTI_CROP_GLOBAL_AREA_RANGE[0]:percent_label}} to {{constant:vision_training/data/augmentations.py#MULTI_CROP_GLOBAL_AREA_RANGE[1]:percent_label}} of the image area, at the image size."
+      - "The {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_local_views:words}} local views keep {{constant:vision_training/data/augmentations.py#MULTI_CROP_LOCAL_AREA_RANGE[0]:percent_label}} to {{constant:vision_training/data/augmentations.py#MULTI_CROP_LOCAL_AREA_RANGE[1]:percent_label}} of the area and are resized to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.local_view_size}} pixels: small pieces of the image."
+      - "Only the student sees them, and for each one it must give the scores the teacher gives for the global views: a piece has to tell what the whole image holds."
+      - "Picture a data set of small objects on a large background, like these shapes: several local views of this draw hold background only, and the student has little to guess the image from."
+
+  - kind: code
+    title: "Topic 2 of 4 · Drawing the views"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_dino_views"
+    # Position of the topic in the agenda, the two global views and a run without local views
+    literal_numbers: ["2", "4", "two", "zero"]
+    source:
+      file: vision_training/trainers/self_supervised_trainer.py
+      function: SelfSupervisedTrainer.draw_dino_views
+    highlights:
+      - {match: "create_views\\(|crop_area_range=MULTI_CROP_GLOBAL_AREA_RANGE", sentences: [0]}
+      - {match: "global_views = torch.cat", sentences: [1]}
+      - {match: "create_local_views\\(|number_views=|view_size=", sentences: [2]}
+      - {match: "local_views.flatten", sentences: [3]}
+      - {match: "number_local_views\"\\] > 0", sentences: [4]}
+    narration:
+      - "Still on the views: draw dino views calls create views, the function of the two views of the first chapter, with the area range of the global views."
+      - "Both global views are joined into one batch, {{self_supervised.dino.global_views_per_batch}} views for the {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ExperimentConfiguration.batch_size}} images of a batch."
+      - "Create local views draws the local views with the same augmentation types, each resized to the local view size."
+      - "Flattened, they make a second batch of {{self_supervised.dino.local_views_per_batch:,}} small images: the backbone runs once per size, its attention blocks and its pooling accepting any map."
+      - "Set the number of local views to zero and the step trains on the global views alone."
+      - "With them, the student reads {{self_supervised.dino.student_pixel_ratio:.2f}} times the pixels of two views and the teacher reads the global views again: a DINO step costs more than a SimCLR step on the same batch. That closes the views."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · The prototype head"
+    code_reference: "vision_training/models/self_supervised/prototype_head.py · PrototypeHead"
+    # Position of the topic in the agenda
+    literal_numbers: ["3", "4"]
+    elements:
+      # A view through the backbone, its pooled final map as the image token
+      - {type: cuboid, box: [40, 170, 200, 330], depth: 18, fill: blue, label: "view\n[{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Backbone.input_channels}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Data.image_settings.size}}, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#Data.image_settings.size}}]", highlight: [1]}
+      - {type: arrow, points: [[240, 250], [370, 250]], colour: dim, label: "backbone", label_position: [305, 215]}
+      - {type: cuboid, box: [380, 210, 460, 290], depth: 50, fill: aqua, label: "final map\n[{{self_supervised.dino.patch_channels}}, {{self_supervised.dino.global_grid_size}}, {{self_supervised.dino.global_grid_size}}]", highlight: [1]}
+      - {type: arrow, points: [[530, 250], [640, 250]], colour: dim, label: "average\npooling", label_position: [585, 190]}
+      - {type: box, box: [650, 190, 830, 310], text: "image token\n[{{self_supervised.dino.representation_size}}]", font: diagram_small, outline: blue, highlight: [1]}
+      # The layers of the head, the bottleneck and its normalization
+      - {type: arrow, points: [[840, 250], [890, 250]], colour: dim, appear: 2}
+      - {type: box, box: [900, 140, 1180, 360], text: "Linear {{self_supervised.dino.representation_size}} → {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[0]}}\nReLU\nLinear {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[0]}} → {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[1]}}\nReLU\nLinear {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[1]}} → {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[2]}}", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      - {type: arrow, points: [[1190, 250], [1240, 250]], colour: dim, appear: 2}
+      - {type: box, box: [1250, 190, 1440, 310], text: "bottleneck\n[{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[2]}}]\nunit length", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
+      # The prototypes and the scores
+      - {type: arrow, points: [[1450, 250], [1500, 250]], colour: dim, appear: 3}
+      - {type: box, box: [1510, 150, 1740, 350], text: "{{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}}\nprototypes\nno bias\n→ scores", font: diagram_small, outline: yellow, appear: 3, highlight: [3, 4]}
+      - {type: text, position: [650, 340], text: "no class token:\nthe pooling plays its part", font: diagram_tiny, colour: dim, appear: 1}
+      - {type: box, box: [40, 470, 860, 680], text: "score of a prototype =\nits direction · the bottleneck vector, times its learned length:\na scaled cosine similarity", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 470, 1740, 680], text: "no label names the prototypes:\nthey are learnt with the head, and a softmax over their scores\nsays which ones a view resembles", font: diagram_small, outline: border, appear: 4, highlight: [4]}
+    narration:
+      - "Third topic: the prototype head, which takes the place of the projection head of the other methods."
+      - "The image token of a view is its pooled final map, {{self_supervised.dino.representation_size}} values here: this backbone has no class token, and the pooling plays its part."
+      - "The fully connected layers of the head map it to a bottleneck of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.fully_connected[2]}} values, the last size of the list, normalized to unit length."
+      - "The last layer holds {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes, directions of the bottleneck space: the score of a prototype is its dot product with the bottleneck vector, a cosine similarity times a learned length."
+      - "No label names the prototypes: they are learnt with the head, and a softmax over their scores says which ones a view resembles."
+
+  - kind: code
+    title: "Topic 3 of 4 · The head in code"
+    code_reference: "vision_training/models/self_supervised/prototype_head.py · PrototypeHead.forward"
+    # Position of the topic in the agenda
+    literal_numbers: ["3", "4"]
+    source:
+      file: vision_training/models/self_supervised/prototype_head.py
+      function: PrototypeHead.forward
+    highlights:
+      - {match: "bottleneck_vectors = self", sentences: [0]}
+      - {match: "normalization_dtype = |normalized_vectors = |p=2.0, dim=-1", sentences: [1]}
+      - {match: "torch_functional.linear\\(|weight=self.compute_prototypes", sentences: [2, 3]}
+    narration:
+      - "Still on the head: its forward pass runs the layers down to the bottleneck vectors."
+      - "It normalizes them in float32 at least, so that the norm keeps its precision under the bfloat16 mixed precision of a run."
+      - "Then it scores them against the prototypes, whose rows are normalized too and multiplied by one learned length each: the weight normalization of DINOv2."
+      - "DINOv3 writes a plain layer instead; tried on the short verification run of the design document, it left both DINO losses at the value of a uniform prediction, so the head keeps the normalized one."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · Two heads at launch"
+    code_reference: "vision_training/models/self_supervised/projection_head.py · print_projection_head_summary"
+    # Position of the topic in the agenda, and the two heads
+    literal_numbers: ["3", "4", "two"]
+    elements:
+      # Panel of the heads printed by the model of the launch file (dino_figures.py)
+      - type: listing
+        box: [20, 20, 1020, 300]
+        font: diagram_monospace_tiny
+        source: {file: "figures:self_supervised/dino/listings/launch_panels.txt", start: "DINO And iBOT Heads", end: "^╰"}
+        highlights:
+          - {match: "DINO And iBOT Heads", sentences: [0]}
+          - {match: "average ", sentences: [0]}
+          - {match: "dino \\(", sentences: [0]}
+      - {type: box, box: [1080, 30, 1730, 150], text: "DINO head: the image tokens", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
+      - {type: box, box: [1080, 170, 1730, 290], text: "iBOT head: the tokens of single positions\n(next chapter)", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      # Parameters of the backbone and of each head
+      - {type: text, position: [20, 350], text: "parameters", font: diagram_bold, appear: 2}
+      - {type: bars, box: [20, 400, 1200, 640], orientation: horizontal, values: ["{{self_supervised.dino.parameters.backbone}}", "{{self_supervised.dino.parameters.head}}", "{{self_supervised.dino.parameters.head}}"], labels: ["backbone", "DINO head", "iBOT head"], value_labels: ["{{self_supervised.dino.parameters.backbone:,}}", "{{self_supervised.dino.parameters.head:,}}", "{{self_supervised.dino.parameters.head:,}}"], colours: [aqua, blue, violet], maximum: "{{self_supervised.dino.parameters.bar_maximum}}", label_width: 200, appear: 2, highlight: [2]}
+      - {type: box, box: [1260, 420, 1730, 620], text: "kept after training:\nthe backbone alone", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "At launch, the model prints the panel of its heads: the pooling, the layers, the bottleneck size, and the method with its prototypes and its local views."
+      - "There are two heads with the same layers: the DINO head scores the image tokens, and the iBOT head the tokens of single positions, the subject of the next chapter."
+      - "With {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes, each head holds {{self_supervised.dino.parameters.head:,}} parameters against {{self_supervised.dino.parameters.backbone:,}} for this backbone: the two heads weigh {{self_supervised.dino.parameters.heads_over_backbone:.1f}} times the network they train."
+      - "Both are thrown away after training: the evaluation, the export and the transfer keep the backbone alone, as with the other methods. That closes the prototype head."
+
+  - kind: html
+    page: diagram
+    title: "Topic 4 of 4 · Targets every prototype shares"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_sinkhorn_knopp_targets"
+    # Made-up scores of six tokens for four prototypes (make_sinkhorn_facts of dino_figures.py), normalized by the
+    # function of the repository
+    example: true
+    elements:
+      - {type: text, position: [40, 10], text: "made-up batch: {{self_supervised.dino.sinkhorn.token_count}} image tokens (rows), {{self_supervised.dino.sinkhorn.prototype_count}} prototypes (columns)", font: diagram_bold}
+      # Plain softmax of the scores of the teacher
+      - {type: text, position: [150, 60], text: "softmax of the teacher's scores", font: diagram_small, colour: dim, appear: 1}
+      - type: grid
+        box: [150, 130, 650, 430]
+        values: "{{self_supervised.dino.sinkhorn.softmax_targets}}"
+        row_labels: "{{self_supervised.dino.sinkhorn.token_labels}}"
+        column_labels: "{{self_supervised.dino.sinkhorn.prototype_labels}}"
+        show_values: true
+        decimals: 2
+        font: diagram_monospace_small
+        minimum: 0.0
+        maximum: 1.0
+        high_colour: magenta
+        appear: 1
+      - {type: text, position: [150, 450], text: "total every prototype receives", font: diagram_small, colour: dim, appear: 1}
+      - {type: bars, box: [150, 500, 650, 670], values: "{{self_supervised.dino.sinkhorn.softmax_totals}}", labels: "{{self_supervised.dino.sinkhorn.prototype_labels}}", value_labels: "{{self_supervised.dino.sinkhorn.softmax_total_labels}}", colours: [magenta, border, border, border], maximum: "{{self_supervised.dino.sinkhorn.total_maximum}}", appear: 1, highlight: [1]}
+      # Targets after the normalization
+      - {type: arrow, points: [[680, 280], [890, 280]], colour: accent, appear: 2, label: "Sinkhorn-Knopp\n{{constant:vision_training/losses/self_supervised_losses.py#SINKHORN_KNOPP_ITERATIONS}} iterations", label_position: [785, 205]}
+      - {type: text, position: [1030, 60], text: "targets of the teacher", font: diagram_small, colour: dim, appear: 2}
+      - type: grid
+        box: [1030, 130, 1530, 430]
+        values: "{{self_supervised.dino.sinkhorn.balanced_targets}}"
+        row_labels: "{{self_supervised.dino.sinkhorn.token_labels}}"
+        column_labels: "{{self_supervised.dino.sinkhorn.prototype_labels}}"
+        show_values: true
+        decimals: 2
+        font: diagram_monospace_small
+        minimum: 0.0
+        maximum: 1.0
+        high_colour: blue
+        appear: 2
+      - {type: text, position: [1030, 450], text: "total every prototype receives", font: diagram_small, colour: dim, appear: 3}
+      - {type: bars, box: [1030, 500, 1530, 670], values: "{{self_supervised.dino.sinkhorn.balanced_totals}}", labels: "{{self_supervised.dino.sinkhorn.prototype_labels}}", value_labels: "{{self_supervised.dino.sinkhorn.balanced_total_labels}}", colour: blue, maximum: "{{self_supervised.dino.sinkhorn.total_maximum}}", appear: 3, highlight: [3]}
+      - {type: box, box: [1570, 130, 1740, 430], text: "every row\nstill sums\nto one", font: diagram_small, outline: border, appear: 2}
+    narration:
+      - "Last topic: the targets of the teacher and the DINO loss. Without negatives, the cheap solution is a collapse: every view sent to the same prototype, student and teacher agreeing at no cost."
+      - "Here is a made-up batch of {{self_supervised.dino.sinkhorn.token_count:words}} image tokens and {{self_supervised.dino.sinkhorn.prototype_count:words}} prototypes, every token leaning towards the first one: a plain softmax gives that prototype {{self_supervised.dino.sinkhorn.first_softmax_total:.2f}} of the {{self_supervised.dino.sinkhorn.token_count:words}} units of the batch."
+      - "The targets go through the Sinkhorn-Knopp normalization instead: the columns are rescaled so that every prototype receives the same total, then the rows so that the targets of a token sum to one, {{constant:vision_training/losses/self_supervised_losses.py#SINKHORN_KNOPP_ITERATIONS:words}} times."
+      - "After it, every prototype holds about {{self_supervised.dino.sinkhorn.equal_total}} units, and each token keeps the prototypes it preferred relative to the other tokens: a batch spread over all the prototypes, which a collapse cannot give."
+
+  - kind: code
+    title: "Topic 4 of 4 · The normalization in code"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_sinkhorn_knopp_targets"
+    # Position of the topic in the agenda
+    literal_numbers: ["4"]
+    source:
+      file: vision_training/losses/self_supervised_losses.py
+      function: compute_sinkhorn_knopp_targets
+      start: "with torch.no_grad"
+    highlights:
+      - {match: "with torch.no_grad", sentences: [2]}
+      - {match: "teacher_logits.float\\(\\) / temperature", sentences: [0]}
+      - {match: "dim=0, keepdim=True", sentences: [1]}
+      - {match: "dim=1, keepdim=True", sentences: [1]}
+      - {match: "return torch.exp", sentences: [1]}
+    narration:
+      - "Still on the targets: the function divides the scores of the teacher by its temperature and works on logarithms."
+      - "Each iteration subtracts the log-sum over the tokens of the batch, then the log-sum over the prototypes, and the exponential gives the targets."
+      - "It runs without gradient and in float32, on the tokens of the batch at hand: the image tokens of the global views in one call, the hidden patch tokens of the next chapter in another."
+
+  - kind: html
+    page: diagram
+    title: "Topic 4 of 4 · The teacher temperature"
+    code_reference: "vision_training/trainers/dino_schedules.py · compute_teacher_temperature"
+    # Position of the topic in the agenda
+    literal_numbers: ["4"]
+    elements:
+      - {type: text, position: [40, 10], text: "teacher temperature, launch file", font: diagram_bold}
+      - type: curve
+        box: [140, 80, 1100, 600]
+        series:
+          - {name: "teacher", colour: violet, points: "{{self_supervised.dino.temperature.points}}", highlight: [1]}
+        x_range: "{{self_supervised.dino.temperature.iteration_range}}"
+        y_range: "{{self_supervised.dino.temperature.value_range}}"
+        x_ticks: "{{self_supervised.dino.temperature.iteration_ticks}}"
+        y_ticks: "{{self_supervised.dino.temperature.value_ticks}}"
+        x_label: "iteration"
+        y_label: "temperature"
+      - {type: box, box: [1240, 80, 1730, 220], text: "student: {{constant:vision_training/losses/self_supervised_losses.py#DINO_STUDENT_TEMPERATURE}}, constant", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [1240, 250, 1730, 420], text: "teacher: {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[0]}} → {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[1]}}\nover {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.teacher_temperature_warmup_iterations:,}} iterations", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1240, 450, 1730, 620], text: "lower temperature:\nsharper distribution", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+    narration:
+      - "A temperature divides the scores before the softmax. The student's is {{constant:vision_training/losses/self_supervised_losses.py#DINO_STUDENT_TEMPERATURE}}, a constant of the losses."
+      - "The teacher's rises on a line from {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[0]}} to {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[1]}} over the teacher temperature warm-up iterations, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.teacher_temperature_warmup_iterations:,}} in the launch file, then stays there."
+      - "It is always lower than the student's, so the targets are sharper than the predictions that chase them; the warm-up length is the one key of this topic, its range a constant of dino schedules."
+
+  - kind: code
+    title: "Topic 4 of 4 · The DINO loss"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_dino_loss"
+    # Position of the topic in the agenda
+    literal_numbers: ["4"]
+    source:
+      file: vision_training/losses/self_supervised_losses.py
+      function: compute_dino_loss
+      start: "# Cross-entropy of every student view"
+    highlights:
+      - {match: "student_logarithms = |DINO_STUDENT_TEMPERATURE", sentences: [0]}
+      - {match: "pair_losses = -torch.einsum", sentences: [0]}
+      - {match: "same_view_mask = |masked_fill", sentences: [1]}
+      - {match: "return pair_losses.sum", sentences: [2]}
+    narration:
+      - "The DINO loss is a cross entropy: the logarithm of the student's softmax at its temperature, against the targets of the teacher, for every pair made of a student view and a teacher view of the same image."
+      - "Between the global views, a view is never compared with itself: the student's first view learns the teacher's second and the reverse, {{self_supervised.dino.weights.global_pair_count:words}} pairs. This is the DINO global loss."
+      - "Every local view of the student is compared with both global views of the teacher, {{self_supervised.dino.weights.local_pair_count:words}} pairs here, averaged the same way: the DINO local loss, tracked apart."
+      - "Should a DINO loss look stuck, compare it with the logarithm of the number of prototypes, {{self_supervised.dino.uniform_loss:.2f}} for {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}}: the loss of a student scoring every prototype equally. That closes the last topic."
+
+  - kind: summary
+    title: "Recap"
+    # The 2 global views, the two heads of the model, and the four losses of the next chapter
+    literal_numbers: ["2", "two", "four"]
+    items:
+      - {text: "The student is trained; the teacher is the moving average of its weights", sentences: [0]}
+      - {text: "method: dino needs the average on, attention blocks, no batch norm in the head", sentences: [1]}
+      - {text: "2 global views for both networks, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_local_views}} local views for the student", sentences: [2]}
+      - {text: "Prototype head: bottleneck, unit length, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes", sentences: [3]}
+      - {text: "Sinkhorn-Knopp: every prototype receives the same share of a batch", sentences: [4]}
+      - {text: "Teacher temperature {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[0]}} → {{constant:vision_training/trainers/dino_schedules.py#TEACHER_TEMPERATURE_RANGE[1]}}, student {{constant:vision_training/losses/self_supervised_losses.py#DINO_STUDENT_TEMPERATURE}}", sentences: [5]}
+      - {text: "DINO loss: cross entropy over pairs of views, ln(prototypes) when uniform", sentences: [6]}
+    narration:
+      - "To recap: DINO trains a student to give the scores of a teacher, and the teacher is the moving average of the student's weights, the model the run keeps."
+      - "The method is one key away, but the launch requires the moving average, a backbone ending with attention blocks, and a head without batch normalization."
+      - "Every image gives global views, seen by both networks, and smaller local views, seen by the student alone, which must tell what the whole image holds."
+      - "The prototype head maps the pooled final map to a normalized bottleneck, then scores it against learned prototypes; its two copies are thrown away after training."
+      - "The Sinkhorn-Knopp normalization spreads every batch over all the prototypes, which is what keeps a method without negatives from collapsing."
+      - "The teacher's temperature stays below the student's and rises during its warm-up, so the targets are always sharper than the predictions."
+      - "The DINO loss is a cross entropy over pairs of different views, to be read against the logarithm of the number of prototypes, its value for a uniform prediction."
+      - "The next chapter hides patches of the final map from the student, spreads the image tokens, weighs the four losses and follows the optimizer step."

@@ -1,0 +1,344 @@
+# Self-supervised learning, chapter 6: the DINO method, last of three chapters, the Gram anchoring of DINOv3. The
+# patch similarities of a final map and the Gram loss (worked on a made-up map of four positions), the gram_anchoring
+# key of the dino block and its schedule (the Gram teacher and its refreshes, the weights moving on a cosine, the loss
+# measured before the start), turning it on in a trained run (the console of the verification run of the workflow
+# document, the comparison with a copy of the run at weight 0.0, what DINOv3 changes besides this loss), and the patch
+# similarity row of the sample images of a DINO evaluation. The chapter follows the navigation rules of narrated
+# videos: an agenda, a marker "Topic n of 4" in every title, every topic announced and closed. Coordinates of the html
+# scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the figures named
+# figures:self_supervised/dino/... and the facts self_supervised.dino.* are made by
+# tutorials/figures/self_supervised/dino_figures.py from the code and the DINO launch file, without a trained run.
+series: self_supervised
+series_title: "Self-Supervised Learning (SSL)"
+chapter: 6
+title: "Gram anchoring"
+output_name: self_supervised_06_gram_anchoring
+pace: 1.0
+voice: {name: af_heart, language: en-us}
+figures: [self_supervised]
+references:
+  - "vision_training/losses/self_supervised_losses.py · compute_gram_loss"
+  - "vision_training/losses/self_supervised_losses.py · compute_patch_similarities"
+  - "vision_training/trainers/dino_schedules.py · compute_ramped_weight"
+  - "vision_training/trainers/dino_schedules.py · count_gram_teacher_updates"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_gram_teacher"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.refresh_gram_teacher"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.compute_gram_patch_tokens"
+  - "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_patch_similarity_row"
+  - "vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+  - "documentation/task workflows/self_supervised_workflow.md"
+  - "documentation/improving_grade.md"
+  - "documentation/reference/metrics_reference.md"
+scenes:
+  - kind: title_card
+    heading: "Gram anchoring"
+    subheading: "DINOv3: keeping the patch similarities of an earlier teacher"
+    footnote: "Self-Supervised Learning (SSL) · chapter 6"
+    # The number of the chapter in the footnote, and the one loss and the one key the anchoring adds
+    literal_numbers: ["6", "one"]
+    narration:
+      - "Gram anchoring is what DINOv3 adds to the training objective of DINOv2: one more loss, switched on late in a run by one key of the dino block."
+      - "This chapter covers what that loss measures, the key with its schedule, how to turn it on in a run and compare with and without it, and the patch similarity images of the evaluation."
+
+  - kind: html
+    page: diagram
+    title: "Chapter agenda"
+    code_reference: "vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+    # Positions of the topics in the agenda of the chapter
+    literal_numbers: ["1", "2", "3", "4", "four"]
+    elements:
+      - {type: box, box: [40, 40, 1720, 170], text: "Topic 1 of 4 · The Gram loss: the patch similarities of a view, compared with an earlier teacher", font: diagram_text, outline: blue, highlight: [0, 2]}
+      - {type: box, box: [40, 200, 1720, 330], text: "Topic 2 of 4 · The key: its settings, the Gram teacher and the weights around the start", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 360, 1720, 490], text: "Topic 3 of 4 · Turning it on: resuming a run, the console, comparing with and without", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [40, 520, 1720, 650], text: "Topic 4 of 4 · Patch similarity images: the final map seen without labels", font: diagram_text, outline: border, appear: 1, highlight: [1]}
+    narration:
+      - "This chapter has four topics. The first one is the loss itself: what a patch similarity is, and what the Gram loss compares."
+      - "Then come the key and its schedule, the way to turn it on in a trained run, and the patch similarity images every DINO evaluation writes."
+      - "We start with the first topic: the Gram loss."
+
+  - kind: html
+    page: diagram
+    title: "Topic 1 of 4 · Patch similarities"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_patch_similarities"
+    # Made-up final map of four positions (make_gram_example_facts of dino_figures.py), its similarities and its
+    # Gram loss computed by the functions of the repository
+    example: true
+    elements:
+      - {type: box, box: [330, 240, 1430, 440], text: "long runs of very large models (DINOv3 paper):\nthe image-level scores keep rising,\nthe features of single positions get worse for dense tasks", font: diagram_small, outline: red, until: 0}
+      - {type: text, position: [40, 10], text: "made-up final map of {{self_supervised.dino.gram_example.position_count}} positions · cosine similarity of every pair", font: diagram_bold, appear: 1}
+      - {type: text, position: [230, 60], text: "earlier teacher", font: diagram_small, colour: violet, appear: 1}
+      - type: grid
+        box: [230, 140, 730, 520]
+        values: "{{self_supervised.dino.gram_example.teacher_similarities}}"
+        row_labels: "{{self_supervised.dino.gram_example.positions}}"
+        column_labels: ["obj A", "obj B", "bg A", "bg B"]
+        show_values: true
+        decimals: 2
+        font: diagram_monospace_small
+        minimum: 0.0
+        maximum: 1.0
+        high_colour: violet
+        appear: 1
+        highlight: [2]
+      - {type: text, position: [1080, 60], text: "student, later in the run", font: diagram_small, colour: blue, appear: 3}
+      - type: grid
+        box: [1080, 140, 1580, 520]
+        values: "{{self_supervised.dino.gram_example.student_similarities}}"
+        row_labels: "{{self_supervised.dino.gram_example.positions}}"
+        column_labels: ["obj A", "obj B", "bg A", "bg B"]
+        show_values: true
+        decimals: 2
+        font: diagram_monospace_small
+        minimum: 0.0
+        maximum: 1.0
+        high_colour: blue
+        appear: 3
+        highlight: [3]
+      - {type: box, box: [40, 570, 860, 710], text: "Gram loss = mean squared difference of the two tables\n= {{self_supervised.dino.gram_example.loss:.2f}} here", font: diagram_small, outline: yellow, appear: 4, highlight: [4]}
+      - {type: box, box: [900, 570, 1740, 710], text: "only the similarities are tied:\nthe vectors themselves may still move", font: diagram_small, outline: border, appear: 5, highlight: [5]}
+    narration:
+      - "The DINOv3 paper reports that in long runs of very large models, the image-level scores keep rising while the features of single positions get worse for dense tasks such as segmentation."
+      - "The tool to see it is the patch similarity: the cosine similarity between the vectors of two positions of the final map. All the pairs of a view fill a square table."
+      - "Here is a made-up final map of {{self_supervised.dino.gram_example.position_count:words}} positions, two on an object and two on the background. For the earlier teacher, the object positions are alike, the background positions are alike, and object against background reads {{self_supervised.dino.gram_example.teacher_cross_similarity:.2f}}."
+      - "For the student later in the run, the positions have drifted towards one another: object against background now reads {{self_supervised.dino.gram_example.student_cross_similarity:.2f}}, and the table no longer tells the object from the background."
+      - "The Gram loss is the mean squared difference between the two tables, {{self_supervised.dino.gram_example.loss:.2f}} here; it is zero when the student gives every pair of positions the similarity the earlier teacher gave."
+      - "Only the similarities are tied, not the vectors: the student may still move its features, as long as their layout within the image stays."
+
+  - kind: code
+    title: "Topic 1 of 4 · The Gram loss in code"
+    code_reference: "vision_training/losses/self_supervised_losses.py · compute_gram_loss"
+    # Position of the topic in the agenda, and the two tables the loss compares
+    literal_numbers: ["1", "4", "two"]
+    source:
+      file: vision_training/losses/self_supervised_losses.py
+      function: compute_gram_loss
+      start: "with torch.autocast"
+    highlights:
+      - {match: "student_similarities = compute_patch_similarities", sentences: [0]}
+      - {match: "with torch.no_grad|teacher_similarities = compute_patch_similarities", sentences: [1]}
+      - {match: "return torch_functional.mse_loss", sentences: [2]}
+    narration:
+      - "Still on the loss: compute gram loss calls compute patch similarities on the patch tokens of the student, which normalizes them to unit length and multiplies them by their transpose, in float32."
+      - "It does the same for the tokens of the Gram teacher, without gradient."
+      - "Then it returns the mean squared error between the two tables, over every pair of the {{self_supervised.dino.global_token_count}} positions of a global view."
+      - "The student tokens are those of its masked global views, while the Gram teacher sees the same views whole, as in the official recipe. That closes the first topic."
+
+  - kind: yaml
+    title: "Topic 2 of 4 · The key"
+    code_reference: "vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml"
+    # Position of the topic in the agenda, and the two values of the resolution factor
+    literal_numbers: ["2", "4", "one", "two"]
+    source:
+      file: vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml
+      keys: [ProjectionHead.method, ProjectionHead.dino.gram_anchoring]
+      comments: false
+    highlights:
+      - {key: ProjectionHead.dino.gram_anchoring.activated, sentences: [0]}
+      - {key: ProjectionHead.dino.gram_anchoring.start_iteration, sentences: [1]}
+      - {key: ProjectionHead.dino.gram_anchoring.teacher_iteration, sentences: [2]}
+      - {key: ProjectionHead.dino.gram_anchoring.weight, sentences: [3]}
+      - {key: ProjectionHead.dino.gram_anchoring.local_loss_weight, sentences: [3]}
+      - {key: ProjectionHead.dino.gram_anchoring.update_interval, sentences: [4]}
+      - {key: ProjectionHead.dino.gram_anchoring.maximum_updates, sentences: [4]}
+      - {key: ProjectionHead.dino.gram_anchoring.teacher_resolution_factor, sentences: [4]}
+    narration:
+      - "We move on to the second topic, the key. The gram anchoring block sits in the dino block of every self-supervised configuration, with activated at False."
+      - "Start iteration is the last iteration before the anchoring. Its value in the tracked files, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.start_iteration:,}}, is a placeholder: set it to the last checkpoint of your run."
+      - "Teacher iteration names the checkpoint of the run that gives the first Gram teacher; with null, it is the teacher as it is at the start."
+      - "Weight is the weight of the Gram loss, and local loss weight multiplies the weight of the DINO loss of the local views during the anchoring."
+      - "Update interval and maximum updates set the refreshes of the Gram teacher, and the teacher resolution factor, one or two, lets it see the global views enlarged. The next screens take them in turn."
+
+  - kind: html
+    page: diagram
+    title: "Topic 2 of 4 · The Gram teacher"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_gram_teacher"
+    # Position of the topic in the agenda, the third network, and a resolution factor of two
+    literal_numbers: ["2", "4", "third", "two", "twice"]
+    elements:
+      - {type: box, box: [40, 60, 400, 240], text: "student\ntrained by the gradients", font: diagram_small, outline: blue}
+      - {type: arrow, points: [[410, 150], [660, 150]], colour: violet, label: "moving average\nevery step", label_position: [535, 80], flow: true, highlight: [1]}
+      - {type: box, box: [670, 60, 1030, 240], text: "teacher\nfollows the student", font: diagram_small, outline: violet, highlight: [1]}
+      - {type: arrow, points: [[1040, 150], [1330, 150]], colour: yellow, label: "copied at the start,\nthen at each refresh", label_position: [1185, 80], dash: [10, 8], highlight: [0, 2]}
+      - {type: box, box: [1340, 60, 1740, 240], text: "Gram teacher\nfrozen copy of the\nteacher's backbone", font: diagram_small, outline: yellow, highlight: [0, 1]}
+      # Refreshes of the launch file, from count_gram_teacher_updates (describe_gram_schedule)
+      - {type: text, position: [40, 320], text: "iterations of the launch file", font: diagram_bold, appear: 2}
+      - {type: arrow, points: [[40, 450], [1720, 450]], colour: dim, appear: 2}
+      - {type: box, box: [60, 400, 330, 500], text: "start\n{{self_supervised.dino.gram.first_iteration:,}}", font: diagram_small, outline: yellow, appear: 2, highlight: [0]}
+      - {type: box, box: [500, 400, 770, 500], text: "refresh\n{{self_supervised.dino.gram.refresh_labels[0]}}", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [940, 400, 1210, 500], text: "refresh\n{{self_supervised.dino.gram.refresh_labels[1]}}", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [1380, 400, 1650, 500], text: "refresh\n{{self_supervised.dino.gram.refresh_labels[2]}}", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: text, position: [500, 520], text: "every {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.update_interval:,}} iterations, at most {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.maximum_updates}} times, then the Gram teacher stays as it is", font: diagram_small, colour: dim, appear: 2}
+      - {type: box, box: [40, 590, 1740, 710], text: "teacher_resolution_factor 2: the Gram teacher sees the global views enlarged twice by interpolation,\nits final map resized back to the grid of the student", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "Still on the key: the anchoring adds a third network. The Gram teacher is a frozen copy of the backbone of the teacher, without the heads, taken at the first step after the start iteration."
+      - "The teacher keeps following the student at every step; the Gram teacher does not. That gap is the point: the student is pulled towards the patch similarities of an earlier model."
+      - "The Gram teacher is refreshed from the teacher every update interval iterations, at most maximum updates times: at iterations {{self_supervised.dino.gram.refresh_labels[0]}}, {{self_supervised.dino.gram.refresh_labels[1]}} and {{self_supervised.dino.gram.refresh_labels[2]}} with the values of the launch file. After that it stays as it is."
+      - "With a resolution factor of two, the Gram teacher sees the global views enlarged twice and its final map is resized back to the grid of the student. The views are enlarged by interpolation, so no new detail comes in."
+
+  - kind: html
+    page: diagram
+    title: "Topic 2 of 4 · The weights around the start"
+    code_reference: "vision_training/trainers/dino_schedules.py · compute_ramped_weight"
+    # Position of the topic in the agenda, and the weights of zero and one before the start
+    literal_numbers: ["2", "4", "zero", "one", "0", "1"]
+    elements:
+      - {type: text, position: [40, 10], text: "weights around start_iteration, launch file", font: diagram_bold}
+      - type: curve
+        box: [140, 80, 1060, 600]
+        series:
+          - {name: "Gram loss", colour: yellow, points: "{{self_supervised.dino.gram.gram_points}}", highlight: [1]}
+          - {name: "local views", colour: blue, points: "{{self_supervised.dino.gram.local_points}}", highlight: [1, 2]}
+        x_range: "{{self_supervised.dino.gram.iteration_range}}"
+        y_range: "{{self_supervised.dino.gram.weight_range}}"
+        x_ticks: "{{self_supervised.dino.gram.iteration_ticks}}"
+        y_ticks: "{{self_supervised.dino.gram.weight_ticks}}"
+        x_label: "iteration"
+        y_label: "weight"
+      - {type: box, box: [1260, 80, 1740, 230], text: "cosine over {{constant:vision_training/trainers/dino_schedules.py#GRAM_WEIGHT_RAMP_ITERATIONS:,}} iterations", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [1260, 260, 1740, 420], text: "Gram loss: 0 → {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.weight}}\nlocal views: × 1 → × {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.local_loss_weight}}", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [1260, 450, 1740, 610], text: "DINO local loss:\n{{self_supervised.dino.weights.dino_local_loss:.2f}} → {{self_supervised.dino.gram.final_local_loss_weight:.2f}} of the total", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
+      - {type: text, position: [140, 685], text: "before the start: the Gram loss is measured against the teacher of the step, without gradient", font: diagram_small, colour: dim, appear: 3, highlight: [3]}
+    narration:
+      - "The weights do not jump at the start. Up to the start iteration, the Gram loss weighs zero and the multiplier of the local views is one."
+      - "Then both move on a cosine over {{constant:vision_training/trainers/dino_schedules.py#GRAM_WEIGHT_RAMP_ITERATIONS:,}} iterations, a constant of dino schedules: the Gram weight rises to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.weight}}, passing {{self_supervised.dino.gram.half_gram_weight}} half-way, and the multiplier of the local views falls to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.local_loss_weight}}."
+      - "With {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.number_local_views:words}} local views, the DINO local loss ends at {{self_supervised.dino.gram.final_local_loss_weight:.2f}} in the total loss instead of {{self_supervised.dino.weights.dino_local_loss:.2f}}."
+      - "Before the start, the Gram loss is already tracked once the key is activated: it is measured against the teacher of the same step, without gradient."
+      - "At the first iteration of the anchoring, its curve restarts from a higher value, the Gram teacher no longer following the student. That closes the key."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · Turning it on in a run"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_gram_teacher"
+    # Position of the topic in the agenda
+    literal_numbers: ["3", "4", "one"]
+    elements:
+      - {type: box, box: [40, 60, 560, 260], text: "a DINO run stopped\nat its last checkpoint,\niteration N", font: diagram_small, outline: blue, highlight: [1]}
+      - {type: arrow, points: [[570, 160], [640, 160]], colour: dim, appear: 1}
+      - {type: box, box: [650, 60, 1170, 260], text: "in its configuration:\nstart_iteration: N\nactivated: True", font: diagram_monospace_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: arrow, points: [[1180, 160], [1250, 160]], colour: dim, appear: 1}
+      - {type: box, box: [1260, 60, 1740, 260], text: "same launch command:\nthe run resumes, the anchoring\nstarts at the next step", font: diagram_small, outline: aqua, appear: 1, highlight: [0, 1]}
+      - {type: box, box: [40, 340, 860, 520], text: "no token in the run name:\nthe same run folder goes on", font: diagram_small, outline: border, highlight: [0]}
+      - {type: box, box: [900, 340, 1740, 520], text: "teacher momentum: not changed by the key\nraise Optimization.exponential_moving_average.decay\nyourself for this phase", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 560, 1740, 710], text: "resumed from a checkpoint later than start_iteration, saved without Gram teacher:\nthe run stops and names the start_iteration to set", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+    narration:
+      - "Third topic: turning it on. Gram anchoring is a late phase of one run, not a new run: the key gives the run name no token, so the same run folder resumes with activated at True."
+      - "Suppose your DINO run has stopped at its last checkpoint. Set start iteration to the iteration of that checkpoint, set activated to True, and launch the same file again: the run resumes and the anchoring starts at the next step."
+      - "The official recipe also raises the teacher momentum for this phase. The key does not change it: raise the decay of the moving average yourself if you want the same, the run name not holding it either."
+      - "One trap: a run resumed from a checkpoint later than the start iteration, saved without a Gram teacher, stops, and its message names the start iteration to set to anchor from that checkpoint."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · What the console says"
+    code_reference: "documentation/task workflows/self_supervised_workflow.md"
+    # Position of the topic in the agenda
+    literal_numbers: ["3", "4", "one"]
+    elements:
+      # Console of the verification run recorded in the workflow document: a 64 pixel run resumed with the anchoring
+      # starting at its checkpoint, stopped and resumed once more, and the checkpoints it wrote
+      - type: listing
+        box: [20, 20, 1740, 500]
+        font: diagram_monospace
+        source:
+          file: "documentation/task workflows/self_supervised_workflow.md"
+          start: "^We Loaded A Model That Was Previously Saved At Iteration 1150"
+          end: "^model_001200"
+        highlights:
+          - {match: "Gram Anchoring Starts", sentences: [1]}
+          - {match: "Gram Teacher Refreshed", sentences: [2]}
+          - {match: "Previously Saved At Iteration 1180", sentences: [2]}
+          - {match: "gram_teacher_state", sentences: [3]}
+      - {type: box, box: [20, 540, 860, 700], text: "the Gram teacher is saved in the checkpoints:\na resume brings it back", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [900, 540, 1740, 700], text: "one more copy of the backbone per checkpoint,\nleft out of the published models", font: diagram_small, outline: border, appear: 3, highlight: [3]}
+    narration:
+      - "Still on turning it on: this is the console of the verification run kept in the workflow document, a short run on small images, resumed with the anchoring starting at its checkpoint."
+      - "The first step announces the Gram teacher, with the iteration of the teacher it copies."
+      - "Every refresh is announced with its count. The run was stopped and resumed between them: the Gram teacher came back from the checkpoint, and the next refresh happened on time."
+      - "The checkpoints saved after the start hold the Gram teacher state, one more copy of the backbone in each file; the published models leave it out."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · Comparing with and without"
+    code_reference: "documentation/improving_grade.md"
+    # Position of the topic in the agenda; the weights of the control run (zero and one); the model size of the
+    # DINOv3 paper, section 1, quoted in documentation/improving_grade.md, "Comparing DINOv2 And DINOv3"
+    literal_numbers: ["3", "4", "zero", "one", "two", "three", "hundred", "million", "0.0", "1.0"]
+    elements:
+      - {type: box, box: [40, 40, 520, 230], text: "one DINO run\nto iteration N", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: arrow, points: [[530, 100], [640, 100]], colour: dim, appear: 1}
+      - {type: arrow, points: [[530, 180], [640, 300]], colour: dim, appear: 1, label: "copy of the run folder", label_position: [100, 275], label_anchor: la}
+      - {type: box, box: [650, 40, 1740, 170], text: "the run: start_iteration N, weight {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.weight}}", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
+      - {type: box, box: [650, 230, 1740, 380], text: "the copy: run_name_suffix, start_iteration N,\nweight 0.0, local_loss_weight 1.0 → the Gram loss is measured, not trained", font: diagram_small, outline: violet, appear: 1, highlight: [1, 2]}
+      - {type: box, box: [40, 440, 860, 700], text: "compare:\nthe Gram loss curve\nthe patch similarity images\na segmentation or detection training\nstarted from each backbone", font: diagram_small, outline: aqua, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 440, 1740, 700], text: "the paper sees the problem on very large models;\nthe backbones here are far smaller:\nno gain measured in this repository yet", font: diagram_small, outline: red, appear: 4, highlight: [4, 5]}
+    narration:
+      - "To be able to say what the loss changed, compare two continuations of the same run. Train one DINO run, then copy its run folder under a suffix."
+      - "Continue both for the same number of iterations from the same start iteration: the run with its weight of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.weight}}, the copy with a run name suffix, a weight of zero and a local loss weight of one."
+      - "With a weight of zero the Gram loss is measured, not trained, and the local views keep their weight: the copy is the DINOv2 control, with the same Gram loss curve to read."
+      - "Compare that curve, the patch similarity images, and a segmentation or a detection training started from each backbone. The nearest neighbour accuracy is an image-level score and should not move."
+      - "Keep the size in mind: the paper sees the degradation above three hundred million parameters and skips the loss for its smaller models."
+      - "The backbones of this repository are far smaller, so the key may change little, and no gain has been measured here yet."
+
+  - kind: html
+    page: diagram
+    title: "Topic 3 of 4 · What the key is not"
+    code_reference: "documentation/improving_grade.md"
+    # Position of the topic in the agenda
+    literal_numbers: ["3", "4"]
+    elements:
+      - {type: text, position: [40, 10], text: "DINOv3 besides its loss: not in this repository", font: diagram_bold}
+      - {type: box, box: [40, 80, 590, 230], text: "register tokens", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [615, 80, 1165, 230], text: "rotary position embeddings", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [1190, 80, 1740, 230], text: "class token", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [40, 260, 590, 410], text: "stochastic depth", font: diagram_small, outline: border, highlight: [1]}
+      - {type: box, box: [615, 260, 1165, 410], text: "high-resolution adaptation", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [1190, 260, 1740, 410], text: "distillation from a larger teacher", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 440, 590, 590], text: "text alignment", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [615, 440, 1165, 590], text: "the published weights", font: diagram_small, outline: border, appear: 2, highlight: [2]}
+      - {type: box, box: [1190, 440, 1740, 590], text: "kept in the design document:\ndocumentation/improving_grade.md", font: diagram_small, outline: yellow, appear: 3, highlight: [3]}
+    narration:
+      - "Still on the comparison, so that its result is not read for more than it is: the key switches on the loss of DINOv3, not DINOv3."
+      - "The backbone stays the hybrid backbone of this repository: no register tokens, no rotary position embeddings, no class token, no stochastic depth."
+      - "The later phases of the paper are out as well: the high-resolution adaptation, the distillation from a larger teacher, the text alignment, and the published weights, the models here being trained in this repository only."
+      - "The design document keeps that list with the reason for each line. That closes the third topic."
+
+  - kind: html
+    page: diagram
+    title: "Topic 4 of 4 · Patch similarity images"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.build_patch_similarity_row"
+    # Position of the topic in the agenda; similarities of zero and of one at the two ends of the colours
+    literal_numbers: ["4", "zero", "one", "0", "1"]
+    elements:
+      # Patch similarity row of the star for the untrained model of the launch file (make_patch_similarity_figure)
+      - {type: image, path: "figures:self_supervised/dino/patch_similarity/star_untrained.png", box: [40, 40, 1210, 430], border: border, caption: "untrained model of the launch file: second row of a sample image"}
+      - {type: box, box: [1260, 40, 1740, 200], text: "white outline:\nthe reference position", font: diagram_small, outline: border, appear: 1, highlight: [1]}
+      - {type: box, box: [1260, 230, 1740, 430], text: "colour: cosine similarity\nto the reference\ndark purple ≤ 0 … yellow 1", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
+      - {type: box, box: [40, 520, 860, 700], text: "here: yellow nearly everywhere,\nthe star coloured like its background", font: diagram_small, outline: red, appear: 3, highlight: [3]}
+      - {type: box, box: [900, 520, 1740, 700], text: "to look for: the object of the reference\nin yellow, the rest dark", font: diagram_small, outline: aqua, appear: 4, highlight: [4]}
+    narration:
+      - "Last topic: the patch similarity images. If you are looking for a view of the final map that needs no label, every DINO evaluation adds a second row to its sample images."
+      - "Each of its {{self_supervised.dino.patch_similarity.map_count:words}} panels takes one reference position of the final map, outlined in white: at {{constant:vision_training/trainers/self_supervised_trainer.py#PATCH_SIMILARITY_REFERENCE_SHARES[0]:percent_label}}, {{constant:vision_training/trainers/self_supervised_trainer.py#PATCH_SIMILARITY_REFERENCE_SHARES[1]:percent_label}} and {{constant:vision_training/trainers/self_supervised_trainer.py#PATCH_SIMILARITY_REFERENCE_SHARES[2]:percent_label}} of its diagonal."
+      - "Every position of the map is coloured by its cosine similarity to that reference, from dark purple at zero or below to yellow at one, over the image."
+      - "This row is the star of this series for the untrained model of the launch file: yellow nearly everywhere, the star coloured like the background around it. The positions almost all hold the same vector."
+      - "A map that tells the parts of an image apart colours the object of the reference in yellow and leaves the rest dark: that is what to look for along the checkpoints of a run, with and without the anchoring. That closes the last topic."
+
+  - kind: summary
+    title: "Recap"
+    # The two positions of a patch similarity, and the weight of 0.0 of the control run
+    literal_numbers: ["two", "0.0", "zero"]
+    items:
+      - {text: "Patch similarity: the cosine similarity of two positions of the final map", sentences: [0]}
+      - {text: "Gram loss: mean squared difference with the table of the Gram teacher", sentences: [1]}
+      - {text: "gram_anchoring: off by default, start_iteration set to your last checkpoint", sentences: [2]}
+      - {text: "Gram teacher: frozen copy of the teacher's backbone, refreshed at most {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.maximum_updates}} times", sentences: [3]}
+      - {text: "Weights on a cosine over {{constant:vision_training/trainers/dino_schedules.py#GRAM_WEIGHT_RAMP_ITERATIONS:,}} iterations: Gram to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.weight}}, local views × {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml#ProjectionHead.dino.gram_anchoring.local_loss_weight}}", sentences: [4]}
+      - {text: "Same run resumes; the control is a copy of the run at weight 0.0", sentences: [5]}
+      - {text: "Every DINO evaluation draws the patch similarities of its sample images", sentences: [6]}
+    narration:
+      - "To recap: a patch similarity is the cosine similarity between two positions of the final map, and the table of all the pairs describes how a view is laid out in feature space."
+      - "The Gram loss is the mean squared difference between that table for the student and for an earlier teacher, which ties the similarities and leaves the vectors free."
+      - "The gram anchoring key is off in every tracked file, and its start iteration is a placeholder to set to the last checkpoint of your run."
+      - "The Gram teacher is a frozen copy of the backbone of the teacher, refreshed a few times, then left as it is."
+      - "Around the start, the weight of the Gram loss rises and the weight of the local views falls on a cosine, so nothing jumps."
+      - "The same run resumes with the key activated, and a copy of the run with a weight of zero is the control that says what the loss changed."
+      - "The patch similarity row of the sample images shows the final map without any label, with or without the anchoring."
+      - "This ends the self-supervised series; the deployment series follows, with the serving of the exported models."

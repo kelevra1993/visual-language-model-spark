@@ -110,6 +110,9 @@ repository_files:
   learning_rate_schedule_configuration: vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml
   # Configuration whose data augmentation (activated types and probabilities) the data pipeline chapter shows and draws
   data_pipeline_configuration: vision_training/configurations/classification/configuration_synthetic_shapes.yaml
+  # Launch file of the DINO method, whose model, views, masks and schedules the DINO chapters of the self-supervised
+  # series draw on the CPU without any trained run (tutorials/figures/self_supervised/dino_figures.py)
+  self_supervised_dino_configuration: vision_training/configurations/self_supervised/configuration_synthetic_shapes_dino.yaml
   # Serving benchmark of documentation/architecture_benchmarking/serving_benchmark_plan.md (committed copies of its two
   # results files next to it), whose speed, test metrics and table of false positives the deployment figures read
   serving_benchmark_results: documentation/architecture_benchmarking/serving_benchmark_results.csv

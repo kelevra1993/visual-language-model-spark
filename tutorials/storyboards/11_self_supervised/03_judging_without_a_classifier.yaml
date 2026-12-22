@@ -274,4 +274,4 @@ scenes:
       - "Checkpoints evaluated early look collapsed whatever the training, the running statistics of the batch normalization being still far from the data."
       - "The export serves the image encoder: L2-normalized representations without the projection head, so that a dot product is a cosine similarity."
       - "Another task starts from this backbone through the experiment folder of its backbone pre-trained settings, and only the backbone is loaded."
-      - "This ends the self-supervised series; the deployment series follows, with the serving of the exported models."
+      - "The next chapter opens DINO, the third method of the task: a student network and its teacher."

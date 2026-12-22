@@ -220,7 +220,7 @@ scenes:
       - "The loss of the run starts at {{self_supervised.curves.info_nce_first:.2f}}, against {{self_supervised.curves.random_info_nce:.2f}} for random embeddings, and ends near {{self_supervised.curves.info_nce_last_smoothed:.2f}} after {{self_supervised.curves.last_iteration:,}} iterations."
       - "The positive pair accuracy, the share of the views finding their partner among {{self_supervised.curves.other_view_count}}, ends near {{self_supervised.curves.positive_pair_accuracy_last_smoothed:percent}}, against {{self_supervised.curves.chance_positive_pair_accuracy:percent}} by chance."
       - "The embedding standard deviation ends near {{self_supervised.curves.embedding_standard_deviation_last_smoothed:.2f}}, against about one for embeddings spread over the sphere and zero for a collapse."
-      - "The validation dots are new views of validation images, encoded in evaluation mode; the very first ones sit apart from the training curves, as the last chapter explains."
+      - "The validation dots are new views of validation images, encoded in evaluation mode; the very first ones sit apart from the training curves, as the next chapter explains."
 
   - kind: html
     page: diagram
