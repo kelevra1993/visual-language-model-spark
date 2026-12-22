@@ -1,13 +1,13 @@
 """
-GroupedBatchSampler, the batches of the self-supervised task built from groups of related images, so that the
-negatives of an image (the other images of its batch, which its views must be told apart from) include many images
-sharing its nuisance attributes: the same camera, scene or device type. The groups come from the optional "groups"
-dictionary of every sample of the 'labels.json' manifests, kept in its sample record by ClassificationDataset, and the
-keys from the 'Data.grouped_batches' section. Built by get_classification_dataloaders of data/loaders.py for the
-training and validation splits of the self-supervised task and given to their DataLoader as its batch sampler, the
-batches staying random when the section is off or when no sample of the split holds its keys. A distributed training
-shares the batches of every pass out between its processes (shard_across_processes). The input viewer of the
-self-supervised trainer reads which batches of a pass are grouped, for its batch mosaic.
+GroupedBatchSampler, the batches of the self-supervised task built from groups of related images, so that the other
+images of the batch of an image, among which the targets of the teacher and the KoLeo loss spread it, include many
+images sharing its nuisance attributes: the same camera, scene or device type. The groups come from the optional
+"groups" dictionary of every sample of the 'labels.json' manifests, kept in its sample record by
+ClassificationDataset, and the keys from the 'Data.grouped_batches' section. Built by get_classification_dataloaders
+of data/loaders.py for the training and validation splits of the self-supervised task and given to their DataLoader as
+its batch sampler, the batches staying random when the section is off or when no sample of the split holds its keys. A
+distributed training shares the batches of every pass out between its processes (shard_across_processes). The input
+viewer of the self-supervised trainer reads which batches of a pass are grouped, for its batch mosaic.
 """
 
 import torch

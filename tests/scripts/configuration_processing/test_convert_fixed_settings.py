@@ -13,7 +13,9 @@ benchmark diagnosis mode (off) added to the diagnosis modes of every task (a par
 the training target viewer (off) added to the diagnosis modes of the detection tasks only, the class layer flag added to
 the classification heads and to the detection, mask and keypoint heads (True for heads transferred from another run,
 False otherwise), the class layer flag of the segmentation decoder renamed, and the refusals of a conversion changing
-another setting or the backbone. The script prints its help when launched without arguments, reads every setting of
+another setting or the backbone. The self-supervised files trained with the DINO method lose the settings of SimCLR and
+Barlow Twins and get the Gram anchoring, off, those trained with SimCLR or Barlow Twins being left as they are. The
+script prints its help when launched without arguments, reads every setting of
 convert_fixed_settings from its command line, only listing the files and taking DEFAULT_BACKUP_SUFFIX unless told
 otherwise, refuses a command line without any folder or with a missing one, and converts the folders its arguments name.
 """
@@ -30,8 +32,7 @@ from typing import List
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
     BACKBONE_ATTENTION_STARTING_BLOCK_LINES, BACKBONE_RESIDUAL_PROJECTIONS_LINES,
-    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES,
-    PROJECTION_HEAD_DINO_LINES)
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
                                                                       EVALUATION_SAVE_PREDICTIONS_LINES,
@@ -1521,7 +1522,7 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
     # The default names the latest conversion, the 'gram_anchoring' block of the DINO method of the self-supervised
     # task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_gram_anchoring"
+    assert DEFAULT_BACKUP_SUFFIX == "_before_contrastive_removal"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
@@ -1869,78 +1870,114 @@ def test_conversion_removes_the_convnext_settings(tmp_path: Path, capsys: pytest
     assert "Backbone.modules.convnext True" in capsys.readouterr().out
 
 
-# Projection head of a self-supervised file written before the DINO method, and the block the conversion adds after
-# the settings of Barlow Twins: the 'dino' block, then its 'gram_anchoring' block after its last setting
-PROJECTION_HEAD_TEXT = """ExperimentConfiguration:
+# Heads of a self-supervised file trained with the DINO method while SimCLR and Barlow Twins existed, before the Gram
+# anchoring: the settings of the three methods, those of DINO last
+THREE_METHODS_HEAD_TEXT = """ExperimentConfiguration:
   task: self_supervised
 ProjectionHead:
-  method: "simclr"
+  fully_connected: [1024, 256]
+  # "simclr", "barlow_twins" or "dino".
+  method: "dino"
   simclr:
+    # Temperature dividing the similarities.
     temperature: 0.2
   barlow_twins:
     # Weight of the off-diagonal terms.
     off_diagonal_weight: 0.005
+  # Settings of DINO.
+  dino:
+    # Prototypes scored by the heads.
+    number_prototypes: 4096
+    number_local_views: 8
+    local_view_size: 96
+    teacher_temperature_warmup_iterations: 30000
+    prototype_freeze_iterations: 1000
 """
+
+# The same file once converted: the settings of DINO only, with the 'gram_anchoring' block after their last one
 PROJECTION_HEAD_GRAM_ANCHORING_TEXT = "".join(f"    {line}\n" for line in
                                               PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES)
-PROJECTION_HEAD_DINO_TEXT = "".join(f"  {line}\n" for line in PROJECTION_HEAD_DINO_LINES) + \
-    PROJECTION_HEAD_GRAM_ANCHORING_TEXT
+DINO_HEAD_TEXT = """ExperimentConfiguration:
+  task: self_supervised
+ProjectionHead:
+  fully_connected: [1024, 256]
+  # Settings of DINO.
+  dino:
+    # Prototypes scored by the heads.
+    number_prototypes: 4096
+    number_local_views: 8
+    local_view_size: 96
+    teacher_temperature_warmup_iterations: 30000
+    prototype_freeze_iterations: 1000
+"""
+CONVERTED_DINO_HEAD_TEXT = DINO_HEAD_TEXT + PROJECTION_HEAD_GRAM_ANCHORING_TEXT
 
 
-def test_conversion_adds_the_dino_block_to_the_projection_head(tmp_path: Path) -> None:
+def test_conversion_removes_the_settings_of_simclr_and_barlow_twins(tmp_path: Path) -> None:
     """
-    Verifies that the conversion writes the 'dino' block, with its comment lines and its 'gram_anchoring' block,
-    right after the settings of Barlow Twins in the 'ProjectionHead' section of a self-supervised file written
-    before the DINO method, that a file holding the 'dino' block without Gram anchoring only gets the
-    'gram_anchoring' block, off, after the last setting of the 'dino' block, that a file already holding both is
-    left as it is, that the files of the other tasks get nothing, and that the check refuses a converted file
-    lacking a block or giving it other values.
+    Verifies the conversion of the 'ProjectionHead' section of a self-supervised file trained with the DINO method:
+    the 'method' key and the blocks of SimCLR and Barlow Twins are removed with their comment lines, the settings of
+    DINO keep theirs and get the 'gram_anchoring' block, off, no value of the run changes, a converted file is left
+    as it is, the files of the other tasks get nothing, and a conversion without the Gram anchoring or turning it on
+    is refused.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
     configuration_path = tmp_path / "configuration.yaml"
-    expected_text = PROJECTION_HEAD_TEXT.replace("    off_diagonal_weight: 0.005\n",
-                                                 "    off_diagonal_weight: 0.005\n" + PROJECTION_HEAD_DINO_TEXT)
-    converted_text = add_required_settings(configuration_text=PROJECTION_HEAD_TEXT, task="self_supervised",
+    text_without_methods = remove_fixed_settings(configuration_text=THREE_METHODS_HEAD_TEXT, task="self_supervised")
+    assert text_without_methods == DINO_HEAD_TEXT
+    converted_text = add_required_settings(configuration_text=text_without_methods, task="self_supervised",
                                            configuration_path=configuration_path)
-    assert converted_text == expected_text
-    assert check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=converted_text,
+    assert converted_text == CONVERTED_DINO_HEAD_TEXT
+    assert check_conversion(original_text=THREE_METHODS_HEAD_TEXT, converted_text=converted_text,
                             task="self_supervised", configuration_path=configuration_path) == []
-
-    # A file written between the DINO method and its Gram anchoring only gets the 'gram_anchoring' block
-    text_without_gram_anchoring = expected_text.replace(PROJECTION_HEAD_GRAM_ANCHORING_TEXT, "")
-    assert "gram_anchoring" not in text_without_gram_anchoring
-    assert add_required_settings(configuration_text=text_without_gram_anchoring, task="self_supervised",
-                                 configuration_path=configuration_path) == expected_text
-    assert yaml.safe_load(expected_text)["ProjectionHead"]["dino"]["gram_anchoring"] == {
+    assert yaml.safe_load(converted_text)["ProjectionHead"]["dino"]["gram_anchoring"] == {
         "activated": False, "start_iteration": 100000, "teacher_iteration": None, "weight": 2.0,
         "local_loss_weight": 0.5, "update_interval": 10000, "maximum_updates": 3,
         "teacher_resolution_factor": 1}
 
     # A converted file is not converted twice, and the classification files hold no projection head to complete
+    assert remove_fixed_settings(configuration_text=converted_text, task="self_supervised") == converted_text
     assert add_required_settings(configuration_text=converted_text, task="self_supervised",
                                  configuration_path=configuration_path) == converted_text
-    classification_text = PROJECTION_HEAD_TEXT.replace("task: self_supervised", "task: classification")
+    classification_text = DINO_HEAD_TEXT.replace("task: self_supervised", "task: classification")
     assert add_required_settings(configuration_text=classification_text, task="classification",
                                  configuration_path=configuration_path) == classification_text
 
     # Conversions without the Gram anchoring block or turning the anchoring on are refused
     with pytest.raises(expected_exception=ValueError, match=r"ProjectionHead\.dino\.gram_anchoring"):
-        check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=text_without_gram_anchoring,
+        check_conversion(original_text=THREE_METHODS_HEAD_TEXT, converted_text=DINO_HEAD_TEXT,
                          task="self_supervised", configuration_path=configuration_path)
     with pytest.raises(expected_exception=ValueError,
                        match=r"than the fixed ones: ProjectionHead\.dino\.gram_anchoring\.activated\.$"):
-        check_conversion(original_text=PROJECTION_HEAD_TEXT,
-                         converted_text=expected_text.replace("activated: False", "activated: True"),
+        check_conversion(original_text=THREE_METHODS_HEAD_TEXT,
+                         converted_text=converted_text.replace("activated: False", "activated: True"),
                          task="self_supervised", configuration_path=configuration_path)
 
-    # Conversions without the block, or with another number of prototypes, are refused
-    with pytest.raises(expected_exception=ValueError, match=r"ProjectionHead\.dino\.number_local_views"):
-        check_conversion(original_text=PROJECTION_HEAD_TEXT, converted_text=PROJECTION_HEAD_TEXT,
-                         task="self_supervised", configuration_path=configuration_path)
-    with pytest.raises(expected_exception=ValueError,
-                       match=r"than the fixed ones: ProjectionHead\.dino\.number_prototypes\.$"):
-        check_conversion(original_text=PROJECTION_HEAD_TEXT,
-                         converted_text=expected_text.replace("number_prototypes: 4096", "number_prototypes: 1024"),
-                         task="self_supervised", configuration_path=configuration_path)
+
+def test_files_trained_with_simclr_or_barlow_twins_stay_as_records(tmp_path: Path,
+                                                                   capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies that the files of the runs trained with SimCLR and Barlow Twins, which the code no longer trains, are
+    reported and left as they were, with or without the settings of the DINO method, next to a file trained with it,
+    which is converted.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
+    """
+    record_texts = {"run-1.yaml": THREE_METHODS_HEAD_TEXT.replace('method: "dino"', 'method: "simclr"'),
+                    "run-2.yaml": THREE_METHODS_HEAD_TEXT[:THREE_METHODS_HEAD_TEXT.index("  # Settings of DINO.")
+                                                          ].replace('method: "dino"', 'method: "barlow_twins"')}
+    for file_name, record_text in record_texts.items():
+        (tmp_path / file_name).write_text(data=record_text, encoding="utf-8")
+    (tmp_path / "run-3.yaml").write_text(data=THREE_METHODS_HEAD_TEXT, encoding="utf-8")
+    converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[tmp_path], write_files=True,
+                                             backup_suffix=DEFAULT_BACKUP_SUFFIX)
+    assert converted_paths == [tmp_path / "run-3.yaml"]
+    assert (tmp_path / "run-3.yaml").read_text(encoding="utf-8") == CONVERTED_DINO_HEAD_TEXT
+    assert {file_name: (tmp_path / file_name).read_text(encoding="utf-8") for file_name in record_texts} == record_texts
+    printed_output = capsys.readouterr().out
+    assert "ProjectionHead.method 'simclr'" in printed_output
+    assert "ProjectionHead.method 'barlow_twins'" in printed_output

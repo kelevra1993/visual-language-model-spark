@@ -38,15 +38,15 @@ SUMMARY_MAXIMUM_FRAMES_PER_SECOND = 999999.9
 SPLIT_COLORS = {"Train": "blue", "Valid": "yellow"}
 
 # Suffix of the tracked keys that improve when they decrease (the losses), and the other tracked keys improving when
-# they decrease: the mean absolute off-diagonal correlations of Barlow Twins and of the decorrelation of the hidden
-# features, the redundancy they measure falling. Every other key (accuracy) improves when it increases
+# they decrease: the mean absolute off-diagonal correlation of the decorrelation of the hidden features, the redundancy
+# it measures falling. Every other key (accuracy) improves when it increases
 LOWER_IS_BETTER_SUFFIX = "_loss"
-LOWER_IS_BETTER_KEYS = {"cross_correlation_off_diagonal", "hidden_feature_correlation"}
+LOWER_IS_BETTER_KEYS = {"hidden_feature_correlation"}
 
 # Number of decimals of the metric values and of their changes, and width of a value or change column, room for the
-# losses in the thousands of Barlow Twins ("-1234.5678"). A value with 4 decimals and a percentage with 2 decimals and
-# its sign ("2.3456", "94.03 %", "-0.1111", "+0.52 %") have as many characters after their decimal point, so that
-# right-aligned in the column their decimal points fall in the same column, and so do the best markers after them
+# losses in the thousands ("-1234.5678"). A value with 4 decimals and a percentage with 2 decimals and its sign
+# ("2.3456", "94.03 %", "-0.1111", "+0.52 %") have as many characters after their decimal point, so that right-aligned
+# in the column their decimal points fall in the same column, and so do the best markers after them
 METRIC_DECIMALS = 4
 METRIC_COLUMN_WIDTH = 10
 

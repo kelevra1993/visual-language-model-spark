@@ -112,22 +112,18 @@ def test_valid_changes_skip_intervals_without_validation(capsys: pytest.CaptureF
     assert color_text(color="green", text="   -0.2000") in console_output
 
 
-@pytest.mark.parametrize(argnames="metric_key",
-                         argvalues=["cross_correlation_off_diagonal", "hidden_feature_correlation"])
-def test_correlations_improve_when_they_decrease(metric_key: str) -> None:
+def test_correlations_improve_when_they_decrease() -> None:
     """
-    Verifies that the mean absolute off-diagonal correlations (Barlow Twins, decorrelation), which do not end in _loss,
-    improve when they fall: a falling value is green and marked best, a rising one red without the best marker, while
-    the diagonal correlation of Barlow Twins still improves when it rises.
-
-    Args:
-        metric_key (str): The off-diagonal correlation metric tracked, of Barlow Twins or of the decorrelation.
+    Verifies that the mean absolute off-diagonal correlation of the decorrelation of the hidden features, which does
+    not end in _loss, improves when it falls: a falling value is green and marked best, a rising one red without the
+    best marker, while the standard deviation of the image tokens of the self-supervised task improves when it rises.
     """
+    metric_key = "hidden_feature_correlation"
     tracker = MetricTracker(tracked_metrics_mapping={metric_key: "Correlation"}, batch_size=2,
                             validation_iteration_ratio=0, sample_name="Images", counts_frames=False,
                             percent_metric_keys=[])
     assert MetricTracker.is_lower_better(metric_key=metric_key)
-    assert not MetricTracker.is_lower_better(metric_key="cross_correlation_diagonal")
+    assert not MetricTracker.is_lower_better(metric_key="image_token_standard_deviation")
 
     # A falling correlation is an improvement and the best value, a rising one a degradation
     tracker.format_metric_line(split_name="Train", metric_key=metric_key, display_name="Correlation", current_value=0.2)
@@ -173,21 +169,21 @@ def test_rates_are_printed_as_percentages_with_changes_in_percent() -> None:
 def test_values_changes_and_best_markers_are_aligned_in_columns() -> None:
     """
     Verifies the columns of the console summary of a task printing rates: the decimal points of the 4-decimal values
-    (up to the thousands of a Barlow Twins loss) and of the percentages fall in one column, so do the ones of the
+    (up to the thousands of a large loss) and of the percentages fall in one column, so do the ones of the
     4-decimal changes and of the changes in percent of one or two digits, and every best marker starts in one column,
     one space after its change, while a line without a best marker ends with its change.
     """
     tracker = MetricTracker(tracked_metrics_mapping={"total_loss": "Total Loss", "accuracy": "Accuracy",
                                                      "top_five_accuracy": "Top-5 Accuracy",
-                                                     "barlow_twins_loss": "Barlow Twins Loss"},
+                                                     "large_loss": "Large Loss"},
                             batch_size=2, validation_iteration_ratio=0, sample_name="Images", counts_frames=False,
                             percent_metric_keys=["accuracy", "top_five_accuracy"])
 
     # Two summaries where every value improves, the second lines holding a change and a best marker
     for values in [{"total_loss": 2.4567, "accuracy": 0.0412, "top_five_accuracy": 0.80,
-                    "barlow_twins_loss": 2345.6789},
+                    "large_loss": 2345.6789},
                    {"total_loss": 2.3456, "accuracy": 0.0512, "top_five_accuracy": 0.9403,
-                    "barlow_twins_loss": 1234.5678}]:
+                    "large_loss": 1234.5678}]:
         lines = [re.sub(pattern=r"\x1b\[[0-9;]*m", repl="", string=tracker.format_metric_line(
             split_name="Train", metric_key=metric_key, display_name=display_name, current_value=values[metric_key]))
             for metric_key, display_name in tracker.tracked_metrics_mapping.items()]

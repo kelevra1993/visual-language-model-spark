@@ -398,7 +398,7 @@ def test_every_task_is_estimated_without_error(task: str, temporal_type: Optiona
     Verifies that the probe and the trace of the panel run on the inference model of every task Triton serves, so
     that every row gets a size: the panel catches their errors to let the training go on, so a task whose model the
     probe or the trace cannot run would only print red rows at its launch. The exported parameters of the
-    self-supervised model leave out its projection head, used by the training only.
+    self-supervised model leave out its prototype heads, used by the training only.
 
     Args:
         task (str): The task of the model.

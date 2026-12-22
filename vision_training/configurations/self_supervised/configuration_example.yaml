@@ -1,8 +1,8 @@
-# Self-supervised training on the ImageNet-22k classification manifests, classes only for the test k-NN; an unlabelled
-# dataset lists samples without 'category_id' and an empty label mapping ({}), its test scored by effective rank only.
+# DINO self-supervised training on the ImageNet-22k manifests, classes only for the test k-NN; values after DINOv2, not
+# benchmarked. Unlabelled dataset: samples without 'category_id', mapping file {}, test scored by effective rank only.
 ExperimentConfiguration:
-  # Task trained, selecting the trainer, model and checks. "self_supervised": label-free backbone training on two random
-  # views per image; needs ProjectionHead, Data.data_augmentation on; initialises any task (Backbone.pretrained).
+  # Task trained, selecting the trainer, model and checks. "self_supervised": label-free backbone training on random
+  # views of every image; needs ProjectionHead, Data.data_augmentation on; initialises any task (Backbone.pretrained).
   task: "self_supervised"
   # Root of the runs, a subfolder per model, data and optimizer settings (run_name.py), resumed if equal; views, batch
   # size, learning rate, schedule can change on resume.
@@ -34,8 +34,8 @@ ExperimentConfiguration:
     # Reports every class: k-NN class and recall tables (console, Results.txt), k-NN Test scalars in TensorBoard. False:
     # global metrics only; class_metrics.csv always saved.
     per_class_report: False
-    # Test images drawn once, shown at every evaluation next to two random views, captioned with the class and view
-    # cosine similarity, in Evaluation/Iteration_<n>/Samples/ and TensorBoard, spread over the classes. 0 disables.
+    # Test images drawn once, shown at every evaluation above two random views and three patch similarity maps, with
+    # the class and view cosine similarity, in Evaluation/Iteration_<n>/Samples/ and TensorBoard. 0 disables.
     number_sample_images: 16
     # Nearest neighbours voting for the class of a labelled test image in the k-NN evaluation, each weighted by
     # exp(cosine similarity / 0.07); a positive integer, reduced to the number of reference images when larger.
@@ -54,14 +54,14 @@ ExperimentConfiguration:
     # MLflow experiment, null for the task name ("self_supervised").
     experiment_name: null
   # Base learning rate.
-  learning_rate: 2.0e-4
+  learning_rate: 5.0e-4
   # Lets a resumed run train on a changed labels.json (the previous data.json kept as data_until_iteration_<n>.json);
   # False refuses it, a new run (run_name_suffix) being needed. A moved data folder with the same labels resumes.
   allow_data_change_on_resume: false
   diagnosis_modes:
       # Computes the receptive field
       compute_receptive_field: True
-      # Shows the network input: View 1 and View 2 windows, plus a Training Batch window with Data.grouped_batches.
+      # Shows the network input: global and local view windows, plus a Training Batch window with Data.grouped_batches.
       # SPACE: next images, ENTER: exit without training (False to train); needs a display, creates no run folder.
       view_input_images: False
       # Times the training step and the inference (PyTorch, TorchScript, ONNX Runtime, TensorRT) on one training batch,
@@ -71,15 +71,15 @@ ExperimentConfiguration:
 Optimization:
   # Optimizer: "adam", "adamw" (decoupled weight decay) or "sgd" (Nesterov momentum 0.9), at
   # ExperimentConfiguration.learning_rate.
-  optimizer: "adam"
+  optimizer: "adamw"
   # Optimizer weight decay of the weights (biases, normalization layers and positional embeddings never
   # decayed), 0 to disable.
-  weight_decay: 0.0
+  weight_decay: 0.04
   # After the warm-up: "constant", or "cosine" (to minimum_learning_rate_ratio x learning rate over decay_iterations,
   # then constant).
-  learning_rate_schedule: "constant"
+  learning_rate_schedule: "cosine"
   # Linear learning rate warm-up iterations from 0, 0 to disable.
-  warmup_iterations: 0
+  warmup_iterations: 10000
   # Cosine decay iterations after the warm-up (cosine schedule only).
   decay_iterations: 100000
   # Final cosine learning rate, as a fraction of the learning rate (cosine only).
@@ -91,10 +91,10 @@ Optimization:
   # iterations); scored at every test (Test_EMA), can change on resume; when on, 'pretrained' prefers the source EMA.
   exponential_moving_average:
     # Turns the weight moving average on.
-    activated: False
+    activated: True
     # Share of the average kept per update, strictly between 0 and 1: the average looks back about 1 / (1 - decay)
     # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
-    decay: 0.9998
+    decay: 0.994
 
 Data:
   image_settings:
@@ -108,7 +108,7 @@ Data:
     mode: "multi_class"
     # JSON file mapping the dataset category IDs to sequential class IDs.
     mapping_file_path: "${DATA_ROOT}/classifier_data/imagenet-22k/manifests/label_mapping.json"
-  # Grouped batches (hard negatives): rebuilt every pass from blocks of images_per_block images sharing a labels.json
+  # Grouped batches (related images): rebuilt every pass from blocks of images_per_block images sharing a labels.json
   # "groups" value (e.g. {"camera": "c042"}); no keys: random batches, partial keys: error; test not grouped.
   grouped_batches:
     # Turns grouped batches on, random batches otherwise.
@@ -120,16 +120,16 @@ Data:
     # Attribute shared by every image of a batch (e.g. "site", its blocks from cameras of one site), or null for blocks
     # of any value.
     batch_key: null
-  # Self-supervised views: every training and validation image augmented twice, each view drawing the activated types by
-  # probability; strengths fixed (augmentations.py); solarize, black-out on view 2 only. Can change on resume.
+  # Self-supervised views: two global views and the local views of every training and validation image, each drawing its
+  # types; strengths fixed (augmentations.py); solarize, black-out on global view 2 only. Can change on resume.
   data_augmentation:
-    # Global switch, True for the self-supervised task (otherwise both views are the image itself).
+    # Global switch, True for the self-supervised task (otherwise every view is the image itself).
     activated: True
-    # Probability that a training image is augmented, ignored by the self-supervised task (every image gets two views).
+    # Probability that a training image is augmented, ignored by the self-supervised task (every image gets its views).
     probability: 1.0
     types:
-      # Geometric augmentations, drawn per view. Random Crop : resized crop of 20% to 100% of the area, aspect ratio
-      # x1/2 to x2, the main view augmentation (probability 1.0 when activated)
+      # Geometric augmentations, drawn per view. Random Crop : resized crop of 32% to 100% of the area for a global
+      # view, 5% to 32% for a local one, aspect ratio x1/2 to x2 (always activated, probability 1.0)
       random_crop: { activated: True, probability: 1.0 }
       # Random Aspect Crop : 75% to 100% of the width and, drawn separately, of the height, resized back, stretching one
       # side by x0.75 to x1.33
@@ -154,7 +154,7 @@ Data:
       random_jigsaw: { activated: False, probability: 0.2 }
 
       # Photometric augmentations, drawn per view.
-      # Brightness, contrast and saturation each x0.6 to x1.2 (milder than the x0.2 to x1.8 of SimCLR)
+      # Brightness, contrast and saturation each x0.6 to x1.2
       brightness_contrast_saturation: { activated: True, probability: 0.8 }
       # Random Hue : hue turned by up to 36 degrees (a tenth of the circle) either way
       random_hue: { activated: True, probability: 0.8 }
@@ -187,10 +187,10 @@ Data:
       # Random Haze : uniform grey airlight of 160 to 255 levels taking 20% to 70% of every pixel, a camera fog (after
       # the blurs)
       random_haze: { activated: True, probability: 0.3 }
-      # Random Solarize : pixels at or above 191.25 levels inverted, second view only
+      # Random Solarize : pixels at or above 191.25 levels inverted, second global view only
       random_solarize: { activated: True, probability: 0.2 }
       # Random Black Out : grid_size x grid_size cells (smaller cells hide smaller parts), each blacked out with
-      # probability 0.35, second view only
+      # probability 0.35, second global view only
       random_black_out: { activated: True, probability: 0.3, grid_size: 8 }
       # Random Erasing : one black rectangle of 2% to 15% of the image, height / width 0.3 to 3.3 (applied last)
       random_erasing: { activated: True, probability: 0.25 }
@@ -244,7 +244,7 @@ Backbone:
 
     # First attention block, replacing the convolution blocks up to the last one: from block 4, channels in
     # multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.
-    attention_starting_block: null
+    attention_starting_block: 4
 
   # Backbone of another run (any task) initialising this one: input_channels, convolutions, modules, normalization and
   # last_max_pooling match, or one backbone has more blocks (extras random); detection levels, image size may differ.
@@ -262,30 +262,19 @@ Backbone:
     learning_rate_multiplier: 1.0
 
 ProjectionHead:
-  # Backbone feature map [C, H, W] to representation (k-NN, exported encoder): "average" or "max" (C values), or
-  # "flatten" (C x H x W values keeping positions, tied to Data.image_settings.size and Backbone.last_max_pooling).
+  # Backbone feature map [C, H, W] to representation, the image token of DINO (k-NN, exported encoder): "average" or
+  # "max" (C values, the same for views of two sizes).
   global_pooling: "average"
-  # Projection layer units, the last the embedding size compared by the loss: SimCLR e.g. [2048, 128], Barlow Twins wide
-  # (e.g. [2048, 2048, 2048]); DINO: the layers of both heads, the last their bottleneck. Training only.
-  fully_connected: [2048, 2048, 2048]
-  # Normalization of every hidden layer output before its ReLU: "batch" (as SimCLR and Barlow Twins), "layer" or "none"
-  # (needed when fully_connected holds the embedding layer only); DINO takes "layer" or "none". PBN or PLN token.
-  fully_connected_normalization: "batch"
-  # "simclr" (InfoNCE, negatives from the batch), "barlow_twins" (view cross-correlation to identity, no negatives) or
-  # "dino" (prototype scores following a teacher, settings in dino below); SIMCLR, BT or DINO token.
-  method: "barlow_twins"
-  simclr:
-    # Temperature dividing the cosine similarities before the softmax, e.g. 0.1 to 0.5, lower focusing the loss on the
-    # views of other images most similar to the partner. Gives the T<temperature> token after SIMCLR.
-    temperature: 0.1
-  barlow_twins:
-    # Weight of the off-diagonal terms (redundancy reduction) against the diagonal ones (invariance), e.g. 0.005 for
-    # 8192 features. Gives the OD<weight> token after BT.
-    off_diagonal_weight: 0.005
-  # DINO (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the
-  # teacher), Backbone attention blocks, global_pooling "average" or "max", normalization "layer" or "none".
+  # Units of the layers of the DINO head (image) and of the iBOT head (hidden final map positions), the last the
+  # bottleneck compared with the prototypes. Training only.
+  fully_connected: [2048, 2048, 256]
+  # Normalization of every hidden layer output before its ReLU: "layer" (PLN token) or "none" (needed when
+  # fully_connected holds the bottleneck layer only).
+  fully_connected_normalization: "none"
+  # DINO method (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the
+  # teacher) and Backbone attention blocks. Its settings give the DINO-K<prototypes>-L<views>x<size> tokens.
   dino:
-    # Prototypes scored by the DINO head (image) and the iBOT head (hidden final map positions); K<n> token.
+    # Prototypes scored by the two heads; K<n> token.
     number_prototypes: 4096
     # Local views of an image, small crops seen by the student only (0 for none), and their side in pixels, a
     # multiple of 2 to the power of the Backbone poolings, at most Data.image_settings.size; L<views>x<size> token.

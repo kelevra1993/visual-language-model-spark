@@ -1,21 +1,18 @@
 """
-Trainer of the self-supervised task: the loaders of the 'labels.json' manifests keeping every image, the two random
-views of every training and validation image drawn on the device before the forward pass by the data augmentation with
-the self-supervised strengths (DataAugmenter.create_views of Data.data_augmentation), the loss and batch metrics of the
-method (SimCLR or Barlow Twins) tracked on every batch, and the evaluation of the representations of the checkpoints on
-the test split (k-nearest neighbour classification of the labelled test images by a fixed sample of labelled training
-images, encoded with the evaluated weights, effective rank and standard deviation of the representations). With the
-DINO method, the step also draws the local views and the token masks, asks the moving average of the weights, the
-teacher, for the targets of the student (run_dino_forward_pass), weights the losses for the iteration
-(get_loss_weights), clips the gradients of the backbone and of each head and leaves the prototype layers unchanged
-during the first iterations (apply_optimizer_step). Once its Gram anchoring has started, the step also compares the
-patch similarities of the student with those of the Gram teacher, a frozen copy of the backbone of the teacher kept
-by the trainer, refreshed from the teacher (refresh_gram_teacher) and saved in the checkpoints. The rates
-read by a person (the k-NN metrics of the report and the positive pair accuracy of the SimCLR console summary) are
-written as percentages ("94.03 %"), while class_metrics.csv, TensorBoard and the checkpoint selection keep them between
-0 and 1; the effective rank, the standard deviations, the correlations of Barlow Twins and the cosine similarity of the
-sample images keep their values. Registered for the "self_supervised" task; the backbone it trains then initialises
-the other tasks through 'Backbone.pretrained'.
+Trainer of the self-supervised task, trained with the DINO method: the loaders of the 'labels.json' manifests keeping
+every image, and a step that draws the global and local views of every image on the device with the self-supervised
+strengths of the data augmentation (draw_dino_views) and the token masks, asks the moving average of the weights, the
+teacher, for the targets of the student (forward_pass), weights the losses for the iteration (get_loss_weights),
+clips the gradients of the backbone and of each head and leaves the prototype layers unchanged during the first
+iterations (apply_optimizer_step). Once its Gram anchoring has started, the step also compares the patch similarities
+of the student with those of the Gram teacher, a frozen copy of the backbone of the teacher kept by the trainer,
+refreshed from the teacher (refresh_gram_teacher) and saved in the checkpoints. The representations of the checkpoints
+are evaluated on the test split: k-nearest neighbour classification of the labelled test images by a fixed sample of
+labelled training images, encoded with the evaluated weights, effective rank and standard deviation of the
+representations. The k-NN metrics of the report are written as percentages ("94.03 %"), while class_metrics.csv,
+TensorBoard and the checkpoint selection keep them between 0 and 1; the effective rank, the standard deviations and
+the cosine similarity of the sample images keep their values. Registered for the "self_supervised" task; the backbone
+it trains then initialises the other tasks through 'Backbone.pretrained'.
 """
 
 import copy
@@ -33,7 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from vision_training.core.contracts import (IGNORED_LABEL_INDEX, LOSS_KEY_SUFFIX, SAMPLE_IDENTIFIERS_KEY,
                                             EvaluationResults, SelfSupervisedBatch)
-from vision_training.data.augmentations import MULTI_CROP_GLOBAL_AREA_RANGE, NUMBER_VIEWS, AugmentationReport
+from vision_training.data.augmentations import NUMBER_VIEWS, AugmentationReport
 from vision_training.data.grouped_batch_sampler import GroupedBatchSampler
 from vision_training.data.label_mapping import get_class_names
 from vision_training.data.loaders import build_native_loader, get_classification_dataloaders
@@ -69,32 +66,20 @@ from vision_training.utilities.visualization import (ViewerWindow, add_caption_b
                                                      convert_image_to_array, draw_patch_similarity_maps,
                                                      show_viewer_windows, view_input_data)
 
-# Metrics tracked on every training and validation batch for each self-supervised method, with their display names
-METHOD_TRACKED_METRICS = {"simclr": {"total_loss": "Total Loss", "info_nce_loss": "InfoNCE Loss",
-                                     "positive_pair_accuracy": "Positive Pair Accuracy",
-                                     "embedding_standard_deviation": "Embedding Standard Deviation"},
-                          "barlow_twins": {"total_loss": "Total Loss", "barlow_twins_loss": "Barlow Twins Loss",
-                                           "cross_correlation_diagonal": "Diagonal Correlation",
-                                           "cross_correlation_off_diagonal": "Off-Diagonal Correlation",
-                                           "embedding_standard_deviation": "Embedding Standard Deviation"},
-                          "dino": {"total_loss": "Total Loss", "dino_global_loss": "DINO Global Loss",
-                                   "dino_local_loss": "DINO Local Loss", "ibot_loss": "iBOT Loss",
-                                   "koleo_loss": "KoLeo Loss",
-                                   "image_token_standard_deviation": "Image Token Standard Deviation"}}
+# Losses and batch metric tracked on every training and validation batch, with their display names
+TRACKED_METRICS = {"total_loss": "Total Loss", "dino_global_loss": "DINO Global Loss",
+                   "dino_local_loss": "DINO Local Loss", "ibot_loss": "iBOT Loss", "koleo_loss": "KoLeo Loss",
+                   "image_token_standard_deviation": "Image Token Standard Deviation"}
 
-# Tracked metrics of every method written as percentages in the console summary: the positive pair accuracy of SimCLR
-# is a rate, while the correlations of Barlow Twins, the standard deviations and the losses of DINO are not
-METHOD_PERCENT_TRACKED_METRICS = {"simclr": ["positive_pair_accuracy"], "barlow_twins": [], "dino": []}
-
-# Largest number of local views of the DINO method shown for an image by the input viewer and the input samples of a
-# training launch, next to its two global views
+# Largest number of local views shown for an image by the input viewer and the input samples of a training launch, next
+# to its two global views
 MAXIMUM_DISPLAYED_LOCAL_VIEWS = 2
 
-# Display name of the Gram loss, tracked by the DINO runs whose Gram anchoring is activated
+# Display name of the Gram loss, tracked by the runs whose Gram anchoring is activated
 GRAM_LOSS_DISPLAY_NAME = "Gram Loss"
 
-# Positions of the final feature map whose patch similarities the sample images of a DINO evaluation draw, as
-# shares of its height and of its width: three positions on its diagonal
+# Positions of the final feature map whose patch similarities the sample images of the evaluation draw, as shares of
+# its height and of its width: three positions on its diagonal
 PATCH_SIMILARITY_REFERENCE_SHARES = (0.25, 0.5, 0.75)
 
 # Names of the per-class table and of the per-class recall table of the k-nearest neighbour classification, worst
@@ -115,14 +100,15 @@ SAMPLE_VIEWS_SEED = 20_000
 
 class SelfSupervisedTrainer(BaseTrainer):
     """
-    Trainer of the self-supervised task: the backbone, the global pooling and the projection head learn from two random
-    views of every image, pulled together by the loss of 'ProjectionHead.method'. The views are drawn by the data
-    augmentation ('Data.data_augmentation', with the stronger SELF_SUPERVISED_AUGMENTATION_STRENGTHS) in the forward
-    pass of the training and the validation batches alike, the validation loss needing views too. Every evaluated
-    checkpoint is scored without training any classifier: its representations classify the labelled test images by their
-    nearest neighbours among the reference images, a fixed sample of labelled training images encoded with the same
-    weights at every evaluation (accuracy, balanced accuracy, macro F1 and per-class metrics), and their effective rank
-    and standard deviation watch the collapse, the only metrics of a test split without labels.
+    Trainer of the self-supervised task: the backbone and its two prototype heads, the student, learn to give every
+    random view of an image the outputs of the teacher, the moving average of their weights (DINO method). The views
+    are drawn by the data augmentation ('Data.data_augmentation', with the stronger
+    SELF_SUPERVISED_AUGMENTATION_STRENGTHS) in the forward pass of the training and the validation batches alike, the
+    validation loss needing views too. Every evaluated checkpoint is scored without training any classifier: its
+    representations classify the labelled test images by their nearest neighbours among the reference images, a fixed
+    sample of labelled training images encoded with the same weights at every evaluation (accuracy, balanced accuracy,
+    macro F1 and per-class metrics), and their effective rank and standard deviation watch the collapse, the only
+    metrics of a test split without labels.
     """
 
     TASK_NAME = "self_supervised"
@@ -131,7 +117,7 @@ class SelfSupervisedTrainer(BaseTrainer):
     # comparing the samples of a full batch
     DROPS_LAST_TRAINING_BATCH = True
 
-    # The data augmentation draws the two views of every image, with the self-supervised strengths
+    # The data augmentation draws the views of every image, with the self-supervised strengths
     SELF_SUPERVISED_AUGMENTATION = True
 
     # The input samples of the validation split are drawn as views too, its passes drawing the views of every image
@@ -149,23 +135,22 @@ class SelfSupervisedTrainer(BaseTrainer):
             model_configuration (Dict[str, Any]): The processed model sections (Data, Backbone, ProjectionHead).
             configuration_path (str | Path): The file path to the original YAML configuration used for this run.
         """
-        # Method of the run, giving its tracked metrics, the number of neighbours voting in the evaluation and the
-        # largest number of reference images of a class they are chosen among
-        self.method = model_configuration["ProjectionHead"]["method"]
-
         # Settings of the DINO method, the iteration of the training step giving its schedules (the first one until
         # a step runs), and the starting weights of its prototype layers while they are kept unchanged
         self.dino_configuration = model_configuration["ProjectionHead"]["dino"]
         self.current_iteration = 1
         self.frozen_prototype_weights = None
 
-        # Gram anchoring of the DINO method: its settings, the Gram teacher, a frozen copy of the backbone of the
-        # teacher built when the anchoring starts or read from a checkpoint, the number of its refreshes, and the
-        # last iteration whose step moved the teacher (the iteration of the checkpoint for a resumed run)
+        # Gram anchoring: its settings, the Gram teacher, a frozen copy of the backbone of the teacher built when the
+        # anchoring starts or read from a checkpoint, the number of its refreshes, and the last iteration whose step
+        # moved the teacher (the iteration of the checkpoint for a resumed run)
         self.gram_configuration = self.dino_configuration["gram_anchoring"]
         self.gram_teacher = None
         self.gram_teacher_updates = 0
         self.last_stepped_iteration = 0
+
+        # Number of neighbours voting in the evaluation, and largest number of reference images of a class they are
+        # chosen among
         self.number_neighbours = experiment_configuration["evaluation"]["number_neighbours"]
         self.number_reference_images_per_class = experiment_configuration["evaluation"][
             "number_reference_images_per_class"]
@@ -320,16 +305,14 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
-        Lists the loss and the batch metrics of the method of the run, tracked on every training and validation batch,
-        without the DINO loss of the local views for a DINO run drawing none, and with the Gram loss, after the
-        other losses, for a DINO run whose Gram anchoring is activated.
+        Lists the losses and the batch metric tracked on every training and validation batch, without the DINO loss of
+        the local views for a run drawing none, and with the Gram loss, after the other losses, for a run whose Gram
+        anchoring is activated.
 
         Returns:
             Dict[str, str]: The display name of every tracked metric.
         """
-        tracked_metrics = dict(METHOD_TRACKED_METRICS[self.method])
-        if self.method != "dino":
-            return tracked_metrics
+        tracked_metrics = dict(TRACKED_METRICS)
         if self.dino_configuration["number_local_views"] == 0:
             del tracked_metrics["dino_local_loss"]
 
@@ -340,20 +323,16 @@ class SelfSupervisedTrainer(BaseTrainer):
                                     "image_token_standard_deviation": standard_deviation_name})
         return tracked_metrics
 
-    def get_loss_weights(self) -> Optional[Dict[str, float]]:
+    def get_loss_weights(self) -> Dict[str, float]:
         """
-        Gives the weight of every loss of the DINO method in the total loss of the current iteration
-        (compute_dino_loss_weights), read again at every training step (run_training_step); every loss of the other
-        methods counts once. With the Gram anchoring activated, the Gram loss weighs 0 up to
-        'gram_anchoring.start_iteration', then rises to 'gram_anchoring.weight' while the DINO loss of the local
+        Gives the weight of every loss in the total loss of the current iteration (compute_dino_loss_weights), read
+        again at every training step (run_training_step). With the Gram anchoring activated, the Gram loss weighs 0 up
+        to 'gram_anchoring.start_iteration', then rises to 'gram_anchoring.weight' while the DINO loss of the local
         views goes from 1 to 'gram_anchoring.local_loss_weight' (compute_ramped_weight).
 
         Returns:
-            Optional[Dict[str, float]]: The weight of every loss output of the DINO method, or None for the other
-                methods.
+            Dict[str, float]: The weight of every loss output.
         """
-        if self.method != "dino":
-            return None
         number_local_views = self.dino_configuration["number_local_views"]
         if not self.gram_configuration["activated"]:
             return compute_dino_loss_weights(number_local_views=number_local_views)
@@ -372,9 +351,9 @@ class SelfSupervisedTrainer(BaseTrainer):
     def run_training_step(self, batch: Dict[str, Any], iteration: int,
                           tracker_dictionary: Optional[Dict[str, Any]]) -> torch.Tensor:
         """
-        Runs one training step (BaseTrainer.run_training_step), the DINO method first reading the schedules of the
-        iteration: the iteration is kept for the teacher temperature of the forward pass, and the weights of its
-        losses are read for it.
+        Runs one training step (BaseTrainer.run_training_step) after reading the schedules of the iteration: the
+        iteration is kept for the teacher temperature of the forward pass, and the weights of the losses are read for
+        it.
 
         Args:
             batch (Dict[str, Any]): The batch yielded by the training loader.
@@ -385,27 +364,22 @@ class SelfSupervisedTrainer(BaseTrainer):
         Returns:
             torch.Tensor: The total training loss of the batch.
         """
-        if self.method == "dino":
-            self.current_iteration = iteration
-            self.loss_weights = self.get_loss_weights()
+        self.current_iteration = iteration
+        self.loss_weights = self.get_loss_weights()
         return super().run_training_step(batch=batch, iteration=iteration, tracker_dictionary=tracker_dictionary)
 
     def apply_optimizer_step(self, iteration: int) -> None:
         """
-        Applies the gradients of a training step. For the DINO method, the gradients of the backbone and of each head
-        are first clipped to GRADIENT_CLIPPING_NORM, each group on its own as in DINOv2, and during the first
-        'ProjectionHead.dino.prototype_freeze_iterations' iterations the prototypes of both heads (the weights of
-        their prototype layers and their scales) are put back to their starting values after the step, as a learning
-        rate of 0 would leave them: the targets of the teacher are not reliable yet, and prototypes following them
-        early can collapse.
+        Applies the gradients of a training step. The gradients of the backbone and of each head are first clipped to
+        GRADIENT_CLIPPING_NORM, each group on its own as in DINOv2, and during the first
+        'ProjectionHead.dino.prototype_freeze_iterations' iterations the prototypes of both heads (the weights of their
+        prototype layers and their scales) are put back to their starting values after the step, as a learning rate of
+        0 would leave them: the targets of the teacher are not reliable yet, and prototypes following them early can
+        collapse.
 
         Args:
             iteration (int): The training iteration.
         """
-        if self.method != "dino":
-            super().apply_optimizer_step(iteration=iteration)
-            return
-
         # Gradient norm of the backbone and of each head clipped on its own
         for parameters in self.model.list_gradient_clipping_groups():
             torch.nn.utils.clip_grad_norm_(parameters=parameters, max_norm=GRADIENT_CLIPPING_NORM)
@@ -424,17 +398,6 @@ class SelfSupervisedTrainer(BaseTrainer):
         with torch.no_grad():
             for parameter, starting_value in zip(prototype_parameters, self.frozen_prototype_weights):
                 parameter.copy_(starting_value)
-
-    def get_percent_tracked_metrics(self) -> List[str]:
-        """
-        Lists the tracked batch metrics of the method of the run written as percentages in the console summary
-        ("94.03 %", changes "+0.52 %"): the positive pair accuracy of SimCLR, none for Barlow Twins, whose
-        correlations stay with 4 decimals like the losses and the embedding standard deviation.
-
-        Returns:
-            List[str]: The tracked keys written as percentages.
-        """
-        return METHOD_PERCENT_TRACKED_METRICS[self.method]
 
     def describe_split(self, split_data_folder: Path) -> Tuple[int, str]:
         """
@@ -465,7 +428,7 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def augment_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Leaves the training batch unchanged: the two random views of every image are drawn in forward_pass, for the
+        Leaves the training batch unchanged: the random views of every image are drawn in forward_pass, for the
         training and the validation batches alike.
 
         Args:
@@ -478,40 +441,34 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def augment_input_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Draws the two views of the images of a batch shown by the input viewer or drawn as the input samples of a
-        training launch, as forward_pass draws them for the training and validation batches
-        (DataAugmenter.create_views), and keeps them with the augmentations drawn for them for build_input_windows.
-        The DINO method draws its two global views and its local views (draw_dino_views), the first
-        MAXIMUM_DISPLAYED_LOCAL_VIEWS local views being kept after the global ones.
+        Draws the views of the images of a batch shown by the input viewer or drawn as the input samples of a training
+        launch, as forward_pass draws them for the training and validation batches (draw_dino_views), and keeps them
+        with the augmentations drawn for them for build_input_windows: the two global views, then the first
+        MAXIMUM_DISPLAYED_LOCAL_VIEWS local views.
 
         Args:
             batch (Dict[str, Any]): The training or validation batch.
 
         Returns:
-            Dict[str, Any]: The batch with its 'views', the [B, 3, H, W] first and second views, then the
-                [B, 3, h, w] kept local views of the DINO method, and their 'view_reports', the augmentation report of
-                every image for each view.
+            Dict[str, Any]: The batch with its 'views', the [B, 3, H, W] first and second global views, then the
+                [B, 3, h, w] kept local views, and their 'view_reports', the augmentation report of every image for
+                each view.
         """
-        if self.method == "dino":
-            global_views, local_views, global_reports, local_reports = self.draw_dino_views(batch=batch)
-            number_images = batch["images"].shape[0]
-            displayed_local_views = [] if local_views is None else list(local_views.unflatten(
-                dim=0, sizes=(-1, number_images))[:MAXIMUM_DISPLAYED_LOCAL_VIEWS])
-            return {**batch, "views": list(global_views.unflatten(dim=0, sizes=(-1, number_images))) +
-                    displayed_local_views,
-                    "view_reports": global_reports + local_reports[:MAXIMUM_DISPLAYED_LOCAL_VIEWS]}
-        first_views, second_views, first_reports, second_reports = self.data_augmenter.create_views(
-            images=batch["images"], image_windows=batch["image_windows"])
-        return {**batch, "views": [first_views, second_views], "view_reports": [first_reports, second_reports]}
+        global_views, local_views, global_reports, local_reports = self.draw_dino_views(batch=batch)
+        number_images = batch["images"].shape[0]
+        displayed_local_views = [] if local_views is None else list(local_views.unflatten(
+            dim=0, sizes=(-1, number_images))[:MAXIMUM_DISPLAYED_LOCAL_VIEWS])
+        return {**batch, "views": list(global_views.unflatten(dim=0, sizes=(-1, number_images))) +
+                displayed_local_views, "view_reports": global_reports + local_reports[:MAXIMUM_DISPLAYED_LOCAL_VIEWS]}
 
     def draw_dino_views(self, batch: Dict[str, Any]) -> Tuple[torch.Tensor, Optional[torch.Tensor],
                                                                List[List[AugmentationReport]],
                                                                List[List[AugmentationReport]]]:
         """
-        Draws the views of the DINO method for the images of a batch, in float32 even within the mixed precision
-        autocast: the two global views, random resized crops of MULTI_CROP_GLOBAL_AREA_RANGE of the image at the input
-        size, which the teacher and the student see, and the 'ProjectionHead.dino.number_local_views' local views,
-        smaller crops at 'local_view_size', which the student alone sees (DataAugmenter.create_local_views).
+        Draws the views of the images of a batch, in float32 even within the mixed precision autocast: the two global
+        views, random resized crops of MULTI_CROP_GLOBAL_AREA_RANGE of the image at the input size, which the teacher
+        and the student see, and the 'ProjectionHead.dino.number_local_views' local views, smaller crops at
+        'local_view_size', which the student alone sees (DataAugmenter.create_local_views).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
@@ -523,8 +480,7 @@ class SelfSupervisedTrainer(BaseTrainer):
                 the augmentation reports of every image for each global view and for each local view.
         """
         first_views, second_views, first_reports, second_reports = self.data_augmenter.create_views(
-            images=batch["images"], image_windows=batch["image_windows"],
-            crop_area_range=MULTI_CROP_GLOBAL_AREA_RANGE)
+            images=batch["images"], image_windows=batch["image_windows"])
         global_views = torch.cat(tensors=[first_views, second_views], dim=0)
 
         # Local views of every image, none for a run comparing the global views only
@@ -537,22 +493,21 @@ class SelfSupervisedTrainer(BaseTrainer):
             local_views = local_views.flatten(start_dim=0, end_dim=1)
         return global_views, local_views, [first_reports, second_reports], local_reports
 
-    def run_dino_forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
+    def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Runs the forward pass of the DINO method on a training or validation batch: the views are drawn
-        (draw_dino_views), positions of the final feature map are hidden in half of the global views
-        (draw_token_masks), the teacher, the moving average of the weights kept in evaluation mode, gives its targets
-        for the whole global views at the teacher temperature of the iteration, without gradient, and the trained
-        model, the student, returns its losses against them (SelfSupervisedModel.compute_dino_losses). With the
-        Gram anchoring activated, the patch tokens the Gram loss compares the student with are added
-        (compute_gram_patch_tokens), the student being trained on the Gram loss only when it weighs in the total
-        loss.
+        Runs the forward pass of a training or validation batch: the views are drawn (draw_dino_views), positions of
+        the final feature map are hidden in half of the global views (draw_token_masks), the teacher, the moving
+        average of the weights kept in evaluation mode, gives its targets for the whole global views at the teacher
+        temperature of the iteration, without gradient, and the trained model, the student, returns its losses against
+        them (SelfSupervisedModel.compute_dino_losses). With the Gram anchoring activated, the patch tokens the Gram
+        loss compares the student with are added (compute_gram_patch_tokens), the student being trained on the Gram
+        loss only when it weighs in the total loss.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The losses of the DINO method and the standard deviation of the image tokens.
+            Dict[str, Any]: The losses of the student and the standard deviation of the image tokens.
         """
         global_views, local_views, _, _ = self.draw_dino_views(batch=batch)
 
@@ -567,6 +522,7 @@ class SelfSupervisedTrainer(BaseTrainer):
             warmup_iterations=self.dino_configuration["teacher_temperature_warmup_iterations"])
         teacher_targets = self.exponential_moving_average.averaged_model.compute_teacher_targets(
             global_views=global_views, token_masks=token_masks, temperature=teacher_temperature)
+
         # Patch tokens the patch similarities of the student are compared with, for a run with Gram anchoring
         gram_patch_tokens, train_gram_loss = None, False
         if self.gram_configuration["activated"]:
@@ -621,7 +577,7 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def build_gram_teacher(self) -> None:
         """
-        Builds the Gram teacher of the DINO method at the first training step after
+        Builds the Gram teacher at the first training step after
         'gram_anchoring.start_iteration': a frozen copy, in evaluation mode, of the backbone of the teacher as the
         start iteration left it, or of the teacher saved in the checkpoint of 'gram_anchoring.teacher_iteration'
         of the run (read_teacher_backbone_state). A run resumed from a checkpoint of the start iteration builds
@@ -684,9 +640,9 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def step_optimizer(self, iteration: int) -> None:
         """
-        Updates the model parameters and the moving average of the weights (BaseTrainer.step_optimizer), keeps
-        the iteration as the last one that moved the teacher, then refreshes the Gram teacher of a DINO run from
-        the updated teacher when the iteration calls for it.
+        Updates the model parameters and the moving average of the weights (BaseTrainer.step_optimizer), keeps the
+        iteration as the last one that moved the teacher, then refreshes the Gram teacher from the updated teacher when
+        the iteration calls for it.
 
         Args:
             iteration (int): The training iteration.
@@ -722,12 +678,12 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def get_extra_checkpoint_state(self) -> Dict[str, Any]:
         """
-        Gives the Gram teacher of a DINO run to its checkpoints once the Gram anchoring has started: the weights
-        of its backbone and the number of its refreshes, which no other part of the checkpoint can give back.
+        Gives the Gram teacher to the checkpoints of the run once the Gram anchoring has started: the weights of its
+        backbone and the number of its refreshes, which no other part of the checkpoint can give back.
 
         Returns:
             Dict[str, Any]: The state of the Gram teacher under GRAM_TEACHER_STATE_KEY, or nothing before the
-                anchoring and for the other runs.
+                anchoring and without it.
         """
         if self.gram_teacher is None:
             return {}
@@ -736,12 +692,12 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def load_extra_checkpoint_state(self, checkpoint: Dict[str, Any], iteration: int) -> None:
         """
-        Restores the Gram teacher saved in a checkpoint of a DINO run, so that a resumed run keeps anchoring to the
-        same teacher, and keeps the iteration of the checkpoint as the last one that moved the teacher. A
-        checkpoint without Gram teacher leaves the run without one (build_gram_teacher decides
-        at the next training step whether the anchoring can start from it), and the Gram teacher of a checkpoint
-        is left out, with a note, when the run no longer activates the anchoring or starts it after that
-        checkpoint ('start_iteration' moved later): the Gram teacher is then built again at the new start.
+        Restores the Gram teacher saved in a checkpoint, so that a resumed run keeps anchoring to the same teacher, and
+        keeps the iteration of the checkpoint as the last one that moved the teacher. A checkpoint without Gram teacher
+        leaves the run without one (build_gram_teacher decides at the next training step whether the anchoring can
+        start from it), and the Gram teacher of a checkpoint is left out, with a note, when the run no longer activates
+        the anchoring or starts it after that checkpoint ('start_iteration' moved later): the Gram teacher is then
+        built again at the new start.
 
         Args:
             checkpoint (Dict[str, Any]): The loaded checkpoint.
@@ -750,7 +706,7 @@ class SelfSupervisedTrainer(BaseTrainer):
         self.gram_teacher, self.gram_teacher_updates, self.last_stepped_iteration = None, 0, iteration
         if GRAM_TEACHER_STATE_KEY not in checkpoint:
             return
-        if self.method != "dino" or not self.gram_configuration["activated"]:
+        if not self.gram_configuration["activated"]:
             print_color(color="yellow", output=f"The Checkpoint Of Iteration {iteration} Holds A Gram Teacher, "
                                                f"Left Out : The Gram Anchoring Is Not Activated.")
             return
@@ -767,30 +723,10 @@ class SelfSupervisedTrainer(BaseTrainer):
         self.gram_teacher = gram_teacher.requires_grad_(requires_grad=False).eval()
         self.gram_teacher_updates = int(gram_teacher_state["number_updates"])
 
-    def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Draws the two random views of every image of a training or validation batch with the data augmentation
-        (DataAugmenter.create_views, in float32 even within the mixed precision autocast), then runs the model on both
-        views so that it returns the loss of the method. The DINO method has its own pass, with its teacher
-        (run_dino_forward_pass).
-
-        Args:
-            batch (Dict[str, Any]): The prepared batch.
-
-        Returns:
-            Dict[str, Any]: The model outputs, with the loss and the batch metrics of the method.
-        """
-        if self.method == "dino":
-            return self.run_dino_forward_pass(batch=batch)
-        first_views, second_views, _, _ = self.data_augmenter.create_views(images=batch["images"],
-                                                                          image_windows=batch["image_windows"])
-        return self.training_model(input_tensor=first_views, second_view_tensor=second_views)
-
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
         Encodes the test and reference images without views, as in deployment, into their representations only
-        (SelfSupervisedModel.represent): the evaluation reads nothing else, so the projection head, up to 99 % of the
-        weights of a Barlow Twins model, does not run.
+        (SelfSupervisedModel.represent): the evaluation reads nothing else, so the prototype heads do not run.
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
@@ -802,15 +738,15 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """
-        Gives the batch metrics of the method returned by the model with its loss (positive pair accuracy, diagonal and
-        off-diagonal correlations, embedding or image token standard deviation), without any extra computation.
+        Gives the batch metric returned by the model with its losses, the image token standard deviation, without any
+        extra computation.
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
             model_outputs (Dict[str, Any]): The model outputs.
 
         Returns:
-            Dict[str, torch.Tensor]: The tracked batch metrics of the method.
+            Dict[str, torch.Tensor]: The tracked batch metrics.
         """
         return {metric_key: model_outputs[metric_key] for metric_key in self.tracked_metrics_mapping
                 if metric_key in model_outputs and not metric_key.endswith(LOSS_KEY_SUFFIX)}
@@ -988,8 +924,8 @@ class SelfSupervisedTrainer(BaseTrainer):
         invariant to the views brings close to 1. The views are drawn from a seed of the image, in a copy of the random
         state that leaves the one of the training unchanged, so that every evaluation and both the trained and the
         averaged weights compare the same two views. The augmentation draws with Python's random module and the noise
-        and the plasma maps with PyTorch, so both generators are seeded and both training states restored. A DINO
-        run adds a second row under them, the patch similarities of the image (build_patch_similarity_row).
+        and the plasma maps with PyTorch, so both generators are seeded and both training states restored. A second
+        row under them draws the patch similarities of the image (build_patch_similarity_row).
 
         Args:
             batch (Dict[str, Any]): The prepared test batch.
@@ -1007,8 +943,7 @@ class SelfSupervisedTrainer(BaseTrainer):
             first_view, second_view, _, _ = self.data_augmenter.create_views(
                 images=image, image_windows=batch["image_windows"][sample_index:sample_index + 1])
 
-        # Similarity of the representations of both views, the model being in evaluation mode, without the projection
-        # head
+        # Similarity of the representations of both views, the model being in evaluation mode, without the heads
         view_representations = self.model.represent(images=torch.cat(tensors=[first_view, second_view],
                                                                      dim=0).to(dtype=self.dtype))
         view_similarity = float(torch_functional.cosine_similarity(x1=view_representations[0:1],
@@ -1019,17 +954,15 @@ class SelfSupervisedTrainer(BaseTrainer):
                                        convert_image_to_array(image=first_view[0]),
                                        convert_image_to_array(image=second_view[0])], axis=1)
         caption = (f"{self.get_label_caption(label=batch['labels'][sample_index])} | Views Similarity "
-                   f"{view_similarity:.3f}")
+                   f"{view_similarity:.3f} | Patch Similarities Below")
 
-        # Patch similarities of the whole image under the views, for the dense features of a DINO run
-        if self.method == "dino":
-            sample_image = np.concatenate([sample_image, self.build_patch_similarity_row(image=image)], axis=0)
-            caption += " | Patch Similarities Below"
+        # Patch similarities of the whole image under the views, for the dense features of the backbone
+        sample_image = np.concatenate([sample_image, self.build_patch_similarity_row(image=image)], axis=0)
         return add_caption_bar(image=sample_image, caption=caption)
 
     def build_patch_similarity_row(self, image: torch.Tensor) -> np.ndarray:
         """
-        Draws the patch similarities of a test image for the sample images of a DINO evaluation, a view of the
+        Draws the patch similarities of a test image for the sample images of the evaluation, a view of the
         dense features of the backbone that needs no label, to compare a run with and a run without Gram
         anchoring: the image is encoded whole by the evaluated weights and, for each position of
         PATCH_SIMILARITY_REFERENCE_SHARES on the diagonal of its final feature map, the cosine similarity of its
@@ -1149,10 +1082,10 @@ class SelfSupervisedTrainer(BaseTrainer):
     def build_input_windows(self, batch: Dict[str, Any], sample_index: int, split_name: str) -> List[ViewerWindow]:
         """
         Draws one image for the input viewer and the input samples of a training launch as the network receives it:
-        the two views of a training or validation image drawn by augment_input_batch, side by side, each next to an
+        the views of a training or validation image drawn by augment_input_batch, side by side, each next to an
         information panel holding the class of the image and the augmentations drawn for the view with their values
         (DataAugmenter.describe_report), or the image itself for a test image, which the evaluation encodes whole. The
-        local views kept for a DINO run follow its two global views, at their own size and named as such.
+        kept local views follow the two global views, at their own size and named as such.
 
         Args:
             batch (Dict[str, Any]): The batch holding the image, with its 'views' for the training and validation
@@ -1161,7 +1094,7 @@ class SelfSupervisedTrainer(BaseTrainer):
             split_name (str): "Training", "Validation" or "Test", the title of the window of a test image.
 
         Returns:
-            List[ViewerWindow]: The windows of the two views, or the window of the test image.
+            List[ViewerWindow]: The windows of the views, or the window of the test image.
         """
         class_line = f"Class : {self.get_label_caption(label=batch['labels'][sample_index])}"
 
@@ -1173,7 +1106,7 @@ class SelfSupervisedTrainer(BaseTrainer):
                                  display_input_size=self.input_image_size)]
 
         # The class of the image, then the augmentations of each view under their header, the views after the first
-        # two being the local views of the DINO method, shown at their size
+        # two being the local views, shown at their size
         return [ViewerWindow(image=views[sample_index], bounding_boxes=None, labels=None, label_names=None,
                              title=self.get_view_title(view_index=view_index), target_lines=[class_line],
                              augmentation_lines=["", "View augmentations"] + self.data_augmenter.describe_report(
@@ -1183,9 +1116,8 @@ class SelfSupervisedTrainer(BaseTrainer):
 
     def get_view_title(self, view_index: int) -> str:
         """
-        Names a view of an image for its window of the input viewer and of the input samples: 'View 1' and 'View 2'
-        for the two views of SimCLR and Barlow Twins, 'Global View 1' and 'Global View 2', then 'Local View 1 Of 8'
-        and on for the DINO method, whose later local views are drawn the same way and not shown.
+        Names a view of an image for its window of the input viewer and of the input samples: 'Global View 1' and
+        'Global View 2', then 'Local View 1 Of 8' and on, the later local views being drawn the same way and not shown.
 
         Args:
             view_index (int): The position of the view among the views kept for the image, from 0.
@@ -1193,8 +1125,6 @@ class SelfSupervisedTrainer(BaseTrainer):
         Returns:
             str: The title of the window of the view.
         """
-        if self.method != "dino":
-            return f"View {view_index + 1}"
         if view_index < NUMBER_VIEWS:
             return f"Global View {view_index + 1}"
         return f"Local View {view_index - NUMBER_VIEWS + 1} Of {self.dino_configuration['number_local_views']}"
@@ -1202,7 +1132,7 @@ class SelfSupervisedTrainer(BaseTrainer):
     def show_input_samples(self, training_batch: Dict[str, Any], validation_batch: Dict[str, Any],
                            sample_index: int) -> bool:
         """
-        Displays the two random views of a training image side by side, exactly as the network receives them
+        Displays the random views of a training image side by side, exactly as the network receives them
         (build_input_windows). The validation images get views drawn the same way, so only the training image is
         shown.
 

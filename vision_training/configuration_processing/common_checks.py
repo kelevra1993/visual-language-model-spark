@@ -55,19 +55,29 @@ FIXED_MOMENTUM_COMPONENTS = {"Backbone.normalization.batch_normalization_momentu
                              "MaskHead.normalization.batch_normalization_momentum": "mask heads",
                              "SegmentationDecoder.batch_normalization_momentum": "segmentation decoder",
                              "HRNet.normalization.batch_normalization_momentum": "high resolution network",
-                             "ProjectionHead.batch_normalization_momentum": "projection head"}
+                             "ProjectionHead.batch_normalization_momentum": "self-supervised heads"}
+
+# Self-supervised methods removed from the code, by the name of their block in the 'ProjectionHead' section of the
+# files written before their removal, with their display name
+REMOVED_SELF_SUPERVISED_METHODS = {"simclr": "SimCLR", "barlow_twins": "Barlow Twins"}
 
 # Settings and sections removed from the configuration files, refused with what replaced them so that the settings of
 # a file written before are never silently ignored, as (replacement, tasks still holding the setting): the random views
-# of the self-supervised task, now drawn by the types of 'Data.data_augmentation', the view losses of the image
-# classifier, the settings that always took the same value, now fixed in the code, and the renamed settings
+# of the self-supervised task, now drawn by the types of 'Data.data_augmentation', its methods other than DINO, the
+# view losses of the image classifier, the settings that always took the same value, now fixed in the code, and the
+# renamed settings
 REMOVED_SETTINGS = {
-    "Data.view_augmentation": ("the self-supervised task draws its two views with the types of "
+    "Data.view_augmentation": ("the self-supervised task draws its views with the types of "
                                "'Data.data_augmentation', whose strengths are hard-coded "
                                "(SELF_SUPERVISED_AUGMENTATION_STRENGTHS of vision_training/data/augmentations.py), so "
                                "its probabilities go to those types", []),
-    "ClassificationHead.view_losses": ("the image classifier no longer has view losses (Barlow Twins and the "
-                                       "contrastive loss on a second view of every image)", []),
+    "ClassificationHead.view_losses": ("the image classifier no longer has losses on a second view of every image",
+                                       []),
+    "ProjectionHead.method": ("the self-supervised task always trains with the DINO method ('ProjectionHead.dino'), "
+                              "SimCLR and Barlow Twins having been removed because they collapse too easily", []),
+    **{f"ProjectionHead.{method_name}": (f"the self-supervised task no longer trains with {display_name}, always "
+                                         f"with the DINO method ('ProjectionHead.dino')", [])
+       for method_name, display_name in REMOVED_SELF_SUPERVISED_METHODS.items()},
     "ExperimentConfiguration.evaluation.top_k": (f"the top-k accuracy counts the {TOP_K_ACCURACY_CLASSES} most "
                                                  f"probable classes (TOP_K_ACCURACY_CLASSES), the frame selection "
                                                  f"alone keeping the setting as the number of candidate frames of its "

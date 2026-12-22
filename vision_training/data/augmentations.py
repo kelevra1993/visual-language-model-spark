@@ -1,23 +1,23 @@
 """
-DataAugmenter, the random geometric and photometric augmentations of every task, applied on the device right before
-the forward pass: the training batches of the supervised tasks, moving the bounding boxes of the object detector, the
-masks of the semantic segmentation, the instance masks of the instance segmentation and the keypoints and ignored
-regions of the keypoint detection with the images and handling the frame shuffling and per-frame draws of the sequence
-tasks, and the two random views of every training and validation image of the self-supervised task (create_views),
-whose loss pulls the two views of an image together. The strength of every augmentation type is hard-coded in two
-sets, SUPERVISED_AUGMENTATION_STRENGTHS and the stronger SELF_SUPERVISED_AUGMENTATION_STRENGTHS of the views, chosen
-by the task, the configuration only turning the types on and setting their probabilities. Of the histogram
-equalizations drawn together for an image (EXCLUSIVE_EQUALIZATION_TYPES), only one, chosen at random, is applied, the
-geometric types of IMAGE_ONLY_AUGMENTATION_TYPES move the image only, and the types of SECOND_VIEW_ONLY_TYPES are drawn
-for the second view only of the self-supervised task. The line kernel of the motion blur, the cells of the black-out,
-the sampling grid of the perspective, the fractal map of the plasma shadow and the kernels of the sharpening are
-computed on the device from numbers only (build_motion_blur_kernel, send_grid_to_device, compute_cell_indices,
-compute_perspective_coefficients, build_plasma_map, get_sharpening_kernels), as are the rotation, the CLAHE and the
-YUV conversions ported from torchvision and kornia (vision_training/data/device_image_operations.py), so that the
-host never waits for the device at every image.
-Built by the base trainer from the Data.data_augmentation configuration, whose augmentation types are verified by the
-common checks. Every augmented sample comes with a report of the types drawn for it and their values, which the
-'view_input_images' diagnosis mode writes in the information panel next to every training image or view.
+DataAugmenter, the random geometric and photometric augmentations of every task, applied on the device right before the
+forward pass: the training batches of the supervised tasks, moving the bounding boxes of the object detector, the masks
+of the semantic segmentation, the instance masks of the instance segmentation and the keypoints and ignored regions of
+the keypoint detection with the images and handling the frame shuffling and per-frame draws of the sequence tasks, and
+the random views of every training and validation image of the self-supervised task, two global views (create_views)
+and several smaller local views (create_local_views). The strength of every augmentation type is hard-coded in two
+sets, SUPERVISED_AUGMENTATION_STRENGTHS and the stronger SELF_SUPERVISED_AUGMENTATION_STRENGTHS of the views, chosen by
+the task, the configuration only turning the types on and setting their probabilities. Of the histogram equalizations
+drawn together for an image (EXCLUSIVE_EQUALIZATION_TYPES), only one, chosen at random, is applied, the geometric types
+of IMAGE_ONLY_AUGMENTATION_TYPES move the image only, and the types of SECOND_VIEW_ONLY_TYPES are drawn for the second
+global view only of the self-supervised task. The line kernel of the motion blur, the cells of the black-out, the
+sampling grid of the perspective, the fractal map of the plasma shadow and the kernels of the sharpening are computed
+on the device from numbers only (build_motion_blur_kernel, send_grid_to_device, compute_cell_indices,
+compute_perspective_coefficients, build_plasma_map, get_sharpening_kernels), as are the rotation, the CLAHE and the YUV
+conversions ported from torchvision and kornia (vision_training/data/device_image_operations.py), so that the host
+never waits for the device at every image. Built by the base trainer from the Data.data_augmentation configuration,
+whose augmentation types are verified by the common checks. Every augmented sample comes with a report of the types
+drawn for it and their values, which the 'view_input_images' diagnosis mode writes in the information panel next to
+every training image or view.
 """
 
 import math
@@ -77,16 +77,16 @@ EXCLUSIVE_EQUALIZATION_TYPES = ["clahe_augment", "equalize_histogram_augment", "
 # detection, the instance segmentation, the semantic segmentation and the keypoint detection refuse them
 IMAGE_ONLY_AUGMENTATION_TYPES = ["random_perspective", "random_jigsaw"]
 
-# Types drawn for the second view only of the self-supervised task, as the asymmetric views of BYOL and Barlow Twins,
-# so that the two views of an image never share them; the supervised tasks draw them for every image
+# Types drawn for the second global view only of the self-supervised task, as DINOv2 solarizes its second global view
+# only, so that the two global views of an image never share them; the supervised tasks draw them for every image
 SECOND_VIEW_ONLY_TYPES = ["random_solarize", "random_black_out"]
 
 # Number of views drawn for every image of the self-supervised task
 NUMBER_VIEWS = 2
 
-# Shares of the area of the image kept by the random resized crops of the views of the DINO method of the
-# self-supervised task (global_crops_scale and local_crops_scale of DINOv2): most of the image for its two global
-# views, a small part of it for its local views
+# Shares of the area of the image kept by the random resized crops of the views of the self-supervised task
+# (global_crops_scale and local_crops_scale of DINOv2): most of the image for its two global views, the crop_area_range
+# of SELF_SUPERVISED_AUGMENTATION_STRENGTHS, a small part of it for its local views
 MULTI_CROP_GLOBAL_AREA_RANGE = (0.32, 1.0)
 MULTI_CROP_LOCAL_AREA_RANGE = (0.05, 0.32)
 
@@ -104,9 +104,9 @@ class AugmentationStrengths(TypedDict):
     [0, 1], the angles in degrees, and every range [low, high] is drawn uniformly, a range whose bounds are equal giving
     its value without any draw. random_crop keeps the aspect ratio of the image and a share of each side within
     crop_side_range, or, given crop_area_range, a share of the area within it and an aspect ratio drawn within
-    crop_aspect_ratio_range (the random resized crop of SimCLR); brightness_contrast_saturation shifts the brightness by
-    up to brightness_maximum_delta levels, or, given brightness_factor_range, scales it by a factor drawn within it (the
-    colour jitter of SimCLR). The unused setting of each pair is None.
+    crop_aspect_ratio_range (a random resized crop); brightness_contrast_saturation shifts the brightness by
+    up to brightness_maximum_delta levels, or, given brightness_factor_range, scales it by a factor drawn within it (a
+    colour jitter). The unused setting of each pair is None.
     """
     crop_side_range: Optional[Tuple[float, float]]
     crop_area_range: Optional[Tuple[float, float]]
@@ -165,15 +165,17 @@ SUPERVISED_AUGMENTATION_STRENGTHS: AugmentationStrengths = {
     "haze_strength_range": (0.2, 0.6), "haze_airlight_range": (180.0, 255.0), "solarize_threshold": 127.5,
     "black_out_cell_probability": 0.2, "erasing_area_range": (0.02, 0.15), "erasing_aspect_ratio_range": (0.3, 3.3)}
 
-# Strengths of the self-supervised task, the views of SimCLR, BYOL and Barlow Twins, lowered from those of SimCLR on
-# ImageNet, which were too strong for the images of the project: the crop covers 20 % to 100 % of the area with an
-# aspect ratio of x1/2 to x2, the colour jitter scales the brightness, contrast and saturation by 0.6 to 1.2 and shifts
-# the hue by up to a tenth of the hue circle, the translation reaches 25 %, the perspective 5 %, the rotation 10
-# degrees, the noise 30 levels, the haze 70 % with an airlight of 160 to 255 levels and the black-out 35 % of the
-# cells. The plasma shadows darken by up to 51 levels on up to 30 % of the image and the solarization inverts the
-# pixels at or above 191.25 levels only, milder than in the supervised tasks. The other types keep the supervised values
+# Strengths of the self-supervised task, lowered from the usual strengths of self-supervised trainings on ImageNet,
+# which were too strong for the images of the project: the crop of a global view covers 32 % to 100 % of the area
+# (MULTI_CROP_GLOBAL_AREA_RANGE) with an aspect ratio of x1/2 to x2, the colour jitter scales the brightness, contrast
+# and saturation by 0.6 to 1.2 and shifts the hue by up to a tenth of the hue circle, the translation reaches 25 %, the
+# perspective 5 %, the rotation 10 degrees, the noise 30 levels, the haze 70 % with an airlight of 160 to 255 levels
+# and the black-out 35 % of the cells. The plasma shadows darken by up to 51 levels on up to 30 % of the image and the
+# solarization inverts the pixels at or above 191.25 levels only, milder than in the supervised tasks. The other types
+# keep the supervised values
 SELF_SUPERVISED_AUGMENTATION_STRENGTHS: AugmentationStrengths = {
-    "crop_side_range": None, "crop_area_range": (0.2, 1.0), "crop_aspect_ratio_range": (1.0 / 2.0, 2.0),
+    "crop_side_range": None, "crop_area_range": MULTI_CROP_GLOBAL_AREA_RANGE,
+    "crop_aspect_ratio_range": (1.0 / 2.0, 2.0),
     "aspect_crop_side_range": (0.75, 1.0), "zoom_out_side_range": (0.5, 1.0), "maximum_translation_fraction": 0.25,
     "maximum_rotation_degrees": 10.0, "perspective_distortion_scale": 0.05, "jigsaw_grid_size": 2,
     "brightness_maximum_delta": None, "brightness_factor_range": (0.6, 1.2), "contrast_factor_range": (0.6, 1.2),
@@ -648,8 +650,8 @@ def build_plasma_map(height: int, width: int, roughness: float, device: torch.de
 class DataAugmenter:
     """
     Randomly augments batches on their device (usually the GPU), right before the forward pass: the training batches of
-    the supervised tasks (augment_batch), and the two views of every training and validation image of the
-    self-supervised task (create_views).
+    the supervised tasks (augment_batch), and the global and local views of every training and validation image of the
+    self-supervised task (create_views and create_local_views).
 
     It is shared by every network of the project: the object detector passes bounding boxes and labels, which are
     moved, clipped and filtered together with the geometric augmentations, the semantic segmenter passes the class
@@ -800,28 +802,24 @@ class DataAugmenter:
         return (torch.stack(tensors=augmented_images), output_boxes, output_labels, output_masks, output_instance_masks,
                 output_keypoints, augmentation_reports)
 
-    def create_views(self, images: torch.Tensor, image_windows: torch.Tensor,
-                     crop_area_range: Optional[Tuple[float, float]] = None) -> Tuple[
+    def create_views(self, images: torch.Tensor, image_windows: torch.Tensor) -> Tuple[
                      torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]:
         """
-        Draws the two random views of every image of a training or validation batch of the self-supervised task, which
-        the self-supervised loss pulls together: every view of every image goes through every activated type with its
-        own draws and the self-supervised strengths, so that the only thing the two views of an image share is its
-        content. The global 'probability' is ignored, every image getting its two views, and the types of
-        SECOND_VIEW_ONLY_TYPES are drawn for the second view only. The views are computed in float32 even within the
-        bfloat16 autocast of a mixed precision forward pass, so that the interpolations and blurs keep their precision.
-        The random resized crop of a view is drawn inside the window of its image, so that the views of a letterboxed
-        image never hold its black bars. They are the global views of the DINO method, which draws its local views
-        next to them (create_local_views).
+        Draws two random views of every image of a training or validation batch of the self-supervised task, the global
+        views of the DINO method, which draws its local views next to them (create_local_views): every view of every
+        image goes through every activated type with its own draws and the self-supervised strengths, so that the only
+        thing the two views of an image share is its content. The global 'probability' is ignored, every image getting
+        its two views, and the types of SECOND_VIEW_ONLY_TYPES are drawn for the second view only. The views are
+        computed in float32 even within the bfloat16 autocast of a mixed precision forward pass, so that the
+        interpolations and blurs keep their precision. The random resized crop of a view keeps the share of the area of
+        the self-supervised strengths (MULTI_CROP_GLOBAL_AREA_RANGE) and is drawn inside the window of its image, so
+        that the views of a letterboxed image never hold its black bars.
 
         Args:
             images (torch.Tensor): The [B, 3, H, W] float BGR images in [0, 255].
             image_windows (torch.Tensor): The [B, 4] float32 window [left, top, right, bottom] of every image in the
                 network input ('image_windows' of the batches, compute_image_window), on the CPU so that reading it
                 never makes the host wait for the device.
-            crop_area_range (Optional[Tuple[float, float]]): The lowest and highest share of the area of the image
-                kept by the random resized crop of the views, MULTI_CROP_GLOBAL_AREA_RANGE for the global views of the
-                DINO method, or None for the range of the self-supervised strengths. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]: The first and the
@@ -840,7 +838,7 @@ class DataAugmenter:
             float_images = images.to(dtype=torch.float32)
             for view_index in range(NUMBER_VIEWS):
                 view_images, reports = self.draw_view(images=float_images, pixel_windows=pixel_windows,
-                                                      view_index=view_index, crop_area_range=crop_area_range,
+                                                      view_index=view_index, crop_area_range=None,
                                                       output_size=None)
                 views.append(view_images)
                 view_reports.append(reports)
@@ -934,7 +932,8 @@ class DataAugmenter:
             view_index (int): The index of the view, 0 and 1 for the two views of create_views, from NUMBER_VIEWS for
                 the local views.
             crop_area_range (Optional[Tuple[float, float]]): The share of the area of the image kept by the random
-                resized crop, or None for the range of the self-supervised strengths.
+                resized crop of a local view, or None for the range of the self-supervised strengths, the one of the
+                global views.
             output_size (Optional[Tuple[int, int]]): The height and width of the view, the random resized crop being
                 resized to it, or None for the size of the images.
 
@@ -1314,14 +1313,13 @@ class DataAugmenter:
         """
         Crops a random region and resizes it back to the original size, which zooms into the image. In the supervised
         tasks (crop_side_range) the region keeps the aspect ratio of the image and 75 to 100% of each side, a slight
-        zoom; in the self-supervised task (crop_area_range) it covers 20 to 100% of the area with an aspect ratio of
-        x1/2 to x2 (draw_area_crop), the random resized crop of SimCLR, its content being stretched when it is resized
-        back, drawn inside the window of the image so that the views of a letterboxed image ('keep_ratio') never hold
-        its black bars. The views of the DINO method give their own area range, and their local views the smaller
-        size the region is resized to instead of the size of the image. Boxes are shifted and scaled accordingly; boxes
-        leaving the crop, or keeping too small a share of their area inside it, are removed afterwards by
-        'clean_bounding_boxes'. The mask is cropped and resized with the nearest interpolation on the pixel centres,
-        aligned with the image.
+        zoom; in the self-supervised task (crop_area_range) it covers 32 to 100% of the area with an aspect ratio of
+        x1/2 to x2 (draw_area_crop), a random resized crop, its content being stretched when it is resized back, drawn
+        inside the window of the image so that the views of a letterboxed image ('keep_ratio') never hold its black
+        bars. The local views give their own, smaller area range and the smaller size the region is resized to instead
+        of the size of the image. Boxes are shifted and scaled accordingly; boxes leaving the
+        crop, or keeping too small a share of their area inside it, are removed afterwards by 'clean_bounding_boxes'.
+        The mask is cropped and resized with the nearest interpolation on the pixel centres, aligned with the image.
 
         Args:
             image (torch.Tensor): The image [C, H, W] or sequence [T, C, H, W].
@@ -1331,7 +1329,8 @@ class DataAugmenter:
                 the input, inside which the self-supervised crop is drawn, or None for the whole input, the other
                 geometric types sharing the arguments (image, boxes, mask) of the crop. Defaults to None.
             crop_area_range (Optional[Tuple[float, float]]): The lowest and highest share of the area kept by the
-                self-supervised crop, or None for the crop_area_range of the strengths. Defaults to None.
+                crop of a local view of the self-supervised task, or None for the crop_area_range of the strengths.
+                Defaults to None.
             output_size (Optional[Tuple[int, int]]): The height and width the region is resized to, or None for the
                 size of the image. Defaults to None.
 
@@ -1378,17 +1377,17 @@ class DataAugmenter:
     def draw_area_crop(self, image_height: int, image_width: int,
                        area_range: Optional[Tuple[float, float]] = None) -> Tuple[int, int, int, int]:
         """
-        Draws the region of random_crop in the self-supervised task, as the random resized crop of torchvision used by
-        SimCLR: an area within crop_area_range of the image area and a width / height ratio drawn log-uniformly within
+        Draws the region of random_crop in the self-supervised task, as the random resized crop of torchvision: an area
+        within crop_area_range of the image area and a width / height ratio drawn log-uniformly within
         crop_aspect_ratio_range, drawn again up to MAXIMUM_REGION_ATTEMPTS times until the region fits in the image,
         the central region of the ratio of the range nearest to the image ratio being taken otherwise.
 
         Args:
             image_height (int): The height of the image in pixels.
             image_width (int): The width of the image in pixels.
-            area_range (Optional[Tuple[float, float]]): The lowest and highest share of the image area of the region,
-                the ranges of the views of the DINO method, or None for the crop_area_range of the strengths. Defaults
-                to None.
+            area_range (Optional[Tuple[float, float]]): The lowest and highest share of the image area of the region
+                of a local view, or None for the crop_area_range of the strengths, the range of the global views.
+                Defaults to None.
 
         Returns:
             Tuple[int, int, int, int]: The top row, the left column, the height and the width of the region, in pixels.
@@ -1882,10 +1881,10 @@ class DataAugmenter:
 
     def brightness_contrast_saturation(self, image: torch.Tensor) -> Tuple[torch.Tensor, str]:
         """
-        Changes the brightness, contrast and saturation to make the network robust to lighting and camera
-        differences: slightly in the supervised tasks, a brightness shift of up to 40 intensity levels and the contrast
-        and saturation scaled by 0.7 to 1.0; in the self-supervised task, the colour jitter of SimCLR scaling the
-        brightness, contrast and saturation by 0.6 to 1.2 each, milder than its 0.2 to 1.8 on ImageNet.
+        Changes the brightness, contrast and saturation to make the network robust to lighting and camera differences:
+        slightly in the supervised tasks, a brightness shift of up to 40 intensity levels and the contrast and
+        saturation scaled by 0.7 to 1.0; in the self-supervised task, a colour jitter scaling the brightness, contrast
+        and saturation by 0.6 to 1.2 each.
 
         Args:
             image (torch.Tensor): The BGR image [C, H, W] or sequence [T, C, H, W] in [0, 255].
@@ -1918,7 +1917,7 @@ class DataAugmenter:
     def random_hue(self, image: torch.Tensor) -> Tuple[torch.Tensor, str]:
         """
         Turns the hue of the image by up to maximum_hue_shift of the hue circle in either direction (18 degrees in the
-        supervised tasks, 36 degrees in the self-supervised task, the hue of the colour jitter of SimCLR), which
+        supervised tasks, 36 degrees in the self-supervised task, the hue of its colour jitter), which
         changes its colours while keeping their brightness and saturation, by kornia's adjust_hue in the HSV space of
         the image reversed to RGB. The turn is given to kornia as a number filled on the device, kornia copying a
         number of the host to the device, which makes the host wait for the device.
@@ -2223,11 +2222,11 @@ class DataAugmenter:
     def random_solarize(self, image: torch.Tensor) -> Tuple[torch.Tensor, str]:
         """
         Solarizes the image, a strong photometric distortion so that the two views of an image cannot be matched by
-        their exact intensities (BYOL, Barlow Twins): every pixel at or above solarize_threshold (127.5 levels in the
-        supervised tasks, 191.25 levels in the self-supervised task, the bright pixels only) is inverted, as kornia's
-        RandomSolarize of the views. Drawn for the second view only in the
-        self-supervised task (SECOND_VIEW_ONLY_TYPES), for every image in the supervised tasks. A sequence is
-        solarized on all its frames, unless its photometric types are drawn frame by frame.
+        their exact intensities: every pixel at or above solarize_threshold (127.5 levels in the supervised tasks,
+        191.25 levels in the self-supervised task, the bright pixels only) is inverted, as kornia's RandomSolarize of
+        the views. Drawn for the second view only in the self-supervised task (SECOND_VIEW_ONLY_TYPES), for every image
+        in the supervised tasks. A sequence is solarized on all its frames, unless its photometric types are drawn
+        frame by frame.
 
         Args:
             image (torch.Tensor): The BGR image [C, H, W] or sequence [T, C, H, W] in [0, 255].

@@ -1082,7 +1082,7 @@ def test_default_folders_are_those_of_the_synthetic_configurations() -> None:
     configurations_folder = REPOSITORY_FOLDER / "vision_training" / "configurations"
     read_subfolders = set()
     for configuration_path in sorted(configurations_folder.glob(pattern="*/configuration_*.yaml")):
-        if "synthetic" not in configuration_path.name and "counted_shapes" not in configuration_path.name:
+        if "synthetic" not in configuration_path.name:
             continue
         configuration = yaml.safe_load(stream=configuration_path.read_text(encoding="utf-8"))
         train_folder = configuration["ExperimentConfiguration"]["train_data_folder"]

@@ -57,7 +57,7 @@ def test_wide_tables_wrap_their_headers_before_their_values() -> None:
     assert fit_column_widths(column_texts=[["Block", "1"], ["Output", "8x8x16"]], maximum_width=40) == [None, None]
 
     # The long header over a short value wraps onto a second line at its longest word, the long value keeping its width
-    column_texts = [["Representation Size", "128"], ["Method", "simclr (temperature 0.2)"]]
+    column_texts = [["Representation Size", "128"], ["Layers", "[2048, 2048, 2048, 2048]"]]
     widths = fit_column_widths(column_texts=column_texts, maximum_width=41)
     assert widths == [14, 24]
     assert sum(widths) + COLUMN_GAP_WIDTH <= 41

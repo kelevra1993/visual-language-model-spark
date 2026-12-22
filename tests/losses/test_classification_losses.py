@@ -1,7 +1,7 @@
 """
 Tests of vision_training/losses/classification_losses.py: the weighted, smoothed multi-class and multi-label losses, the
-balanced class weights (multi-label weights of the positive targets included) and the decorrelation loss of the hidden
-features.
+balanced class weights (multi-label weights of the positive targets included), the correlation of the features of a
+batch and the decorrelation loss of the hidden features.
 """
 
 import math
@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from vision_training.losses.classification_losses import (compute_balanced_class_weights, compute_classification_loss,
-                                                          compute_decorrelation_loss)
+                                                          compute_decorrelation_loss, compute_feature_correlation)
 
 
 def test_multi_class_loss_is_weighted_smoothed_cross_entropy() -> None:
@@ -138,6 +138,29 @@ def test_balanced_class_weights() -> None:
                          other=torch.tensor(data=1.0))
     assert torch.allclose(input=compute_balanced_class_weights(class_counts=[0, 1]),
                           other=torch.tensor(data=[1.0, 1.0]))
+
+
+def test_feature_correlation_is_the_correlation_of_the_batch_in_float32() -> None:
+    """
+    Verifies the correlation matrix read by the decorrelation loss: the one of torch.corrcoef over the vectors of the
+    batch, whatever the scale and the offset of every feature, a constant feature having correlations of 0 instead of
+    a division by zero, in float32 from bfloat16 features under the bfloat16 autocast of mixed precision.
+    """
+    generator = torch.Generator().manual_seed(1)
+    features = torch.randn(size=(64, 6), generator=generator) @ torch.randn(size=(6, 6), generator=generator)
+    features = features * torch.arange(start=1, end=7) + 3.0
+    correlation = compute_feature_correlation(features=features)
+    assert torch.allclose(input=correlation, other=torch.corrcoef(input=features.T), atol=1e-4)
+
+    # A constant feature: its row, its column and its diagonal term are 0
+    features[:, 2] = 5.0
+    correlation = compute_feature_correlation(features=features)
+    assert bool(torch.isfinite(input=correlation).all())
+    assert float(correlation[2].abs().max()) < 1e-4 and float(correlation[:, 2].abs().max()) < 1e-4
+
+    # float32 correlations from the bfloat16 features of a mixed precision forward pass
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert compute_feature_correlation(features=features.to(dtype=torch.bfloat16)).dtype == torch.float32
 
 
 def test_decorrelation_loss_sums_the_squared_off_diagonal_correlations() -> None:

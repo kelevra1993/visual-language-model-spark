@@ -1017,8 +1017,8 @@ SELF_SUPERVISED_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_traini
                                       "self_supervised" / "configuration_synthetic_shapes.yaml")
 
 # Run name of the self-supervised reference settings set by get_self_supervised_reference_configurations
-SELF_SUPERVISED_REFERENCE_RUN_NAME = ("SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128-PBN_"
-                                      "SIMCLR-T0.2")
+SELF_SUPERVISED_REFERENCE_RUN_NAME = ("SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.512.128_"
+                                      "DINO-K4096-L8x96")
 
 
 def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -1042,15 +1042,14 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
                                                              "per_sample_normalization": False,
                                                              "feature_map_normalization": "batch"})
     model_configuration["Backbone"]["modules"].update({"squeeze_and_excite": True, "residual_nets": True,
-                                                       "residual_nets_v2": False, "inception": False})
+                                                       "residual_nets_v2": False, "inception": False,
+                                                       "attention_starting_block": 4})
     model_configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [2, 32], "3": [2, 32], "4": [2, 64],
                                                        "5": [2, 64], "6": [2, 128]}
 
-    # Projection head, method, optimizer and the classes of the evaluation
+    # Heads and their DINO settings, optimizer and the classes of the evaluation
     model_configuration["ProjectionHead"].update({"global_pooling": "average", "fully_connected": [512, 128],
-                                                  "fully_connected_normalization": "batch", "method": "simclr",
-                                                  "simclr": {"temperature": 0.2},
-                                                  "barlow_twins": {"off_diagonal_weight": 0.005},
+                                                  "fully_connected_normalization": "none",
                                                   "dino": {"number_prototypes": 4096, "number_local_views": 8,
                                                            "local_view_size": 96,
                                                            "teacher_temperature_warmup_iterations": 30000,
@@ -1063,23 +1062,19 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
 
 
 @pytest.mark.parametrize(argnames=("head_settings", "label_dictionary", "expected_sections"), argvalues=[
-    ({}, {1: 0, 2: 1, 3: 2, 4: 3}, "_PAVG.512.128-PBN_SIMCLR-T0.2"),
-    ({"method": "barlow_twins"}, {1: 0, 2: 1, 3: 2, 4: 3}, "_PAVG.512.128-PBN_BT-OD0.005"),
-    ({"method": "dino", "fully_connected_normalization": "layer"}, {1: 0, 2: 1, 3: 2, 4: 3},
-     "_PAVG.512.128-PLN_DINO-K4096-L8x96"),
-    ({"method": "dino", "fully_connected_normalization": "none",
-      "dino": {"number_prototypes": 65536, "number_local_views": 0, "local_view_size": 128,
+    ({}, {1: 0, 2: 1, 3: 2, 4: 3}, "_PAVG.512.128_DINO-K4096-L8x96"),
+    ({"global_pooling": "max", "fully_connected_normalization": "layer"}, {1: 0, 2: 1, 3: 2, 4: 3},
+     "_PMAX.512.128-PLN_DINO-K4096-L8x96"),
+    ({"dino": {"number_prototypes": 65536, "number_local_views": 0, "local_view_size": 128,
                "teacher_temperature_warmup_iterations": 0, "prototype_freeze_iterations": 5,
                "gram_anchoring": get_gram_anchoring_settings(activated=True, start_iteration=50, weight=1.0)}}, {},
      "_PAVG.512.128_DINO-K65536-L0x128")])
 def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictionary: Dict[Any, int],
                                    expected_sections: str) -> None:
     """
-    Verifies the sections of a self-supervised run: the projection head (pooling, layers and the normalization of its
-    hidden layers), then the method with the setting changing its loss (the temperature of SimCLR, the off-diagonal
-    weight of Barlow Twins, the prototypes and the local views of DINO, its warm-up and freeze iterations and its
-    Gram anchoring, on or off, giving no token), the data augmentation drawing the views and the grouped batches
-    giving no token.
+    Verifies the sections of a self-supervised run: the heads (pooling, layers and the normalization of their hidden
+    layers), then the prototypes and the local views of the DINO method, its warm-up and freeze iterations and its Gram
+    anchoring, on or off, giving no token, nor the data augmentation drawing the views and the grouped batches.
 
     Args:
         head_settings (Dict[str, Any]): The 'ProjectionHead' settings replaced for the test.
@@ -1094,7 +1089,7 @@ def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictiona
     model_configuration["Data"]["grouped_batches"].update({"activated": True, "batch_key": "site"})
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == SELF_SUPERVISED_REFERENCE_RUN_NAME.replace(
-        "_PAVG.512.128-PBN_SIMCLR-T0.2", expected_sections)
+        "_PAVG.512.128_DINO-K4096-L8x96", expected_sections)
 
 
 KEYPOINT_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" /

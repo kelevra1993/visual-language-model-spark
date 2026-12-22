@@ -2,18 +2,18 @@
 Tests of vision_training/models/model_transfer.py: backbones, temporal modules, heads, segmentation decoders, necks and
 region proposal, detection and mask heads of a saved run initialising other models and tasks, backbones and necks of
 other architectures rejected, source runs still holding the fixed settings, frozen backbones and the transfers turned
-off. The heads of the detection tasks only move between runs of the same neck type and channels, with a warning when
-their neck does not come from their checkpoint. The runs adding
-classes after those of their source run are covered too: the class layers of the classification, detection and mask
-heads and of the semantic segmentation grown to the new classes, which keep the random initialisation of the new run,
-the source runs without class names, and the runs holding the source classes at other indices, whose rows land at the
-index of their name, a run lacking a source class being refused. The keypoint head loaded with its keypoint channel
-layers only moves between runs predicting the same keypoints on the same channels, read from the record of the data of
-the source run, and the region proposal, detection and mask heads between runs sharing them by the levels or not
-alike, a source run written before the sharing having one head per level. The classification,
-detection, mask and keypoint heads loaded without their class layers initialise runs of unrelated classes or keypoints,
-only their other layers being transferred, frozen and fine-tuned, and the class layer flags are turned off with the
-transfers.
+off. The backbones of the self-supervised runs trained with the removed methods are still transferred. The heads of the
+detection tasks only move between runs of the same neck type and channels, with a warning when their neck does not come
+from their checkpoint. The runs adding classes after those of their source run are covered too: the class layers of the
+classification, detection and mask heads and of the semantic segmentation grown to the new classes, which keep the
+random initialisation of the new run, the source runs without class names, and the runs holding the source classes at
+other indices, whose rows land at the index of their name, a run lacking a source class being refused. The keypoint
+head loaded with its keypoint channel layers only moves between runs predicting the same keypoints on the same
+channels, read from the record of the data of the source run, and the region proposal, detection and mask heads between
+runs sharing them by the levels or not alike, a source run written before the sharing having one head per level. The
+classification, detection, mask and keypoint heads loaded without their class layers initialise runs of unrelated
+classes or keypoints, only their other layers being transferred, frozen and fine-tuned, and the class layer flags are
+turned off with the transfers.
 """
 
 import copy
@@ -225,6 +225,37 @@ def test_classification_backbone_initialises_a_detector(tmp_path: Path) -> None:
         assert torch.equal(input=detector.backbone.state_dict()[parameter_name], other=parameter_value)
     for parameter_name, parameter_value in detector.detector_heads_dictionary.state_dict().items():
         assert torch.equal(input=parameter_value, other=detector_heads_before[parameter_name])
+
+
+def test_backbone_of_a_run_trained_with_a_removed_method_initialises_a_classifier(tmp_path: Path) -> None:
+    """
+    Verifies that the self-supervised runs trained with SimCLR or Barlow Twins, methods the code no longer trains,
+    still give their backbone to the other tasks: their saved configuration, refused for a training, is read for its
+    'Backbone' section only, and the weights of their projection head are left out.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration, device, dtype = get_classification_model_configuration(output_mode="multi_class")
+    source_model = torch.nn.ModuleDict(modules={
+        "backbone": build_task_model(task="classification", configuration=configuration, seed=0).backbone,
+        "projection_head": torch.nn.Linear(in_features=32, out_features=8)})
+    source_configuration = {section_name: settings for section_name, settings in configuration.items()
+                            if section_name != "ClassificationHead"}
+    source_configuration["ProjectionHead"] = {"global_pooling": "average", "fully_connected": [8],
+                                              "fully_connected_normalization": "none", "method": "simclr",
+                                              "simclr": {"temperature": 0.2},
+                                              "barlow_twins": {"off_diagonal_weight": 0.005}}
+    source_configuration["Optimization"] = {"exponential_moving_average": {"activated": False, "decay": 0.9998}}
+    write_source_run(run_folder=tmp_path / "simclr_run", configuration=source_configuration, model=source_model)
+
+    classifier = build_task_model(task="classification", configuration=configuration, seed=1)
+    load_pretrained_component(
+        component=classifier.backbone, section_name="Backbone", device=device,
+        model_configuration=point_to_source_run(configuration=configuration, section_name="Backbone",
+                                                source_folder=tmp_path / "simclr_run"))
+    for tensor_name, tensor_value in source_model["backbone"].state_dict().items():
+        assert torch.equal(input=classifier.backbone.state_dict()[tensor_name], other=tensor_value), tensor_name
 
 
 def test_different_architectures_are_rejected(tmp_path: Path) -> None:

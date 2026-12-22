@@ -1,27 +1,15 @@
 """
-Losses of the self-supervised task, comparing what the model gives for the random views of every image of a batch:
-InfoNCE (SimCLR), where every view must find the view of its own image among all the views of the batch, Barlow
-Twins, where the cross-correlation of the embedding features of both views must be the identity, and DINO, where a
-student must give every view the prototype distribution a teacher, the moving average of its weights, gives to the
-global views (DINO loss on the image tokens, iBOT loss on the hidden patch tokens, KoLeo regularizer, with the
-Sinkhorn-Knopp targets of the teacher), then the Gram anchoring of DINOv3 on the patch similarities. The losses of
-SimCLR and Barlow Twins come with the batch metrics tracked by the trainer, and the standard deviation of the
-normalized embeddings watches the collapse of every method. Computed in float32, outside the bfloat16 autocast of
-mixed precision. The cross-correlation of Barlow Twins is also the correlation matrix of the decorrelation loss of the
-image classifier.
+Losses of the self-supervised task, the DINO method: a student must give every random view of an image the prototype
+distribution a teacher, the moving average of its weights, gives to the global views (DINO loss on the image tokens,
+iBOT loss on the hidden patch tokens, KoLeo regularizer, with the Sinkhorn-Knopp targets of the teacher), then the
+Gram anchoring of DINOv3 on the patch similarities. The standard deviation of the normalized embeddings watches the
+collapse, on the image tokens of a training batch and on the representations of the test images. Computed in float32,
+outside the bfloat16 autocast of mixed precision, for the self-supervised model and its trainer.
 """
 
 import torch
 
 from torch.nn import functional as torch_functional
-from typing import Dict
-
-# Self-supervised methods of 'ProjectionHead.method'
-SELF_SUPERVISED_METHODS = ["simclr", "barlow_twins", "dino"]
-
-# Small value added to the variance of every feature before the normalization of compute_feature_cross_correlation
-# (Barlow Twins and the decorrelation loss of the image classifier), so that a constant feature does not divide by zero
-BARLOW_TWINS_NORMALIZATION_EPSILON = 1e-5
 
 # Temperature dividing the prototype scores of the student of the DINO method (student_temp of DINOv2)
 DINO_STUDENT_TEMPERATURE = 0.1
@@ -33,135 +21,17 @@ SINKHORN_KNOPP_ITERATIONS = 3
 KOLEO_EPSILON = 1e-8
 
 
-def compute_info_nce_loss(first_embeddings: torch.Tensor, second_embeddings: torch.Tensor,
-                          temperature: float) -> Dict[str, torch.Tensor]:
-    """
-    Computes the InfoNCE loss of SimCLR on the embeddings of the two views of a batch of N images, the loss pulling
-    the views of the same image together and pushing the views of different images apart. The 2N embeddings are L2
-    normalized and compared by cosine similarity, divided by the temperature: every view i is a classification among
-    the 2N - 1 other views (its own similarity being masked), whose right answer is the other view of its image, at
-    index i + N for a first view and i - N for a second view. The cross-entropy of these 2N classifications is the
-    loss, log(2N - 1) for random embeddings. The share of views whose most similar view is their partner is tracked
-    as the positive pair accuracy.
-
-    Args:
-        first_embeddings (torch.Tensor): The [N, D] embeddings of the first views.
-        second_embeddings (torch.Tensor): The [N, D] embeddings of the second views, in the order of the first ones.
-        temperature (float): The temperature dividing the cosine similarities, e.g. 0.1.
-
-    Returns:
-        Dict[str, torch.Tensor]: The scalar 'info_nce_loss', and the 'positive_pair_accuracy' without gradient.
-    """
-    with torch.autocast(device_type=first_embeddings.device.type, enabled=False):
-        number_images = first_embeddings.shape[0]
-
-        # Cosine similarity of every pair of the 2N views, divided by the temperature
-        embeddings = torch_functional.normalize(input=torch.cat(tensors=[first_embeddings, second_embeddings],
-                                                                dim=0).float(), dim=1)
-        similarity_logits = embeddings @ embeddings.T / temperature
-
-        # A view never chooses itself: its own similarity is masked out of its classification
-        self_similarity_mask = torch.eye(n=2 * number_images, dtype=torch.bool, device=embeddings.device)
-        similarity_logits = similarity_logits.masked_fill(mask=self_similarity_mask, value=float("-inf"))
-
-        # The partner of the first view i is the second view at i + N, and the partner of the second view i + N is
-        # the first view at i
-        view_indices = torch.arange(end=number_images, device=embeddings.device)
-        partner_indices = torch.cat(tensors=[view_indices + number_images, view_indices], dim=0)
-        info_nce_loss = torch_functional.cross_entropy(input=similarity_logits, target=partner_indices)
-
-        # Share of the views whose most similar view is their partner
-        with torch.no_grad():
-            positive_pair_accuracy = (similarity_logits.argmax(dim=1) == partner_indices).float().mean()
-    return {"info_nce_loss": info_nce_loss, "positive_pair_accuracy": positive_pair_accuracy}
-
-
-def compute_feature_cross_correlation(first_embeddings: torch.Tensor, second_embeddings: torch.Tensor) -> torch.Tensor:
-    """
-    Computes the [D, D] cross-correlation of the features of two batches of N vectors, in float32 outside the bfloat16
-    autocast: every feature is normalized over the batch (zero mean, unit variance), then the normalized features of
-    the first batch are multiplied with those of the second one and averaged over the batch. It is the matrix of
-    Barlow Twins, comparing the embeddings of the two views of every image, and, given the same features twice, the
-    correlation matrix of the decorrelation loss of the image classifier (compute_decorrelation_loss), whose diagonal
-    is then 1 for every feature that varies over the batch.
-
-    Args:
-        first_embeddings (torch.Tensor): The [N, D] first vectors, e.g. the embeddings of the first views.
-        second_embeddings (torch.Tensor): The [N, D] second vectors, in the order of the first ones.
-
-    Returns:
-        torch.Tensor: The [D, D] float32 cross-correlation, the correlation of feature i of the first vectors with
-            feature j of the second ones at row i and column j.
-    """
-    with torch.autocast(device_type=first_embeddings.device.type, enabled=False):
-        number_images = first_embeddings.shape[0]
-
-        # Every feature normalized over the vectors of the batch
-        normalized_views = []
-        for view_embeddings in [first_embeddings.float(), second_embeddings.float()]:
-            feature_means = view_embeddings.mean(dim=0, keepdim=True)
-            feature_variances = view_embeddings.var(dim=0, unbiased=False, keepdim=True)
-            normalized_views.append((view_embeddings - feature_means) /
-                                    torch.sqrt(input=feature_variances + BARLOW_TWINS_NORMALIZATION_EPSILON))
-
-        # Cross-correlation of the features of the first vectors with those of the second vectors
-        return normalized_views[0].T @ normalized_views[1] / number_images
-
-
-def compute_barlow_twins_loss(first_embeddings: torch.Tensor, second_embeddings: torch.Tensor,
-                              off_diagonal_weight: float) -> Dict[str, torch.Tensor]:
-    """
-    Computes the Barlow Twins loss on the embeddings of the two views of a batch of N images. Every embedding feature
-    is normalized over the batch (zero mean, unit variance), then the [D, D] cross-correlation of the features of the
-    first views with those of the second views is computed. Its diagonal is pushed to 1, so that every feature takes
-    the same value on both views of an image (invariance), and its off-diagonal terms to 0, weighted by the
-    off-diagonal weight, so that the features carry different information (redundancy reduction), which also prevents
-    the collapse to a constant embedding. The mean diagonal and the mean absolute off-diagonal correlations are tracked.
-
-    Args:
-        first_embeddings (torch.Tensor): The [N, D] embeddings of the first views.
-        second_embeddings (torch.Tensor): The [N, D] embeddings of the second views, in the order of the first ones.
-        off_diagonal_weight (float): The weight of the off-diagonal terms against the diagonal ones, e.g. 0.005.
-
-    Returns:
-        Dict[str, torch.Tensor]: The scalar 'barlow_twins_loss', and the 'cross_correlation_diagonal' and
-            'cross_correlation_off_diagonal' without gradient.
-    """
-    with torch.autocast(device_type=first_embeddings.device.type, enabled=False):
-        embedding_dimension = first_embeddings.shape[1]
-
-        # Cross-correlation of the features of the first views with those of the second views, every feature
-        # normalized over the views of the batch
-        cross_correlation = compute_feature_cross_correlation(first_embeddings=first_embeddings,
-                                                              second_embeddings=second_embeddings)
-        diagonal = torch.diagonal(input=cross_correlation)
-        off_diagonal = cross_correlation - torch.diag_embed(input=diagonal)
-
-        # Invariance term on the diagonal, redundancy reduction term off the diagonal
-        invariance_term = (diagonal - 1.0).pow(exponent=2).sum()
-        redundancy_term = off_diagonal.pow(exponent=2).sum()
-        barlow_twins_loss = invariance_term + off_diagonal_weight * redundancy_term
-
-        # Mean correlation of every feature with itself, and mean absolute correlation of two different features
-        with torch.no_grad():
-            number_off_diagonal_terms = max(embedding_dimension * (embedding_dimension - 1), 1)
-            cross_correlation_diagonal = diagonal.mean()
-            cross_correlation_off_diagonal = off_diagonal.abs().sum() / number_off_diagonal_terms
-    return {"barlow_twins_loss": barlow_twins_loss, "cross_correlation_diagonal": cross_correlation_diagonal,
-            "cross_correlation_off_diagonal": cross_correlation_off_diagonal}
-
-
 def compute_embedding_standard_deviation(embeddings: torch.Tensor) -> torch.Tensor:
     """
     Measures how spread the embeddings of a batch are, the warning sign of a collapse of the self-supervised training:
     the standard deviation over the batch of every feature of the L2 normalized embeddings, averaged over the features
     and multiplied by the square root of the dimension D. Embeddings spread over the whole sphere give about 1, and
-    collapsed embeddings, all equal whatever the image, give 0. The trainer also measures the representations of the
-    test images with it, which are not negative after the ReLU and the pooling of the backbone: spread over their part
-    of the sphere, they stay well below 1 (about 0.5 to 0.7), only the trend and the fall to 0 telling a collapse.
+    collapsed embeddings, all equal whatever the image, give 0. The model measures the image tokens of the first views
+    of a batch with it, and the trainer the representations of the test images: they need not reach 1, only the trend
+    and the fall to 0 telling a collapse.
 
     Args:
-        embeddings (torch.Tensor): The [N, D] embeddings of a batch, or the [N, F] representations of the test images.
+        embeddings (torch.Tensor): The [N, D] image tokens of a batch, or representations of the test images.
 
     Returns:
         torch.Tensor: The scalar standard deviation, without gradient.

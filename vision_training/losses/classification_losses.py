@@ -13,7 +13,10 @@ import torch
 from typing import Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
-from vision_training.losses.self_supervised_losses import compute_feature_cross_correlation
+
+# Small value added to the variance of every feature before the normalization of compute_feature_correlation, so that a
+# constant feature does not divide by zero
+FEATURE_NORMALIZATION_EPSILON = 1e-5
 
 
 def compute_weighted_cross_entropy(class_logits: torch.Tensor, labels: torch.Tensor, label_smoothing: float,
@@ -121,17 +124,40 @@ def compute_classification_loss(class_logits: torch.Tensor, labels: torch.Tensor
                                                                 weight=target_weights)
 
 
+def compute_feature_correlation(features: torch.Tensor) -> torch.Tensor:
+    """
+    Computes the [D, D] correlation matrix of the features of a batch of N vectors, read by the decorrelation loss of
+    the image classifier (compute_decorrelation_loss), in float32 outside the bfloat16 autocast: every feature is
+    normalized over the batch (zero mean, unit variance), then the normalized features are multiplied with each other
+    and averaged over the batch. The diagonal is 1 for every feature that varies over the batch.
+
+    Args:
+        features (torch.Tensor): The [N, D] vectors, e.g. the hidden features of the images of a batch.
+
+    Returns:
+        torch.Tensor: The [D, D] float32 correlations, that of feature i with feature j at row i and column j.
+    """
+    with torch.autocast(device_type=features.device.type, enabled=False):
+        # Every feature normalized over the vectors of the batch
+        features = features.float()
+        feature_means = features.mean(dim=0, keepdim=True)
+        feature_variances = features.var(dim=0, unbiased=False, keepdim=True)
+        normalized_features = (features - feature_means) / torch.sqrt(
+            input=feature_variances + FEATURE_NORMALIZATION_EPSILON)
+        return normalized_features.T @ normalized_features / features.shape[0]
+
+
 def compute_decorrelation_loss(hidden_features: torch.Tensor, weight: float) -> Dict[str, torch.Tensor]:
     """
     Computes the decorrelation loss the image classifier adds to its classification loss
     ('ClassificationHead.decorrelation'), so that the units of one hidden layer of its head carry different
     information: every feature is normalized over the batch, and the squared off-diagonal terms of their [D, D]
-    correlation matrix are summed and multiplied by the weight. It is the redundancy reduction term of Barlow Twins
-    without its invariance term, which needs two views of every image (the DeCov penalty of Cogswell et al., 2016).
-    The correlation matrix of N images has a rank of at most N - 1, so the sum keeps a floor with more features than
-    images, and the sampling noise alone gives about D(D - 1) / (N - 1). A feature whose variance over the batch is far
-    below the epsilon of the normalization (1e-5) counts as constant, with correlations near 0. The mean absolute
-    off-diagonal correlation is tracked by the classification trainer.
+    correlation matrix (compute_feature_correlation) are summed and multiplied by the weight, as the DeCov penalty of
+    Cogswell et al. (2016) does with the covariances. The correlation matrix of N images has a rank of at most N - 1,
+    so the sum keeps a floor with more features than images, and the sampling noise alone gives about
+    D(D - 1) / (N - 1). A feature whose variance over the batch is far below FEATURE_NORMALIZATION_EPSILON counts as
+    constant, with correlations near 0. The mean absolute off-diagonal correlation is tracked by the classification
+    trainer.
 
     Args:
         hidden_features (torch.Tensor): The [N, D] features of the decorrelated hidden layer, before its ReLU.
@@ -144,9 +170,8 @@ def compute_decorrelation_loss(hidden_features: torch.Tensor, weight: float) -> 
     with torch.autocast(device_type=hidden_features.device.type, enabled=False):
         feature_dimension = hidden_features.shape[1]
 
-        # Correlation of every pair of features over the batch, the same features being given as both views
-        correlation = compute_feature_cross_correlation(first_embeddings=hidden_features,
-                                                        second_embeddings=hidden_features)
+        # Correlation of every pair of features over the batch, without the one of a feature with itself
+        correlation = compute_feature_correlation(features=hidden_features)
         off_diagonal = correlation - torch.diag_embed(input=torch.diagonal(input=correlation))
         decorrelation_loss = weight * off_diagonal.pow(exponent=2).sum()
 

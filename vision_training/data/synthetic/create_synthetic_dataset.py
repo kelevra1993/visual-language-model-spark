@@ -469,7 +469,8 @@ TASK_SPLIT_SIZES = {"object_detection": {"train": 512000, "validation": 50000, "
 # Folder of the synthetic dataset of every task under the DATA_ROOT of .env, the folder its synthetic configurations
 # read (classification and self_supervised/configuration_synthetic_shapes.yaml share the classification one, object
 # detection and instance segmentation the instance segmentation one), where --output_folder defaults to and --task all
-# writes. The 1024 pixel object detection dataset of the detection benchmark has none: its folder is always given
+# writes. The 1024 pixel object detection dataset of the detection benchmark and the counted shapes of the
+# self-supervised task, which no configuration reads, have none: their folder is always given
 TASK_DEFAULT_SUBFOLDERS = {"classification": "classifier_data/synthetic_shapes",
                            "multi_label_classification": "classifier_data/synthetic_counted_shapes",
                            "instance_segmentation": "instance_segmentation_data/synthetic_shapes",
@@ -478,8 +479,7 @@ TASK_DEFAULT_SUBFOLDERS = {"classification": "classifier_data/synthetic_shapes",
                            "sequence_classification": "sequence_data/synthetic_moving_shapes",
                            "sequence_labelling": "sequence_data/synthetic_changing_shapes",
                            "sequence_comparison": "sequence_data/synthetic_object_loss_pairs",
-                           "frame_selection": "sequence_data/synthetic_selected_shapes",
-                           "self_supervised": "self_supervised_data/synthetic_counted_shapes"}
+                           "frame_selection": "sequence_data/synthetic_selected_shapes"}
 
 # Value of --task generating the dataset of every task of TASK_DEFAULT_SUBFOLDERS, and the split sizes of --quick, a
 # first dataset of every task generated within minutes to check an installation, --split_sizes taking precedence
@@ -3850,8 +3850,8 @@ def find_default_output_folder(task: str, environment: Optional[Dict[str, str]])
         Path: The root folder of the dataset.
 
     Raises:
-        ValueError: If the task has no default folder (the object detection benchmark dataset), if there is no '.env',
-            or if its DATA_ROOT is missing, empty or not an absolute path.
+        ValueError: If the task has no default folder (the object detection benchmark dataset, the self-supervised
+            counted shapes), if there is no '.env', or if its DATA_ROOT is missing, empty or not an absolute path.
     """
     if task not in TASK_DEFAULT_SUBFOLDERS:
         raise ValueError(f"the {task} dataset has no default folder: give --output_folder")

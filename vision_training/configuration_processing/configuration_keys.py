@@ -166,12 +166,11 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     **{f"Selection.{key_name}": ("frame_selection",) for key_name in [
         "decoding", "frames_per_class", "selection_loss_weight", "unselected_category"]},
 
-    # Projection head of the self-supervised task
+    # Prototype heads of the self-supervised task
     **{f"ProjectionHead.{key_name}": ("self_supervised",) for key_name in [
-        "method", "global_pooling", "fully_connected", "fully_connected_normalization", "simclr.temperature",
-        "barlow_twins.off_diagonal_weight", "dino.number_prototypes", "dino.number_local_views",
-        "dino.local_view_size", "dino.teacher_temperature_warmup_iterations", "dino.prototype_freeze_iterations",
-        "dino.gram_anchoring.activated", "dino.gram_anchoring.start_iteration",
+        "global_pooling", "fully_connected", "fully_connected_normalization", "dino.number_prototypes",
+        "dino.number_local_views", "dino.local_view_size", "dino.teacher_temperature_warmup_iterations",
+        "dino.prototype_freeze_iterations", "dino.gram_anchoring.activated", "dino.gram_anchoring.start_iteration",
         "dino.gram_anchoring.teacher_iteration", "dino.gram_anchoring.weight",
         "dino.gram_anchoring.local_loss_weight", "dino.gram_anchoring.update_interval",
         "dino.gram_anchoring.maximum_updates", "dino.gram_anchoring.teacher_resolution_factor"]},

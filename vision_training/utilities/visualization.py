@@ -616,13 +616,13 @@ def view_input_data(windows: List[ViewerWindow], viewer_name: str = INPUT_VIEWER
     Displays preprocessed input images with their ground truth boxes, one window per image, each next to a black
     information panel, so the user can check exactly what is fed to the neural network and how it was augmented.
 
-    It is the 'view_input_images' diagnosis mode of the trainers (a Training and a Validation window, or the two views
-    of the self-supervised task), whose windows the task trainers build (build_input_windows): the object detection
-    trainer draws the boxes, and every trainer writes in the panels the target of the sample (its class, its
+    It is the 'view_input_images' diagnosis mode of the trainers (a Training and a Validation window, or the views of
+    an image for the self-supervised task), whose windows the task trainers build (build_input_windows): the object
+    detection trainer draws the boxes, and every trainer writes in the panels the target of the sample (its class, its
     objects...) and, for the training sample, the augmentations drawn for it with their values. The detection tasks
-    also show the training targets of their training images through it ('view_training_targets'), drawn beforehand
-    into the image of a single window. The windows are centred on the screen. Execution halts until the user presses
-    SPACE (next image) or ENTER (stop viewing).
+    also show the training targets of their training images through it ('view_training_targets'), drawn beforehand into
+    the image of a single window. The windows are centred on the screen. Execution halts until the user presses SPACE
+    (next image) or ENTER (stop viewing).
 
     Args:
         windows (List[ViewerWindow]): The windows to show, side by side in their order, their titles naming them.
@@ -641,9 +641,9 @@ def view_input_data(windows: List[ViewerWindow], viewer_name: str = INPUT_VIEWER
 def join_viewer_windows(window_images: List[np.ndarray]) -> np.ndarray:
     """
     Places the windows of one sample side by side in a single image, for the input samples written at the start of
-    every training launch (trainers/input_samples.py): one window for most tasks, the two views of the self-supervised
-    task next to each other as the input viewer shows them, separated by a gray band as wide as the space between
-    two windows of the viewer, the shorter windows padded with black at the bottom.
+    every training launch (trainers/input_samples.py): one window for most tasks, the views of the self-supervised task
+    next to each other as the input viewer shows them, separated by a gray band as wide as the space between two
+    windows of the viewer, the shorter windows padded with black at the bottom.
 
     Args:
         window_images (List[np.ndarray]): The [H, W, 3] uint8 BGR windows built by build_viewer_window, in order.

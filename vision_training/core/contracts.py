@@ -143,7 +143,7 @@ class ClassificationBatch(TypedDict):
 class SelfSupervisedBatch(TypedDict):
     """
     Batch of the self-supervised task, on the device and in the precision of the model: [B, 3, H, W] images, from
-    which the trainer draws the two random views of every image, and one int64 class index per image ([B]), used by
+    which the trainer draws the random views of every image, and one int64 class index per image ([B]), used by
     the k-nearest neighbour evaluation only, IGNORED_LABEL_INDEX for the unlabelled images, with the [B, 4] float32
     window [left, top, right, bottom] of every image in the input, kept on the CPU, inside which the views crop.
     """

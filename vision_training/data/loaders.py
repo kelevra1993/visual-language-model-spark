@@ -347,9 +347,9 @@ def get_classification_dataloaders(experiment_configuration: Dict[str, Any], mod
     'labels.json' manifest of every split with the Native loader (OpenCV decoding and CPU resizing). The
     self-supervised task reads the same layout: every image is kept, labelled or not, the labels of the test images
     only serving its k-nearest neighbour evaluation, and the training and validation loaders leave out the last
-    incomplete batch of every pass, since its losses compare the views of the images of a batch with each other (a
-    batch of a single image would give a loss without gradient). With 'Data.grouped_batches' on, their batches gather
-    blocks of images sharing an attribute of their "groups" (GroupedBatchSampler), the hard negatives of each other.
+    incomplete batch of every pass, since the targets of the teacher and the KoLeo loss compare the images of a batch
+    with each other. With 'Data.grouped_batches' on, their batches gather
+    blocks of images sharing an attribute of their "groups" (GroupedBatchSampler).
     Once every split is built, the samples without a single mapped category of the splits, then the keys and batches
     of their grouped batches, are printed in one block each, one line per split and key. The classifier leaves out the
     last incomplete training batch when its training needs batch statistics or a decorrelation loss over full batches

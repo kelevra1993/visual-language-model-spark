@@ -3,7 +3,7 @@ Tests of the input samples written at the start of every training launch (BaseTr
 vision_training/trainers/base_trainer.py and vision_training/trainers/input_samples.py): the object detection,
 classification, sequence classification and self-supervised trainers draw the first 10 samples of every split by
 identifier, as the input viewer draws them, into 'Input_Samples/<split>/sample_<position>.png' with their record
-samples.json (the boxes of the detection, the training samples augmented on the device of the model, the two views of
+samples.json (the boxes of the detection, the training samples augmented on the device of the model, the views of
 the self-supervised task, the same validation and test images at every launch, the random states of the training left
 as they were). On the dummy task, a training without validation loader writes no Validation folder and says so, a
 resumed run keeps its folder when its configuration and data are unchanged and archives it as
@@ -44,6 +44,10 @@ SPLIT_FOLDER_NAMES = {"Training": "train", "Validation": "validation", "Test": "
 # Key naming every sample in its source description (describe_sample of its dataset), by task
 SOURCE_KEYS = {"object_detection": "image", "classification": "sample", "sequence_classification": "sequence",
                "self_supervised": "sample"}
+
+# Windows of a training or validation image of the self-supervised smoke run, by title, with the width of their view:
+# the two global views at the image size, then the two local views at theirs
+VIEW_WINDOW_WIDTHS = {"Global View 1": 64, "Global View 2": 64, "Local View 1 Of 2": 32, "Local View 2 Of 2": 32}
 
 
 def build_task_trainer(temporary_directory: Path, task_name: str) -> BaseTrainer:
@@ -194,10 +198,14 @@ def test_input_samples_of_every_task_family(tmp_path: Path, task_name: str, caps
                                                                 for position in range(NUMBER_INPUT_SAMPLES)]
         assert all(sample["image_size"] == [image_size, image_size] for sample in split_records)
 
-        # Every sample drawn as its viewer windows: one window, or the two views side by side
-        window_titles = ["View 1", "View 2"] if task_name == "self_supervised" and augmented else [split_name]
+        # Every sample drawn as its viewer windows: one window, or the global then the local views side by side, each
+        # at its own size
         display_width = FRAME_GRID_DISPLAY_SIZE if task_name == "sequence_classification" else image_size
-        expected_width = len(window_titles) * (display_width + GRID_GAP + INFORMATION_PANEL_WIDTH) + \
+        window_widths = VIEW_WINDOW_WIDTHS if task_name == "self_supervised" and augmented else {
+            split_name: display_width}
+        window_titles = list(window_widths)
+        expected_width = sum(window_width + GRID_GAP + INFORMATION_PANEL_WIDTH
+                             for window_width in window_widths.values()) + \
             (len(window_titles) - 1) * VIEWER_WINDOW_SPACING
         for sample in split_records:
             assert list(sample["augmentations"]) == window_titles
@@ -252,11 +260,11 @@ def test_validation_and_test_samples_are_the_same_at_every_launch(tmp_path: Path
         if file_name.startswith(("Validation/", "Test/"))}
 
 
-def test_self_supervised_viewer_shows_the_two_views_of_a_training_image(tmp_path: Path) -> None:
+def test_self_supervised_viewer_shows_the_views_of_a_training_image(tmp_path: Path) -> None:
     """
     Verifies the input viewer of the self-supervised task, which shares the windows of its input samples: the views
-    drawn for a whole training batch on the CPU (augment_input_batch) are shown as two windows, "View 1" and "View 2",
-    for one image of the batch, the validation image being left out.
+    drawn for a whole training batch on the CPU (augment_input_batch) are shown as one window per view, the two global
+    views then the two local ones, for one image of the batch, the validation image being left out.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -270,7 +278,7 @@ def test_self_supervised_viewer_shows_the_two_views_of_a_training_image(tmp_path
         assert trainer.show_input_samples(training_batch=viewed_batch, validation_batch=training_batch,
                                           sample_index=0) is False
     shown_windows = view_mock.call_args.kwargs["windows"]
-    assert [window.title for window in shown_windows] == ["View 1", "View 2"]
+    assert [window.title for window in shown_windows] == list(VIEW_WINDOW_WIDTHS)
     assert all(torch.equal(input=window.image, other=view[0])
                for window, view in zip(shown_windows, viewed_batch["views"]))
 

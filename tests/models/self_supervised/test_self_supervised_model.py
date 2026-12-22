@@ -1,11 +1,10 @@
 """
 Tests of the model of the self-supervised task, SelfSupervisedModel of
 vision_training/models/self_supervised/self_supervised_model.py, and of InferenceEncoder, its exported version: the
-sizes of the flattened representations and of the embeddings, the loss and batch metrics of Barlow Twins with second
-views, and the L2 normalized representations of the encoder, which holds the backbone and the pooling only, the
-projection head staying out of its exports. For the DINO method: its two prototype heads and its mask token in place
-of the projection head, the targets of the teacher, the losses of the student reaching every parameter, the hidden
-positions seen by the teacher only, the Gram loss, and the refused settings.
+L2 normalized representations of the encoder, which holds the backbone and the pooling only, the heads staying out of
+its exports, the two prototype heads and the mask token of the DINO method, the targets of the teacher, the losses of
+the student reaching every parameter, the hidden positions seen by the teacher only, the Gram loss, and the refused
+settings.
 """
 
 import copy
@@ -18,12 +17,6 @@ from vision_training.data.token_masks import draw_token_masks
 from vision_training.models.self_supervised.inference_encoder import InferenceEncoder
 from vision_training.models.self_supervised.self_supervised_model import SelfSupervisedModel
 from tests.fixtures.configuration_fixtures import get_self_supervised_model_configuration
-
-# Keys of the loss and of the batch metrics returned by the model with second views, for each method
-METHOD_OUTPUT_KEYS = {"simclr": ["embeddings", "info_nce_loss", "positive_pair_accuracy",
-                                 "embedding_standard_deviation"],
-                      "barlow_twins": ["embeddings", "barlow_twins_loss", "cross_correlation_diagonal",
-                                       "cross_correlation_off_diagonal", "embedding_standard_deviation"]}
 
 
 def create_test_images(number_images: int) -> torch.Tensor:
@@ -40,62 +33,17 @@ def create_test_images(number_images: int) -> torch.Tensor:
     return torch.rand(size=(number_images, 3, 64, 64), generator=generator) * 255.0
 
 
-@pytest.mark.parametrize(argnames=("global_pooling", "representation_size"), argvalues=[("flatten", 32 * 8 * 8)])
-def test_model_gives_representations_and_embeddings(global_pooling: str, representation_size: int) -> None:
-    """
-    Verifies the outputs of the model without second views, as in the evaluation: the representation of every image
-    (the 32 x 8 x 8 values of the final feature map flattened) and its embedding of 8.
-
-    Args:
-        global_pooling (str): The reduction of the final feature map.
-        representation_size (int): The expected size of the representations.
-    """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="simclr",
-                                                                           global_pooling=global_pooling)
-    model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
-    assert model.representation_size == representation_size
-    with torch.no_grad():
-        outputs = model(input_tensor=create_test_images(number_images=3))
-    assert sorted(outputs) == ["embeddings", "representations"]
-    assert outputs["representations"].shape == (3, representation_size) and outputs["embeddings"].shape == (3, 8)
-
-
-@pytest.mark.parametrize(argnames="method", argvalues=["barlow_twins"])
-def test_model_computes_the_loss_of_its_method(method: str) -> None:
-    """
-    Verifies the outputs of the model with second views, as in training and validation: the embeddings of the first
-    views, the loss of the method and its batch metrics, the loss training every parameter of the backbone and the
-    projection head.
-
-    Args:
-        method (str): The self-supervised method.
-    """
-    configuration, device, dtype = get_self_supervised_model_configuration(method=method, global_pooling="average")
-    model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).train()
-    images = create_test_images(number_images=4)
-    outputs = model(input_tensor=images, second_view_tensor=images.flip(dims=(3,)))
-    assert sorted(outputs) == sorted(METHOD_OUTPUT_KEYS[method])
-    assert outputs["embeddings"].shape == (4, 8)
-
-    # The loss reaches the backbone and the projection head
-    loss_key = "info_nce_loss" if method == "simclr" else "barlow_twins_loss"
-    outputs[loss_key].backward()
-    assert all(parameter.grad is not None for parameter in model.parameters() if parameter.requires_grad)
-
-
-@pytest.mark.parametrize(argnames="global_pooling", argvalues=["average", "flatten"])
+@pytest.mark.parametrize(argnames="global_pooling", argvalues=["average", "max"])
 def test_inference_encoder_gives_the_normalized_representations(global_pooling: str) -> None:
     """
-    Verifies that the exported encoder returns the L2 normalized representations of the model, the pooled (or
-    flattened) final feature map before the projection head, the vectors compared by the k-nearest neighbour
-    evaluation, and that it holds the weights of the backbone only, so that its exports leave out the projection head
-    used by the training loss.
+    Verifies that the exported encoder returns the L2 normalized representations of the model, the pooled final feature
+    map before the heads, the vectors compared by the k-nearest neighbour evaluation, and that it holds the weights of
+    the backbone only, so that its exports leave out the heads used by the training losses.
 
     Args:
-        global_pooling (str): The reduction of the final feature map, "average" or "flatten".
+        global_pooling (str): The reduction of the final feature map, "average" or "max".
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="simclr",
-                                                                           global_pooling=global_pooling)
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling=global_pooling)
     model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
     encoder = InferenceEncoder(model=model).eval()
     images = create_test_images(number_images=3)
@@ -103,12 +51,12 @@ def test_inference_encoder_gives_the_normalized_representations(global_pooling: 
         encoded_images = encoder(images=images)
         expected_representations = torch_functional.normalize(input=model(input_tensor=images)["representations"],
                                                               dim=1)
-    assert encoder.representation_size == model.representation_size
-    assert encoded_images.shape == (3, 32 if global_pooling == "average" else model.representation_size)
+    assert encoder.representation_size == model.representation_size == 32
+    assert encoded_images.shape == (3, 32)
     assert torch.allclose(input=encoded_images, other=expected_representations)
     assert torch.allclose(input=encoded_images.norm(dim=1), other=torch.ones(size=(3,)))
 
-    # The weights of the encoder are those of the backbone, without the projection head
+    # The weights of the encoder are those of the backbone, without the heads nor the mask token
     assert set(encoder.state_dict()) == {f"backbone.{tensor_name}" for tensor_name in model.backbone.state_dict()}
 
 
@@ -120,7 +68,7 @@ def build_dino_model() -> SelfSupervisedModel:
     Returns:
         SelfSupervisedModel: The model, in training mode.
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="dino", global_pooling="average")
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average")
     torch.manual_seed(seed=0)
     return SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).train()
 
@@ -148,14 +96,13 @@ def create_dino_batch(number_images: int) -> tuple:
 
 def test_dino_model_builds_prototype_heads_and_a_mask_token() -> None:
     """
-    Verifies the parts of the DINO model: no projection head, a DINO head and an iBOT head of 24 prototypes on the 32
-    channels of the final map, a mask token of the 32 channels of the first attention block starting at zero, the
-    representations alone without second views, and an error for second views, whose losses need the teacher.
+    Verifies the parts of the model: a DINO head and an iBOT head of 24 prototypes on the 32 channels of the final map,
+    a mask token of the 32 channels of the first attention block starting at zero, and the representations alone as
+    the outputs of its forward pass.
     """
     model = build_dino_model()
     images = create_test_images(number_images=3)
 
-    assert model.projection_head is None
     assert model.dino_head.input_features == 32 and model.ibot_head.input_features == 32
     assert model.dino_head.number_prototypes == 24 and model.ibot_head.number_prototypes == 24
     assert model.mask_token.shape == (32,) and float(model.mask_token.detach().abs().sum()) == 0.0
@@ -164,8 +111,6 @@ def test_dino_model_builds_prototype_heads_and_a_mask_token() -> None:
     with torch.no_grad():
         outputs = model.eval()(input_tensor=images)
     assert list(outputs) == ["representations"] and outputs["representations"].shape == (3, 32)
-    with pytest.raises(ValueError, match="compute_teacher_targets"):
-        model(input_tensor=images, second_view_tensor=images)
 
 
 def test_dino_teacher_gives_targets_for_both_views_and_the_hidden_positions() -> None:
@@ -321,11 +266,11 @@ def test_dino_model_refuses_a_flattened_map_and_a_backbone_without_attention() -
     Verifies the settings the DINO method refuses: a flattened final feature map, whose size changes between the
     global and the local views, and a backbone without attention blocks, which has no place for the mask token.
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="dino", global_pooling="flatten")
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="flatten")
     with pytest.raises(ValueError, match="flatten"):
         SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype)
 
-    configuration, device, dtype = get_self_supervised_model_configuration(method="dino", global_pooling="average")
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average")
     configuration["Backbone"]["modules"]["attention_starting_block"] = None
     with pytest.raises(ValueError, match="attention_starting_block"):
         SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype)

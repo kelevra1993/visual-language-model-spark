@@ -45,10 +45,6 @@ FUSION_TYPE_CODES = {"concatenation": "FCAT", "difference": "FDIF", "cross_atten
 # or all its values flattened
 GLOBAL_POOLING_CODES = {"average": "AVG", "max": "MAX", "flatten": "FLAT"}
 
-# Run name code of every method of the self-supervised task, followed by its setting: the temperature of SimCLR
-# (T<temperature>) or the off-diagonal weight of Barlow Twins (OD<weight>)
-SELF_SUPERVISED_METHOD_CODES = {"simclr": "SIMCLR", "barlow_twins": "BT", "dino": "DINO"}
-
 # Run name code of every upsampling of the segmentation decoder levels and of the mask heads (prefixed with M): a
 # transposed convolution, or a bilinear upsampling followed by a convolution
 UPSAMPLING_CODES = {"transposed": "UTC", "bilinear": "UBL"}
@@ -674,14 +670,12 @@ def build_segmentation_sections(model_configuration: Dict[str, Any]) -> List[Lis
 
 def build_self_supervised_sections(model_configuration: Dict[str, Any]) -> List[List[str]]:
     """
-    Builds the sections of the run name specific to the self-supervised task: the projection head
-    P<global pooling AVG, MAX or FLAT>.<layer sizes, the embedding size last>, PBN or PLN when its hidden layers are
-    batch or layer normalized, then the method with its setting, SIMCLR-T<temperature>, BT-OD<off-diagonal weight> or
-    DINO-K<prototypes>-L<local views>x<local view size>, e.g. 'PAVG.2048.128-PBN_SIMCLR-T0.1',
-    'PAVG.2048.2048.2048-PBN_BT-OD0.005' or 'PAVG.2048.256-PLN_DINO-K4096-L8x96'. The data augmentation drawing the
-    views, the batch normalization momentum, the warm-up and freeze iterations of the DINO method and its Gram
-    anchoring, a late phase turned on when a run resumes, give no token, so that they can change between two
-    resumptions of a run.
+    Builds the sections of the run name specific to the self-supervised task: the layers of the prototype heads,
+    P<global pooling AVG or MAX>.<layer sizes, the bottleneck size last>, PLN when their hidden layers are layer
+    normalized, then the DINO method with its prototypes and its local views,
+    DINO-K<prototypes>-L<local views>x<local view size>, e.g. 'PAVG.2048.256-PLN_DINO-K4096-L8x96'. The data
+    augmentation drawing the views, the warm-up and freeze iterations of the method and its Gram anchoring, a late
+    phase turned on when a run resumes, give no token, so that they can change between two resumptions of a run.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration.
@@ -691,23 +685,16 @@ def build_self_supervised_sections(model_configuration: Dict[str, Any]) -> List[
     """
     head_configuration = model_configuration["ProjectionHead"]
 
-    # Pooling and layers of the projection head with the normalization of its hidden layers
+    # Pooling and layers of the prototype heads with the normalization of their hidden layers
     pooling_code = GLOBAL_POOLING_CODES[head_configuration["global_pooling"]]
     head_tokens = ["P" + ".".join([pooling_code] + [str(size) for size in head_configuration["fully_connected"]])]
     if head_configuration["fully_connected_normalization"] != "none":
         head_tokens.append("P" + NORMALIZATION_CODES[head_configuration["fully_connected_normalization"]])
 
-    # Method with the setting changing its loss
-    method = head_configuration["method"]
-    if method == "simclr":
-        method_tokens = [SELF_SUPERVISED_METHOD_CODES[method], f"T{head_configuration['simclr']['temperature']:g}"]
-    elif method == "barlow_twins":
-        method_tokens = [SELF_SUPERVISED_METHOD_CODES[method],
-                         f"OD{head_configuration['barlow_twins']['off_diagonal_weight']:g}"]
-    else:
-        dino_configuration = head_configuration["dino"]
-        method_tokens = [SELF_SUPERVISED_METHOD_CODES[method], f"K{dino_configuration['number_prototypes']}",
-                         f"L{dino_configuration['number_local_views']}x{dino_configuration['local_view_size']}"]
+    # Prototypes and local views of the DINO method
+    dino_configuration = head_configuration["dino"]
+    method_tokens = ["DINO", f"K{dino_configuration['number_prototypes']}",
+                     f"L{dino_configuration['number_local_views']}x{dino_configuration['local_view_size']}"]
     return [head_tokens, method_tokens]
 
 

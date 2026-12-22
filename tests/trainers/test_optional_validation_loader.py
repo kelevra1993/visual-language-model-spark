@@ -51,7 +51,7 @@ TASK_SMOKE_SETTINGS = {
                         "dataset_settings": {"task": "classification", "maximum_objects": 1, "minimum_frames": 1,
                                              "maximum_frames": 1, "split_sizes": {"train": 8, "validation": 4,
                                                                                   "test": 4}},
-                        "configuration_settings": {"head_settings": {}}},
+                        "configuration_settings": {}},
     "sequence_classification": {"module": test_sequence_classification_trainer,
                                 "dataset_settings": {"task": "sequence_classification", "maximum_objects": 1,
                                                      "minimum_frames": 4, "maximum_frames": 4,

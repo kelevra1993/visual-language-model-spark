@@ -1,21 +1,20 @@
 """
 Smoke tests of SelfSupervisedTrainer of vision_training/trainers/self_supervised_trainer.py on a synthetic dataset: a
-Barlow Twins training saves, evaluates and resumes, with the tracked metrics of the method, the k-nearest neighbour
-report of the labelled test images, its per-class metrics file and the sample images of two views checked, a dataset
-mixing labelled and unlabelled images is trained on every image and evaluated on the labelled ones, the classes of
-the evaluation are named after the categories of the three manifests (the validation one read without its loader in
-a training without validation), the labelled test images are classified by the reference training images and not by
-each other, the evaluation encodes its images and the views of its sample images without the projection head, the
-k-NN metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and
-equal those of the dense one, the reference images are the same for every trainer of a run and bounded per class, the
-k-NN rates of the report and the positive pair accuracy of the SimCLR console summary are written as percentages, and
-the input viewer of the grouped batches finds the groups of every image of a batch by its identifier. A DINO training
-on a small hybrid backbone saves, evaluates its trained and averaged weights and resumes with its teacher, and its
-step follows its schedules: the weights of its losses, the teacher temperature, the clipped gradients, the prototype
-layers left unchanged during the first iterations, and its global and local views in the input viewer. Its Gram
-anchoring measures the Gram loss against the teacher before its start, builds the Gram teacher at its start (after
-a skipped iteration too), refreshes it, saves it and restores it when the run resumes, stops a run resumed without
-the Gram teacher it needs, and gives the Gram teacher enlarged views when asked to.
+DINO training on a small hybrid backbone saves, evaluates its trained and averaged weights and resumes with its
+teacher, with the tracked metrics of the method, the k-nearest neighbour report of the labelled test images, its
+per-class metrics file and the sample images of two views and of the patch similarities checked, a dataset mixing
+labelled and unlabelled images is trained on every image and evaluated on the labelled ones, the classes of the
+evaluation are named after the categories of the three manifests (the validation one read without its loader in a
+training without validation), the labelled test images are classified by the reference training images and not by each
+other, the evaluation encodes its images and the views of its sample images without the prototype heads, the k-NN
+metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and equal those of the
+dense one, the reference images are the same for every trainer of a run and bounded per class, the k-NN rates of the
+report are written as percentages, and the input viewer of the grouped batches finds the groups of every image of a
+batch by its identifier. The training step follows its schedules: the weights of its losses, the teacher temperature,
+the clipped gradients, the prototype layers left unchanged during the first iterations, and its global and local views
+in the input viewer. The Gram anchoring measures the Gram loss against the teacher before its start, builds the Gram
+teacher at its start (after a skipped iteration too), refreshes it, saves it and restores it when the run resumes,
+stops a run resumed without the Gram teacher it needs, and gives the Gram teacher enlarged views when asked to.
 """
 
 import copy
@@ -49,8 +48,8 @@ from vision_training.trainers.base_trainer import TrainingStopError
 from vision_training.trainers.checkpointing import GRAM_TEACHER_STATE_KEY
 from vision_training.trainers.dino_schedules import (GRADIENT_CLIPPING_NORM, TEACHER_TEMPERATURE_RANGE,
                                                      compute_dino_loss_weights, compute_ramped_weight)
-from vision_training.trainers.self_supervised_trainer import (GRAM_LOSS_DISPLAY_NAME, METHOD_PERCENT_TRACKED_METRICS,
-                                                              METHOD_TRACKED_METRICS, SelfSupervisedTrainer)
+from vision_training.trainers.self_supervised_trainer import (GRAM_LOSS_DISPLAY_NAME, TRACKED_METRICS,
+                                                              SelfSupervisedTrainer)
 from vision_training.utilities.visualization import CAPTION_BAR_HEIGHT
 from tests.data.classification.test_classification_dataset import write_split
 from tests.fixtures.configuration_fixtures import (get_gram_anchoring_settings,
@@ -68,36 +67,35 @@ LABELLED_EVALUATION_METRICS = ["k-NN Accuracy", "k-NN Balanced Accuracy", "k-NN 
                                "Representation Standard Deviation"]
 NEAREST_NEIGHBOUR_RATES = LABELLED_EVALUATION_METRICS[:3]
 
-# 'ProjectionHead' settings of the DINO smoke tests: heads without normalization, 32 prototypes, 2 local views of 32
+# 'ProjectionHead' settings of the smoke tests: small heads without normalization, 32 prototypes, 2 local views of 32
 # pixels, a teacher temperature warmed up over 4 iterations, prototype layers left unchanged for 2 and no Gram
 # anchoring
-DINO_HEAD_SETTINGS = {"method": "dino", "fully_connected_normalization": "none",
-                      "dino": {"number_prototypes": 32, "number_local_views": 2, "local_view_size": 32,
-                               "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2,
-                               "gram_anchoring": get_gram_anchoring_settings()}}
+SMOKE_HEAD_SETTINGS = {"fully_connected": [32, 16], "fully_connected_normalization": "none",
+                       "dino": {"number_prototypes": 32, "number_local_views": 2, "local_view_size": 32,
+                                "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2,
+                                "gram_anchoring": get_gram_anchoring_settings()}}
 
 
 def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
-                              head_settings: Dict[str, Any], moving_average_activated: bool = False,
-                              grouped_batches_activated: bool = False, run_name_suffix: Optional[str] = None,
-                              attention_backbone: bool = False) -> Path:
+                              gram_anchoring_settings: Optional[Dict[str, Any]] = None,
+                              grouped_batches_activated: bool = False, run_name_suffix: Optional[str] = None) -> Path:
     """
     Writes a copy of the synthetic shapes self-supervised configuration adapted to a quick training smoke test: the
-    generated dataset, 64 pixel images, batches of 4 images, a small projection head and a saving schedule that
-    triggers an intermediate save, a save with test evaluation and a validation pass within a handful of iterations.
+    generated dataset, 64 pixel images, batches of 4 images, a small hybrid backbone of 4 blocks, the last an attention
+    block of 64 channels giving an 8x8 final feature map, the heads and schedules of SMOKE_HEAD_SETTINGS and a saving
+    schedule that triggers an intermediate save, a save with test evaluation and a validation pass within a handful of
+    iterations.
 
     Args:
         temporary_directory (Path): The pytest temporary directory receiving the configuration and the experiments.
         dataset_folder (Path): The root folder of the generated synthetic dataset.
         number_iterations (int): The number of training iterations of the run.
-        head_settings (Dict[str, Any]): The 'ProjectionHead' settings replaced for the test.
-        moving_average_activated (bool): Whether the run keeps a moving average of its weights, evaluated next to the
-            trained weights. Defaults to False.
+        gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block replacing the one of
+            SMOKE_HEAD_SETTINGS, which is off, or None to keep it. Defaults to None. It gives no run name token, so
+            the trainers of one temporary directory share their run folder.
         grouped_batches_activated (bool): Whether the batches gather blocks of 2 images of the same camera, from the
             "groups" of the samples. Defaults to False.
         run_name_suffix (Optional[str]): The suffix ending the run name, None for none. Defaults to None.
-        attention_backbone (bool): Whether the backbone is the small hybrid one of the DINO tests: 4 blocks, the last
-            an attention block of 64 channels, giving an 8x8 final feature map at 64 pixels. Defaults to False.
 
     Returns:
         Path: The path of the written configuration file.
@@ -105,9 +103,8 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     configuration = yaml.safe_load(stream=SYNTHETIC_CONFIGURATION_PATH.read_text())
 
     # Small hybrid backbone, its last block an attention block
-    if attention_backbone:
-        configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [1, 32], "3": [1, 32], "4": [1, 64]}
-        configuration["Backbone"]["modules"]["attention_starting_block"] = 4
+    configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [1, 32], "3": [1, 32], "4": [1, 64]}
+    configuration["Backbone"]["modules"]["attention_starting_block"] = 4
 
     # Run in the temporary directory, on the generated splits, with a saving schedule fitting a few iterations
     experiment_configuration = configuration["ExperimentConfiguration"]
@@ -120,11 +117,14 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
                                      "validation_iteration_ratio": 2,
                                      "run_name_suffix": run_name_suffix})
 
-    # Small images, the label mapping of the generated dataset and a small head
+    # Small images, the label mapping of the generated dataset, the whole learning rate from the first iteration and
+    # small heads
     configuration["Data"]["image_settings"]["size"] = SMOKE_IMAGE_SIZE
     configuration["Data"]["label_mapping"]["mapping_file_path"] = str(dataset_folder / "label_mapping.json")
-    configuration["ProjectionHead"].update({"fully_connected": [32, 16], **head_settings})
-    configuration["Optimization"]["exponential_moving_average"]["activated"] = moving_average_activated
+    configuration["Optimization"]["warmup_iterations"] = 0
+    configuration["ProjectionHead"].update(copy.deepcopy(SMOKE_HEAD_SETTINGS))
+    if gram_anchoring_settings is not None:
+        configuration["ProjectionHead"]["dino"]["gram_anchoring"] = gram_anchoring_settings
 
     # Grouped batches of two blocks of 2 images of one camera when asked for
     configuration["Data"]["grouped_batches"].update({"activated": grouped_batches_activated, "block_key": "camera",
@@ -150,75 +150,103 @@ def build_trainer(configuration_path: Path) -> SelfSupervisedTrainer:
                                  model_configuration=model_configuration, configuration_path=configuration_path)
 
 
-@pytest.mark.parametrize(argnames=("method", "run_name_ending"), argvalues=[("barlow_twins", "_BT-OD0.005")])
-def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture,
-                                                              method: str, run_name_ending: str) -> None:
+def build_smoke_trainer(temporary_directory: Path, number_iterations: int,
+                        gram_anchoring_settings: Optional[Dict[str, Any]] = None) -> SelfSupervisedTrainer:
     """
-    Verifies the self-supervised training pipeline of each method on a generated synthetic dataset: 5 iterations save
-    the intermediate, evaluated and final checkpoints with the loss and batch metrics of the method in TensorBoard,
-    the evaluation of the test split is reported (Results.txt block with the k-NN metrics written as percentages,
-    effective rank and representation standard deviation with 4 decimals, the k-NN accuracy as headline metric) with
-    its per-class metrics file and the sample images of two views of every test image, and a second run with the same
-    settings resumes from the last checkpoint with exactly its weights. No training step may fail silently.
+    Builds the trainer of a smoke run (write_smoke_configuration) on a generated synthetic dataset, created at the
+    first call.
+
+    Args:
+        temporary_directory (Path): The pytest temporary directory.
+        number_iterations (int): The number of training iterations of the run.
+        gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block of the run, or None for a run
+            without Gram anchoring. Defaults to None.
+
+    Returns:
+        SelfSupervisedTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
+    """
+    dataset_folder = temporary_directory / "synthetic_shapes"
+    if not dataset_folder.exists():
+        create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
+                                 split_sizes={"train": 8, "validation": 4, "test": 6}, maximum_objects=1,
+                                 minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
+    return build_trainer(configuration_path=write_smoke_configuration(
+        temporary_directory=temporary_directory, dataset_folder=dataset_folder, number_iterations=number_iterations,
+        gram_anchoring_settings=gram_anchoring_settings))
+
+
+def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the training pipeline of the task on a generated synthetic dataset: 5 iterations save the intermediate,
+    evaluated and final checkpoints with the four losses of the DINO method and the image token standard deviation in
+    TensorBoard for the training and the validation batches, the test split is evaluated with the trained weights and
+    with the averaged ones, the teacher (Results.txt block with the k-NN metrics written as percentages, effective
+    rank and representation standard deviation with 4 decimals, the k-NN accuracy as headline metric), with its
+    per-class metrics file and its sample images, each holding the patch similarities of its image under its two
+    views, and a second run resumes from the last checkpoint with exactly its weights and its teacher. No training
+    step may fail silently.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
         capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
-        method (str): The self-supervised method, 'ProjectionHead.method'.
-        run_name_ending (str): The end of the run name of the method.
     """
-    dataset_folder = tmp_path / "synthetic_shapes"
-    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
-                             split_sizes={"train": 8, "validation": 4, "test": 6}, maximum_objects=1,
-                             minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
-
     # First run: saves at iterations 2 (intermediate), 4 (with test evaluation) and 5 (end of the run)
-    trainer = build_trainer(configuration_path=write_smoke_configuration(
-        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=5,
-        head_settings={"method": method}))
-    assert trainer.run_name.startswith("SSL_") and trainer.run_name.endswith(run_name_ending)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=5)
+    assert trainer.run_name.startswith("SSL_") and trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32_ADAMW-WD4e-2")
+    assert "-ATT4" in trainer.run_name
+    assert trainer.tracked_metrics_mapping == TRACKED_METRICS and trainer.metric_tracker.percent_metric_keys == []
+    assert list(trainer.tracked_metrics_mapping) == ["total_loss", "dino_global_loss", "dino_local_loss", "ibot_loss",
+                                                     "koleo_loss", "image_token_standard_deviation"]
+    assert trainer.model.token_grid_size == 8
     assert trainer.class_names == list(SHAPE_CATEGORIES)
-    assert trainer.metric_tracker.percent_metric_keys == METHOD_PERCENT_TRACKED_METRICS[method]
     data_record = json.loads(s=(trainer.experiment_folder / "data.json").read_text())
     assert [class_record["class_name"] for class_record in data_record["classes"]] == list(SHAPE_CATEGORIES)
     with patch.object(target=trainer, attribute="report_evaluation", wraps=trainer.report_evaluation) as report_mock:
         trainer.run_training_loop()
-    results = report_mock.call_args.kwargs["results"]
 
     weights_directory = trainer.weights_directory
     assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4",
                                                                                  "Iteration_5"]
 
-    # Loss and batch metrics of the method tracked in training and validation, the losses in the 'Loss' section
+    # Losses and batch metric tracked in training and validation, the losses in the 'Loss' section, all finite
     for split_name in ["Train", "Validation"]:
         split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
         split_events.Reload()
-        assert {build_training_tag(metric_key=metric_key, display_name=display_name)
-                for metric_key, display_name in METHOD_TRACKED_METRICS[method].items()} <= set(
-            split_events.Tags()["scalars"]), split_name
+        for metric_key, display_name in TRACKED_METRICS.items():
+            scalar_events = split_events.Scalars(tag=build_training_tag(metric_key=metric_key,
+                                                                        display_name=display_name))
+            assert scalar_events, (split_name, metric_key)
+            assert all(torch.isfinite(input=torch.tensor(data=event.value)) for event in scalar_events), metric_key
 
-    # Report of the evaluated checkpoint: the k-NN metrics of the 6 labelled test images first, then the collapse
-    # metrics of the representations, all finite
+    # The checkpoint of iteration 4 is evaluated with the trained weights, then with the averaged ones, the teacher
+    evaluated_results = [call.kwargs["results"] for call in report_mock.call_args_list]
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
-    assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [(4, "6 Test Images")]
-    assert list(results["metrics"]) == LABELLED_EVALUATION_METRICS and results["headline_metric"] == "k-NN Accuracy"
-    assert all(torch.isfinite(input=torch.tensor(data=value)) for value in results["metrics"].values())
-    assert 1.0 <= results["metrics"]["Effective Rank"] <= 6.0
-    assert "Labelled Test Images : 6 of 6" in results["notes"]
-    assert "Per Class k-NN Metrics" in results_blocks[0]["text"]
-    assert len(results["class_scalars"]) == 3 * len(trainer.class_names)
+    assert len(evaluated_results) == len(results_blocks) == 2
+    assert [block["iteration"] for block in results_blocks] == [4, 4]
+    assert all(block["evaluated_samples"].startswith("6 Test Images") for block in results_blocks)
 
-    # The k-NN rates and the columns of both k-NN tables written as percentages, the collapse metrics with 4 decimals
-    assert results["percent_metrics"] == NEAREST_NEIGHBOUR_RATES
-    first_grid_line = results_blocks[0]["text"].splitlines()[0]
-    assert f"{100.0 * results['metrics']['k-NN Accuracy']:.2f} %" in first_grid_line
-    assert f"{results['metrics']['Effective Rank']:.4f}" in results_blocks[0]["text"]
-    assert [table["percent_columns"] for table in results["tables"]] == [["Precision", "Recall", "F1"],
-                                                                        ["Recall", "95 %\nLower", "95 %\nUpper"]]
+    # Report of both evaluations: the k-NN metrics of the 6 labelled test images first, then the collapse metrics of
+    # the representations, all finite, the k-NN rates and the columns of both k-NN tables written as percentages and
+    # the collapse metrics with 4 decimals
+    for results, results_block in zip(evaluated_results, results_blocks):
+        assert list(results["metrics"]) == LABELLED_EVALUATION_METRICS
+        assert results["headline_metric"] == "k-NN Accuracy"
+        assert all(torch.isfinite(input=torch.tensor(data=value)) for value in results["metrics"].values())
+        assert 1.0 <= results["metrics"]["Effective Rank"] <= 6.0
+        assert "Labelled Test Images : 6 of 6" in results["notes"]
+        assert "Per Class k-NN Metrics" in results_block["text"]
+        assert len(results["class_scalars"]) == 3 * len(trainer.class_names)
+        assert results["percent_metrics"] == NEAREST_NEIGHBOUR_RATES
+        assert f"{100.0 * results['metrics']['k-NN Accuracy']:.2f} %" in results_block["text"].splitlines()[0]
+        assert f"{results['metrics']['Effective Rank']:.4f}" in results_block["text"]
+        assert [table["percent_columns"] for table in results["tables"]] == [["Precision", "Recall", "F1"],
+                                                                            ["Recall", "95 %\nLower", "95 %\nUpper"]]
 
-    # Files of the evaluated checkpoint: the per-class k-NN metrics of every class, and the sample images
+    # Files of the evaluated checkpoint: the per-class k-NN metrics of every class and the sample images, for the
+    # trained weights and, in the EMA folder, for the teacher
     evaluation_folder = trainer.experiment_folder / "Evaluation" / "Iteration_4"
-    assert sorted(path.name for path in evaluation_folder.iterdir()) == ["Samples", "class_metrics.csv"]
+    assert sorted(path.name for path in evaluation_folder.iterdir()) == ["EMA", "Samples", "class_metrics.csv"]
+    assert sorted(path.name for path in (evaluation_folder / "EMA").iterdir()) == ["Samples", "class_metrics.csv"]
     with open(file=evaluation_folder / "class_metrics.csv", mode="r", newline="") as class_metrics_file:
         class_rows = list(csv.DictReader(f=class_metrics_file))
     assert [row["class"] for row in class_rows] == trainer.class_names
@@ -226,25 +254,34 @@ def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, ca
                                    "recall_upper", "f1"]
     assert sum(int(row["samples"]) for row in class_rows) == 6
 
-    # Every test image is a sample image (8 asked for 6 images), next to its two views below the caption bar, a long
-    # caption widening the image
-    check_sample_images(evaluation_folder=evaluation_folder, results=results, number_sample_images=6,
+    # Every test image is a sample image (8 asked for 6 images): the image and its two views below the caption bar, a
+    # long caption widening the image, then the three patch similarity panels
+    check_sample_images(evaluation_folder=evaluation_folder, results=evaluated_results[0], number_sample_images=6,
                         sample_kind="images", correct_predictions=None)
-    for sample_image in results["sample_images"].values():
-        assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + SMOKE_IMAGE_SIZE
-        assert sample_image.shape[1] >= 3 * SMOKE_IMAGE_SIZE
+    for results in evaluated_results:
+        assert len(results["sample_images"]) == 6
+        for sample_image in results["sample_images"].values():
+            assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + 2 * SMOKE_IMAGE_SIZE
+            assert sample_image.shape[1] >= 3 * SMOKE_IMAGE_SIZE
 
-    # Second run with the same settings: same run folder, resumed from iteration 5 with exactly its weights
-    resumed_trainer = build_trainer(configuration_path=write_smoke_configuration(
-        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=2,
-        head_settings={"method": method}))
+    # A run without Gram anchoring keeps no Gram teacher and saves none
+    assert trainer.gram_teacher is None and "gram_loss" not in trainer.loss_weights
+
+    # Second run with the same settings: same run folder, resumed from iteration 5 with its weights and its teacher
+    resumed_trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=7)
     assert resumed_trainer.experiment_folder == trainer.experiment_folder
     assert resumed_trainer.start_iteration == 6
-    saved_model_state = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
-                                   weights_only=True)["model_state"]
+    checkpoint = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
+                            weights_only=True)
     for parameter_name, parameter_value in resumed_trainer.model.state_dict().items():
-        assert torch.equal(input=parameter_value.cpu(), other=saved_model_state[parameter_name])
+        assert torch.equal(input=parameter_value.cpu(), other=checkpoint["model_state"][parameter_name])
+    teacher_state = resumed_trainer.exponential_moving_average.averaged_model.state_dict()
+    for parameter_name, parameter_value in checkpoint["exponential_moving_average_state"]["model_state"].items():
+        assert torch.equal(input=teacher_state[parameter_name].cpu(), other=parameter_value)
+    assert resumed_trainer.exponential_moving_average.number_updates == 5
+    assert GRAM_TEACHER_STATE_KEY not in checkpoint
     resumed_trainer.run_training_loop()
+    assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
 
     # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
     console_output = capsys.readouterr().out
@@ -279,7 +316,7 @@ def test_dataset_mixing_labelled_and_unlabelled_images_is_trained_and_evaluated(
 
     # Every training image kept, the record of the data counting the labelled images of every split only
     trainer = build_trainer(configuration_path=write_smoke_configuration(
-        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=4, head_settings={}))
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=4))
     assert len(trainer.train_dataloader.dataset) == 8
     class_records = json.loads(s=(trainer.experiment_folder / "data.json").read_text())["classes"]
     assert {split_name: sum(class_record["images"][split_name] for class_record in class_records)
@@ -288,11 +325,13 @@ def test_dataset_mixing_labelled_and_unlabelled_images_is_trained_and_evaluated(
         trainer.run_training_loop()
     results = report_mock.call_args.kwargs["results"]
 
-    # k-NN metrics of the 3 labelled test images first, the report covering the 6 test images
+    # k-NN metrics of the 3 labelled test images first, the reports of the trained and of the averaged weights covering
+    # the 6 test images
     assert list(results["metrics"]) == LABELLED_EVALUATION_METRICS and results["headline_metric"] == "k-NN Accuracy"
     assert "Labelled Test Images : 3 of 6" in results["notes"]
     results_blocks = read_results_blocks(results_path=trainer.experiment_folder / "Results.txt")
-    assert [(block["iteration"], block["evaluated_samples"]) for block in results_blocks] == [(4, "6 Test Images")]
+    assert [block["iteration"] for block in results_blocks] == [4, 4]
+    assert all(block["evaluated_samples"].startswith("6 Test Images") for block in results_blocks)
     with open(file=trainer.experiment_folder / "Evaluation" / "Iteration_4" / "class_metrics.csv", mode="r",
               newline="") as class_metrics_file:
         assert sum(int(row["samples"]) for row in csv.DictReader(f=class_metrics_file)) == 3
@@ -379,7 +418,7 @@ def draw_mirrored_views(images: torch.Tensor, image_windows: torch.Tensor) -> Tu
 def record_module_call(module: nn.Module, inputs: Tuple[torch.Tensor, ...], output: torch.Tensor,
                        calls: List[nn.Module]) -> None:
     """
-    Forward hook recording every call of a module, so that the evaluation test sees whether the projection head runs.
+    Forward hook recording every call of a module, so that the evaluation test sees whether a prototype head runs.
 
     Args:
         module (nn.Module): The called module.
@@ -390,21 +429,22 @@ def record_module_call(module: nn.Module, inputs: Tuple[torch.Tensor, ...], outp
     calls.append(module)
 
 
-def test_evaluation_encodes_the_images_without_the_projection_head() -> None:
+def test_evaluation_encodes_the_images_without_the_prototype_heads() -> None:
     """
-    Verifies that the evaluation encodes the test and reference images (predict_batch) and the two views of a sample
-    image (build_sample_image) with the backbone and the pooling only: the projection head, which the evaluation never
-    reads, does not run, and the predictions are the representations of the model alone.
+    Verifies that the evaluation encodes the test and reference images (predict_batch) and the views and the patches of
+    a sample image (build_sample_image) with the backbone and the pooling only: the DINO and iBOT heads, which the
+    evaluation never reads, do not run, and the predictions are the representations of the model alone.
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(method="barlow_twins",
-                                                                           global_pooling="average")
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average")
     torch.manual_seed(seed=0)
     model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
-    projection_head_calls = []
-    model.projection_head.register_forward_hook(hook=partial(record_module_call, calls=projection_head_calls))
+    head_calls = []
+    for prototype_head in [model.dino_head, model.ibot_head]:
+        prototype_head.register_forward_hook(hook=partial(record_module_call, calls=head_calls))
     trainer = SimpleNamespace(model=model, dtype=dtype, device=device, class_names=["circle", "square"],
-                              method="barlow_twins", data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
+                              data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
     trainer.get_label_caption = MethodType(SelfSupervisedTrainer.get_label_caption, trainer)
+    trainer.build_patch_similarity_row = MethodType(SelfSupervisedTrainer.build_patch_similarity_row, trainer)
     batch = {"images": torch.rand(size=(2, 3, 64, 64)) * 255.0, "labels": torch.tensor(data=[0, 1]),
              SAMPLE_IDENTIFIERS_KEY: torch.tensor(data=[3, 7]),
              "image_windows": torch.tensor(data=[[0.0, 0.0, 64.0, 64.0]] * 2)}
@@ -417,10 +457,10 @@ def test_evaluation_encodes_the_images_without_the_projection_head() -> None:
         expected_representations = model.represent(images=batch["images"])
     assert set(predictions) == {"representations"}
     assert torch.equal(input=predictions["representations"], other=expected_representations)
-    assert sample_image.shape == (CAPTION_BAR_HEIGHT + 64, 3 * 64, 3)
+    assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + 2 * 64 and sample_image.shape[1] >= 3 * 64
 
-    # The projection head never ran
-    assert projection_head_calls == []
+    # The prototype heads never ran
+    assert head_calls == []
 
 
 def test_nearest_neighbour_metrics_above_the_dense_class_limit_match_the_dense_matrix(
@@ -510,25 +550,6 @@ def test_report_writes_the_nearest_neighbour_rates_as_percentages(tmp_path: Path
     assert f"{results['metrics']['Effective Rank']:.4f}" in text and ("%" in text) == bool(expected_percent_metrics)
 
 
-@pytest.mark.parametrize(argnames=("method", "expected_percent_keys"),
-                         argvalues=[("simclr", ["positive_pair_accuracy"]), ("barlow_twins", [])])
-def test_console_summary_writes_the_rates_of_the_method_as_percentages(method: str,
-                                                                       expected_percent_keys: List[str]) -> None:
-    """
-    Verifies the tracked metrics written as percentages in the console summary of every method: the positive pair
-    accuracy of SimCLR, none for Barlow Twins, whose correlations are not rates any more than the embedding standard
-    deviation, every percent key being one of the tracked keys of the method, which the metric tracker requires.
-
-    Args:
-        method (str): The self-supervised method, 'ProjectionHead.method'.
-        expected_percent_keys (List[str]): The tracked keys expected as percentages.
-    """
-    trainer = SimpleNamespace(method=method)
-    percent_keys = SelfSupervisedTrainer.get_percent_tracked_metrics(self=trainer)
-    assert percent_keys == expected_percent_keys
-    assert set(percent_keys) <= set(SelfSupervisedTrainer.get_tracked_metrics(self=trainer))
-
-
 def test_reference_images_are_fixed_and_bounded_per_class(tmp_path: Path) -> None:
     """
     Verifies the reference images of the k-nearest neighbour evaluation of a run: two trainers of the same
@@ -546,7 +567,7 @@ def test_reference_images_are_fixed_and_bounded_per_class(tmp_path: Path) -> Non
 
     # Two reference images per class at most
     configuration_path = write_smoke_configuration(temporary_directory=tmp_path, dataset_folder=dataset_folder,
-                                                   number_iterations=4, head_settings={})
+                                                   number_iterations=4)
     configuration = yaml.safe_load(stream=configuration_path.read_text())
     configuration["ExperimentConfiguration"]["evaluation"]["number_reference_images_per_class"] = 2
     configuration_path.write_text(data=yaml.safe_dump(data=configuration))
@@ -607,111 +628,9 @@ def test_input_viewer_finds_the_groups_of_the_batch_images(tmp_path: Path) -> No
         dataset.samples[sample_index]["groups"] for sample_index in batch_indices]
 
 
-def build_dino_trainer(temporary_directory: Path, number_iterations: int,
-                       gram_anchoring_settings: Optional[Dict[str, Any]] = None) -> SelfSupervisedTrainer:
+def test_training_step_follows_its_schedules(tmp_path: Path) -> None:
     """
-    Builds the trainer of a DINO smoke run on a generated synthetic dataset, created at the first call: the small
-    hybrid backbone, the heads and schedules of DINO_HEAD_SETTINGS, and the moving average of the weights, its teacher.
-
-    Args:
-        temporary_directory (Path): The pytest temporary directory.
-        number_iterations (int): The number of training iterations of the run.
-        gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block replacing the one of
-            DINO_HEAD_SETTINGS, which is off, or None to keep it. Defaults to None. It gives no run name token, so
-            the trainers of one temporary directory share their run folder.
-
-    Returns:
-        SelfSupervisedTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
-    """
-    dataset_folder = temporary_directory / "synthetic_shapes"
-    if not dataset_folder.exists():
-        create_synthetic_dataset(output_folder=str(dataset_folder), image_size=SMOKE_IMAGE_SIZE,
-                                 split_sizes={"train": 8, "validation": 4, "test": 6}, maximum_objects=1,
-                                 minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
-    head_settings = copy.deepcopy(DINO_HEAD_SETTINGS)
-    if gram_anchoring_settings is not None:
-        head_settings["dino"]["gram_anchoring"] = gram_anchoring_settings
-    return build_trainer(configuration_path=write_smoke_configuration(
-        temporary_directory=temporary_directory, dataset_folder=dataset_folder, number_iterations=number_iterations,
-        head_settings=head_settings, moving_average_activated=True, attention_backbone=True))
-
-
-def test_dino_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    """
-    Verifies the training pipeline of the DINO method on a generated synthetic dataset: 5 iterations save the
-    intermediate, evaluated and final checkpoints with the four losses of the method and the image token standard
-    deviation in TensorBoard for the training and the validation batches, the test split is evaluated with the trained
-    weights and with the averaged ones, the teacher, each sample image holding the patch similarities of its image
-    under its two views, and a second run resumes from the last checkpoint with exactly its weights and its teacher.
-    No training step may fail silently.
-
-    Args:
-        tmp_path (Path): The pytest temporary directory.
-        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
-    """
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=5)
-    assert trainer.run_name.startswith("SSL_") and trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32")
-    assert "-ATT4" in trainer.run_name
-    assert list(trainer.tracked_metrics_mapping) == list(METHOD_TRACKED_METRICS["dino"])
-    assert trainer.model.projection_head is None and trainer.model.token_grid_size == 8
-    with patch.object(target=trainer, attribute="report_evaluation", wraps=trainer.report_evaluation) as report_mock:
-        trainer.run_training_loop()
-
-    weights_directory = trainer.weights_directory
-    assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4",
-                                                                                 "Iteration_5"]
-
-    # Losses and batch metric of the method tracked in training and validation, all finite
-    for split_name in ["Train", "Validation"]:
-        split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
-        split_events.Reload()
-        for metric_key, display_name in METHOD_TRACKED_METRICS["dino"].items():
-            scalar_events = split_events.Scalars(tag=build_training_tag(metric_key=metric_key,
-                                                                        display_name=display_name))
-            assert scalar_events, (split_name, metric_key)
-            assert all(torch.isfinite(input=torch.tensor(data=event.value)) for event in scalar_events), metric_key
-
-    # The checkpoint of iteration 4 is evaluated with the trained weights, then with the averaged ones, the teacher
-    evaluated_results = [call.kwargs["results"] for call in report_mock.call_args_list]
-    assert len(evaluated_results) == 2
-    assert all(list(results["metrics"]) == LABELLED_EVALUATION_METRICS for results in evaluated_results)
-    assert (trainer.experiment_folder / "Evaluation" / "Iteration_4" / "class_metrics.csv").exists()
-
-    # Sample images of a DINO run: the image and its two views, then the three patch similarity panels below
-    for results in evaluated_results:
-        assert len(results["sample_images"]) == 6
-        for sample_image in results["sample_images"].values():
-            assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + 2 * SMOKE_IMAGE_SIZE
-            assert sample_image.shape[1] >= 3 * SMOKE_IMAGE_SIZE
-
-    # A run without Gram anchoring keeps no Gram teacher and saves none
-    assert trainer.gram_teacher is None and "gram_loss" not in trainer.loss_weights
-
-    # Second run with the same settings: same run folder, resumed from iteration 5 with its weights and its teacher
-    resumed_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=7)
-    assert resumed_trainer.experiment_folder == trainer.experiment_folder
-    assert resumed_trainer.start_iteration == 6
-    checkpoint = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
-                            weights_only=True)
-    for parameter_name, parameter_value in resumed_trainer.model.state_dict().items():
-        assert torch.equal(input=parameter_value.cpu(), other=checkpoint["model_state"][parameter_name])
-    teacher_state = resumed_trainer.exponential_moving_average.averaged_model.state_dict()
-    for parameter_name, parameter_value in checkpoint["exponential_moving_average_state"]["model_state"].items():
-        assert torch.equal(input=teacher_state[parameter_name].cpu(), other=parameter_value)
-    assert resumed_trainer.exponential_moving_average.number_updates == 5
-    assert GRAM_TEACHER_STATE_KEY not in checkpoint
-    resumed_trainer.run_training_loop()
-    assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
-
-    # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
-    console_output = capsys.readouterr().out
-    assert "Error encountered during iteration" not in console_output
-    assert "Critical Error" not in console_output
-
-
-def test_dino_step_follows_its_schedules(tmp_path: Path) -> None:
-    """
-    Verifies one DINO training step after another on the same batch: the total loss is the sum of the losses weighted
+    Verifies one training step after another on the same batch: the total loss is the sum of the losses weighted
     by compute_dino_loss_weights, the teacher is asked for its targets at the temperature of the iteration (0.04 at
     the first one, 0.07 once the 4 warm-up iterations are over), the gradients of the backbone and of each head are
     clipped on their own to GRADIENT_CLIPPING_NORM, the prototypes (the weights of the prototype layers and their
@@ -722,7 +641,7 @@ def test_dino_step_follows_its_schedules(tmp_path: Path) -> None:
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4)
     teacher = trainer.exponential_moving_average.averaged_model
     batch = next(iter(trainer.train_dataloader))
     expected_weights = compute_dino_loss_weights(number_local_views=2)
@@ -779,16 +698,16 @@ def test_dino_step_follows_its_schedules(tmp_path: Path) -> None:
     trainer.shutdown_loader_workers()
 
 
-def test_dino_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> None:
+def test_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> None:
     """
-    Verifies the views of a DINO run in the input viewer and the input samples of a launch: the two global views of
+    Verifies the views of an image in the input viewer and the input samples of a launch: the two global views of
     an image at the input size, then its two local views at 'local_view_size', each in a window named after its kind
     and shown at its own size, with the augmentations drawn for it.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4)
     batch = trainer.augment_input_batch(batch=trainer.prepare_batch(batch=next(iter(trainer.train_dataloader))))
 
     assert [tuple(views.shape) for views in batch["views"]] == [(4, 3, 64, 64), (4, 3, 64, 64), (4, 3, 32, 32),
@@ -850,13 +769,13 @@ def test_gram_anchoring_starts_refreshes_and_resumes(tmp_path: Path, capsys: pyt
     """
     gram_anchoring_settings = get_gram_anchoring_settings(activated=True, start_iteration=2, weight=2.0,
                                                           local_loss_weight=0.5, update_interval=2, maximum_updates=1)
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=5,
-                                 gram_anchoring_settings=gram_anchoring_settings)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=5,
+                                  gram_anchoring_settings=gram_anchoring_settings)
     teacher = trainer.exponential_moving_average.averaged_model
     assert list(trainer.tracked_metrics_mapping) == ["total_loss", "dino_global_loss", "dino_local_loss", "ibot_loss",
                                                      "koleo_loss", "gram_loss", "image_token_standard_deviation"]
     assert trainer.tracked_metrics_mapping["gram_loss"] == GRAM_LOSS_DISPLAY_NAME
-    assert trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32")
+    assert trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32_ADAMW-WD4e-2")
     batch = next(iter(trainer.train_dataloader))
 
     with patch.object(target=trainer.model, attribute="compute_dino_losses",
@@ -916,8 +835,8 @@ def test_gram_anchoring_starts_refreshes_and_resumes(tmp_path: Path, capsys: pyt
     trainer.shutdown_loader_workers()
 
     # A resumed run restores it, then trains on with the Gram loss tracked for its training and validation batches
-    resumed_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=7,
-                                         gram_anchoring_settings=gram_anchoring_settings)
+    resumed_trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=7,
+                                          gram_anchoring_settings=gram_anchoring_settings)
     assert resumed_trainer.experiment_folder == trainer.experiment_folder and resumed_trainer.start_iteration == 6
     assert resumed_trainer.gram_teacher_updates == 1 and not resumed_trainer.gram_teacher.training
     check_backbone_states(first_state=resumed_trainer.gram_teacher.state_dict(), second_state=refreshed_state,
@@ -944,8 +863,8 @@ def test_gram_anchoring_starts_refreshes_and_resumes(tmp_path: Path, capsys: pyt
                       (get_gram_anchoring_settings(activated=True, start_iteration=7),
                        "Left Out : The Gram Anchoring Now Starts After Iteration 7.")]
     for left_out_settings, expected_note in left_out_cases:
-        other_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=8,
-                                           gram_anchoring_settings=left_out_settings)
+        other_trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=8,
+                                            gram_anchoring_settings=left_out_settings)
         assert other_trainer.start_iteration == 8 and other_trainer.gram_teacher is None
         assert other_trainer.gram_teacher_updates == 0
         assert f"The Checkpoint Of Iteration 7 Holds A Gram Teacher, {expected_note}" in capsys.readouterr().out
@@ -964,7 +883,7 @@ def test_gram_anchoring_of_a_resumed_run_needs_its_gram_teacher(tmp_path: Path, 
         tmp_path (Path): The pytest temporary directory.
         capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
     """
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=4)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4)
     trainer.run_training_loop()
     weights_directory = trainer.weights_directory
     assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4"]
@@ -979,9 +898,9 @@ def test_gram_anchoring_of_a_resumed_run_needs_its_gram_teacher(tmp_path: Path, 
             if tensor_name.startswith("backbone.")}
 
     # Anchoring started before the checkpoint, which holds no Gram teacher: the training stops at once
-    late_trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=6,
-                                      gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
-                                                                                          start_iteration=1))
+    late_trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=6,
+                                       gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
+                                                                                           start_iteration=1))
     assert late_trainer.start_iteration == 5 and late_trainer.gram_teacher is None
     batch = next(iter(late_trainer.train_dataloader))
     assert late_trainer.last_stepped_iteration == 4
@@ -992,7 +911,7 @@ def test_gram_anchoring_of_a_resumed_run_needs_its_gram_teacher(tmp_path: Path, 
     late_trainer.shutdown_loader_workers()
 
     # Anchoring starting at the checkpoint, its first Gram teacher the teacher saved at iteration 2, measured only
-    measuring_trainer = build_dino_trainer(
+    measuring_trainer = build_smoke_trainer(
         temporary_directory=tmp_path, number_iterations=6, gram_anchoring_settings=get_gram_anchoring_settings(
             activated=True, start_iteration=4, teacher_iteration=2, weight=0.0, local_loss_weight=1.0))
     with patch.object(target=measuring_trainer.model, attribute="compute_dino_losses",
@@ -1009,7 +928,7 @@ def test_gram_anchoring_of_a_resumed_run_needs_its_gram_teacher(tmp_path: Path, 
     measuring_trainer.shutdown_loader_workers()
 
     # First Gram teacher named at an iteration the run did not save
-    missing_trainer = build_dino_trainer(
+    missing_trainer = build_smoke_trainer(
         temporary_directory=tmp_path, number_iterations=6, gram_anchoring_settings=get_gram_anchoring_settings(
             activated=True, start_iteration=4, teacher_iteration=3))
     with pytest.raises(expected_exception=TrainingStopError, match=r"teacher_iteration' \(3\) names no checkpoint"):
@@ -1029,7 +948,7 @@ def test_gram_teacher_sees_enlarged_views_when_asked_to(tmp_path: Path) -> None:
         tmp_path (Path): The pytest temporary directory.
     """
     for resolution_factor, expected_view_size in [(2, 128), (1, 64)]:
-        trainer = build_dino_trainer(
+        trainer = build_smoke_trainer(
             temporary_directory=tmp_path / f"factor_{resolution_factor}", number_iterations=2,
             gram_anchoring_settings=get_gram_anchoring_settings(activated=True, start_iteration=0,
                                                                 teacher_resolution_factor=resolution_factor))
@@ -1055,8 +974,8 @@ def test_gram_teacher_is_built_after_a_skipped_iteration(tmp_path: Path) -> None
     Args:
         tmp_path (Path): The pytest temporary directory.
     """
-    trainer = build_dino_trainer(temporary_directory=tmp_path, number_iterations=3,
-                                 gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=3,
+                                  gram_anchoring_settings=get_gram_anchoring_settings(activated=True,
                                                                                      start_iteration=1))
     batch = next(iter(trainer.train_dataloader))
     assert trainer.last_stepped_iteration == 0

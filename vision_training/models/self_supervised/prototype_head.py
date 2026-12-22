@@ -1,34 +1,59 @@
 """
-Prototype head of the DINO method of the self-supervised task: the fully connected layers mapping a token of the
-backbone (the image token, or a patch token) to its scores over a set of learned prototypes, which the losses of the
-method compare between the student and the teacher (vision_training/losses/self_supervised_losses.py). The
-self-supervised model builds two of them, one for the image tokens (DINO loss) and one for the patch tokens (iBOT
-loss). Like the projection head of the other methods, the heads only serve the self-supervised training: the backbone,
-not the heads, initialises the other tasks.
+Prototype head of the self-supervised task, trained with the DINO method: the fully connected layers mapping a token
+of the backbone (the image token, or a patch token) to its scores over a set of learned prototypes, which the losses
+compare between the student and the teacher (vision_training/losses/self_supervised_losses.py), and the summary panel
+of the heads. The self-supervised model builds two of them, one for the image tokens (DINO loss) and one for the patch
+tokens (iBOT loss). The heads only serve the self-supervised training: the backbone, not the heads, initialises the
+other tasks.
 """
 
 import torch
 
 from torch import nn
 from torch.nn import functional as torch_functional
-from typing import List
+from typing import Any, Dict, List
 
 from vision_training.models.components.fully_connected_block import build_fully_connected_block
+from vision_training.utilities.console_tables import format_grouped_number, print_settings_panel
 
 # Starting scale of every prototype, the gain of the weight normalization of the prototype layer, as the head of DINOv2
 PROTOTYPE_STARTING_SCALE = 1.0
 
 
+def print_prototype_heads_summary(head_configuration: Dict[str, Any], input_features: int) -> None:
+    """
+    Prints the settings of the DINO and iBOT heads in the architecture summary of the self-supervised model at the
+    start of a run, as a table of one row, both heads having the same layers: pooling giving the representation, size
+    of the representation, layers with the bottleneck last, normalization of the hidden layers, prototypes, and local
+    views the student compares with the global ones.
+
+    Args:
+        head_configuration (Dict[str, Any]): The 'ProjectionHead' section.
+        input_features (int): The size of the pooled representation given to the DINO head.
+    """
+    dino_configuration = head_configuration["dino"]
+    print_settings_panel(title="DINO And iBOT Heads", border_style="green",
+                         settings={"Global Pooling": head_configuration["global_pooling"],
+                                   "Representation Size": format_grouped_number(value=input_features),
+                                   "Layers": str(head_configuration["fully_connected"]),
+                                   "Normalization": head_configuration["fully_connected_normalization"],
+                                   "Bottleneck Size": str(head_configuration["fully_connected"][-1]),
+                                   "Prototypes": format_grouped_number(
+                                       value=dino_configuration["number_prototypes"]),
+                                   "Local Views": f"{dino_configuration['number_local_views']} of "
+                                                  f"{dino_configuration['local_view_size']} pixels"})
+
+
 class PrototypeHead(nn.Module):
     """
-    Prototype head of the DINO method: hidden fully connected layers, each one linear, optionally batch or layer
+    Prototype head of the self-supervised model: hidden fully connected layers, each one linear, optionally layer
     normalized, then ReLU, a linear layer giving the bottleneck vector, its L2 normalization, and a weight-normalized
     linear layer without bias whose rows are the prototypes: every row is divided by its norm and multiplied by a
     learned scale starting at PROTOTYPE_STARTING_SCALE. The score of a prototype is then the cosine similarity of the
     bottleneck vector with the prototype times the scale of the prototype, as in the head of DINOv2, whose hidden
-    layers use a GELU instead of the ReLU of the fully connected layers of this repository. With scores between -1
-    and 1 from the first iteration, the targets of the teacher differ between images at once; the layer without
-    weight normalization of DINOv3 starts from scores near 0 and targets near uniform.
+    layers use a GELU instead of the ReLU of the fully connected layers of this repository. With scores between -1 and
+    1 from the first iteration, the targets of the teacher differ between images at once; the layer without weight
+    normalization of DINOv3 starts from scores near 0 and targets near uniform.
     """
 
     def __init__(self, input_features: int, fully_connected: List[int], fully_connected_normalization: str,
@@ -42,7 +67,7 @@ class PrototypeHead(nn.Module):
             fully_connected (List[int]): The units of every layer before the prototypes, the last one being the size
                 of the bottleneck vector, e.g. [2048, 2048, 256].
             fully_connected_normalization (str): The normalization of the outputs of every hidden layer before its
-                ReLU: "batch", "layer" or "none".
+                ReLU: "layer" or "none" in the runs of the task, whose checks refuse "batch".
             batch_normalization_momentum (float): The momentum of the running statistics of the batch normalization
                 layers (PyTorch convention), unused by the other normalizations.
             number_prototypes (int): The number of prototypes, the size of the scores.

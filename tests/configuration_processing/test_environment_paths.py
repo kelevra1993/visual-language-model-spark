@@ -306,10 +306,10 @@ def test_tracked_configurations_hold_no_machine_path(configuration_path: Path) -
 
 def test_tracked_configuration_count() -> None:
     """
-    The tracked configurations checked above are the 30 launch files of the task folders, so that a file moved out of
+    The tracked configurations checked above are the 27 launch files of the task folders, so that a file moved out of
     the pattern is noticed.
     """
-    assert len(TRACKED_CONFIGURATION_PATHS) == 30
+    assert len(TRACKED_CONFIGURATION_PATHS) == 27
 
 
 def test_resumed_run_with_placeholders_reports_no_changed_setting(tmp_path: Path,

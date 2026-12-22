@@ -5,8 +5,10 @@ vision_training/configuration_processing/common_checks.py: the settings of the f
 normalization momentums of the task heads, the strict fallback assignment, the localisation loss beta and the box loss
 of the region proposal network of the detection tasks, then the gradient clipping norm, then the anchor centres of the
 detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off, then the
-'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks), and adds
-the sections and the settings a task now requires with the values reproducing the runs written before them
+'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks, then
+the 'method', 'simclr' and 'barlow_twins' settings of the 'ProjectionHead' section of the self-supervised task, always
+trained with the DINO method), and adds the sections and the settings a task now requires with the values reproducing
+the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
 object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
@@ -27,25 +29,24 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 image; the 'residual_projections' setting of the 'modules' of the 'Backbone' section of every task, False, the shortcuts
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
 PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
-every task, null, convolution blocks only; the 'dino' block of the 'ProjectionHead' section of the self-supervised
-task, the settings of a method its runs written before it do not use, and its 'gram_anchoring' block, off), and
-renames the settings of RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'),
-so that the training_configuration.yaml of the saved runs, reloaded to resume a run, by
-scripts/evaluation/evaluate_checkpoint.py and by the export, and the launch files of vision_training/main.py load
-again.
+every task, null, convolution blocks only; the 'gram_anchoring' block of the 'dino' block of the 'ProjectionHead'
+section of the self-supervised task, off), and renames the settings of RENAMED_SETTINGS
+('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'), so that the training_configuration.yaml of
+the saved runs, reloaded to resume a run, by scripts/evaluation/evaluate_checkpoint.py and by the export, and the
+launch files of vision_training/main.py load again.
 The files are edited as text: their comments stay, the comment lines directly above a removed setting go with it, the
 sections left empty are removed, a renamed setting keeps its value and the comments of its section name it under its
 new name, and the settings still held by some tasks are kept in their files (the sequence settings of the sequence
 tasks, the number of candidate frames of the frame selection). Every converted file is first copied to a backup, and a
 conversion changing anything else than the removed, added and renamed settings and the added sections stops the
-script. A file holding another value than the fixed one is listed with the values its runs change
-to, except for the settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of
-the region proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt
-blocks): such a file is reported and left as it is, its runs staying as records. A file whose backbone would change
-(inception modules starting at another block) is refused, the code no longer building its layers. Run as a script with
-the run roots and the configuration folders searched given as arguments (parse_conversion_arguments), at least one
-folder being needed, the files only listed unless --write_files is given, and its help printed when no argument is
-given.
+script. A file holding another value than the fixed one is listed with the values its runs change to, except for the
+settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of the region
+proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt blocks,
+SimCLR and Barlow Twins): such a file is reported and left as it is, its runs staying as records. A file whose backbone
+would change (inception modules starting at another block) is refused, the code no longer building its layers. Run as a
+script with the run roots and the configuration folders searched given as arguments (parse_conversion_arguments), at
+least one folder being needed, the files only listed unless --write_files is given, and its help printed when no
+argument is given.
 """
 
 import argparse
@@ -57,7 +58,8 @@ import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from vision_training.configuration_processing.common_checks import FIXED_MOMENTUM_COMPONENTS, REMOVED_SETTINGS
+from vision_training.configuration_processing.common_checks import (FIXED_MOMENTUM_COMPONENTS,
+                                                                    REMOVED_SELF_SUPERVISED_METHODS, REMOVED_SETTINGS)
 from vision_training.configuration_processing.configuration_checker import TASK_CONFIGURATION_CHECKS
 from vision_training.configuration_processing.configuration_keys import CLASSIFICATION_LIKE_TASKS
 from vision_training.data.loaders import NUMBER_LOADER_WORKERS, PREFETCH_BATCHES
@@ -68,8 +70,9 @@ from vision_training.tracking.experiment_tracker import ARTIFACTS_FOLDER_NAME
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
 # Removed settings whose value is fixed in the code, the code taking the value of FIXED_VALUES instead of the one of the
-# file. The other removed settings of REMOVED_SETTINGS (the views of the self-supervised task, the view losses) moved
-# to other settings, which a deletion would lose, or were renamed (RENAMED_SETTINGS)
+# file, or not read by the runs of a file (the settings of SimCLR and Barlow Twins in a file trained with DINO). The
+# other removed settings of REMOVED_SETTINGS (the views of the self-supervised task, the view losses) moved to other
+# settings, which a deletion would lose, or were renamed (RENAMED_SETTINGS)
 FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfiguration.tracking.log_artifacts",
                   "ExperimentConfiguration.resume_training",
                   "ExperimentConfiguration.diagnosis_modes.compute_model_size",
@@ -79,7 +82,8 @@ FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfigu
                   "RegionProposal.strict_fallback_assignment", "RegionProposal.localisation_loss_beta",
                   "Detector.localisation_loss_beta", "RegionProposal.box_loss", "Optimization.gradient_clipping_norm",
                   "RegionProposal.anchor_centres", "MaskHead.mask_scoring", "Backbone.modules.convnext",
-                  "Backbone.modules.drop_path_rate"]
+                  "Backbone.modules.drop_path_rate", "ProjectionHead.method",
+                  *(f"ProjectionHead.{method_name}" for method_name in REMOVED_SELF_SUPERVISED_METHODS)]
 
 # Value the code always uses for every fixed setting, by the path of the setting in a file: a file holding another
 # value changes the behaviour of its runs once converted. The localisation loss beta is compared as the files write it,
@@ -97,7 +101,7 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
                 "Detector.localisation_loss_beta": "1/9", "RegionProposal.box_loss": "smooth_l1",
                 "Optimization.gradient_clipping_norm": None, "RegionProposal.anchor_centres": "cell_corners",
                 "MaskHead.mask_scoring.activated": False, "Backbone.modules.convnext": False,
-                "Backbone.modules.drop_path_rate": 0.0}
+                "Backbone.modules.drop_path_rate": 0.0, "ProjectionHead.method": "dino"}
 
 # Fixed settings whose other values trained otherwise than the code now can, with the reason: a file holding another
 # value than the one of FIXED_VALUES is not converted, its runs staying as records (their numbers kept in the results
@@ -111,7 +115,9 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                         "MaskHead.mask_scoring.activated": "the mask scoring of Mask Scoring R-CNN was removed, the "
                                                            "masks always being ranked by their class scores",
                         "Backbone.modules.convnext": "the ConvNeXt blocks of the backbone were removed, its layers "
-                                                     "no longer being built"}
+                                                     "no longer being built",
+                        "ProjectionHead.method": "SimCLR and Barlow Twins were removed, the self-supervised task "
+                                                 "always training with the DINO method"}
 
 # Lines of the 'pretrained' block added to the 'Neck' section of the detection runs written before the neck transfer,
 # whose neck started from random weights
@@ -190,23 +196,6 @@ BACKBONE_ATTENTION_STARTING_BLOCK_LINES = [
     '# First attention block, replacing the convolution blocks up to the last one: from block 4, channels in',
     '# multiples of 32, at most 64x64 tokens (improving_grade.md section 5); null for none. ATT<block> token.',
     'attention_starting_block: null']
-
-# Lines of the 'dino' block added to the 'ProjectionHead' section of the self-supervised runs written before the DINO
-# method, which train with SimCLR or Barlow Twins and do not read it
-PROJECTION_HEAD_DINO_LINES = [
-    '# DINO (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the',
-    '# teacher), Backbone attention blocks, global_pooling "average" or "max", normalization "layer" or "none".',
-    'dino:',
-    '  # Prototypes scored by the DINO head (image) and the iBOT head (hidden final map positions); K<n> token.',
-    '  number_prototypes: 4096',
-    '  # Local views of an image, small crops seen by the student only (0 for none), and their side in pixels, a',
-    '  # multiple of 2 to the power of the Backbone poolings, at most Data.image_settings.size; L<views>x<size> token.',
-    '  number_local_views: 8',
-    '  local_view_size: 96',
-    '  # Iterations of the linear warm-up of the teacher temperature, 0.04 to 0.07 (0 for 0.07 at once).',
-    '  teacher_temperature_warmup_iterations: 30000',
-    '  # First iterations keeping the prototype layers of both heads at their starting weights.',
-    '  prototype_freeze_iterations: 1000']
 
 # Lines of the 'gram_anchoring' block added to the 'dino' block of the self-supervised runs written before the Gram
 # anchoring, off, so that they train as before
@@ -467,8 +456,6 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                   "Backbone.modules.attention_starting_block": {
                       "tasks": list(TASK_CONFIGURATION_CHECKS), "after": "Backbone.modules.squeeze_and_excite",
                       "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES},
-                  "ProjectionHead.dino": {"tasks": ["self_supervised"], "after": "ProjectionHead.barlow_twins",
-                                          "lines": PROJECTION_HEAD_DINO_LINES},
                   "ProjectionHead.dino.gram_anchoring": {
                       "tasks": ["self_supervised"], "after": "ProjectionHead.dino.prototype_freeze_iterations",
                       "lines": PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES}}
@@ -515,8 +502,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # '_before_convnext_removal' for their removal on 2026-12-17, then '_before_attention_blocks' for the
 # 'Backbone.modules.attention_starting_block' added on 2026-12-19, '_before_dino' for the 'ProjectionHead.dino'
 # block of the self-supervised task added on 2026-12-21, then '_before_gram_anchoring' for its 'gram_anchoring'
-# block added on 2026-12-22
-DEFAULT_BACKUP_SUFFIX = "_before_gram_anchoring"
+# block added on 2026-12-22, then '_before_contrastive_removal' for the removal of the 'ProjectionHead.method',
+# 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22
+DEFAULT_BACKUP_SUFFIX = "_before_contrastive_removal"
 
 
 def get_indentation(line: str) -> int:

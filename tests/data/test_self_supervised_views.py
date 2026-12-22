@@ -141,7 +141,7 @@ def test_views_ignore_the_global_probability() -> None:
 def test_second_view_only_types_never_reach_the_first_view() -> None:
     """
     Verifies the types of SECOND_VIEW_ONLY_TYPES, the solarization and the black-out, drawn for the second view only
-    as in the asymmetric views of BYOL and Barlow Twins: at a probability of 1, the first view of every image is the
+    as DINOv2 solarizes its second global view only: at a probability of 1, the first view of every image is the
     image itself and its second view is solarized and blacked out, both types being named in the reports of the second
     views only, while a supervised augmenter applies both to every image of its batch.
     """
@@ -363,28 +363,24 @@ def test_local_views_come_out_at_their_size_from_small_crops() -> None:
     assert all(minimum_area - 0.02 <= area <= maximum_area + 0.02 for area in areas) and len(set(areas)) > 20
 
 
-def test_global_views_of_the_multi_crop_keep_most_of_the_image() -> None:
+def test_global_views_keep_most_of_the_image() -> None:
     """
-    Verifies the area range given to create_views for the global views of the DINO method: every crop keeps a share
-    of the image area within MULTI_CROP_GLOBAL_AREA_RANGE instead of the range of the self-supervised strengths, some
-    of whose crops are smaller.
+    Verifies the area range of the two global views: the self-supervised strengths hold MULTI_CROP_GLOBAL_AREA_RANGE,
+    the range of the views the teacher sees, and every crop of create_views keeps a share of the image area within
+    it, none being as small as the crops of the local views.
     """
     image_size = 64
     images = create_test_images(number_images=32, image_size=image_size)
     augmenter = DataAugmenter(augmentation_configuration=build_configuration(enabled_types=["random_crop"]),
                               self_supervised=True)
     random.seed(0)
-    _, _, first_reports, second_reports = augmenter.create_views(
-        images=images, image_windows=create_whole_windows(images=images),
-        crop_area_range=MULTI_CROP_GLOBAL_AREA_RANGE)
-    global_areas = read_crop_areas(reports=first_reports + second_reports, image_size=image_size)
-    random.seed(0)
     _, _, first_reports, second_reports = augmenter.create_views(images=images,
                                                                  image_windows=create_whole_windows(images=images))
-    default_areas = read_crop_areas(reports=first_reports + second_reports, image_size=image_size)
+    global_areas = read_crop_areas(reports=first_reports + second_reports, image_size=image_size)
 
+    assert SELF_SUPERVISED_AUGMENTATION_STRENGTHS["crop_area_range"] == MULTI_CROP_GLOBAL_AREA_RANGE
+    assert MULTI_CROP_LOCAL_AREA_RANGE[1] <= MULTI_CROP_GLOBAL_AREA_RANGE[0]
     assert all(MULTI_CROP_GLOBAL_AREA_RANGE[0] - 0.02 <= area <= 1.0 for area in global_areas)
-    assert min(default_areas) < MULTI_CROP_GLOBAL_AREA_RANGE[0] - 0.02
 
 
 def test_local_views_never_draw_the_second_view_only_types() -> None:

@@ -294,7 +294,7 @@ class BaseTrainer(ABC):
     SEQUENCE_AUGMENTATION = False
 
     # Splits whose input samples (save_input_samples) are augmented as the network receives them: the training split,
-    # the self-supervised task adding the validation split, whose passes draw the two views of every image as well
+    # the self-supervised task adding the validation split, whose passes draw the views of every image as well
     AUGMENTED_INPUT_SPLITS = ["Training"]
 
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
@@ -804,7 +804,7 @@ class BaseTrainer(ABC):
         """
         Displays one training sample (augmented) next to one validation sample for the 'view_input_images' diagnosis
         mode, each drawn by build_input_windows next to an information panel with its targets and its augmentations.
-        The self-supervised trainer shows the two views of the training image only.
+        The self-supervised trainer shows the views of the training image only.
 
         Args:
             training_batch (Dict[str, Any]): The augmented training batch, on the CPU.
@@ -1051,7 +1051,7 @@ class BaseTrainer(ABC):
         """
         Augments a batch shown by the input viewer ('view_input_images') or drawn as the input samples of a training
         launch (save_input_samples) as the network receives it: through augment_batch, as the training step does. The
-        self-supervised trainer, whose augment_batch leaves the batch unchanged, draws the two views of its images
+        self-supervised trainer, whose augment_batch leaves the batch unchanged, draws the views of its images
         instead, as its forward pass does.
 
         Args:

@@ -98,8 +98,7 @@ def build_test_model(task: str, temporal_type: Optional[str], fusion_type: Optio
     if task == "semantic_segmentation":
         configuration, device, dtype = get_segmentation_model_configuration(upsampling="transposed")
     elif task == "self_supervised":
-        configuration, device, dtype = get_self_supervised_model_configuration(method="simclr",
-                                                                               global_pooling=global_pooling)
+        configuration, device, dtype = get_self_supervised_model_configuration(global_pooling=global_pooling)
     elif task == "keypoint_detection":
         configuration, device, dtype = get_keypoint_model_configuration(higher_resolution=True, hidden_width=16)
     elif temporal_type is None:

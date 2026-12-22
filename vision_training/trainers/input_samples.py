@@ -124,7 +124,7 @@ def read_input_samples(dataloader: DataLoader, number_samples: int) -> List[Inpu
 def write_input_sample_image(windows: List[ViewerWindow], image_path: Path) -> Dict[str, Any]:
     """
     Writes one input sample as the PNG image of the input viewer windows of the sample side by side (one window for
-    most tasks, the two views of the self-supervised task), without the navigation hint of the viewer, and gives what
+    most tasks, one per view for the self-supervised task), without the navigation hint of the viewer, and gives what
     the record of the input samples (samples.json) says of it.
 
     Args:

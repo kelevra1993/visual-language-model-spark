@@ -33,8 +33,7 @@ from tutorial_builder.layout import NAMED_COLOURS
 from vision_training.configuration_processing.configuration_loader import load_configuration
 from vision_training.configuration_processing.run_name import build_classification_sections
 from vision_training.losses.classification_losses import (compute_balanced_class_weights,
-                                                          compute_decorrelation_loss)
-from vision_training.losses.self_supervised_losses import compute_feature_cross_correlation
+                                                          compute_decorrelation_loss, compute_feature_correlation)
 from vision_training.models.classification.classification_head import ClassificationHead
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.task_model import TaskModel
@@ -337,8 +336,7 @@ def make_classification_head_figures(output_folder: Path, run_folder: Path, forc
                                   for sample in validation_samples[:CORRELATION_IMAGE_COUNT]],
         image_size=image_settings["size"], keep_ratio=image_settings["keep_ratio"],
         hidden_layer=decorrelation_configuration["hidden_layer"])
-    correlation = compute_feature_cross_correlation(first_embeddings=hidden_features,
-                                                    second_embeddings=hidden_features).numpy()
+    correlation = compute_feature_correlation(features=hidden_features).numpy()
     draw_correlation_figure(correlation=correlation, output_path=model_folder / "hidden_feature_correlation.png")
     decorrelation = compute_decorrelation_loss(hidden_features=hidden_features,
                                                weight=decorrelation_configuration["weight"])
