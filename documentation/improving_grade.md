@@ -671,15 +671,18 @@ To know what was checked on a small input, this list gives each point with its r
 - **Schedules**: loss weights, teacher temperature, clipping at 3.0 and prototype freeze. Done (`test_dino_step_follows_its_schedules`).
 - **Learning**: the losses fall on synthetic shapes. Partly, on a float32 run of 2,000 shapes of 64 pixels (batch 32, 256 prototypes, 2 local views of 32 pixels, learning rate 0.0002), stopped at iteration 1,150:
   - The total loss goes from 9.65 to 7.5, iBOT from 3.12 to 2.0, KoLeo from 1.28 to about 0.2, and the image token standard deviation from 0.60 to 0.89.
-  - Both DINO losses fall to 5.39 by iteration 300, then stay near 5.48 while the teacher temperature rises to 0.07, just under ln(256) = 5.545.
-  - At iteration 1,000 the teacher gives the two views of an image closer image tokens than the views of two images (cosine similarity 0.32 against 0.10), and the same strongest prototype for 8.3 % of the images against 0.5 %.
-  - The k-NN accuracy does not rise above the untrained model, 5.4 % on the 35 classes: 5.0 % and 4.2 % at iterations 500 and 1,000, 4.6 % and 5.4 % for the teacher. A k-NN accuracy that rises is not shown yet.
+  - Both DINO losses fall to 5.40 around iteration 250, then go back to 5.48 around iteration 950, the teacher temperature having reached 0.07 at iteration 500, just under ln(256) = 5.545.
+  - A second run, with a learning rate of 0.0005 and a teacher temperature warm-up of 3,000 iterations (0.05 at iteration 1,000), keeps falling: both DINO losses at 5.17 and iBOT at 1.56 around iteration 950.
+  - At iteration 1,000 the teacher gives the two views of an image closer image tokens than the views of two images (cosine similarity 0.32 against 0.10), and the same strongest prototype for 8.3 % of the images against 0.5 %. At iteration 1,150 a view finds its other view among the 32 of a batch 17.7 % of the time, against 13.5 % for the untrained model: a small gain.
+  - The k-NN accuracy does not rise above the untrained model, 5.4 % on the 35 classes: 5.0 % and 4.2 % at iterations 500 and 1,000, 4.6 % and 5.4 % for the teacher; 3.8 % and 4.2 % for the second run.
+  - This data set is too small to tell: a SimCLR run of the same backbone, batch and images gives 4.4 %, 5.2 % and 4.2 % at iterations 500, 1,000 and 1,500. A k-NN accuracy that rises needs a run of a real size on the GPU, not made yet.
 - **Gram anchoring**: the Gram teacher starts, refreshes, is saved and is restored by a resume; `weight: 0.0` leaves the gradients unchanged. Done: four tests of `tests/trainers/test_self_supervised_trainer.py` (start, refresh, checkpoint and resume; a resume without Gram teacher; the enlarged views; a skipped iteration), each behaviour removed in turn to see its test fail. The 64 pixel run above, stopped at iteration 1,150, was continued three ways with `start_iteration: 1150`, `update_interval: 20` and `maximum_updates: 2`:
   - `weight: 2.0`, stopped at 1,180 and resumed to 1,210: the Gram teacher is built at 1,151, refreshed at 1,170 and, after the resume, at 1,190; `Gram Loss` stays between 0.015 and 0.017.
   - `weight: 0.0` and `local_loss_weight: 1.0` in a copy of the run folder (`run_name_suffix: "control"`): same refreshes, `Gram Loss` between 0.016 and 0.017.
   - `teacher_resolution_factor: 2` in a second copy, to 1,170: `Gram Loss` 0.12, the Gram teacher of enlarged views agreeing less with the student.
   - Not shown: an effect of the loss on the final map. Over 60 iterations the Gram weight only reaches 0.018 of its 2.0, and the backbones here are far below the size where the paper sees the problem.
-- **Full suite**: run on every pushed commit, in a clean checkout. Done: 1,902 passed and 52 skipped with the building blocks, 1,924 and 52 with the method, without failure.
+- **Export**: the encoder of a DINO checkpoint holding a Gram teacher is loaded as the export loads it, with its trained and its averaged weights, traced and written as ONNX. Partly: done on the CPU, the traced encoder equal to the eager one and the ONNX one within 1.5e-7. `export_model.py` builds its model on the GPU and was not run.
+- **Full suite**: run on every pushed commit, in a clean checkout. Done: 1,902 passed and 52 skipped with the building blocks, 1,924 and 52 with the method, 1,931 and 52 with the Gram anchoring, without failure.
 
 ### Left Out Of The DINO Method
 
