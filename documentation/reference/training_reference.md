@@ -21,6 +21,7 @@ To find your way in this reference, the sections are:
 - [Transfer Between Runs](#transfer-between-runs)
   - [Adding Classes](#adding-classes)
 - [Knowledge Distillation](#knowledge-distillation)
+  - [Teacher On Every Image](#teacher-on-every-image)
 
 ## Launching A Run
 Before anything starts, the launch checks the configuration and applies fixed loader and memory settings.
@@ -433,3 +434,21 @@ What the run shows:
 - MLflow tags the run with `distillation_teacher`.
 
 The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, DET batches of 4 with a teacher score of 0.7) are usual starting points, not values tuned on this repository.
+
+### Teacher On Every Image
+When choosing which images the teacher classifies in a CLS run, **keep `unlabelled_images_only` False: the teacher on every image, labelled ones included, gave the best results**. It beat the teacher on the images without labels only in both batch compositions tried, and the student without teacher.
+
+The five runs train the same small student (SE-ResNet, 14 MB exported) for 20,000 iterations on 7,053 labelled images of two classes. The teacher is a medium model (39 MB, 96.29 %), with T = 2 and `weight` 0.5, and 500,033 images without labels. Balanced accuracy of the averaged weights on 1,752 test images:
+
+| Teacher classifies | Images per batch (labelled + unlabelled) | Best evaluation | Mean from 15,000 to 20,000 |
+|---|---|---|---|
+| **Every image (`KD`)** | **160 + 160** | **96.28 %** | **96.10 %** |
+| Every image (`KD`) | 320 + 32 | 96.24 % | 95.98 % |
+| Images without labels only (`KD-U`) | 160 + 160 | 95.93 % | 95.72 % |
+| Images without labels only (`KD-U`) | 320 + 32 | 95.73 % | 95.35 % |
+| No teacher | 320 + 0 | 95.49 % | 95.31 % |
+
+- The best student matches its teacher with a file almost three times smaller.
+- The mean of the last six evaluations is the fairer comparison, the best one being picked on the same test images.
+- A likely reason: on 3,000 random images without labels, the teacher found the rare class on 0.6 % only, so they teach little about it. The labelled images hold the balanced, hard cases.
+- Each setting was run once (December 2026). The gaps between the two `KD` runs, and between `KD-U` with 320 + 32 and no teacher, are too small to rank them.

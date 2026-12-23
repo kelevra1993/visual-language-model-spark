@@ -45,6 +45,10 @@ mlruns/
 inspiration_projects/
 previous_classifiers/
 *experiments*/
+# Models kept for production, one folder named after each network, and the archived ones, read by the inference explorer
+# of the company repositories (the archived ones are not)
+ficha_production_models/
+ficha_archived_models/
 # Exported models served by Triton, and the staging folders of exports stopped before removing them
 vision_training/deployment/triton/served_models/
 .export_staging_*/

@@ -324,7 +324,8 @@ Distillation:
   # Folder of images without labels, a batch of them added to every training batch
   unlabelled_data_folder: "/path/to/unlabelled_images"
   unlabelled_batch_size: 32
-  # CLS: True keeps the teacher on the images without labels only (KD-U run name section)
+  # CLS: keep False, the teacher on every image gave the best results (True: images without labels only, KD-U run
+  # name section)
   unlabelled_images_only: False
 ```
 
