@@ -1,15 +1,19 @@
 """
-Losses of the self-supervised task, the DINO method: a student must give every random view of an image the prototype
-distribution a teacher, the moving average of its weights, gives to the global views (DINO loss on the image tokens,
-iBOT loss on the hidden patch tokens, KoLeo regularizer, with the Sinkhorn-Knopp targets of the teacher), then the
-Gram anchoring of DINOv3 on the patch similarities. The standard deviation of the normalized embeddings watches the
-collapse, on the image tokens of a training batch and on the representations of the test images. Computed in float32,
-outside the bfloat16 autocast of mixed precision, for the self-supervised model and its trainer.
+Losses of the two methods of the self-supervised task. DINO: a student must give every random view of an image the
+prototype distribution a teacher, the moving average of its weights, gives to the global views (DINO loss on the image
+tokens, iBOT loss on the hidden patch tokens, KoLeo regularizer, with the Sinkhorn-Knopp targets of the teacher), then
+the Gram anchoring of DINOv3 on the patch similarities. LeJEPA: the embedding of every view of an image must predict
+the mean embedding of its global views (prediction loss), while the embeddings of a batch are kept spread like a
+Gaussian law in every direction (SIGReg loss), without teacher. The standard deviation of the normalized embeddings
+watches the collapse, on the image tokens of a training batch and on the representations of the test images. Computed
+in float32, outside the bfloat16 autocast of mixed precision, for the self-supervised model and its trainer.
 """
 
 import torch
 
 from torch.nn import functional as torch_functional
+
+from vision_training.trainers.distributed import average_across_processes, get_distributed_context
 
 # Temperature dividing the prototype scores of the student of the DINO method (student_temp of DINOv2)
 DINO_STUDENT_TEMPERATURE = 0.1
@@ -19,6 +23,16 @@ SINKHORN_KNOPP_ITERATIONS = 3
 
 # Small value keeping the normalization and the logarithm of the KoLeo regularizer finite, as in DINOv2
 KOLEO_EPSILON = 1e-8
+
+# Random directions the embeddings of a view are projected on by the SIGReg loss of the LeJEPA method, drawn again at
+# every training step (num_slices of the official LeJEPA code)
+SIGREG_NUMBER_DIRECTIONS = 1024
+
+# Points at which the SIGReg loss compares the characteristic function of every projection with the one of the
+# Gaussian law: SIGREG_NUMBER_POINTS points spread evenly from 0 to SIGREG_MAXIMUM_POINT, the negative points following
+# by symmetry (n_points and t_max of the Epps-Pulley test of the official LeJEPA code)
+SIGREG_NUMBER_POINTS = 17
+SIGREG_MAXIMUM_POINT = 3.0
 
 
 def compute_embedding_standard_deviation(embeddings: torch.Tensor) -> torch.Tensor:
@@ -237,3 +251,103 @@ def compute_gram_loss(student_patch_tokens: torch.Tensor, teacher_patch_tokens: 
         with torch.no_grad():
             teacher_similarities = compute_patch_similarities(patch_tokens=teacher_patch_tokens)
         return torch_functional.mse_loss(input=student_similarities, target=teacher_similarities)
+
+
+def compute_prediction_loss(embeddings: torch.Tensor, number_global_views: int) -> torch.Tensor:
+    """
+    Computes the prediction loss of the LeJEPA method: the centre of an image is the mean of the embeddings of its
+    global views, and the loss is the mean squared difference between the embedding of every view of the image, global
+    or local, and that centre, over the views, the images and the values of the embeddings. The centre is not cut from
+    the gradients, the method having neither teacher nor stop-gradient: giving every image the same embedding brings
+    this loss to 0, which the SIGReg loss alone prevents (compute_sigreg_loss).
+
+    Args:
+        embeddings (torch.Tensor): The [V, N, K] embeddings the head gives to the V views of N images, the global
+            views first.
+        number_global_views (int): The number of global views, the first views, averaged into the centre.
+
+    Returns:
+        torch.Tensor: The scalar loss.
+
+    Raises:
+        ValueError: If the number of global views is below 1 or above the number of views.
+    """
+    if not 1 <= number_global_views <= embeddings.shape[0]:
+        raise ValueError(f"The prediction loss averages the global views of an image into its centre: their number "
+                         f"must be between 1 and the {embeddings.shape[0]} view(s) given, got {number_global_views}.")
+    with torch.autocast(device_type=embeddings.device.type, enabled=False):
+        embeddings = embeddings.float()
+        centres = embeddings[:number_global_views].mean(dim=0)
+        return (centres - embeddings).square().mean()
+
+
+def draw_sigreg_directions(embedding_size: int, seed: int, device: torch.device,
+                           number_directions: int = SIGREG_NUMBER_DIRECTIONS) -> torch.Tensor:
+    """
+    Draws the random directions the SIGReg loss of the LeJEPA method projects the embeddings of a batch on: Gaussian
+    vectors of the size of the embeddings, each divided by its norm. The draw only depends on the seed, the training
+    iteration, so that every step tests new directions, that a resumed run draws those of its iteration again, and
+    that the processes of a distributed training project on the same ones. The draws of the other random generators
+    are left untouched.
+
+    Args:
+        embedding_size (int): The size K of the embeddings.
+        seed (int): The seed of the draw, the training iteration.
+        device (torch.device): The device of the embeddings.
+        number_directions (int): The number M of directions. Defaults to SIGREG_NUMBER_DIRECTIONS.
+
+    Returns:
+        torch.Tensor: The [K, M] float32 directions, every column of norm 1.
+    """
+    generator = torch.Generator(device=device).manual_seed(seed)
+    directions = torch.randn(size=(embedding_size, number_directions), generator=generator, device=device)
+    return directions / directions.norm(p=2, dim=0, keepdim=True)
+
+
+def compute_sigreg_loss(embeddings: torch.Tensor, seed: int,
+                        number_directions: int = SIGREG_NUMBER_DIRECTIONS) -> torch.Tensor:
+    """
+    Computes the SIGReg loss of the LeJEPA method (Sketched Isotropic Gaussian Regularization), which keeps the
+    embeddings from collapsing without teacher: the N embeddings of a view are projected on random directions
+    (draw_sigreg_directions), and every projection is compared with the Gaussian law of mean 0 and variance 1 by the
+    Epps-Pulley test. The test measures, at SIGREG_NUMBER_POINTS points t, the squared distance between the empirical
+    characteristic function of the N projected values, the mean of cos(t x) and sin(t x), and exp(-t^2 / 2), the one of
+    that law, weights the points by exp(-t^2 / 2) and by the trapezoid rule, and multiplies the sum by N. The loss is
+    the mean of the test over the directions and the views. It is near 1 for Gaussian embeddings whatever N and grows
+    with N for embeddings away from the law, so its weight and the batch size go together. In a distributed training
+    the means over the images are those of the batches of every process (average_across_processes).
+
+    Args:
+        embeddings (torch.Tensor): The [V, N, K] embeddings the head gives to the V views of N images.
+        seed (int): The seed of the directions, the training iteration.
+        number_directions (int): The number of random directions. Defaults to SIGREG_NUMBER_DIRECTIONS.
+
+    Returns:
+        torch.Tensor: The scalar loss.
+    """
+    with torch.autocast(device_type=embeddings.device.type, enabled=False):
+        embeddings = embeddings.float()
+        number_images = embeddings.shape[1] * get_distributed_context().world_size
+        directions = draw_sigreg_directions(embedding_size=embeddings.shape[-1], seed=seed, device=embeddings.device,
+                                            number_directions=number_directions)
+
+        # Points of the test on the positive half line, and the characteristic function of the Gaussian law there
+        points = torch.linspace(start=0.0, end=SIGREG_MAXIMUM_POINT, steps=SIGREG_NUMBER_POINTS,
+                                device=embeddings.device)
+        target_function = torch.exp(input=-0.5 * points.square())
+
+        # Trapezoid weights of the points, doubled for the negative half line, times the window of the test
+        point_spacing = SIGREG_MAXIMUM_POINT / (SIGREG_NUMBER_POINTS - 1)
+        point_weights = torch.full(size=(SIGREG_NUMBER_POINTS,), fill_value=2.0 * point_spacing,
+                                   device=embeddings.device)
+        point_weights[[0, -1]] = point_spacing
+        point_weights = point_weights * target_function
+
+        # Empirical characteristic function of every projection of every view: means over the images of the batch
+        projected_points = (embeddings @ directions).unsqueeze(dim=-1) * points
+        cosine_means = average_across_processes(values=torch.cos(input=projected_points).mean(dim=1))
+        sine_means = average_across_processes(values=torch.sin(input=projected_points).mean(dim=1))
+
+        # Weighted squared distance to the Gaussian law, per view and direction, then their mean
+        squared_errors = (cosine_means - target_function).square() + sine_means.square()
+        return ((squared_errors @ point_weights) * number_images).mean()

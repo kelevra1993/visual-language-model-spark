@@ -2,8 +2,9 @@
 Tests of the helpers of the distributed data parallel training of vision_training/trainers/distributed.py: a launch
 without torchrun stays a single process without process group, the stop signals become stop requests, and, in two
 processes on the CPU (gloo), the shared seed, the averaged metrics with their stop requests and non-finite losses, the
-check of the launch values, the waits for the first process and the averaged gradients of the wrapped model, through
-its forward and through another of its methods.
+check of the launch values, the waits for the first process, the averaged gradients of the wrapped model, through
+its forward and through another of its methods, and the average of a tensor over the processes with its gradients,
+which makes the SIGReg loss of the self-supervised task the one of the whole batch.
 """
 
 import json
@@ -20,15 +21,34 @@ from pathlib import Path
 from typing import Any, Dict
 from torch import nn
 
+from vision_training.losses.self_supervised_losses import compute_sigreg_loss
 from vision_training.trainers import distributed
-from vision_training.trainers.distributed import (ModelMethodRouter, StopRequest, average_metrics_across_processes,
-                                                  check_processes_agree, cleanup_distributed, get_distributed_context,
+from vision_training.trainers.distributed import (ModelMethodRouter, StopRequest, average_across_processes,
+                                                  average_metrics_across_processes, check_processes_agree,
+                                                  cleanup_distributed, get_distributed_context,
                                                   initialize_distributed, main_process_first, request_stop_on_signals,
                                                   shared_python_random_state, sum_across_processes,
                                                   wrap_training_model)
 
 # Number of processes of the distributed tests, each on the CPU
 NUMBER_TEST_PROCESSES = 2
+
+# Images of every process, random directions and seed of the SIGReg loss computed by the distributed tests
+SIGREG_IMAGES_PER_PROCESS = 4
+SIGREG_NUMBER_DIRECTIONS = 16
+SIGREG_SEED = 3
+
+
+def create_sigreg_embeddings() -> torch.Tensor:
+    """
+    Creates the embeddings of the two views of the images of every test process, the same in every process, each one
+    then taking its own images.
+
+    Returns:
+        torch.Tensor: The [2, NUMBER_TEST_PROCESSES * SIGREG_IMAGES_PER_PROCESS, 6] embeddings.
+    """
+    generator = torch.Generator().manual_seed(21)
+    return torch.randn(size=(2, NUMBER_TEST_PROCESSES * SIGREG_IMAGES_PER_PROCESS, 6), generator=generator)
 
 
 class DoublingModel(nn.Module):
@@ -159,6 +179,24 @@ def run_helper_checks(process_index: int, port: int, output_folder: str) -> None
         model.zero_grad()
         training_model(method_name="forward_doubled", input_tensor=inputs).sum().backward()
         results["method_gradient"] = model.linear.weight.grad.tolist()
+
+        # Values 1 and 2 of the processes averaged with their gradients, the loss of every process weighing the
+        # average by its own factor
+        process_values = torch.tensor(data=[float(process_index + 1)], requires_grad=True)
+        process_average = average_across_processes(values=process_values)
+        ((process_index + 1) * process_average.square()).sum().backward()
+        results["process_average"] = process_average.tolist()
+        results["process_average_gradient"] = process_values.grad.tolist()
+
+        # SIGReg loss of the images of this process, measured on the images of both
+        first_image = process_index * SIGREG_IMAGES_PER_PROCESS
+        process_embeddings = create_sigreg_embeddings()[:, first_image:first_image + SIGREG_IMAGES_PER_PROCESS]
+        process_embeddings.requires_grad_(requires_grad=True)
+        sigreg_loss = compute_sigreg_loss(embeddings=process_embeddings, seed=SIGREG_SEED,
+                                          number_directions=SIGREG_NUMBER_DIRECTIONS)
+        sigreg_loss.backward()
+        results["sigreg_loss"] = float(sigreg_loss.detach())
+        results["sigreg_gradient"] = process_embeddings.grad.tolist()
     finally:
         cleanup_distributed()
     (Path(output_folder) / f"process_{process_index}.json").write_text(data=json.dumps(obj=results))
@@ -209,6 +247,9 @@ def test_single_process_helpers_change_nothing() -> None:
     with main_process_first(distributed_context=context):
         pass
 
+    # A tensor averaged over the only process is the tensor itself
+    assert average_across_processes(values=inputs) is inputs
+
 
 def test_stop_signals_become_a_stop_request() -> None:
     """
@@ -231,8 +272,10 @@ def test_helpers_in_two_processes(tmp_path: Path) -> None:
     Verifies in two processes on the CPU that they share the seed of the launch, average their metrics over the
     processes giving them with a stop asked by one of them, see a non-finite loss of one of them together, sum their
     counts, stop together on launch values that differ, let the first process run a block before the other and draw
-    the same values under the shared seed only, and that the wrapped model averages the gradients of its forward and
-    of its other methods.
+    the same values under the shared seed only, that the wrapped model averages the gradients of its forward and of
+    its other methods, and that a tensor averaged over the processes carries the gradients of the losses of both: the
+    SIGReg loss of every process is then the one of a single process holding the images of both, and its gradients
+    those of that loss once DistributedDataParallel has averaged them.
 
     Args:
         tmp_path (Path): The pytest temporary directory receiving the results of the processes.
@@ -255,3 +298,23 @@ def test_helpers_in_two_processes(tmp_path: Path) -> None:
     # Averaged gradients of the inputs 1 and 2 of the processes, the same in both, doubled by the other method
     assert first_results["forward_gradient"] == second_results["forward_gradient"] == [[3.0, 3.0, 3.0]]
     assert first_results["method_gradient"] == second_results["method_gradient"] == [[6.0, 6.0, 6.0]]
+
+    # Mean 1.5 of the values 1 and 2; the losses 1 * mean^2 and 2 * mean^2 give the gradients 3 and 6 for the mean,
+    # summed then halved by the mean for the value of every process
+    assert first_results["process_average"] == second_results["process_average"] == [1.5]
+    assert first_results["process_average_gradient"] == second_results["process_average_gradient"] == [4.5]
+
+    # SIGReg loss and gradients of one process holding the images of both
+    embeddings = create_sigreg_embeddings().requires_grad_(requires_grad=True)
+    expected_loss = compute_sigreg_loss(embeddings=embeddings, seed=SIGREG_SEED,
+                                        number_directions=SIGREG_NUMBER_DIRECTIONS)
+    expected_loss.backward()
+    for process_index, results in enumerate([first_results, second_results]):
+        first_image = process_index * SIGREG_IMAGES_PER_PROCESS
+        assert results["sigreg_loss"] == pytest.approx(float(expected_loss.detach()), rel=1e-5)
+
+        # Every process holds the gradients of the losses of both, which DistributedDataParallel then averages
+        expected_gradient = NUMBER_TEST_PROCESSES * embeddings.grad[:, first_image:first_image +
+                                                                    SIGREG_IMAGES_PER_PROCESS]
+        assert torch.allclose(input=torch.tensor(data=results["sigreg_gradient"]), other=expected_gradient,
+                              rtol=1e-4, atol=1e-7)

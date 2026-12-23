@@ -6,7 +6,8 @@ number of GPUs), and DistributedDataParallel averaging their gradients at every 
 (initialize_distributed) and ends it (cleanup_distributed); BaseTrainer reads the context (get_distributed_context) to
 wrap its model (wrap_training_model), average its metrics (average_metrics_across_processes), stop every process at
 the same iteration (StopRequest) and leave every file of the run to the first process; the loaders of
-vision_training/data/loaders.py share the batches out. A launch without torchrun (no WORLD_SIZE) trains in one
+vision_training/data/loaders.py share the batches out, and the losses measuring a statistic of the whole batch average
+it over the processes with its gradients (average_across_processes). A launch without torchrun (no WORLD_SIZE) trains in one
 process, exactly as before, without any process group.
 """
 
@@ -355,6 +356,65 @@ def sum_across_processes(value: float, device: torch.device) -> float:
     summed_value = torch.tensor(data=float(value), device=device)
     torch_distributed.all_reduce(tensor=summed_value, op=torch_distributed.ReduceOp.SUM)
     return float(summed_value.item())
+
+
+class ProcessSum(torch.autograd.Function):
+    """
+    Sum of a tensor over the processes of a distributed training that gradients cross, for average_across_processes:
+    the forward pass sums the values of every process, and the backward pass sums the gradients every process holds
+    for that sum, so that the values of a process receive the gradient of the losses of all the processes.
+    """
+
+    @staticmethod
+    def forward(context: Any, values: torch.Tensor) -> torch.Tensor:
+        """
+        Sums the values over the processes.
+
+        Args:
+            context (Any): The context of the autograd function, unused.
+            values (torch.Tensor): The values of this process.
+
+        Returns:
+            torch.Tensor: The sum of the values of every process, the same in each of them.
+        """
+        summed_values = values.clone(memory_format=torch.contiguous_format)
+        torch_distributed.all_reduce(tensor=summed_values, op=torch_distributed.ReduceOp.SUM)
+        return summed_values
+
+    @staticmethod
+    def backward(context: Any, gradients: torch.Tensor) -> torch.Tensor:
+        """
+        Sums over the processes the gradients each of them holds for the sum.
+
+        Args:
+            context (Any): The context of the autograd function, unused.
+            gradients (torch.Tensor): The gradients of the loss of this process for the sum.
+
+        Returns:
+            torch.Tensor: The gradients of the losses of every process for the values of this process.
+        """
+        summed_gradients = gradients.clone(memory_format=torch.contiguous_format)
+        torch_distributed.all_reduce(tensor=summed_gradients, op=torch_distributed.ReduceOp.SUM)
+        return summed_gradients
+
+
+def average_across_processes(values: torch.Tensor) -> torch.Tensor:
+    """
+    Averages a tensor over the processes of a distributed training, gradients included, for a loss measuring a
+    statistic of the whole batch of a step and not of the share of one process (the SIGReg loss of the LeJEPA method
+    of the self-supervised task): every process then computes the same loss, and the gradients DistributedDataParallel
+    averages are those of that loss for the whole batch. Every process must call it at the same point of its forward
+    pass. Without distribution the tensor is returned as it is.
+
+    Args:
+        values (torch.Tensor): The values of this process, of the same shape in every process.
+
+    Returns:
+        torch.Tensor: The mean of the values over the processes.
+    """
+    if not active_context.enabled:
+        return values
+    return ProcessSum.apply(values) / active_context.world_size
 
 
 class StopRequest:
