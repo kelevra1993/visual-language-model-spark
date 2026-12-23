@@ -45,10 +45,9 @@ mlruns/
 inspiration_projects/
 previous_classifiers/
 *experiments*/
-# Models kept for production, one folder named after each network, and the archived ones, read by the inference explorer
-# of the company repositories (the archived ones are not)
-ficha_production_models/
-ficha_archived_models/
+# Models kept for production, one folder named after each network, and the archived ones, on the disk of the machine
+*_production_models/
+*_archived_models/
 # Exported models served by Triton, and the staging folders of exports stopped before removing them
 vision_training/deployment/triton/served_models/
 .export_staging_*/
@@ -56,9 +55,9 @@ vision_training/deployment/triton/served_models/
 # machine whose datasets they read and out of version control
 vision_training/configurations/classification/imagenet_merged/
 vision_training/configurations/self_supervised/imagenet_merged/
-# Company launch files, the backups written by scripts/configuration_processing/convert_fixed_settings.py and the launch
+# Local launch files, the backups written by scripts/configuration_processing/convert_fixed_settings.py and the launch
 # files of the experiment plans, kept out of version control next to the tracked configurations
-vision_training/configurations/ficha_configuration_files/
+vision_training/configurations/*_configuration_files/
 vision_training/configurations/**/previous_configurations/
 vision_training/configurations/**/run-*.yaml
 # Committed run snapshots of the tutorials: copies of small run, dataset and figure files at

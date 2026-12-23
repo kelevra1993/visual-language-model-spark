@@ -23,7 +23,7 @@ from vision_training.control_panel.run_discovery import find_default_experiments
 # Repository root, the folder the jobs run in, and the Python of its environment
 REPOSITORY_ROOT = Path(__file__).absolute().parents[2]
 
-# Local port, next to the inference explorer of the ficha repositories (8090) and the temperature explorer (8091)
+# Local port, next to an inference explorer (8090) and the temperature explorer (8091)
 DEFAULT_PORT = 8095
 
 # Folder of the jobs, the queue and the settings of the panel, outside the repository so that a checkout change keeps

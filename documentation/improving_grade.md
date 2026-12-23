@@ -236,7 +236,7 @@ When a new engineer clones the repository onto a fresh workstation or a second D
 
 In order to run the tracked synthetic and example configurations without editing paths by hand, introduce a root `.env.example` (committed) and `.env` (git-ignored) read explicitly by the configuration loader.
 
-- **Strict scope**: Only the 29 tracked YAMLs under `vision_training/configurations/` (13 synthetic configs, 10 task `configuration_example.yaml` files, and 6 ImageNet / Open Images `configuration_{small,medium,large}_model.yaml` files) use `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`. Personal and company launch configs keep literal absolute paths and never require `.env`.
+- **Strict scope**: Only the 29 tracked YAMLs under `vision_training/configurations/` (13 synthetic configs, 10 task `configuration_example.yaml` files, and 6 ImageNet / Open Images `configuration_{small,medium,large}_model.yaml` files) use `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`. Local launch configs keep literal absolute paths and never require `.env`.
 - **No automatic `/tmp` fallbacks or hidden overrides**: Read variables explicitly from `<repository_root>/.env` only, with no fallback directory. When a YAML value contains `${VAR}` and `.env` is missing or `VAR` is unset or empty, raise a `ConfigurationError` telling the user to run `cp .env.example .env` and set `VAR`.
 - **Zero extra dependencies**: Parse `.env` with ~40 lines of standard-library Python (`KEY=VALUE`, ignoring blank lines and `#` comments, stripping optional matching quotes) in a dedicated module `vision_training/configuration_processing/environment_paths.py`.
 - **Backward compatibility**: Literal absolute paths without `${...}` pass through untouched, so existing local configs and older run folders keep loading identically.
@@ -330,8 +330,8 @@ So that the browser control panel works with zero flags on a fresh machine and `
 - **Control panel `.env` discovery (`vision_training/control_panel/run_discovery.py` & `serve_control_panel.py`)**:
   - `find_default_experiments_roots()` (`run_discovery.py:66-86`) currently regex-scrapes `experiment_folder:` from raw YAML text (`EXPERIMENT_FOLDER_PATTERN`). Update it to expand `${...}` via `environment_paths.py` (ignoring unresolved placeholders quietly if `.env` is absent) and directly include `EXPERIMENTS_ROOT` from `.env` when set and existing.
   - In `serve_control_panel.py:90`, add `DATA_ROOT` from `.env` to default `readable_roots` when it lies outside `Path.home()`, so dataset browsing works immediately with zero flags (`uv run python -m vision_training.control_panel.serve_control_panel`).
-- **Keep company and local scratch configs cleanly separated**:
-  - Keep `vision_training/configurations/` strictly to tracked example, synthetic, and pretraining templates. Add `vision_training/configurations/ficha_configuration_files/`, `vision_training/configurations/**/previous_configurations/`, and `vision_training/configurations/**/run-*.yaml` to `.gitignore` so local experiments stay out of `git status`.
+- **Keep the local launch files apart from the tracked ones**:
+  - Keep `vision_training/configurations/` strictly to tracked example, synthetic, and pretraining templates. Add `vision_training/configurations/*_configuration_files/`, `vision_training/configurations/**/previous_configurations/`, and `vision_training/configurations/**/run-*.yaml` to `.gitignore` so local experiments stay out of `git status`.
   - In `scripts/models/publish_pretrained_model.py`, stop writing local `/home/<user>/...` `source_experiment_folder` paths into `pretrained_models/manifest.json` (the run name alone is enough; downloads only read `drive_file_id`).
 
 ### Fresh-Machine CI And End-To-End Smoke Script
@@ -352,7 +352,7 @@ Whenever a commit lands on `main` or a teammate runs the full pipeline for the f
 
 Should you implement these onboarding improvements step by step, modify these files in order:
 
-1. **`.env.example` (new) & `.gitignore`**: Add the `.env.example` template; ignore `.env`, `ficha_configuration_files/`, `previous_configurations/`, and `run-*.yaml` under `vision_training/configurations/`.
+1. **`.env.example` (new) & `.gitignore`**: Add the `.env.example` template; ignore `.env`, `*_configuration_files/`, `previous_configurations/`, and `run-*.yaml` under `vision_training/configurations/`.
 2. **`vision_training/configuration_processing/environment_paths.py` (new)**: Stdlib `.env` reader (`load_repository_environment`) and strict `${VAR}` expander (`expand_path_variables`) with loud `ConfigurationError` messages and zero `/tmp` fallback.
 3. **`vision_training/configuration_processing/configuration_loader.py`**: Call `expand_path_variables` in `prepare_experiment_configuration` on all 9 path keys before `Path(...)` conversion, `build_label_dictionary`, and `resolve_pretrained_path`.
 4. **27 tracked YAMLs in `vision_training/configurations/`**: Replace `/home/robert_kelevra/...` prefixes with `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}`.

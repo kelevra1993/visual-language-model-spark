@@ -63,8 +63,8 @@ from vision_training.utilities.os_utilities import format_path_link, print_color
 REPOSITORY_ROOT = Path(__file__).absolute().parents[2]
 EXPORT_MODULE = "vision_training.deployment.explorer_export"
 
-# Local port of the index, opened at http://127.0.0.1:<port>/, not 8090 so that the server runs next to the inference
-# explorer of the ficha repositories, which takes 8090
+# Local port of the index, opened at http://127.0.0.1:<port>/, not 8090 so that the server runs next to an inference
+# explorer taking that port
 DEFAULT_PORT = 8091
 
 # Evaluation folders looked for under every experiments folder, those of the training ('<run>/Evaluation/Iteration_<n>')

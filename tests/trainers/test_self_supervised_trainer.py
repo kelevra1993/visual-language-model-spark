@@ -284,10 +284,10 @@ def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, ca
 def test_dataset_mixing_labelled_and_unlabelled_images_is_trained_and_evaluated(tmp_path: Path,
                                                                                  capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies a self-supervised run on manifests mixing labelled images and images without 'category_id', like the
-    hidden collections of the ficha pretraining layouts: every image is trained on, the record of the data counts the
-    labelled images of every split only, and the k-nearest neighbour evaluation scores the labelled test images while
-    the report covers every test image.
+    Verifies a self-supervised run on manifests mixing labelled images and images without 'category_id', a collection
+    added without being annotated for instance: every image is trained on, the record of the data counts the labelled
+    images of every split only, and the k-nearest neighbour evaluation scores the labelled test images while the report
+    covers every test image.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
