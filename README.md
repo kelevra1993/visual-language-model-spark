@@ -37,6 +37,7 @@
 - [Tests](#tests)
 - [Repository Structure](#repository-structure)
 - [Metrics Explained](#metrics-explained)
+- [Implementation Plan](#implementation-plan)
 
 ## Description
 In order to reach vision-language-action models, this repository grows one step at a time:
@@ -701,3 +702,13 @@ The table gives the headline metric of each task and what it evaluates:
 | M2M | `Accuracy` | share of labelled frames given the right class |
 | SEL | `<Decoding> Selection Accuracy` | share of the true frames of the wanted classes chosen for their class |
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
+
+## Implementation Plan
+In case you want to follow what comes next, the JEPA self-supervised methods are planned and not implemented. The full plan is in [improving_grade.md, section 7](documentation/improving_grade.md#7-jepa-self-supervised-methods).
+
+1. Choose the dataset on which JEPA and DINO are compared (ImageNet-100 recommended first).
+2. Add LeJEPA next to DINO, chosen by `ProjectionHead.method`.
+3. Check it on small runs: it must not collapse, and DINO must give the same losses as before.
+4. Train both methods with the same backbone, images, views and number of iterations.
+5. Compare the linear probe, the transfer to the other tasks and the training time.
+6. Add I-JEPA only if LeJEPA is weak on segmentation and detection.
