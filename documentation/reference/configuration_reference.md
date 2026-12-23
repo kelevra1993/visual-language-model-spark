@@ -97,7 +97,7 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `teacher_iteration`: null for the last checkpoint, or an integer of at least 1.
 - `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS with a teacher.
 - `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
-- `unlabelled_images_only` (CLS): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images.
+- `unlabelled_images_only` (CLS): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images. Keep False: the teacher on every image gave the best results ([measured](training_reference.md#teacher-on-every-image)).
 - `pseudo_label_score_threshold` (DET): within ]0, 1].
 
 **KPT**
