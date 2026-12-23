@@ -39,6 +39,13 @@
 - [Metrics Explained](#metrics-explained)
 
 ## Description
+In order to reach vision-language-action models, this repository grows one step at a time:
+
+1. **Vision (today)**: the classic computer vision tasks, and self-supervised pre-training with DINO. JEPA methods come next.
+2. **Promptable segmentation**: models in the style of Segment Anything.
+3. **Language**: multimodal models, so that a text prompts the vision models.
+4. **Action**: models that act on the world.
+
 If you are new to the repository, start from its tasks: it trains, evaluates and exports PyTorch models for nine vision tasks, plus a self-supervised task that pre-trains backbones.
 
 | Code | Task | Input | Output |

@@ -1,7 +1,7 @@
 [project]
 name = "visual-language-model-spark"
 version = "0.1.0"
-description = "Repository For Vision-Language Models : Initially started as a vision repository, it is expanding to cover language, through CLIP like training"
+description = "Repository for vision-language-action models. It starts with vision: training, evaluating and exporting neural networks for the classic computer vision tasks, and self-supervised pre-training with DINO, JEPA methods coming next. The following steps are promptable segmentation models in the style of Segment Anything, then language models for multimodal computer vision prompted with text, and finally action models that act on the world."
 requires-python = ">=3.13"
 dependencies = [
     "torch>=2.14.0",
