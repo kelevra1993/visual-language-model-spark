@@ -1,9 +1,9 @@
 # Self-Supervised Experiment Plan
 
-- **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`
+- **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-24):** the plan, the dataset and the launch files of stage 0 are written. Nothing is launched: the launches wait for room on the GPU and for the user's word
+- **Status (2026-12-24):** the plan, the dataset and the launch files of stage 0 are written, and the backbone is chosen. Nothing is launched: the launches wait for room on the GPU and for the user's word
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -83,23 +83,23 @@ One choice is made with the user before the first launch.
 
 ### The Backbone
 
-Before any stage, the backbone is confirmed with the user. DINO needs attention blocks, so it is a hybrid backbone for both methods. The launch files of stage 0 hold the backbone of `configuration_example.yaml`, the first row of this table. The parameters were counted on the CPU on 2026-12-24:
+So that the linear probe has room to separate 100 classes, the comparison trains the third backbone of this table, chosen by the user on 2026-12-24. DINO needs attention blocks, so it is a hybrid backbone for both methods. The parameters were counted on the CPU on 2026-12-24:
 
 | `Backbone.convolutions`, attention from block 4 | Backbone parameters | Representation |
 |---|---|---|
-| `1x64.2x64.2x64.4x64.5x64.5x64` (in `run-1.yaml` to `run-4.yaml`) | 0.87 M | 64 values |
+| `1x64.2x64.2x64.4x64.5x64.5x64` (the backbone of `configuration_example.yaml`) | 0.87 M | 64 values |
 | `1x64.2x64.2x64.4x128.5x128.5x128` | 2.96 M | 128 values |
-| `1x32.2x32.2x64.4x128.5x256.5x256` | 8.83 M | 256 values |
+| **`1x32.2x32.2x64.4x128.5x256.5x256`** (chosen, in `run-1.yaml` to `run-4.yaml`) | 8.83 M | 256 values |
 | `1x64.2x64.2x64.4x128.5x256.5x256` | 8.91 M | 256 values |
 
-- **What the choice changes:** the linear probe reads the representation only. With 64 values for 100 classes, the first backbone may hide a gap between the methods that a wider one shows.
-- **Heads:** with the first backbone, the two heads of DINO hold 5.91 M parameters each and the head of LeJEPA 4.60 M. They are dropped after the training.
+- **Why this one:** the linear probe reads the representation only. With 64 values for 100 classes, the first backbone may hide a gap between the methods that a wider one shows. The chosen one gives 256 values and keeps its first blocks light, at 32 channels.
+- **Heads:** with the chosen backbone, the two heads of DINO hold 6.30 M parameters each and the head of LeJEPA 4.99 M. They are dropped after the training.
 - **Published numbers:** the papers train a ResNet-50 with a representation of 2,048 values for 400 passes (83.93 % for LeJEPA, Table 4 of its paper). They are not a target for these backbones.
 - **Memory and speed:** not measured, the GPU being busy. Stage 0 starts with `diagnosis_modes.benchmark_speed` on both methods. That mode has not been run on a self-supervised file yet; if it fails, the console throughput of the first launch gives the time.
 
 ## Starting Values
 
-`run-1.yaml` (DINO) and `run-2.yaml` (LeJEPA) take the values of `configuration_example.yaml` with the fixed settings above. `run-3.yaml` and `run-4.yaml` are their second launches. All four pass `check_configuration --check_paths`.
+`run-1.yaml` (DINO) and `run-2.yaml` (LeJEPA) take the values of `configuration_example.yaml` with the fixed settings above and the chosen backbone. `run-3.yaml` and `run-4.yaml` are their second launches. All four pass `check_configuration --check_paths`.
 
 | Parameter | DINO (`run-1.yaml`, `run-3.yaml`) | LeJEPA (`run-2.yaml`, `run-4.yaml`) |
 |---|---|---|
@@ -110,7 +110,7 @@ Before any stage, the backbone is confirmed with the user. DINO needs attention 
 | `ProjectionHead.fully_connected` | `[2048, 2048, 256]` | `[2048, 2048, 128]` |
 | `ProjectionHead.fully_connected_normalization` | `"none"` | `"batch"` |
 | Settings of the method | `number_prototypes` 4,096, `teacher_temperature_warmup_iterations` 3,000, `prototype_freeze_iterations` 500 | `regularization_weight` 0.05 |
-| Run name | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x64.2x64.2x64.4x64.5x64.5x64_PAVG.2048.2048.256_DINO-K4096-L8x96_ADAMW-WD4e-2` | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x64.2x64.2x64.4x64.5x64.5x64_PAVG.2048.2048.128-PBN_LEJEPA-W0.05-L8x96_ADAMW-WD4e-2` |
+| Run name | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x32.2x32.2x64.4x128.5x256.5x256_PAVG.2048.2048.256_DINO-K4096-L8x96_ADAMW-WD4e-2` | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x32.2x32.2x64.4x128.5x256.5x256_PAVG.2048.2048.128-PBN_LEJEPA-W0.05-L8x96_ADAMW-WD4e-2` |
 
 The two schedule settings of DINO follow the length of the launch: the teacher temperature warms up over the first three tenths of the iterations and the prototypes stay at their starting weights for about one pass. `configuration_example.yaml` sets 30,000 and 1,000 for a run of 100,000 iterations and more, which a launch of 10,000 would never leave.
 
