@@ -455,7 +455,9 @@ For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 
 The sample images show a thumbnail grid: green for a right choice, red for a wrong one, dashed yellow for a missed true frame, with a probability heat map below.
 
 ## Self-Supervised Learning (SSL)
-If one wishes to train a backbone without labels, use SSL. It trains with the DINO method (DINOv2) on a hybrid backbone: a student matches the prototype scores of a teacher, on global and local views of every image, with part of its tokens hidden.
+If one wishes to train a backbone without labels, use SSL. `ProjectionHead.method` chooses its method:
+- `"dino"` (DINOv2), on a hybrid backbone: a student matches the prototype scores of a teacher, on global and local views of every image, with part of its tokens hidden.
+- `"lejepa"` (LeJEPA), on any backbone and without teacher: every view predicts the mean embedding of the global views of its image, and a second loss keeps the embeddings of a batch spread.
 
 The evaluated and exported representation is the pooled final feature map, before the heads.
 
@@ -467,23 +469,25 @@ The evaluated and exported representation is the pooled final feature map, befor
 - A cue shared by the views, such as colour or position, lets the backbone match them without learning the content.
 
 **Configuration.** `self_supervised/configuration_synthetic_shapes.yaml` (the synthetic shapes) or `configuration_example.yaml` (ImageNet-22k, not benchmarked).
-- `ProjectionHead`: `global_pooling`, `fully_connected` (the layers of both heads, the bottleneck last), `fully_connected_normalization` and the `dino` block.
+- `ProjectionHead`: `global_pooling`, `fully_connected` (the layers of the heads, the bottleneck last), `fully_connected_normalization`, `method`, and the `dino` and `lejepa` blocks.
+- Both blocks are required whatever the method. The block of the other method is checked for its types only and gives no run name token, so a file changes method by its `method` key alone.
 - `batch_size` is at least 2, and each used split holds at least one full batch.
-- `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` are removed settings, refused at launch: SimCLR and Barlow Twins were removed. `scripts/configuration_processing/convert_fixed_settings.py` removes them from a file trained with DINO.
+- `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` are removed settings, refused at launch like `method: "simclr"` or `"barlow_twins"`: SimCLR and Barlow Twins were removed. `scripts/configuration_processing/convert_fixed_settings.py` removes the two blocks from a file trained with DINO, and adds `method: "dino"` and the `lejepa` block to a file written before LeJEPA.
 - `Data.grouped_batches` is a removed setting too: the batches are always random, and the `groups` of the samples of a manifest are left unread. The same script removes the block when it is off.
 - A run trained with SimCLR or Barlow Twins can no longer be resumed, evaluated or exported. Its backbone still initialises another task (`Backbone.pretrained`).
 
-**Method.** The student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:
+**DINO method.** The student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:
 - draws 2 global views (32 % to 100 % of the image area, at the image size) and `number_local_views` local views (5 % to 32 %, at `local_view_size`), the local views for the student only;
 - hides 10 % to 50 % of the final map positions in half of the global views of the student, in blocks, a learned mask token replacing them at the first attention block;
 - asks the teacher for its targets on the whole global views (Sinkhorn-Knopp, 3 iterations, at a temperature rising from 0.04 to 0.07);
 - trains the student (temperature 0.1) on four losses: DINO on the pooled image token, global and local, iBOT on the hidden tokens, and KoLeo on the image tokens (weight 0.1).
 
-The launch checks the requirements of the method:
+The launch checks the requirements of DINO:
 - `Optimization.exponential_moving_average.activated: True`; its `decay` is the teacher momentum.
 - `Backbone.modules.attention_starting_block` set (a hybrid backbone).
-- `global_pooling` `"average"` or `"max"`, and `fully_connected_normalization` `"layer"` or `"none"`.
-- `random_crop` activated at probability 1.0, and `local_view_size` a multiple of the backbone stride, at most the image size.
+- `fully_connected_normalization` `"layer"` or `"none"`.
+
+Both methods need `global_pooling` `"average"` or `"max"`, `random_crop` activated at probability 1.0, and the `local_view_size` of their block a multiple of the backbone stride, at most the image size.
 
 The `dino` block holds its settings:
 - `number_prototypes`: size of the scores of the DINO head and of the iBOT head (`K<n>` token). `fully_connected` is the head before them, its last value the bottleneck (`[2048, 2048, 256]` in DINOv2).
@@ -507,8 +511,27 @@ To start the phase on a trained run, set `activated: True` and `start_iteration`
 - To compare with and without, copy the run folder to `<run folder>_<suffix>` and continue it with `run_name_suffix: "<suffix>"`, `weight: 0.0` and `local_loss_weight: 1.0`.
 - DINOv3 also raises the teacher momentum to 0.999 for this phase. The key leaves it alone: raise `Optimization.exponential_moving_average.decay` yourself.
 
+**LeJEPA method.** Suppose you want to pre-train without a teacher, or on a backbone of convolution blocks only: set `ProjectionHead.method: "lejepa"`. The trained model is the only network. Each step:
+- draws the views of DINO: 2 global views, and `lejepa.number_local_views` local views at `lejepa.local_view_size`;
+- maps the pooled image token of every view to its embedding, through one head of `fully_connected` layers, the last value being the embedding size (`[2048, 2048, 128]` with `"batch"` normalization in the paper);
+- trains on two losses: the prediction loss pulls the embedding of every view towards the mean embedding of the global views of its image, and the SIGReg loss keeps the embeddings of every view spread like a Gaussian law.
+
+The `lejepa` block holds its settings:
+- `regularization_weight`: weight of the SIGReg loss, between 0 and 1 (0.05 in the paper). The prediction loss weighs 1 minus it. `W<weight>` token.
+- `number_local_views`, `local_view_size`: `L<views>x<size>` token, as for DINO.
+
+What changes from DINO:
+- No teacher. `Optimization.exponential_moving_average` may be off; when on, the averaged weights are only evaluated (`Test_EMA`).
+- No attention block needed, no token mask, no prototype and no gradient clipping.
+- `fully_connected_normalization` may also be `"batch"` (`PBN` token).
+- `dino.gram_anchoring.activated: True` is refused.
+- In a [distributed training](training_reference.md#distributed-training), the SIGReg loss reads the embeddings of every process (`average_across_processes` of `vision_training/trainers/distributed.py`).
+
+The design, its differences with the official code and what is left out are in [section 7 of improving_grade.md](../improving_grade.md#7-jepa-self-supervised-methods).
+
 **Training metrics**, next to the total loss:
-- `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss` and `KoLeo Loss`, and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses).
+- DINO: `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss` and `KoLeo Loss`, and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses).
+- LeJEPA: `Prediction Loss` and `SIGReg Loss`: [LeJEPA Losses](metrics_reference.md#lejepa-losses).
 - `Image Token Standard Deviation`: 0 when the image tokens collapse.
 
 **Evaluation**, without training a classifier:

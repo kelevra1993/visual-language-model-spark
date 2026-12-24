@@ -229,9 +229,9 @@ def print_summary_panel(title: str, border_style: str, settings: Optional[Dict[s
 
 def print_settings_panel(title: str, border_style: str, settings: Dict[str, str]) -> None:
     """
-    Prints the settings of a head or a module of the launch summary (the classification head, the prototype heads, the
-    temporal module) as tables of one row, one column per setting (build_settings_tables), rather than one line per
-    setting.
+    Prints the settings of a head or a module of the launch summary (the classification head, the self-supervised
+    heads, the temporal module) as tables of one row, one column per setting (build_settings_tables), rather than one
+    line per setting.
 
     Args:
         title (str): The title of the panel, e.g. "Classification Head".

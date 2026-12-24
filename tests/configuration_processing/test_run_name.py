@@ -1047,14 +1047,16 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
     model_configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [2, 32], "3": [2, 32], "4": [2, 64],
                                                        "5": [2, 64], "6": [2, 128]}
 
-    # Heads and their DINO settings, optimizer and the classes of the evaluation
+    # Heads, method and the settings of both methods, optimizer and the classes of the evaluation
     model_configuration["ProjectionHead"].update({"global_pooling": "average", "fully_connected": [512, 128],
-                                                  "fully_connected_normalization": "none",
+                                                  "fully_connected_normalization": "none", "method": "dino",
                                                   "dino": {"number_prototypes": 4096, "number_local_views": 8,
                                                            "local_view_size": 96,
                                                            "teacher_temperature_warmup_iterations": 30000,
                                                            "prototype_freeze_iterations": 1000,
-                                                           "gram_anchoring": get_gram_anchoring_settings()}})
+                                                           "gram_anchoring": get_gram_anchoring_settings()},
+                                                  "lejepa": {"regularization_weight": 0.05, "number_local_views": 8,
+                                                             "local_view_size": 96}})
     model_configuration["Optimization"].update({"optimizer": "adam", "weight_decay": 0.0})
     model_configuration["Data"]["label_mode"] = "multi_class"
     model_configuration["Data"]["label_dictionary"] = {1: 0, 2: 1, 3: 2, 4: 3}
@@ -1068,13 +1070,24 @@ def get_self_supervised_reference_configurations() -> Tuple[Dict[str, Any], Dict
     ({"dino": {"number_prototypes": 65536, "number_local_views": 0, "local_view_size": 128,
                "teacher_temperature_warmup_iterations": 0, "prototype_freeze_iterations": 5,
                "gram_anchoring": get_gram_anchoring_settings(activated=True, start_iteration=50, weight=1.0)}}, {},
-     "_PAVG.512.128_DINO-K65536-L0x128")])
+     "_PAVG.512.128_DINO-K65536-L0x128"),
+    ({"lejepa": {"regularization_weight": 0.5, "number_local_views": 2, "local_view_size": 64}},
+     {1: 0, 2: 1, 3: 2, 4: 3}, "_PAVG.512.128_DINO-K4096-L8x96"),
+    ({"method": "lejepa"}, {1: 0, 2: 1, 3: 2, 4: 3}, "_PAVG.512.128_LEJEPA-W0.05-L8x96"),
+    ({"method": "lejepa", "fully_connected": [2048, 2048, 128], "fully_connected_normalization": "batch",
+      "lejepa": {"regularization_weight": 0.025, "number_local_views": 0, "local_view_size": 128},
+      "dino": {"number_prototypes": 65536, "number_local_views": 4, "local_view_size": 64,
+               "teacher_temperature_warmup_iterations": 0, "prototype_freeze_iterations": 5,
+               "gram_anchoring": get_gram_anchoring_settings()}}, {},
+     "_PAVG.2048.2048.128-PBN_LEJEPA-W0.025-L0x128")])
 def test_self_supervised_run_names(head_settings: Dict[str, Any], label_dictionary: Dict[Any, int],
                                    expected_sections: str) -> None:
     """
     Verifies the sections of a self-supervised run: the heads (pooling, layers and the normalization of their hidden
-    layers), then the prototypes and the local views of the DINO method, its warm-up and freeze iterations and its Gram
-    anchoring, on or off, giving no token, nor the data augmentation drawing the views.
+    layers), then the method of the run with its own settings: the prototypes and the local views of the DINO method,
+    or the SIGReg weight and the local views of the LeJEPA method. The settings of the other method give no token, nor
+    do the warm-up and freeze iterations of DINO, its Gram anchoring, on or off, and the data augmentation drawing the
+    views.
 
     Args:
         head_settings (Dict[str, Any]): The 'ProjectionHead' settings replaced for the test.

@@ -250,15 +250,18 @@ Backbone:
     learning_rate_multiplier: 1.0
 
 ProjectionHead:
-  # Backbone feature map [C, H, W] to representation, the image token of DINO (k-NN, exported encoder): "average" or
-  # "max" (C values, the same for views of two sizes).
+  # Backbone feature map [C, H, W] to representation, the image token of the method (k-NN, exported encoder):
+  # "average" or "max" (C values, the same for views of two sizes).
   global_pooling: "average"
-  # Units of the layers of the DINO head (image) and of the iBOT head (hidden final map positions), the last the
-  # bottleneck compared with the prototypes. Training only.
+  # Units of the head layers, training only. DINO: image head and iBOT head (hidden final map positions), the last
+  # the bottleneck compared with the prototypes. LeJEPA: one head, the last the embedding size (128 in its paper).
   fully_connected: [2048, 2048, 256]
-  # Normalization of every hidden layer output before its ReLU: "layer" (PLN token) or "none" (needed when
-  # fully_connected holds the bottleneck layer only).
+  # Normalization of every hidden layer output before its ReLU: "layer" (PLN token), "none" (needed when
+  # fully_connected holds the bottleneck layer only) or, for LeJEPA only, "batch" (PBN token, as in its paper).
   fully_connected_normalization: "none"
+  # Self-supervised method: "dino" (student and teacher: needs attention blocks and the averaged weights) or
+  # "lejepa" (no teacher, any backbone). Each reads its block below; DINO or LEJEPA token.
+  method: "dino"
   # DINO method (documentation/improving_grade.md section 6): needs Optimization.exponential_moving_average on (the
   # teacher) and Backbone attention blocks. Its settings give the DINO-K<prototypes>-L<views>x<size> tokens.
   dino:
@@ -289,3 +292,11 @@ ProjectionHead:
       maximum_updates: 3
       # 1, or 2 for a Gram teacher seeing the global views enlarged twice, its final map resized back (bicubic).
       teacher_resolution_factor: 1
+  # LeJEPA method (documentation/improving_grade.md section 7): every view predicts the mean of the global views,
+  # SIGReg keeps the batch spread; "batch" normalization allowed. LEJEPA-W<weight>-L<views>x<size> tokens.
+  lejepa:
+    # Weight of the SIGReg loss, between 0 and 1, the prediction loss weighing 1 minus it; W<weight> token.
+    regularization_weight: 0.05
+    # Local views of an image (0 for none) and their side in pixels, as for DINO; L<views>x<size> token.
+    number_local_views: 8
+    local_view_size: 96

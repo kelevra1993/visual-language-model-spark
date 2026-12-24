@@ -1,11 +1,11 @@
 """
 Tests of the distributed data parallel training of the trainers of vision_training/trainers, in two processes on the
 CPU (gloo) started as torchrun starts them: the trainer of every task trains on two disjoint shares of the training
-batches, ends with the same weights in both processes and leaves every file of the run to the first process; a
-non-finite loss of one process is skipped by both, a stop asked in one process stops both at the same iteration with
-the last checkpoint saved, an error of one process alone ends the training of both, a run resumes from one process to
-two and back, two processes finding different checkpoints refuse to train together, and the diagnosis modes are
-refused.
+batches, ends with the same weights in both processes and leaves every file of the run to the first process, a
+LeJEPA self-supervised run included, whose SIGReg loss averages its statistics over the processes; a non-finite loss
+of one process is skipped by both, a stop asked in one process stops both at the same iteration with the last
+checkpoint saved, an error of one process alone ends the training of both, a run resumes from one process to two and
+back, two processes finding different checkpoints refuse to train together, and the diagnosis modes are refused.
 """
 
 import hashlib
@@ -191,7 +191,8 @@ def train_in_process(process_index: int, port: int, environment_file: str, confi
     (Path(output_folder) / f"process_{process_index}.json").write_text(data=json.dumps(obj=results))
 
 
-def prepare_task_run(temporary_directory: Path, task_name: str, number_iterations: int) -> Path:
+def prepare_task_run(temporary_directory: Path, task_name: str, number_iterations: int,
+                     configuration_settings: Optional[Dict[str, Any]] = None) -> Path:
     """
     Generates the small dataset of a task and writes its smoke configuration (TASK_SMOKE_SETTINGS), with the training
     and validation splits twice as large so that every process gets the batches a single process would.
@@ -200,6 +201,9 @@ def prepare_task_run(temporary_directory: Path, task_name: str, number_iteration
         temporary_directory (Path): The pytest temporary directory.
         task_name (str): The task, a key of TASK_SMOKE_SETTINGS.
         number_iterations (int): The training iterations of the run.
+        configuration_settings (Optional[Dict[str, Any]]): The settings given to the write_smoke_configuration of the
+            task in place of those of TASK_SMOKE_SETTINGS, e.g. the LeJEPA method of the self-supervised task, or
+            None for those. Defaults to None.
 
     Returns:
         Path: The configuration file of the run.
@@ -216,7 +220,9 @@ def prepare_task_run(temporary_directory: Path, task_name: str, number_iteration
     configuration_path = smoke_module.write_smoke_configuration(temporary_directory=temporary_directory,
                                                                 dataset_folder=dataset_folder,
                                                                 number_iterations=number_iterations,
-                                                                **task_settings["configuration_settings"])
+                                                                **(task_settings["configuration_settings"]
+                                                                   if configuration_settings is None
+                                                                   else configuration_settings))
 
     # The receptive field printed by some smoke configurations left out, which changes nothing to the training
     configuration = yaml.safe_load(stream=configuration_path.read_text())
@@ -300,6 +306,38 @@ def test_every_task_trains_in_two_processes(tmp_path: Path, task_name: str) -> N
     # The run written by the first process only
     assert get_last_checkpoint_iteration(
         weights_directory=Path(first_results["experiment_folder"]) / "Weights") == NUMBER_TEST_ITERATIONS
+    assert not (tmp_path / "second_process_experiments").exists()
+
+
+def test_lejepa_run_trains_in_two_processes(tmp_path: Path) -> None:
+    """
+    Verifies that a LeJEPA self-supervised run trains in two processes: its SIGReg loss averages the statistics of
+    the embeddings over the processes inside the forward pass of every training and validation batch
+    (average_across_processes), a collective call both processes must reach together, and the run takes every step,
+    ends with the same weights in both processes and is written by the first one, evaluation included.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = prepare_task_run(temporary_directory=tmp_path, task_name="self_supervised",
+                                          number_iterations=NUMBER_TEST_ITERATIONS,
+                                          configuration_settings={"method": "lejepa"})
+    second_process_configuration_path = write_configuration_copy(
+        configuration_path=configuration_path, experiment_folder=tmp_path / "second_process_experiments",
+        number_iterations=NUMBER_TEST_ITERATIONS)
+    first_results, second_results = run_processes(
+        temporary_directory=tmp_path, configuration_files=[configuration_path, second_process_configuration_path])
+
+    # Every step taken by both processes, which end with the same weights
+    for results in [first_results, second_results]:
+        assert results["start_iteration"] == 1 and results["optimizer_steps"] == NUMBER_TEST_ITERATIONS
+    assert first_results["parameter_hash"] == second_results["parameter_hash"]
+    assert "LEJEPA-W0.05-L2x32" in Path(first_results["experiment_folder"]).name
+
+    # The run written and evaluated by the first process only
+    experiment_folder = Path(first_results["experiment_folder"])
+    assert get_last_checkpoint_iteration(weights_directory=experiment_folder / "Weights") == NUMBER_TEST_ITERATIONS
+    assert (experiment_folder / "Results.txt").exists()
     assert not (tmp_path / "second_process_experiments").exists()
 
 

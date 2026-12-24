@@ -245,7 +245,7 @@ scenes:
     # Position of the topic in the agenda, and the four losses
     literal_numbers: ["3", "4", "four"]
     elements:
-      - {type: box, box: [40, 60, 420, 250], text: "views and masks\ndraw_dino_views\ndraw_token_masks", font: diagram_small, outline: blue, highlight: [0]}
+      - {type: box, box: [40, 60, 420, 250], text: "views and masks\ndraw_views\ndraw_token_masks", font: diagram_small, outline: blue, highlight: [0]}
       - {type: arrow, points: [[430, 155], [490, 155]], colour: dim, appear: 1}
       - {type: box, box: [500, 60, 880, 250], text: "teacher, no gradient\nwhole global views\n→ targets", font: diagram_small, outline: violet, appear: 1, highlight: [1]}
       - {type: arrow, points: [[890, 155], [950, 155]], colour: dim, appear: 2}

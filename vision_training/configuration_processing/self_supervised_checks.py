@@ -1,15 +1,16 @@
 """
-Checks of the configuration sections specific to the self-supervised task, trained with the DINO method: the data
-settings (label mapping of the k-nearest neighbour evaluation, and the data augmentation whose types draw the views of
-every image, with the random resized crop of random_crop cutting every view), the prototype heads of the
-'ProjectionHead' section with their Gram anchoring, what the method needs from the other sections (its teacher, the
-attention blocks, the size of its local views) and the evaluation settings. Run by configuration_checker.py for the
-self-supervised task.
+Checks of the configuration sections specific to the self-supervised task, trained with the DINO or the LeJEPA method:
+the data settings (label mapping of the k-nearest neighbour evaluation, and the data augmentation whose types draw the
+views of every image, with the random resized crop of random_crop cutting every view), the 'ProjectionHead' section
+(the method, the layers of its heads, the settings of LeJEPA, those of DINO with their Gram anchoring), what the method
+of the run needs from the other sections (for DINO its teacher and the attention blocks, for both the size of their
+local views) and the evaluation settings. Run by configuration_checker.py for the self-supervised task.
 """
 
 from typing import Any, Dict, List
 
-from vision_training.configuration_processing.common_checks import check_image_task_sequence_settings
+from vision_training.configuration_processing.common_checks import (REMOVED_SELF_SUPERVISED_METHODS,
+                                                                    check_image_task_sequence_settings)
 from vision_training.configuration_processing.configuration_values import (check_boolean_flags,
                                                                            check_positive_integers,
                                                                            get_configuration_value, is_number)
@@ -18,9 +19,13 @@ from vision_training.configuration_processing.configuration_values import (check
 # feature map would change its size between the global and the local views
 VALID_REPRESENTATION_POOLINGS = ["average", "max"]
 
-# Normalizations of 'ProjectionHead.fully_connected_normalization': the heads score the hidden tokens of a batch,
-# sometimes one or none, which a batch normalization cannot normalize
-VALID_PROTOTYPE_HEAD_NORMALIZATIONS = ["layer", "none"]
+# Methods of 'ProjectionHead.method', each with its block of settings of the same name in the section
+VALID_SELF_SUPERVISED_METHODS = ["dino", "lejepa"]
+
+# Normalizations of 'ProjectionHead.fully_connected_normalization' by method: the heads of DINO score the hidden tokens
+# of a batch, sometimes one or none, which a batch normalization cannot normalize, while the head of LeJEPA scores
+# every view of every image of the batch, batch normalized in its official code
+VALID_HEAD_NORMALIZATIONS = {"dino": ["layer", "none"], "lejepa": ["batch", "layer", "none"]}
 
 # Factors of 'ProjectionHead.dino.gram_anchoring.teacher_resolution_factor': the Gram teacher sees the global views
 # at their size, or enlarged twice as in the DINOv3 refinement recipe
@@ -75,9 +80,11 @@ def check_self_supervised_data_configuration(model_configuration: Dict[str, Any]
 
 def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> List[str]:
     """
-    Verifies the 'ProjectionHead' section, the settings of the DINO and iBOT heads: the pooling giving the image token,
-    the layers (at least the bottleneck layer), the normalization of the hidden layers, the prototypes, the local
-    views, the warm-up and freeze iterations, and the Gram anchoring (check_gram_anchoring_configuration).
+    Verifies the 'ProjectionHead' section: the method, the pooling giving the image token, the layers of the heads (at
+    least the bottleneck layer) and the normalization of their hidden layers, among those the method accepts, then the
+    blocks of both methods, each holding valid values whatever the method so that a file switches method by its
+    'method' key alone: the weight of the SIGReg loss and the local views of LeJEPA, the prototypes, the local views,
+    the warm-up and freeze iterations of DINO and its Gram anchoring (check_gram_anchoring_configuration).
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections.
@@ -86,6 +93,14 @@ def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> 
         List[str]: The description of every inconsistency found.
     """
     errors = []
+
+    # Method of the run, a method removed from the code being named as such
+    method = get_configuration_value(configuration=model_configuration, key_path="ProjectionHead.method")
+    if method not in VALID_SELF_SUPERVISED_METHODS:
+        removed_note = (f": {REMOVED_SELF_SUPERVISED_METHODS[method]} was removed from the code"
+                        if isinstance(method, str) and method in REMOVED_SELF_SUPERVISED_METHODS else "")
+        errors.append(f"'ProjectionHead.method' must be one of {VALID_SELF_SUPERVISED_METHODS}, got "
+                      f"{method!r}{removed_note}.")
 
     global_pooling = get_configuration_value(configuration=model_configuration,
                                              key_path="ProjectionHead.global_pooling")
@@ -102,23 +117,36 @@ def check_projection_head_configuration(model_configuration: Dict[str, Any]) -> 
         errors.append(f"'ProjectionHead.fully_connected' must be a non-empty list of positive integers, the last one "
                       f"being the bottleneck size, got {fully_connected!r}.")
 
-    # Normalization of the hidden layers, which needs at least one of them
+    # Normalization of the hidden layers, among those of the method (every one for an unknown method, refused above),
+    # which needs at least one hidden layer
     fully_connected_normalization = get_configuration_value(
         configuration=model_configuration, key_path="ProjectionHead.fully_connected_normalization")
-    if fully_connected_normalization not in VALID_PROTOTYPE_HEAD_NORMALIZATIONS:
-        errors.append(f"'ProjectionHead.fully_connected_normalization' must be one of "
-                      f"{VALID_PROTOTYPE_HEAD_NORMALIZATIONS}, got {fully_connected_normalization!r}: the heads score "
-                      f"the hidden tokens of a batch, sometimes one or none.")
+    valid_normalizations = (VALID_HEAD_NORMALIZATIONS[method] if method in VALID_SELF_SUPERVISED_METHODS
+                            else VALID_HEAD_NORMALIZATIONS["lejepa"])
+    if fully_connected_normalization not in valid_normalizations:
+        batch_note = (": the heads of the DINO method score the hidden tokens of a batch, sometimes one or none"
+                      if method == "dino" else "")
+        errors.append(f"'ProjectionHead.fully_connected_normalization' must be one of {valid_normalizations}, got "
+                      f"{fully_connected_normalization!r}{batch_note}.")
     elif fully_connected_normalization != "none" and isinstance(fully_connected, list) and len(fully_connected) == 1:
         errors.append("'ProjectionHead.fully_connected_normalization' must be 'none' when "
                       "'ProjectionHead.fully_connected' holds the bottleneck layer only: the heads have no hidden "
                       "layer to normalize.")
 
-    # Counts of the method: at least two prototypes and a local view of one pixel, the other counts from 0
+    # LeJEPA: the weight of its SIGReg loss, the prediction loss weighing 1 minus it
+    regularization_weight = get_configuration_value(configuration=model_configuration,
+                                                    key_path="ProjectionHead.lejepa.regularization_weight")
+    if not is_number(value=regularization_weight) or not 0.0 <= regularization_weight <= 1.0:
+        errors.append(f"'ProjectionHead.lejepa.regularization_weight' must be a number between 0 and 1, got "
+                      f"{regularization_weight!r}.")
+
+    # Counts of both methods: a local view of at least one pixel and at least two prototypes, the other counts from 0
     errors += check_positive_integers(configuration=model_configuration,
-                                      key_paths=["ProjectionHead.dino.local_view_size"], allow_zero=False)
+                                      key_paths=["ProjectionHead.lejepa.local_view_size",
+                                                 "ProjectionHead.dino.local_view_size"], allow_zero=False)
     errors += check_positive_integers(configuration=model_configuration,
-                                      key_paths=["ProjectionHead.dino.number_local_views",
+                                      key_paths=["ProjectionHead.lejepa.number_local_views",
+                                                 "ProjectionHead.dino.number_local_views",
                                                  "ProjectionHead.dino.teacher_temperature_warmup_iterations",
                                                  "ProjectionHead.dino.prototype_freeze_iterations"], allow_zero=True)
     number_prototypes = get_configuration_value(configuration=model_configuration,
@@ -184,11 +212,46 @@ def check_gram_anchoring_configuration(model_configuration: Dict[str, Any]) -> L
     return errors
 
 
+def check_local_view_size(model_configuration: Dict[str, Any], method: str) -> List[str]:
+    """
+    Verifies the side of the local views of a method of the self-supervised task against the backbone and the images:
+    every pooling of the backbone halves it, and it is no larger than the global views. Run for the method of the run
+    only, the local views of the other method not being drawn.
+
+    Args:
+        model_configuration (Dict[str, Any]): The processed model sections.
+        method (str): The method, "dino" or "lejepa", naming its block of the 'ProjectionHead' section.
+
+    Returns:
+        List[str]: The description of every inconsistency found.
+    """
+    errors = []
+    size_key_path = f"ProjectionHead.{method}.local_view_size"
+    number_local_views = get_configuration_value(configuration=model_configuration,
+                                                 key_path=f"ProjectionHead.{method}.number_local_views")
+    local_view_size = get_configuration_value(configuration=model_configuration, key_path=size_key_path)
+    image_size = get_configuration_value(configuration=model_configuration, key_path="Data.image_settings.size")
+    convolutions = get_configuration_value(configuration=model_configuration, key_path="Backbone.convolutions")
+    last_max_pooling = get_configuration_value(configuration=model_configuration, key_path="Backbone.last_max_pooling")
+    valid_sizes = all(isinstance(value, int) and not isinstance(value, bool) and value >= 1
+                      for value in [number_local_views, local_view_size, image_size])
+    if valid_sizes and isinstance(convolutions, dict) and convolutions:
+        required_multiple = 2 ** (len(convolutions) - 1 + int(bool(last_max_pooling)))
+        if local_view_size % required_multiple != 0:
+            errors.append(f"'{size_key_path}' ({local_view_size}) must be a multiple of {required_multiple}, 2 to the "
+                          f"power of the Backbone pooling layers, like 'Data.image_settings.size'.")
+        if local_view_size > image_size:
+            errors.append(f"'{size_key_path}' ({local_view_size}) must be at most 'Data.image_settings.size' "
+                          f"({image_size}), the side of the global views.")
+    return errors
+
+
 def check_dino_method_configuration(model_configuration: Dict[str, Any]) -> List[str]:
     """
-    Verifies what the DINO method of the self-supervised task needs from the other sections: the moving average of the
-    weights on, which is its teacher, attention blocks in the backbone, whose first one takes the mask token, and
-    local views whose side every pooling of the backbone halves, no larger than the global views.
+    Verifies what the DINO method of the self-supervised task needs from the other sections, for the runs of that
+    method: the moving average of the weights on, which is its teacher, attention blocks in the backbone, whose first
+    one takes the mask token, and local views whose side every pooling of the backbone halves, no larger than the
+    global views (check_local_view_size).
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections.
@@ -201,42 +264,44 @@ def check_dino_method_configuration(model_configuration: Dict[str, Any]) -> List
     # The teacher is the moving average of the weights of the run
     if get_configuration_value(configuration=model_configuration,
                                key_path="Optimization.exponential_moving_average.activated") is not True:
-        errors.append("'Optimization.exponential_moving_average.activated' must be True for the "
+        errors.append("'Optimization.exponential_moving_average.activated' must be True for the DINO method of the "
                       "self-supervised task: the moving average of the weights is its teacher.")
 
     # The mask token replaces the hidden tokens at the first attention block
     if get_configuration_value(configuration=model_configuration,
                                key_path="Backbone.modules.attention_starting_block") is None:
-        errors.append("'Backbone.modules.attention_starting_block' must be set for the self-supervised task: "
-                      "its mask token replaces the hidden tokens at the first attention block.")
+        errors.append("'Backbone.modules.attention_starting_block' must be set for the DINO method of the "
+                      "self-supervised task: its mask token replaces the hidden tokens at the first attention block.")
+    return errors + check_local_view_size(model_configuration=model_configuration, method="dino")
 
-    # Side of the local views: halved by every pooling of the backbone, and no larger than the global views
-    number_local_views = get_configuration_value(configuration=model_configuration,
-                                                 key_path="ProjectionHead.dino.number_local_views")
-    local_view_size = get_configuration_value(configuration=model_configuration,
-                                              key_path="ProjectionHead.dino.local_view_size")
-    image_size = get_configuration_value(configuration=model_configuration, key_path="Data.image_settings.size")
-    convolutions = get_configuration_value(configuration=model_configuration, key_path="Backbone.convolutions")
-    last_max_pooling = get_configuration_value(configuration=model_configuration, key_path="Backbone.last_max_pooling")
-    valid_sizes = all(isinstance(value, int) and not isinstance(value, bool) and value >= 1
-                      for value in [number_local_views, local_view_size, image_size])
-    if valid_sizes and isinstance(convolutions, dict) and convolutions:
-        required_multiple = 2 ** (len(convolutions) - 1 + int(bool(last_max_pooling)))
-        if local_view_size % required_multiple != 0:
-            errors.append(f"'ProjectionHead.dino.local_view_size' ({local_view_size}) must be a multiple of "
-                          f"{required_multiple}, 2 to the power of the Backbone pooling layers, like "
-                          f"'Data.image_settings.size'.")
-        if local_view_size > image_size:
-            errors.append(f"'ProjectionHead.dino.local_view_size' ({local_view_size}) must be at most "
-                          f"'Data.image_settings.size' ({image_size}), the side of the global views.")
-    return errors
+
+def check_lejepa_method_configuration(model_configuration: Dict[str, Any]) -> List[str]:
+    """
+    Verifies what the LeJEPA method of the self-supervised task needs from the other settings, for the runs of that
+    method: the Gram anchoring off, a late phase of the DINO method reading its teacher, and local views whose side
+    every pooling of the backbone halves, no larger than the global views (check_local_view_size). The method needs
+    neither the moving average of the weights nor attention blocks.
+
+    Args:
+        model_configuration (Dict[str, Any]): The processed model sections.
+
+    Returns:
+        List[str]: The description of every inconsistency found.
+    """
+    errors = []
+    if get_configuration_value(configuration=model_configuration,
+                               key_path="ProjectionHead.dino.gram_anchoring.activated") is True:
+        errors.append("'ProjectionHead.dino.gram_anchoring.activated' must be False when 'ProjectionHead.method' is "
+                      "\"lejepa\": the Gram anchoring anchors a DINO run to its teacher, which LeJEPA does not have.")
+    return errors + check_local_view_size(model_configuration=model_configuration, method="lejepa")
 
 
 def check_self_supervised_evaluation_configuration(experiment_configuration: Dict[str, Any]) -> List[str]:
     """
     Verifies the settings of the self-supervised task in 'ExperimentConfiguration': the number of neighbours voting
     in the k-nearest neighbour evaluation and the largest number of its reference training images of a class, and a
-    batch of at least two images, the targets of the teacher and the KoLeo loss comparing the images of a batch.
+    batch of at least two images, the losses of both methods comparing the images of a batch (the targets of the
+    teacher and the KoLeo loss of DINO, the SIGReg loss of LeJEPA).
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -252,8 +317,8 @@ def check_self_supervised_evaluation_configuration(experiment_configuration: Dic
                                      allow_zero=False)
     batch_size = get_configuration_value(configuration=configuration, key_path="ExperimentConfiguration.batch_size")
     if isinstance(batch_size, int) and not isinstance(batch_size, bool) and batch_size == 1:
-        errors.append("'ExperimentConfiguration.batch_size' must be at least 2 for the self-supervised task: the "
-                      "targets of the teacher and the KoLeo loss compare the images of a batch with each other.")
+        errors.append("'ExperimentConfiguration.batch_size' must be at least 2 for the self-supervised task: its "
+                      "losses compare the images of a batch with each other.")
     return errors
 
 
@@ -261,8 +326,8 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
                                         model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the self-supervised task: its data settings with the data augmentation drawing its
-    views, without the sequence settings, its prototype heads, what the DINO method needs from the other sections, and
-    its evaluation settings.
+    views, without the sequence settings, its 'ProjectionHead' section, what the method of the run needs from the
+    other sections, and its evaluation settings.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -275,6 +340,12 @@ def check_self_supervised_configuration(experiment_configuration: Dict[str, Any]
     errors += check_self_supervised_data_configuration(model_configuration=model_configuration)
     errors += check_image_task_sequence_settings(model_configuration=model_configuration)
     errors += check_projection_head_configuration(model_configuration=model_configuration)
-    errors += check_dino_method_configuration(model_configuration=model_configuration)
+
+    # Requirements of the method of the run, none for a method refused above
+    method = get_configuration_value(configuration=model_configuration, key_path="ProjectionHead.method")
+    if method == "dino":
+        errors += check_dino_method_configuration(model_configuration=model_configuration)
+    elif method == "lejepa":
+        errors += check_lejepa_method_configuration(model_configuration=model_configuration)
     errors += check_self_supervised_evaluation_configuration(experiment_configuration=experiment_configuration)
     return errors

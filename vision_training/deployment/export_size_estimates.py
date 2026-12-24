@@ -546,8 +546,8 @@ def estimate_export_sizes(task: str, model: nn.Module, optimizer: torch.optim.Op
             {"label": "Training Checkpoint", "lowest_bytes": checkpoint_bytes, "highest_bytes": checkpoint_bytes,
              "method": format_margin(margin=CHECKPOINT_MARGIN)}]
 
-    # Parameters the forward pass reads, those of the training-only parts (the prototype heads of a self-supervised
-    # encoder) staying out
+    # Parameters the forward pass reads, those of the training-only parts (the heads of a self-supervised encoder)
+    # staying out
     exported_parameters = (sum(parameter.numel() for parameter in model.parameters()
                                if parameter.untyped_storage().data_ptr() in probe["constant_storages"])
                            if probe is not None else 0)

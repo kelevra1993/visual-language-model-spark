@@ -6,10 +6,11 @@ The examples come from real runs on the CPU, made on 2026-12-22:
 - **Stages 1 and 2**: `configurations/self_supervised/configuration_synthetic_shapes.yaml` (35 shape classes, 256 pixel images, batch size 128), run folder in a temporary folder.
 - **Stages 3, 4 and 5**: the same configuration shortened to 128 pixel images, local views of 64 pixels, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a console summary every 4, a validation batch every 10, no learning rate warm-up, the first 1000 test images, MLflow on, seeded with 0. Stage 5 evaluates on the first 200 test images. After 12 iterations nothing is learned yet, so the metrics are poor on purpose.
 - **Gram anchoring**: a 64 pixel run of 2,000 images, resumed twice ([Gram Anchoring](#gram-anchoring)).
+- **LeJEPA**: a 64 pixel run of 16 images and 6 iterations on the CPU, made on 2026-12-24 ([LeJEPA Runs](#lejepa-runs)).
 
 ## Read This First
 
-The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels, with the DINO method. Every image gives two global views and `number_local_views` smaller local views, drawn by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). The **teacher**, the moving average of the weights, scores the whole global views against the prototypes of its two heads. The **student**, the trained model, sees the global views with some patches hidden and the local views. It learns to give the scores of the teacher: for the image (the two DINO losses) and for the hidden patches (the iBOT loss). The KoLeo loss spreads the images of a batch apart. The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
+The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels, with the method of `ProjectionHead.method`. This document follows a DINO run (`method: "dino"`); what a LeJEPA run changes is in [LeJEPA Runs](#lejepa-runs). Every image gives two global views and `number_local_views` smaller local views, drawn by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). The **teacher**, the moving average of the weights, scores the whole global views against the prototypes of its two heads. The **student**, the trained model, sees the global views with some patches hidden and the local views. It learns to give the scores of the teacher: for the image (the two DINO losses) and for the hidden patches (the iBOT loss). The KoLeo loss spreads the images of a batch apart. The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
 
 Choose it to pre-train the backbone on images too many to label, then load it into any task with `Backbone.pretrained` (the two heads are dropped). Choose CLS when the images are labelled. The task reuses the dataset, loaders and metrics code of CLS. The exported encoder (`image_encoder`) returns L2-normalized representations for similarity searches. The method, its settings and its launch requirements are explained in the [tasks reference](../reference/tasks_reference.md#self-supervised-learning-ssl), its design in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
 
@@ -23,7 +24,7 @@ To find your way in the stages below, this block follows one image from its mani
    sample {images [3, 256, 256] uint8, labels: class index or -100 (read by the evaluation only), sample_identifiers,
            image_windows [4] float32: the image inside the letterbox bars, [0, 0, 256, 256] for a square image}
 DataLoader (batch 128, drop_last for train and validation) ─► prepare_batch: images [128, 3, 256, 256] float32
-forward_pass ─► draw_dino_views (float32, autocast off): every activated type drawn per image and per view,
+forward_pass ─► draw_views (float32, autocast off): every activated type drawn per image and per view,
    crops inside the image window
    create_views: 2 global views per image, crops of 32 % to 100 % of the area ─► [256, 3, 256, 256]
       random_solarize and random_black_out on the second global view only
@@ -72,7 +73,7 @@ Should you need to change one part of the task, this table gives the file holdin
 | Masks and schedules | `vision_training/data/token_masks.py`, `vision_training/trainers/dino_schedules.py` | `draw_token_masks`, `compute_teacher_temperature`, `compute_dino_loss_weights`, `compute_ramped_weight`, `count_gram_teacher_updates` |
 | Losses | `vision_training/losses/self_supervised_losses.py` | `compute_sinkhorn_knopp_targets`, `compute_dino_loss`, `compute_ibot_loss`, `compute_koleo_loss`, `compute_gram_loss`, `compute_embedding_standard_deviation` |
 | Metrics | `vision_training/evaluation/self_supervised/representation_metrics.py`, `vision_training/evaluation/recall_intervals.py` | `select_reference_samples`, `compute_nearest_neighbour_predictions`, `compute_effective_rank`, `compute_clopper_pearson_intervals` |
-| Configuration checks, run name | `vision_training/configuration_processing/self_supervised_checks.py`, `vision_training/configuration_processing/run_name.py` | `check_self_supervised_configuration`, `check_projection_head_configuration`, `check_dino_method_configuration`, `check_gram_anchoring_configuration`, `build_self_supervised_sections` |
+| Configuration checks, run name | `vision_training/configuration_processing/self_supervised_checks.py`, `vision_training/configuration_processing/run_name.py` | `check_self_supervised_configuration`, `check_projection_head_configuration`, `check_dino_method_configuration`, `check_lejepa_method_configuration`, `check_gram_anchoring_configuration`, `build_self_supervised_sections` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `create_synthetic_dataset`, `build_classification_labels` |
 | Export | `vision_training/models/self_supervised/inference_encoder.py`, `vision_training/deployment/export_model.py`, `vision_training/deployment/export_size_estimates.py` | `InferenceEncoder` (model `image_encoder`, input `images`, output `representations`), `export_experiment`, `estimate_export_sizes` |
 | Standalone evaluation | `scripts/evaluation/evaluate_checkpoint.py`, `vision_training/evaluation/checkpoint_evaluation.py` | `evaluate_checkpoints`, `summarise_checkpoint_evaluations` |
@@ -107,7 +108,8 @@ Before changing the synthetic configuration, this table lists the keys that chan
 | `ProjectionHead.dino.gram_anchoring.activated` | `False` | True adds the Gram loss from `start_iteration` on ([Gram Anchoring](#gram-anchoring)) |
 | `ProjectionHead.global_pooling` | `"average"` | the 128-value image token, also the representation of the k-NN and the export (`PAVG`); `"max"` gives `PMAX` |
 | `ProjectionHead.fully_connected` | `[1024, 1024, 256]` | hidden layers of both heads, then their bottleneck size (`PAVG.1024.1024.256`) |
-| `ProjectionHead.fully_connected_normalization` | `"none"` | `"layer"` gives `PLN`; batch normalization is refused |
+| `ProjectionHead.fully_connected_normalization` | `"none"` | `"layer"` gives `PLN`; batch normalization is refused for DINO |
+| `ProjectionHead.method` | `"dino"` | `"lejepa"` trains with LeJEPA and its `ProjectionHead.lejepa` block ([LeJEPA Runs](#lejepa-runs)) |
 | `Optimization.exponential_moving_average` | `activated: True`, `decay: 0.994` | the teacher; must be on |
 | `Backbone.modules.attention_starting_block` | `4` | must be set (`ATT4`): the mask token replaces the hidden tokens at the first attention block |
 | `Data.data_augmentation.activated` | `True` | must be True; its global `probability` is ignored |
@@ -134,7 +136,7 @@ If you are looking for an output of a run, this table gives where it is written.
 
 Suppose a self-supervised run behaves unexpectedly: these behaviours are the first to check.
 
-- **A configuration of the older methods is refused.** `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` were removed with SimCLR and Barlow Twins (Step 1.5). A run trained with them cannot be resumed, evaluated or exported; its backbone still initialises other runs with `Backbone.pretrained`.
+- **A configuration of the older methods is refused.** `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` were removed with SimCLR and Barlow Twins, and `ProjectionHead.method` takes `"dino"` or `"lejepa"` only (Step 1.5). A run trained with them cannot be resumed, evaluated or exported; its backbone still initialises other runs with `Backbone.pretrained`.
 - **Both DINO losses start near ln(`number_prototypes`)**, the loss of a student scoring every prototype equally: 8.32 for 4,096 prototypes. They stay near it during the first hundreds of iterations, then fall ([metrics reference](../reference/metrics_reference.md#dino-losses)).
 - **Early checkpoints sit at chance.** The evaluation uses the running statistics of the batch normalization of the convolution blocks (momentum 0.1, `BATCH_NORMALIZATION_MOMENTUM`), far from the data after a few iterations, so the test representations are closer to each other than in training mode (Step 4.9).
 - **A local view can miss a small object.** Local crops go down to 5 % of the area: on a small shape such a view holds background only, and the loss pulls it towards the image all the same.
@@ -175,6 +177,46 @@ model_001200.pt  4,119,063 bytes  gram_teacher_state: backbone_state 57 tensors,
 ```
 The Gram teacher adds one copy of the backbone to every checkpoint saved after the start, 14 % here.
 
+### LeJEPA Runs
+
+Say you set `ProjectionHead.method: "lejepa"`: the run follows the same stages, with these steps changed. The method and its settings are in the [tasks reference](../reference/tasks_reference.md#self-supervised-learning-ssl).
+
+| Order | Function | What changes |
+|---|---|---|
+| Step 1.5 | `check_lejepa_method_configuration()` | replaces `check_dino_method_configuration()`: no teacher and no attention block needed, the Gram anchoring refused, `"batch"` normalization accepted |
+| Step 2.4 | `build_self_supervised_sections()` | the method tokens are `LEJEPA-W<weight>-L<views>x<size>`, read from the `lejepa` block |
+| Step 2.13 | `build_lejepa_head()` | one `ProjectionHead` on the image tokens (`projection_head`); no `dino_head`, `ibot_head` nor `mask_token` |
+| Step 2.18 | `get_tracked_metrics()` | `TRACKED_METRICS["lejepa"]`: `Total Loss`, `Prediction Loss`, `SIGReg Loss`, `Image Token Standard Deviation` |
+| Step 3.9 | `get_loss_weights()` | `prediction_loss` weighs 1 - `regularization_weight` and `sigreg_loss` weighs `regularization_weight`, at every iteration |
+| Step 3.12 | `forward_pass()` | `draw_views()` as for DINO, then `compute_lejepa_losses(direction_seed=self.current_iteration)`; Steps 3.13 and 3.14 (token masks, teacher targets) do not run |
+| Step 3.15 | `compute_lejepa_losses()` | the image tokens of the global then of the local views, one pass of the head, then `compute_prediction_loss()` and `compute_sigreg_loss()` on the `[views, images, values]` embeddings |
+| Step 3.19 | `apply_optimizer_step()` | the plain optimizer step: no gradient clipping, no prototype to keep unchanged |
+
+Stages 4 and 5 do not change: the evaluation reads the representations only, so the k-NN, the effective rank and the patch similarity images are those of a DINO run. With the moving average of the weights on, it is evaluated too (`Test_EMA`); the method does not read it.
+
+**Example output: the head panel and an interval of a LeJEPA run** (64 pixel images, batch size 4, head `[64, 64, 16]` with batch normalization)
+```text
+╭───────────────────────────────────────── LeJEPA Head ──────────────────────────────────────────╮
+│ Global    Representation                                  Embedding   SIGReg                   │
+│ Pooling   Size             Layers         Normalization   Size        Weight    Local Views    │
+│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+│ average   64               [64, 64, 16]   batch           16          0.05      2 of 32 pixels │
+╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+|     Iteration: 4    |      Total Images: 16      |     Interval Images: 8    |   Throughput: 8.9 Images Per Second   |
+------------------------------------------------------------------------------------------------------------------------
+Moving Average of Train Total Loss                     :     0.1401    -0.0082 Best
+Moving Average of Valid Total Loss                     :     0.0824    +0.0004
+Moving Average of Train Prediction Loss                :     0.0687    -0.0106 Best
+Moving Average of Valid Prediction Loss                :     0.0004    +0.0003
+Moving Average of Train SIGReg Loss                    :     1.4965    +0.0362
+Moving Average of Valid SIGReg Loss                    :     1.6410    +0.0027
+Moving Average of Train Image Token Standard Deviation :     0.4969    +0.0413 Best
+Moving Average of Valid Image Token Standard Deviation :     0.0953    +0.0676 Best
+```
+
+The validation prediction loss is near 0 here for the reason of the pitfall above on early checkpoints: after 4 iterations the running statistics of the batch normalization are far from the data, so the validation embeddings sit close to each other.
+
 ## Table of Contents
 - [Read This First](#read-this-first)
 - [Call Tree Overview](#call-tree-overview)
@@ -203,6 +245,7 @@ main()                                          reads --configuration_path, buil
 │       │       ClassificationDataset(keep_unlabelled_samples=True), build_native_loader()
 │       ├── choose_sample_identifiers()          8 fixed test images
 │       ├── build_model() -> SelfSupervisedModel: build_backbone(), global_pooling, build_dino_heads()
+│       │       (build_lejepa_head() for a LeJEPA run)
 │       ├── initialize_weights()               'Optimization.weight_initialization', "pytorch" here
 │       ├── initialise_pretrained_components() / build_optimizer() / MetricTracker.__init__()
 │       ├── print_experiment_information() / release_shared_manifests() / print_summary()
@@ -214,7 +257,7 @@ main()                                          reads --configuration_path, buil
         ├── get_next_batch() -> ClassificationDataset.__getitem__()
         ├── run_training_step(): get_loss_weights() -> compute_dino_loss_weights()
         ├── run_model_iteration(): prepare_batch(), augment_batch() (unchanged), forward_pass()
-        │       draw_dino_views() -> DataAugmenter.create_views(), create_local_views()
+        │       draw_views() -> DataAugmenter.create_views(), create_local_views()
         │       draw_token_masks() / compute_teacher_temperature()
         │       teacher: compute_teacher_targets() -> compute_tokens(), compute_sinkhorn_knopp_targets()
         │       student: compute_dino_losses() -> compute_tokens(), compute_dino_loss(), compute_ibot_loss(),
@@ -292,7 +335,7 @@ The common checks run first, then `check_self_supervised_configuration()` (`visi
 | data | `check_self_supervised_data_configuration()`: `multi_class` label mode, classes 0 to K-1; `Data.data_augmentation.activated` True (its types draw the views); `random_crop` activated, at probability 1.0; no sequence settings (`check_image_task_sequence_settings()`) |
 | heads | `check_projection_head_configuration()`: pooling `"average"` or `"max"`, layers (positive integers, bottleneck size last), normalization `"layer"` or `"none"` (`"none"` with the bottleneck layer only), at least 2 prototypes, a positive `local_view_size`, and `number_local_views`, `teacher_temperature_warmup_iterations` and `prototype_freeze_iterations` at 0 or more |
 | Gram anchoring | `check_gram_anchoring_configuration()`: `start_iteration` and `maximum_updates` at 0 or more, `update_interval` at least 1, `teacher_iteration` null or a checkpoint no later than `start_iteration`, the two weights at 0 or more, `teacher_resolution_factor` 1 or 2 |
-| method | `check_dino_method_configuration()`: the moving average of the weights on (the teacher), `Backbone.modules.attention_starting_block` set, a `local_view_size` every pooling halves and at most the image size |
+| method | `ProjectionHead.method` is `"dino"` or `"lejepa"`, then the checks of that method only. `check_dino_method_configuration()`: the moving average of the weights on (the teacher), `Backbone.modules.attention_starting_block` set, a `local_view_size` every pooling halves and at most the image size (`check_local_view_size()`). `check_lejepa_method_configuration()`: the Gram anchoring off, and the same rule for the `local_view_size` of the `lejepa` block |
 | batch and evaluation | `check_self_supervised_evaluation_configuration()`: batch size of at least 2; `number_neighbours` and `number_reference_images_per_class` positive integers |
 
 Every error is listed before the program stops.
@@ -305,15 +348,19 @@ Invalid Configuration File : configuration_wrong.yaml
   - 'ProjectionHead.dino.local_view_size' (100) must be a multiple of 32, 2 to the power of the Backbone pooling layers, like 'Data.image_settings.size'.
 ```
 
-Before these checks, `check_removed_settings()` refuses removed sections such as `Data.view_augmentation` (its probabilities go to the types of `Data.data_augmentation`), the fixed settings (`resume_training`, `mixed_precision`, `Data.loading`...) and the keys of the two removed methods: `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`. It also refuses `Data.grouped_batches`, removed with SimCLR: the batches are always random. `check_unknown_keys()` then refuses keys the task does not read, such as a leftover `ClassificationHead` section.
+Before these checks, `check_removed_settings()` refuses removed sections such as `Data.view_augmentation` (its probabilities go to the types of `Data.data_augmentation`), the fixed settings (`resume_training`, `mixed_precision`, `Data.loading`...) and the blocks of the two removed methods: `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`. A `ProjectionHead.method` naming one of them is refused by the head check. It also refuses `Data.grouped_batches`, removed with SimCLR: the batches are always random. `check_unknown_keys()` then refuses keys the task does not read, such as a leftover `ClassificationHead` section.
 
-**Example output: a configuration still naming its method**
+**Example output: a configuration still holding the blocks of the removed methods, then one naming a removed method**
 ```text
-Invalid Configuration File : configuration_old_method.yaml
-  - 'ProjectionHead.method' was removed: the self-supervised task always trains with the DINO method ('ProjectionHead.dino'), SimCLR and Barlow Twins having been removed because they collapse too easily. Delete it from the configuration file.
+Invalid Configuration File : configuration_with_removed_blocks.yaml
+  - 'ProjectionHead.simclr' was removed: the self-supervised task no longer trains with SimCLR, which collapsed too easily, its methods being "dino" and "lejepa" ('ProjectionHead.method'). Delete it from the configuration file.
+  - 'ProjectionHead.barlow_twins' was removed: the self-supervised task no longer trains with Barlow Twins, which collapsed too easily, its methods being "dino" and "lejepa" ('ProjectionHead.method'). Delete it from the configuration file.
+
+Invalid Configuration File : configuration_with_removed_method.yaml
+  - 'ProjectionHead.method' must be one of ['dino', 'lejepa'], got 'simclr': SimCLR was removed from the code.
 ```
 
-`scripts/configuration_processing/convert_fixed_settings.py` removes the three keys from a file trained with DINO; a file trained with SimCLR or Barlow Twins is reported and left as it is ([configuration reference](../reference/configuration_reference.md)).
+`scripts/configuration_processing/convert_fixed_settings.py` removes the two blocks from a file trained with DINO, and adds `method: "dino"` and the `lejepa` block to a file written before LeJEPA; a file trained with SimCLR or Barlow Twins is reported and left as it is ([configuration reference](../reference/configuration_reference.md)).
 
 ### Step 1.6 — `get_trainer_class()`
 **Example output**
@@ -328,7 +375,7 @@ Invalid Configuration File : configuration_old_method.yaml
 > The examples below are real outputs of building the trainer on `configurations/self_supervised/configuration_synthetic_shapes.yaml` (256 pixels, batch size 128), run folder in a temporary folder. The construction took 21.4 s on the CPU.
 
 ### Step 2.1 — `SelfSupervisedTrainer.__init__()`
-Before `BaseTrainer.__init__()`, it stores `self.dino_configuration` (`ProjectionHead.dino`), `self.gram_configuration` (its `gram_anchoring` block), `self.number_neighbours` and `self.number_reference_images_per_class` (from `evaluation`). After it, `build_reference_dataloader()` chooses the reference images of the k-NN with `select_reference_samples()`: in every class, the labelled training images of smallest file name MD5 hash, so the same images whatever the shuffling. Their loader reads them in order, without augmentation. A labelled test split next to a training split without labels stops with a `ValueError`. A test class without labelled training image is announced in yellow. The class attributes `DROPS_LAST_TRAINING_BATCH` (Step 2.19) and `SELF_SUPERVISED_AUGMENTATION` (Step 2.5) inform the shared code.
+Before `BaseTrainer.__init__()`, it stores `self.method` (`ProjectionHead.method`), `self.method_configuration` (the block of that method, with its local views), `self.dino_configuration` (`ProjectionHead.dino`), `self.gram_configuration` (its `gram_anchoring` block), `self.number_neighbours` and `self.number_reference_images_per_class` (from `evaluation`). After it, `build_reference_dataloader()` chooses the reference images of the k-NN with `select_reference_samples()`: in every class, the labelled training images of smallest file name MD5 hash, so the same images whatever the shuffling. Their loader reads them in order, without augmentation. A labelled test split next to a training split without labels stops with a `ValueError`. A test class without labelled training image is announced in yellow. The class attributes `DROPS_LAST_TRAINING_BATCH` (Step 2.19) and `SELF_SUPERVISED_AUGMENTATION` (Step 2.5) inform the shared code.
 
 **Example output**
 ```text
@@ -487,7 +534,7 @@ The backbone of every task (`classification_workflow.md`, Step 2.14). `Backbone.
 ```
 
 ### Step 2.15 — `PrototypeHead.__init__()` and its panel
-A head (`vision_training/models/self_supervised/prototype_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `bottleneck_layer` to the last size. Its output is L2-normalized and compared with the prototypes: a linear layer without bias whose rows are normalized and multiplied by a learned scale (`compute_prototypes()`, scale 1.0 at the start). The head returns one score per prototype. `print_prototype_heads_summary()` adds the panel of the two heads: their settings as tables of one row, split in two when they are too wide for one.
+A head (`PrototypeHead`, built on the `ProjectionHead` of LeJEPA, in `vision_training/models/self_supervised/prototype_head.py`) is a `FullyConnectedBlock` (linear, normalization, ReLU for every size of `fully_connected` but the last), then a plain linear `bottleneck_layer` to the last size. Its output is L2-normalized and compared with the prototypes: a linear layer without bias whose rows are normalized and multiplied by a learned scale (`compute_prototypes()`, scale 1.0 at the start). The head returns one score per prototype. `print_heads_summary()` adds the panel of the two heads: their settings as tables of one row, split in two when they are too wide for one.
 
 **Example output**
 ```text
@@ -518,12 +565,12 @@ exponential moving average: ExponentialMovingAverage, decay 0.994
 `split_weight_decay_groups()` splits every group so that only the weights are decayed, never the biases, the normalization layers nor the parameters of `UNDECAYED_PARAMETER_NAMES`. The `ExponentialMovingAverage` holds the averaged model: the teacher of the training step (Step 3.14), moved towards the student after every optimizer step (Step 3.19) and evaluated as `Test_EMA` (Stage 4).
 
 ### Step 2.18 — `get_tracked_metrics()` + `MetricTracker.__init__()`
-The tracked metrics are those of `TRACKED_METRICS`: the total loss, the four losses of the method and the image token standard deviation. A run without local views does not track `DINO Local Loss`, and a run with `gram_anchoring.activated` also tracks `Gram Loss`. `get_percent_tracked_metrics()` returns an empty list: none of them is a rate. `compute_dino_loss_weights()` gives the weight of every loss in the total and `compute_teacher_temperature()` the temperature of the teacher at an iteration (Step 3.9).
+The tracked metrics are those of `TRACKED_METRICS["dino"]`, the list of the method of the run: the total loss, the four losses of the method and the image token standard deviation. A run without local views does not track `DINO Local Loss`, and a run with `gram_anchoring.activated` also tracks `Gram Loss`. `get_percent_tracked_metrics()` returns an empty list: none of them is a rate. `compute_dino_loss_weights()` gives the weight of every loss in the total and `compute_teacher_temperature()` the temperature of the teacher at an iteration (Step 3.9).
 
 **Example: the tracked metrics, the loss weights and the teacher temperature**
 ```text
-TRACKED_METRICS: {'total_loss': 'Total Loss', 'dino_global_loss': 'DINO Global Loss', 'dino_local_loss': 'DINO Local Loss',
-                  'ibot_loss': 'iBOT Loss', 'koleo_loss': 'KoLeo Loss', 'image_token_standard_deviation': 'Image Token Standard Deviation'}
+TRACKED_METRICS["dino"]: {'total_loss': 'Total Loss', 'dino_global_loss': 'DINO Global Loss', 'dino_local_loss': 'DINO Local Loss',
+                          'ibot_loss': 'iBOT Loss', 'koleo_loss': 'KoLeo Loss', 'image_token_standard_deviation': 'Image Token Standard Deviation'}
 get_percent_tracked_metrics(): []
 compute_dino_loss_weights(number_local_views=8): {'dino_global_loss': 0.1111111111111111, 'koleo_loss': 0.2, 'ibot_loss': 1.0, 'dino_local_loss': 0.8888888888888888}
 compute_teacher_temperature(warmup_iterations=30000) at iterations 1, 15001, 30001: 0.04, 0.055, 0.07
@@ -573,7 +620,7 @@ The backbone panel (Step 2.14), the DINO And iBOT Heads panel (Step 2.15) and th
 ```
 
 ### Step 2.21 — `view_input_batches()`
-Only with `diagnosis_modes.view_input_images`, then the program exits. `augment_input_batch()` draws the views as the training step does (`draw_dino_views()`, Step 3.12) and keeps the two global views and the first 2 local views (`MAXIMUM_DISPLAYED_LOCAL_VIEWS`). `build_input_windows()` shows them as "Global View 1", "Global View 2", "Local View 1 Of 8" and "Local View 2 Of 8" (`get_view_title()`), each next to a panel with the class and, under "View augmentations", the drawn augmentations (`describe_report()`). The input samples written at every launch (`classification_workflow.md`, Step 3.1) draw the training and validation images the same way (`AUGMENTED_INPUT_SPLITS`) and the test images whole. The viewer needs a display and was not run for this document.
+Only with `diagnosis_modes.view_input_images`, then the program exits. `augment_input_batch()` draws the views as the training step does (`draw_views()`, Step 3.12) and keeps the two global views and the first 2 local views (`MAXIMUM_DISPLAYED_LOCAL_VIEWS`). `build_input_windows()` shows them as "Global View 1", "Global View 2", "Local View 1 Of 8" and "Local View 2 Of 8" (`get_view_title()`), each next to a panel with the class and, under "View augmentations", the drawn augmentations (`describe_report()`). The input samples written at every launch (`classification_workflow.md`, Step 3.1) draw the training and validation images the same way (`AUGMENTED_INPUT_SPLITS`) and the test images whole. The viewer needs a display and was not run for this document.
 
 ### Step 2.22 — `restore_last_model()` → `get_last_checkpoint_iteration()` / `load_model()`
 **Example output** (a new run folder)
@@ -673,8 +720,8 @@ image_windows  [8, 4] torch.float32           -> [8, 4] torch.float32, left on t
 ### Step 3.11 — `augment_batch()`
 It returns the batch unchanged. The views are drawn in `forward_pass()` (Step 3.12), so the validation batches, which skip `augment_batch()`, get random views too.
 
-### Step 3.12 — `forward_pass()` → `draw_dino_views()`
-`forward_pass()` runs the whole step of the method: the views (this step), the token masks (Step 3.13), the targets of the teacher (Step 3.14) and the losses of the student (Step 3.15). `draw_dino_views()` draws the views of the batch:
+### Step 3.12 — `forward_pass()` → `draw_views()`
+`forward_pass()` runs the whole step of the method: the views (this step), the token masks (Step 3.13), the targets of the teacher (Step 3.14) and the losses of the student (Step 3.15). `draw_views()` draws the views of the batch:
 - `DataAugmenter.create_views(images, image_windows)` gives the first and the second global views, joined into `[2N, 3, H, W]`;
 - `DataAugmenter.create_local_views(...)` gives `number_local_views` local views of every image at `local_view_size`, flattened into `[L x N, 3, h, w]`, or nothing when the run has no local view.
 

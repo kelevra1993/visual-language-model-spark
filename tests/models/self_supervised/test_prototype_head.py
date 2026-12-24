@@ -1,10 +1,13 @@
 """
-Tests of the prototype head of the DINO method of the self-supervised task
-(vision_training/models/self_supervised/prototype_head.py), built twice by the self-supervised model for its image
-tokens and its patch tokens: the scores are the cosine similarities of the bottleneck vectors with the rows of the
-prototype layer times the scale of every prototype, so they depend neither on the length of these vectors nor on the
-length of the rows, the prototype layer has no bias and its scales start at 1 whatever the weight initialization of
-the trainer, and the head takes an empty batch of tokens and the bfloat16 autocast of mixed precision.
+Tests of the heads of the self-supervised task (vision_training/models/self_supervised/prototype_head.py). The
+prototype head of the DINO method, built twice by the self-supervised model for its image tokens and its patch tokens:
+the scores are the cosine similarities of the bottleneck vectors with the rows of the prototype layer times the scale
+of every prototype, so they depend neither on the length of these vectors nor on the length of the rows, the prototype
+layer has no bias and its scales start at 1 whatever the weight initialization of the trainer, and the head takes an
+empty batch of tokens and the bfloat16 autocast of mixed precision. The projection head of the LeJEPA method, the
+layers the prototype head starts with: its embeddings are the outputs of its last layer, neither normalized nor
+scored, with a batch normalization of its hidden layers when asked to, and the tensors of the prototype head keep the
+names saved by the runs trained before the two heads were split.
 """
 
 import pytest
@@ -14,7 +17,8 @@ from torch.nn import functional as torch_functional
 
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
 from vision_training.models.components.weight_initialization import initialize_weights
-from vision_training.models.self_supervised.prototype_head import PROTOTYPE_STARTING_SCALE, PrototypeHead
+from vision_training.models.self_supervised.prototype_head import (PROTOTYPE_STARTING_SCALE, ProjectionHead,
+                                                                   PrototypeHead)
 
 DEVICE = torch.device(device="cpu")
 
@@ -133,3 +137,46 @@ def test_head_takes_an_empty_batch_and_mixed_precision() -> None:
     with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
         scores = head(tokens=torch.randn(size=(3, 16)))
     assert scores.dtype == torch.bfloat16 and bool(torch.isfinite(input=scores).all())
+
+
+@pytest.mark.parametrize("fully_connected_normalization", ["none", "layer", "batch"])
+def test_projection_head_gives_the_outputs_of_its_last_layer(fully_connected_normalization: str) -> None:
+    """
+    Verifies the embeddings of the projection head of LeJEPA against its layers run by hand: the hidden layer with
+    its normalization, then the last layer, whose outputs are returned as they are, without the L2 normalization of
+    the prototype head, so that the SIGReg loss sees their lengths. The head holds no prototype.
+
+    Args:
+        fully_connected_normalization (str): The normalization of the hidden layer.
+    """
+    torch.manual_seed(seed=0)
+    head = ProjectionHead(input_features=16, fully_connected=[24, 8],
+                          fully_connected_normalization=fully_connected_normalization,
+                          batch_normalization_momentum=BATCH_NORMALIZATION_MOMENTUM, device=DEVICE,
+                          dtype=torch.float32).eval()
+    tokens = torch.randn(size=(5, 16))
+    embeddings = head(tokens=tokens)
+
+    assert head.input_features == 16 and head.bottleneck_size == 8 and embeddings.shape == (5, 8)
+    assert torch.equal(embeddings, head.bottleneck_layer(head.fully_connected_block(tokens)))
+    assert not torch.allclose(input=embeddings.norm(dim=1), other=torch.ones(size=(5,)), atol=1e-3)
+    assert not hasattr(head, "prototype_layer")
+    normalization_layers = ["batch" if isinstance(module, torch.nn.BatchNorm1d) else "layer"
+                            for module in head.modules()
+                            if isinstance(module, (torch.nn.BatchNorm1d, torch.nn.LayerNorm))]
+    assert normalization_layers == ([] if fully_connected_normalization == "none"
+                                    else [fully_connected_normalization])
+
+
+def test_prototype_head_keeps_the_tensor_names_of_saved_runs() -> None:
+    """
+    Verifies that the prototype head, now built on the projection head, names its tensors as the DINO runs saved
+    before did, so that their checkpoints load: the hidden layer, the bottleneck layer, the prototype layer without
+    bias and the scales of the prototypes.
+    """
+    head = build_prototype_head()
+
+    assert isinstance(head, ProjectionHead)
+    assert list(head.state_dict()) == ["prototype_scale", "fully_connected_block.0.weight",
+                                       "fully_connected_block.0.bias", "bottleneck_layer.weight",
+                                       "bottleneck_layer.bias", "prototype_layer.weight"]

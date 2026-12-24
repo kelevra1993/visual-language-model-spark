@@ -245,15 +245,18 @@ def get_gram_anchoring_settings(activated: bool = False, start_iteration: int = 
             "maximum_updates": maximum_updates, "teacher_resolution_factor": teacher_resolution_factor}
 
 
-def get_self_supervised_model_configuration(global_pooling: str) -> Tuple[Dict[str, Any], torch.device, torch.dtype]:
+def get_self_supervised_model_configuration(global_pooling: str,
+                                            method: str = "dino") -> Tuple[Dict[str, Any], torch.device, torch.dtype]:
     """
     Supplies a small self-supervised model configuration dictionary, with its device and dtype, shared by the
     self-supervised model and export tests: the backbone of the image classifier configuration on 64 pixel images,
-    its block 4 an attention block whose 8x8 map gives the patch tokens of the DINO method, two heads of one hidden
-    layer of 16 units and a bottleneck of 8 without normalization, 24 prototypes and 2 local views of 32 pixels.
+    its block 4 an attention block whose 8x8 map gives the patch tokens of the DINO method, heads of one hidden
+    layer of 16 units and a bottleneck of 8 without normalization, 24 prototypes and 2 local views of 32 pixels for
+    DINO, a SIGReg weight of 0.05 and the same local views for LeJEPA.
 
     Args:
         global_pooling (str): The reduction of the final feature map, "average" or "max".
+        method (str): The method of 'ProjectionHead.method', "dino" or "lejepa". Defaults to "dino".
 
     Returns:
         Tuple[Dict[str, Any], torch.device, torch.dtype]: The self-supervised model configuration, compute device and
@@ -263,11 +266,13 @@ def get_self_supervised_model_configuration(global_pooling: str) -> Tuple[Dict[s
     del configuration['ClassificationHead']
     configuration['Backbone']['modules']['attention_starting_block'] = 4
     configuration['ProjectionHead'] = {'global_pooling': global_pooling, 'fully_connected': [16, 8],
-                                       'fully_connected_normalization': 'none',
+                                       'fully_connected_normalization': 'none', 'method': method,
                                        'dino': {'number_prototypes': 24, 'number_local_views': 2,
                                                 'local_view_size': 32, 'teacher_temperature_warmup_iterations': 10,
                                                 'prototype_freeze_iterations': 2,
-                                                'gram_anchoring': get_gram_anchoring_settings()}}
+                                                'gram_anchoring': get_gram_anchoring_settings()},
+                                       'lejepa': {'regularization_weight': 0.05, 'number_local_views': 2,
+                                                  'local_view_size': 32}}
     return configuration, device, dtype
 
 

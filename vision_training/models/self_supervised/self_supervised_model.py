@@ -1,10 +1,12 @@
 """
-Model of the self-supervised task, trained with the DINO method: SelfSupervisedModel chains the shared Backbone and a
-global pooling giving the representation of every image, its image token, and two prototype heads, one for the image
-tokens and one for the patch tokens of the final feature map. The model gives the targets of the teacher when it is
-the moving average of the weights (compute_teacher_targets) and the losses of the student when it is the trained model
-(compute_dino_losses). Registered in model_registry.py for the "self_supervised" task, wrapped by inference_encoder.py
-for the exports, and its backbone initialises the other tasks through 'Backbone.pretrained'.
+Model of the self-supervised task, trained with the method of 'ProjectionHead.method': SelfSupervisedModel chains the
+shared Backbone and a global pooling giving the representation of every image, its image token, then the heads of the
+method. For DINO, two prototype heads, one for the image tokens and one for the patch tokens of the final feature map:
+the model gives the targets of the teacher when it is the moving average of the weights (compute_teacher_targets) and
+the losses of the student when it is the trained model (compute_dino_losses). For LeJEPA, one projection head on the
+image tokens, whose embeddings give the prediction and SIGReg losses without teacher (compute_lejepa_losses).
+Registered in model_registry.py for the "self_supervised" task, wrapped by inference_encoder.py for the exports, and
+its backbone initialises the other tasks through 'Backbone.pretrained'.
 """
 
 import torch
@@ -15,29 +17,35 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.data.augmentations import NUMBER_VIEWS
 from vision_training.losses.self_supervised_losses import (compute_dino_loss, compute_embedding_standard_deviation,
                                                            compute_gram_loss, compute_ibot_loss, compute_koleo_loss,
+                                                           compute_prediction_loss, compute_sigreg_loss,
                                                            compute_sinkhorn_knopp_targets)
 from vision_training.models.backbones.backbone import build_backbone
 from vision_training.models.classification.classification_head import build_global_pooling, compute_pooled_features
 from vision_training.models.components.convolution_block import BATCH_NORMALIZATION_MOMENTUM
-from vision_training.models.self_supervised.prototype_head import PrototypeHead, print_prototype_heads_summary
+from vision_training.models.self_supervised.prototype_head import ProjectionHead, PrototypeHead, print_heads_summary
 from vision_training.models.task_model import TaskModel
+
+# Methods of 'ProjectionHead.method' training the self-supervised model
+SELF_SUPERVISED_METHODS = ["dino", "lejepa"]
 
 
 class SelfSupervisedModel(TaskModel):
     """
     Model of the self-supervised task: the shared Backbone extracts the final feature map of an image, and a global
-    pooling reduces it to the representation of the image, the image token of the DINO method. A DINO head scores the
-    image token of a view against learned prototypes, an iBOT head does the same for the patch tokens, the positions
-    of the final feature map, and a learned mask token replaces the patch tokens hidden from the student at the first
-    attention block of the backbone. The trained model is the student (compute_dino_losses) and its moving average the
-    teacher (compute_teacher_targets), run by the trainer.
+    pooling reduces it to the representation of the image, the image token of its method ('ProjectionHead.method').
+    With DINO, a DINO head scores the image token of a view against learned prototypes, an iBOT head does the same for
+    the patch tokens, the positions of the final feature map, and a learned mask token replaces the patch tokens hidden
+    from the student at the first attention block of the backbone: the trained model is the student
+    (compute_dino_losses) and its moving average the teacher (compute_teacher_targets), run by the trainer. With
+    LeJEPA, a projection head maps the image token of a view to its embedding, and the trained model alone gives the
+    losses (compute_lejepa_losses), on a backbone with or without attention blocks.
 
     Output of the forward pass: the 'representations' [B, F] of the images.
     """
 
     def __init__(self, configuration: Dict[str, Any], device: torch.device = None, dtype: torch.dtype = None) -> None:
         """
-        Builds the backbone, the global pooling, the two prototype heads and the mask token from the configuration.
+        Builds the backbone, the global pooling and the heads of the method from the configuration.
 
         Args:
             configuration (Dict[str, Any]): The model configuration (Data, Backbone and ProjectionHead sections).
@@ -45,12 +53,22 @@ class SelfSupervisedModel(TaskModel):
             dtype (torch.dtype): The precision of the parameters.
 
         Raises:
-            ValueError: If the final feature map is flattened or if the backbone has no attention block.
+            ValueError: If the method is not one of SELF_SUPERVISED_METHODS, if the final feature map is flattened, the
+                image token then changing its size with the size of the view, or, for the DINO method, if the backbone
+                has no attention block.
         """
         super(SelfSupervisedModel, self).__init__()
         self.device = device
         self.dtype = dtype
         self.head_configuration = configuration["ProjectionHead"]
+        self.method = self.head_configuration["method"]
+        if self.method not in SELF_SUPERVISED_METHODS:
+            raise ValueError(f"'ProjectionHead.method' must be one of {SELF_SUPERVISED_METHODS}, got "
+                             f"{self.method!r}.")
+        if self.head_configuration["global_pooling"] == "flatten":
+            raise ValueError("The self-supervised methods pool the final feature map of views of two sizes into "
+                             "their image token: 'ProjectionHead.global_pooling' must be \"average\" or \"max\", "
+                             "not \"flatten\".")
 
         # Shared feature extractor, the channels of its final feature map giving the size of the representation
         self.backbone = build_backbone(backbone_configuration=configuration["Backbone"],
@@ -59,9 +77,29 @@ class SelfSupervisedModel(TaskModel):
         self.representation_size = compute_pooled_features(global_pooling=self.head_configuration["global_pooling"],
                                                            backbone=self.backbone)
 
-        # Global pooling of the final feature map, then the heads and the mask token
+        # Global pooling of the final feature map, and the side of the final feature map of a global view, the grid of
+        # the token masks of DINO and of the patch similarities of the evaluation
         self.global_pooling = build_global_pooling(global_pooling=self.head_configuration["global_pooling"])
-        self.build_dino_heads()
+        self.token_grid_size = self.backbone.compute_receptive_field_information()[-1]["output_size"]
+
+        # Heads of the method
+        if self.method == "dino":
+            self.build_dino_heads()
+        else:
+            self.build_lejepa_head()
+
+    def get_head_arguments(self) -> Dict[str, Any]:
+        """
+        Gives the settings shared by the heads of both methods, read from the 'ProjectionHead' section: the layers,
+        the normalization of the hidden layers, and the device and precision of the parameters.
+
+        Returns:
+            Dict[str, Any]: The arguments of ProjectionHead, without the size of its tokens.
+        """
+        return {"fully_connected": self.head_configuration["fully_connected"],
+                "fully_connected_normalization": self.head_configuration["fully_connected_normalization"],
+                "batch_normalization_momentum": BATCH_NORMALIZATION_MOMENTUM, "device": self.device,
+                "dtype": self.dtype}
 
     def build_dino_heads(self) -> None:
         """
@@ -71,29 +109,25 @@ class SelfSupervisedModel(TaskModel):
         at the first attention block of the backbone, zero at the start as in DINOv2.
 
         Raises:
-            ValueError: If the feature map is flattened, the image token then changing its size with the size of the
-                view, or if the backbone has no attention block for the mask token.
+            ValueError: If the backbone has no attention block for the mask token.
         """
-        if self.head_configuration["global_pooling"] == "flatten":
-            raise ValueError("The DINO method pools the final feature map of views of two sizes into its image "
-                             "token: 'ProjectionHead.global_pooling' must be \"average\" or \"max\", not "
-                             "\"flatten\".")
-        final_feature_map = self.backbone.compute_receptive_field_information()[-1]
-        final_channels = final_feature_map["output_channels"]
-
-        # Side of the final feature map of a global view, the grid the trainer draws the token masks on
-        self.token_grid_size = final_feature_map["output_size"]
-        head_arguments = {"fully_connected": self.head_configuration["fully_connected"],
-                          "fully_connected_normalization": self.head_configuration["fully_connected_normalization"],
-                          "batch_normalization_momentum": BATCH_NORMALIZATION_MOMENTUM,
-                          "number_prototypes": self.head_configuration["dino"]["number_prototypes"],
-                          "device": self.device, "dtype": self.dtype}
+        final_channels = self.backbone.compute_receptive_field_information()[-1]["output_channels"]
+        head_arguments = {**self.get_head_arguments(),
+                          "number_prototypes": self.head_configuration["dino"]["number_prototypes"]}
 
         # Head of the image tokens, head of the patch tokens, and the token hiding a patch from the student
         self.dino_head = PrototypeHead(input_features=self.representation_size, **head_arguments)
         self.ibot_head = PrototypeHead(input_features=final_channels, **head_arguments)
         self.mask_token = nn.Parameter(data=torch.zeros(size=(self.backbone.get_mask_token_channels(),),
                                                         device=self.device, dtype=self.dtype))
+
+    def build_lejepa_head(self) -> None:
+        """
+        Builds the only part the LeJEPA method adds to the backbone: the projection head mapping the image token of a
+        view to its embedding, with the layers of 'ProjectionHead.fully_connected', the last one giving the size of
+        the embedding. The method has no prototypes, no patch head and no mask token.
+        """
+        self.projection_head = ProjectionHead(input_features=self.representation_size, **self.get_head_arguments())
 
     def represent(self, images: torch.Tensor) -> torch.Tensor:
         """
@@ -234,6 +268,43 @@ class SelfSupervisedModel(TaskModel):
             embeddings=view_image_tokens[0])
         return outputs
 
+    def compute_lejepa_losses(self, global_views: torch.Tensor, local_views: Optional[torch.Tensor],
+                              direction_seed: int) -> Dict[str, torch.Tensor]:
+        """
+        Computes the losses of the LeJEPA method, called by the trainer on the trained model, the only network of the
+        method: it sees the global views, then the local views in a second pass of the backbone at their smaller size,
+        and the projection head maps the image tokens of every view to their embeddings in one pass, its batch
+        normalization reading the views of the whole batch. The prediction loss pulls the embedding of every view
+        towards the mean embedding of the global views of its image (compute_prediction_loss), and the SIGReg loss
+        keeps the embeddings of every view spread like a Gaussian law (compute_sigreg_loss). The trainer weights the
+        two losses (SelfSupervisedTrainer.get_loss_weights).
+
+        Args:
+            global_views (torch.Tensor): The [2 * N, 3, H, W] global views of N images, every first view then every
+                second view.
+            local_views (Optional[torch.Tensor]): The [L * N, 3, h, w] local views, every first local view first, or
+                None for a run without local views.
+            direction_seed (int): The seed of the random directions of the SIGReg loss, the training iteration.
+
+        Returns:
+            Dict[str, torch.Tensor]: The 'prediction_loss', the 'sigreg_loss' and the
+                'image_token_standard_deviation' of the image tokens of the first views, watching the collapse.
+        """
+        number_images = global_views.shape[0] // NUMBER_VIEWS
+
+        # Image tokens of the global views, then of the local views at their own size
+        image_tokens = [self.represent(images=global_views)]
+        if local_views is not None:
+            image_tokens.append(self.represent(images=local_views))
+
+        # Embeddings of every view in one pass of the head, laid out as [V, N, K] with the global views first
+        embeddings = self.projection_head(tokens=torch.cat(tensors=image_tokens, dim=0)).unflatten(
+            dim=0, sizes=(-1, number_images))
+        return {"prediction_loss": compute_prediction_loss(embeddings=embeddings, number_global_views=NUMBER_VIEWS),
+                "sigreg_loss": compute_sigreg_loss(embeddings=embeddings, seed=direction_seed),
+                "image_token_standard_deviation": compute_embedding_standard_deviation(
+                    embeddings=image_tokens[0][:number_images])}
+
     def list_gradient_clipping_groups(self) -> List[List[nn.Parameter]]:
         """
         Lists the parameters of the DINO method whose gradients the trainer clips together, each group to its own
@@ -258,8 +329,8 @@ class SelfSupervisedModel(TaskModel):
 
     def forward(self, input_tensor: torch.Tensor) -> Dict[str, torch.Tensor]:
         """
-        Encodes a batch of images (represent), without views nor loss: the losses compare the views with the targets
-        of the teacher, which the trainer asks for before calling compute_dino_losses.
+        Encodes a batch of images (represent), without views nor loss: the losses compare the views of every image,
+        which the trainer draws before calling compute_dino_losses or compute_lejepa_losses.
 
         Args:
             input_tensor (torch.Tensor): The [N, 3, H, W] float BGR images in [0, 255].
@@ -271,19 +342,22 @@ class SelfSupervisedModel(TaskModel):
 
     def print_summary(self) -> None:
         """
-        Prints the backbone summary, then the DINO and iBOT heads: pooling, size of the representation, layers,
-        normalization, bottleneck size, prototypes and local views.
+        Prints the backbone summary, then the heads of the method: pooling, size of the representation, layers,
+        normalization, bottleneck size, then the prototypes of DINO or the SIGReg weight of LeJEPA, and local views.
         """
         self.backbone.print_summary()
-        print_prototype_heads_summary(head_configuration=self.head_configuration,
-                                      input_features=self.representation_size)
+        print_heads_summary(head_configuration=self.head_configuration, input_features=self.representation_size)
 
     def get_size_components(self) -> Dict[str, nn.Module]:
         """
-        Lists the backbone, the DINO and iBOT heads and the whole model.
+        Lists the backbone, the heads of the method (the DINO and iBOT heads, or the LeJEPA head) and the whole
+        model.
 
         Returns:
             Dict[str, nn.Module]: The display name and module of every component.
         """
-        return {"Backbone": self.backbone, "DINO Head": self.dino_head, "iBOT Head": self.ibot_head,
-                "Total Model": self}
+        if self.method == "dino":
+            heads = {"DINO Head": self.dino_head, "iBOT Head": self.ibot_head}
+        else:
+            heads = {"LeJEPA Head": self.projection_head}
+        return {"Backbone": self.backbone, **heads, "Total Model": self}

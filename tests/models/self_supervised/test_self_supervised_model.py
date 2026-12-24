@@ -4,7 +4,8 @@ vision_training/models/self_supervised/self_supervised_model.py, and of Inferenc
 L2 normalized representations of the encoder, which holds the backbone and the pooling only, the heads staying out of
 its exports, the two prototype heads and the mask token of the DINO method, the targets of the teacher, the losses of
 the student reaching every parameter, the hidden positions seen by the teacher only, the Gram loss, and the refused
-settings.
+settings; then the projection head of the LeJEPA method, built on a backbone with or without attention blocks, and
+its two losses, computed on the embeddings of every view and reaching every parameter.
 """
 
 import copy
@@ -14,6 +15,7 @@ import torch
 from torch.nn import functional as torch_functional
 
 from vision_training.data.token_masks import draw_token_masks
+from vision_training.losses.self_supervised_losses import compute_prediction_loss, compute_sigreg_loss
 from vision_training.models.self_supervised.inference_encoder import InferenceEncoder
 from vision_training.models.self_supervised.self_supervised_model import SelfSupervisedModel
 from tests.fixtures.configuration_fixtures import get_self_supervised_model_configuration
@@ -33,17 +35,20 @@ def create_test_images(number_images: int) -> torch.Tensor:
     return torch.rand(size=(number_images, 3, 64, 64), generator=generator) * 255.0
 
 
-@pytest.mark.parametrize(argnames="global_pooling", argvalues=["average", "max"])
-def test_inference_encoder_gives_the_normalized_representations(global_pooling: str) -> None:
+@pytest.mark.parametrize(argnames=("global_pooling", "method"), argvalues=[("average", "dino"), ("max", "dino"),
+                                                                          ("average", "lejepa")])
+def test_inference_encoder_gives_the_normalized_representations(global_pooling: str, method: str) -> None:
     """
     Verifies that the exported encoder returns the L2 normalized representations of the model, the pooled final feature
     map before the heads, the vectors compared by the k-nearest neighbour evaluation, and that it holds the weights of
-    the backbone only, so that its exports leave out the heads used by the training losses.
+    the backbone only, so that its exports leave out the heads used by the training losses of either method.
 
     Args:
         global_pooling (str): The reduction of the final feature map, "average" or "max".
+        method (str): The method of the model, "dino" or "lejepa".
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling=global_pooling)
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling=global_pooling,
+                                                                           method=method)
     model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
     encoder = InferenceEncoder(model=model).eval()
     images = create_test_images(number_images=3)
@@ -264,13 +269,125 @@ def test_dino_gradient_clipping_groups_cover_every_parameter_once() -> None:
 def test_dino_model_refuses_a_flattened_map_and_a_backbone_without_attention() -> None:
     """
     Verifies the settings the DINO method refuses: a flattened final feature map, whose size changes between the
-    global and the local views, and a backbone without attention blocks, which has no place for the mask token.
+    global and the local views, a backbone without attention blocks, which has no place for the mask token, and a
+    method the code does not train.
     """
     configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="flatten")
     with pytest.raises(ValueError, match="flatten"):
+        SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype)
+
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average",
+                                                                           method="other")
+    with pytest.raises(ValueError, match="ProjectionHead.method"):
         SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype)
 
     configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average")
     configuration["Backbone"]["modules"]["attention_starting_block"] = None
     with pytest.raises(ValueError, match="attention_starting_block"):
         SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype)
+
+
+def build_lejepa_model(attention_blocks: bool = True,
+                       fully_connected_normalization: str = "none") -> SelfSupervisedModel:
+    """
+    Builds the seeded LeJEPA model of the test configuration: a final map of 32 channels at 64 pixels and a
+    projection head of [16, 8] units, on the backbone of the DINO tests or on the same one without attention blocks.
+
+    Args:
+        attention_blocks (bool): Whether block 4 of the backbone is an attention block. Defaults to True.
+        fully_connected_normalization (str): The normalization of the hidden layer of the head. Defaults to "none".
+
+    Returns:
+        SelfSupervisedModel: The model, in training mode.
+    """
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average", method="lejepa")
+    configuration["ProjectionHead"]["fully_connected_normalization"] = fully_connected_normalization
+    if not attention_blocks:
+        configuration["Backbone"]["modules"]["attention_starting_block"] = None
+    torch.manual_seed(seed=0)
+    return SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).train()
+
+
+@pytest.mark.parametrize("attention_blocks", [True, False])
+def test_lejepa_model_builds_one_projection_head_on_any_backbone(attention_blocks: bool) -> None:
+    """
+    Verifies the parts of the LeJEPA model: one projection head on the 32 values of the image token, giving
+    embeddings of 8 values, and none of the parts of DINO (prototype heads, mask token), so that a backbone without
+    attention blocks is accepted. The forward pass gives the representations alone, as for DINO.
+
+    Args:
+        attention_blocks (bool): Whether the backbone holds an attention block.
+    """
+    model = build_lejepa_model(attention_blocks=attention_blocks)
+    images = create_test_images(number_images=3)
+
+    assert model.method == "lejepa"
+    assert model.projection_head.input_features == 32 and model.projection_head.bottleneck_size == 8
+    assert not hasattr(model, "dino_head") and not hasattr(model, "ibot_head") and not hasattr(model, "mask_token")
+    assert model.token_grid_size == 8
+    assert list(model.get_size_components()) == ["Backbone", "LeJEPA Head", "Total Model"]
+    with torch.no_grad():
+        outputs = model.eval()(input_tensor=images)
+    assert list(outputs) == ["representations"] and outputs["representations"].shape == (3, 32)
+
+
+@pytest.mark.parametrize("fully_connected_normalization", ["none", "batch"])
+def test_lejepa_losses_are_those_of_the_embeddings_of_every_view(fully_connected_normalization: str) -> None:
+    """
+    Verifies the losses of the LeJEPA model against the two loss functions run on the embeddings computed by hand:
+    the image tokens of the two global views then of the two local views, mapped by the head in one pass (its batch
+    normalization then reading the views of the whole batch) and laid out as [views, images, values] with the global
+    views first. The two losses are finite scalars, the standard deviation of the image tokens comes without
+    gradient, and their sum gives a gradient to every parameter of the backbone and of the head.
+
+    Args:
+        fully_connected_normalization (str): The normalization of the hidden layer of the head.
+    """
+    model = build_lejepa_model(fully_connected_normalization=fully_connected_normalization)
+    global_views, local_views, _ = create_dino_batch(number_images=4)
+    outputs = model.compute_lejepa_losses(global_views=global_views, local_views=local_views, direction_seed=7)
+
+    # Embeddings of the 4 views of the 4 images by hand, the 2 global views first
+    with torch.no_grad():
+        image_tokens = torch.cat(tensors=[model.represent(images=global_views),
+                                          model.represent(images=local_views)], dim=0)
+        embeddings = model.projection_head(tokens=image_tokens).unflatten(dim=0, sizes=(4, 4))
+    expected_prediction_loss = compute_prediction_loss(embeddings=embeddings, number_global_views=2)
+    expected_sigreg_loss = compute_sigreg_loss(embeddings=embeddings, seed=7)
+
+    assert list(outputs) == ["prediction_loss", "sigreg_loss", "image_token_standard_deviation"]
+    assert outputs["prediction_loss"].shape == () and outputs["sigreg_loss"].shape == ()
+    assert float(outputs["prediction_loss"].detach()) == pytest.approx(expected=float(expected_prediction_loss),
+                                                                       rel=1e-5)
+    assert float(outputs["sigreg_loss"].detach()) == pytest.approx(expected=float(expected_sigreg_loss), rel=1e-5)
+    assert float(outputs["prediction_loss"].detach()) > 0.0 and float(outputs["sigreg_loss"].detach()) > 0.0
+    assert not outputs["image_token_standard_deviation"].requires_grad
+
+    # Another seed draws other directions, hence another SIGReg loss and the same prediction loss
+    other_outputs = model.compute_lejepa_losses(global_views=global_views, local_views=local_views, direction_seed=8)
+    assert float(other_outputs["sigreg_loss"].detach()) != float(outputs["sigreg_loss"].detach())
+    assert float(other_outputs["prediction_loss"].detach()) == pytest.approx(
+        expected=float(outputs["prediction_loss"].detach()), rel=1e-6)
+
+    (outputs["prediction_loss"] + outputs["sigreg_loss"]).backward()
+    assert all(parameter.grad is not None and float(parameter.grad.abs().sum()) > 0.0
+               for parameter in model.parameters())
+
+
+def test_lejepa_losses_without_local_views() -> None:
+    """
+    Verifies the losses of a LeJEPA run drawing no local view: the two global views alone give the embeddings, the
+    centre of an image being the mean of its two views, so the prediction loss is the mean squared half difference
+    between the embeddings of the two views.
+    """
+    model = build_lejepa_model()
+    global_views, _, _ = create_dino_batch(number_images=4)
+    outputs = model.compute_lejepa_losses(global_views=global_views, local_views=None, direction_seed=1)
+
+    with torch.no_grad():
+        embeddings = model.projection_head(tokens=model.represent(images=global_views)).unflatten(dim=0,
+                                                                                                  sizes=(2, 4))
+    half_differences = (embeddings[0] - embeddings[1]) / 2.0
+    assert float(outputs["prediction_loss"].detach()) == pytest.approx(
+        expected=float(half_differences.square().mean()), rel=1e-5)
+    assert bool(torch.isfinite(input=outputs["sigreg_loss"]))

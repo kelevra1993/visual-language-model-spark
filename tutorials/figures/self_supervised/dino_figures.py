@@ -178,8 +178,8 @@ def describe_dino_sizes(configuration: Dict[str, Any], model: SelfSupervisedMode
     bar_names = ["dino_global_loss", "dino_local_loss", "ibot_loss", "koleo_loss"]
     facts.update({f"dino.weights.{name}": round_fact(value=loss_weights[name]) for name in bar_names})
     facts.update({"dino.weights.bar_values": [round_fact(value=loss_weights[name]) for name in bar_names],
-                  "dino.weights.bar_names": [TRACKED_METRICS[name] for name in bar_names],
-                  "dino.tracked_metric_names": list(TRACKED_METRICS.values()),
+                  "dino.weights.bar_names": [TRACKED_METRICS["dino"][name] for name in bar_names],
+                  "dino.tracked_metric_names": list(TRACKED_METRICS["dino"].values()),
                   "dino.weights.bar_labels": [f"{loss_weights[name]:.2f}" for name in bar_names],
                   "dino.weights.global_pair_count": NUMBER_VIEWS * (NUMBER_VIEWS - 1),
                   "dino.weights.local_pair_count": NUMBER_VIEWS * number_local_views,
@@ -190,7 +190,7 @@ def describe_dino_sizes(configuration: Dict[str, Any], model: SelfSupervisedMode
 def make_dino_view_figures(output_folder: Path, image: torch.Tensor, configuration: Dict[str, Any]) -> Dict[str, Any]:
     """
     Writes the star with the views a DINO training step draws for it into dino/views/: its two global views at the
-    image size (SelfSupervisedTrainer.draw_dino_views: create_views, whose crop keeps MULTI_CROP_GLOBAL_AREA_RANGE) and
+    image size (SelfSupervisedTrainer.draw_views: create_views, whose crop keeps MULTI_CROP_GLOBAL_AREA_RANGE) and
     its local views at their own size (create_local_views), drawn by the augmenter of the launch file from a fixed
     seed.
 

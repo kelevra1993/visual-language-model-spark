@@ -6,7 +6,7 @@ per-class metrics file and the sample images of two views and of the patch simil
 labelled and unlabelled images is trained on every image and evaluated on the labelled ones, the classes of the
 evaluation are named after the categories of the three manifests (the validation one read without its loader in a
 training without validation), the labelled test images are classified by the reference training images and not by each
-other, the evaluation encodes its images and the views of its sample images without the prototype heads, the k-NN
+other, the evaluation encodes its images and the views of its sample images without the heads of its method, the k-NN
 metrics above MAXIMUM_DENSE_CONFUSION_CLASSES classes come from the sparse confusion matrix and equal those of the
 dense one, the reference images are the same for every trainer of a run and bounded per class, and the k-NN rates of
 the report are written as percentages. The training step follows its schedules: the weights of its losses, the teacher
@@ -14,7 +14,9 @@ temperature, the clipped gradients, the prototype layers left unchanged during t
 local views in the input viewer. The Gram anchoring measures the Gram loss against the teacher before its start, builds
 the Gram teacher at its start (after a skipped iteration too), refreshes it, saves it and restores it when the run
 resumes, stops a run resumed without the Gram teacher it needs, and gives the Gram teacher enlarged views when asked
-to.
+to. A LeJEPA training, on the hybrid backbone with averaged weights and on a backbone of convolution blocks without
+them, saves, evaluates and resumes with its two losses, and its step weights them by the SIGReg weight, draws the
+directions of the SIGReg loss from the iteration and steps without gradient clipping nor teacher.
 """
 
 import copy
@@ -65,24 +67,26 @@ LABELLED_EVALUATION_METRICS = ["k-NN Accuracy", "k-NN Balanced Accuracy", "k-NN 
                                "Representation Standard Deviation"]
 NEAREST_NEIGHBOUR_RATES = LABELLED_EVALUATION_METRICS[:3]
 
-# 'ProjectionHead' settings of the smoke tests: small heads without normalization, 32 prototypes, 2 local views of 32
-# pixels, a teacher temperature warmed up over 4 iterations, prototype layers left unchanged for 2 and no Gram
-# anchoring
+# 'ProjectionHead' settings of the smoke tests: small heads without normalization, for DINO 32 prototypes, 2 local
+# views of 32 pixels, a teacher temperature warmed up over 4 iterations, prototype layers left unchanged for 2 and no
+# Gram anchoring, for LeJEPA a SIGReg weight of 0.05 and the same local views
 SMOKE_HEAD_SETTINGS = {"fully_connected": [32, 16], "fully_connected_normalization": "none",
                        "dino": {"number_prototypes": 32, "number_local_views": 2, "local_view_size": 32,
                                 "teacher_temperature_warmup_iterations": 4, "prototype_freeze_iterations": 2,
-                                "gram_anchoring": get_gram_anchoring_settings()}}
+                                "gram_anchoring": get_gram_anchoring_settings()},
+                       "lejepa": {"regularization_weight": 0.05, "number_local_views": 2, "local_view_size": 32}}
 
 
 def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, number_iterations: int,
                               gram_anchoring_settings: Optional[Dict[str, Any]] = None,
-                              run_name_suffix: Optional[str] = None) -> Path:
+                              run_name_suffix: Optional[str] = None, method: str = "dino",
+                              attention_blocks: bool = True, averaged_weights: bool = True) -> Path:
     """
     Writes a copy of the synthetic shapes self-supervised configuration adapted to a quick training smoke test: the
     generated dataset, 64 pixel images, batches of 4 images, a small hybrid backbone of 4 blocks, the last an attention
     block of 64 channels giving an 8x8 final feature map, the heads and schedules of SMOKE_HEAD_SETTINGS and a saving
     schedule that triggers an intermediate save, a save with test evaluation and a validation pass within a handful of
-    iterations.
+    iterations. A LeJEPA run can also train a backbone of convolution blocks only, without averaged weights.
 
     Args:
         temporary_directory (Path): The pytest temporary directory receiving the configuration and the experiments.
@@ -92,15 +96,21 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
             SMOKE_HEAD_SETTINGS, which is off, or None to keep it. Defaults to None. It gives no run name token, so
             the trainers of one temporary directory share their run folder.
         run_name_suffix (Optional[str]): The suffix ending the run name, None for none. Defaults to None.
+        method (str): The method of 'ProjectionHead.method', "dino" or "lejepa". Defaults to "dino".
+        attention_blocks (bool): Whether the last block of the backbone is an attention block, which DINO needs.
+            Defaults to True.
+        averaged_weights (bool): Whether the run keeps the moving average of its weights, the teacher of DINO.
+            Defaults to True.
 
     Returns:
         Path: The path of the written configuration file.
     """
     configuration = yaml.safe_load(stream=SYNTHETIC_CONFIGURATION_PATH.read_text())
 
-    # Small hybrid backbone, its last block an attention block
+    # Small backbone, its last block an attention block unless the run asks for convolution blocks only
     configuration["Backbone"]["convolutions"] = {"1": [1, 16], "2": [1, 32], "3": [1, 32], "4": [1, 64]}
-    configuration["Backbone"]["modules"]["attention_starting_block"] = 4
+    configuration["Backbone"]["modules"]["attention_starting_block"] = 4 if attention_blocks else None
+    configuration["Optimization"]["exponential_moving_average"]["activated"] = averaged_weights
 
     # Run in the temporary directory, on the generated splits, with a saving schedule fitting a few iterations
     experiment_configuration = configuration["ExperimentConfiguration"]
@@ -119,6 +129,7 @@ def write_smoke_configuration(temporary_directory: Path, dataset_folder: Path, n
     configuration["Data"]["label_mapping"]["mapping_file_path"] = str(dataset_folder / "label_mapping.json")
     configuration["Optimization"]["warmup_iterations"] = 0
     configuration["ProjectionHead"].update(copy.deepcopy(SMOKE_HEAD_SETTINGS))
+    configuration["ProjectionHead"]["method"] = method
     if gram_anchoring_settings is not None:
         configuration["ProjectionHead"]["dino"]["gram_anchoring"] = gram_anchoring_settings
 
@@ -143,7 +154,8 @@ def build_trainer(configuration_path: Path) -> SelfSupervisedTrainer:
 
 
 def build_smoke_trainer(temporary_directory: Path, number_iterations: int,
-                        gram_anchoring_settings: Optional[Dict[str, Any]] = None) -> SelfSupervisedTrainer:
+                        gram_anchoring_settings: Optional[Dict[str, Any]] = None, method: str = "dino",
+                        attention_blocks: bool = True, averaged_weights: bool = True) -> SelfSupervisedTrainer:
     """
     Builds the trainer of a smoke run (write_smoke_configuration) on a generated synthetic dataset, created at the
     first call.
@@ -153,6 +165,9 @@ def build_smoke_trainer(temporary_directory: Path, number_iterations: int,
         number_iterations (int): The number of training iterations of the run.
         gram_anchoring_settings (Optional[Dict[str, Any]]): The 'gram_anchoring' block of the run, or None for a run
             without Gram anchoring. Defaults to None.
+        method (str): The method of the run, "dino" or "lejepa". Defaults to "dino".
+        attention_blocks (bool): Whether the last block of the backbone is an attention block. Defaults to True.
+        averaged_weights (bool): Whether the run keeps the moving average of its weights. Defaults to True.
 
     Returns:
         SelfSupervisedTrainer: The trainer, resumed from the last checkpoint of its run folder when there is one.
@@ -164,7 +179,8 @@ def build_smoke_trainer(temporary_directory: Path, number_iterations: int,
                                  minimum_frames=1, maximum_frames=1, number_workers=2, task="classification")
     return build_trainer(configuration_path=write_smoke_configuration(
         temporary_directory=temporary_directory, dataset_folder=dataset_folder, number_iterations=number_iterations,
-        gram_anchoring_settings=gram_anchoring_settings))
+        gram_anchoring_settings=gram_anchoring_settings, method=method, attention_blocks=attention_blocks,
+        averaged_weights=averaged_weights))
 
 
 def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -186,7 +202,8 @@ def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, ca
     trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=5)
     assert trainer.run_name.startswith("SSL_") and trainer.run_name.endswith("_PAVG.32.16_DINO-K32-L2x32_ADAMW-WD4e-2")
     assert "-ATT4" in trainer.run_name
-    assert trainer.tracked_metrics_mapping == TRACKED_METRICS and trainer.metric_tracker.percent_metric_keys == []
+    assert trainer.tracked_metrics_mapping == TRACKED_METRICS["dino"]
+    assert trainer.metric_tracker.percent_metric_keys == []
     assert list(trainer.tracked_metrics_mapping) == ["total_loss", "dino_global_loss", "dino_local_loss", "ibot_loss",
                                                      "koleo_loss", "image_token_standard_deviation"]
     assert trainer.model.token_grid_size == 8
@@ -204,7 +221,7 @@ def test_self_supervised_training_saves_evaluates_and_resumes(tmp_path: Path, ca
     for split_name in ["Train", "Validation"]:
         split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
         split_events.Reload()
-        for metric_key, display_name in TRACKED_METRICS.items():
+        for metric_key, display_name in TRACKED_METRICS["dino"].items():
             scalar_events = split_events.Scalars(tag=build_training_tag(metric_key=metric_key,
                                                                         display_name=display_name))
             assert scalar_events, (split_name, metric_key)
@@ -408,7 +425,7 @@ def draw_mirrored_views(images: torch.Tensor, image_windows: torch.Tensor) -> Tu
 def record_module_call(module: nn.Module, inputs: Tuple[torch.Tensor, ...], output: torch.Tensor,
                        calls: List[nn.Module]) -> None:
     """
-    Forward hook recording every call of a module, so that the evaluation test sees whether a prototype head runs.
+    Forward hook recording every call of a module, so that the evaluation test sees whether a head runs.
 
     Args:
         module (nn.Module): The called module.
@@ -419,18 +436,23 @@ def record_module_call(module: nn.Module, inputs: Tuple[torch.Tensor, ...], outp
     calls.append(module)
 
 
-def test_evaluation_encodes_the_images_without_the_prototype_heads() -> None:
+@pytest.mark.parametrize("method", ["dino", "lejepa"])
+def test_evaluation_encodes_the_images_without_the_heads(method: str) -> None:
     """
     Verifies that the evaluation encodes the test and reference images (predict_batch) and the views and the patches of
-    a sample image (build_sample_image) with the backbone and the pooling only: the DINO and iBOT heads, which the
-    evaluation never reads, do not run, and the predictions are the representations of the model alone.
+    a sample image (build_sample_image) with the backbone and the pooling only: the heads of the method (the DINO and
+    iBOT heads, or the projection head of LeJEPA), which the evaluation never reads, do not run, and the predictions
+    are the representations of the model alone.
+
+    Args:
+        method (str): The method of the model, "dino" or "lejepa".
     """
-    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average")
+    configuration, device, dtype = get_self_supervised_model_configuration(global_pooling="average", method=method)
     torch.manual_seed(seed=0)
     model = SelfSupervisedModel(configuration=configuration, device=device, dtype=dtype).eval()
     head_calls = []
-    for prototype_head in [model.dino_head, model.ibot_head]:
-        prototype_head.register_forward_hook(hook=partial(record_module_call, calls=head_calls))
+    for head in ([model.dino_head, model.ibot_head] if method == "dino" else [model.projection_head]):
+        head.register_forward_hook(hook=partial(record_module_call, calls=head_calls))
     trainer = SimpleNamespace(model=model, dtype=dtype, device=device, class_names=["circle", "square"],
                               data_augmenter=SimpleNamespace(create_views=draw_mirrored_views))
     trainer.get_label_caption = MethodType(SelfSupervisedTrainer.get_label_caption, trainer)
@@ -449,7 +471,7 @@ def test_evaluation_encodes_the_images_without_the_prototype_heads() -> None:
     assert torch.equal(input=predictions["representations"], other=expected_representations)
     assert sample_image.shape[0] == CAPTION_BAR_HEIGHT + 2 * 64 and sample_image.shape[1] >= 3 * 64
 
-    # The prototype heads never ran
+    # The heads never ran
     assert head_calls == []
 
 
@@ -649,16 +671,19 @@ def test_training_step_follows_its_schedules(tmp_path: Path) -> None:
     trainer.shutdown_loader_workers()
 
 
-def test_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> None:
+@pytest.mark.parametrize("method", ["dino", "lejepa"])
+def test_input_viewer_shows_the_global_and_local_views(tmp_path: Path, method: str) -> None:
     """
-    Verifies the views of an image in the input viewer and the input samples of a launch: the two global views of
-    an image at the input size, then its two local views at 'local_view_size', each in a window named after its kind
-    and shown at its own size, with the augmentations drawn for it.
+    Verifies the views of an image in the input viewer and the input samples of a launch, drawn the same way for both
+    methods: the two global views of an image at the input size, then its two local views at the 'local_view_size'
+    of the block of the method, each in a window named after its kind and shown at its own size, with the
+    augmentations drawn for it.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
+        method (str): The method of the run, "dino" or "lejepa".
     """
-    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4)
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4, method=method)
     batch = trainer.augment_input_batch(batch=trainer.prepare_batch(batch=next(iter(trainer.train_dataloader))))
 
     assert [tuple(views.shape) for views in batch["views"]] == [(4, 3, 64, 64), (4, 3, 64, 64), (4, 3, 32, 32),
@@ -669,6 +694,134 @@ def test_input_viewer_shows_the_global_and_local_views(tmp_path: Path) -> None:
                                                     "Local View 2 Of 2"]
     assert [window.display_input_size for window in windows] == [64, 64, 32, 32]
     assert all("View augmentations" in window.augmentation_lines for window in windows)
+    trainer.shutdown_loader_workers()
+
+
+@pytest.mark.parametrize("attention_blocks, averaged_weights", [(True, True), (False, False)])
+def test_lejepa_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                     attention_blocks: bool, averaged_weights: bool) -> None:
+    """
+    Verifies the training pipeline of the LeJEPA method on a generated synthetic dataset, on the hybrid backbone with
+    the moving average of the weights and on a backbone of convolution blocks only without it, neither of which the
+    method needs: 5 iterations save the intermediate, evaluated and final checkpoints with the prediction loss, the
+    SIGReg loss and the image token standard deviation in TensorBoard for the training and the validation batches,
+    the test split is evaluated with the trained weights, and with the averaged ones when the run keeps them, by the
+    k-nearest neighbour evaluation shared with DINO, and a second run resumes from the last checkpoint with exactly
+    its weights. No training step may fail silently.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainer.
+        attention_blocks (bool): Whether the last block of the backbone is an attention block.
+        averaged_weights (bool): Whether the run keeps the moving average of its weights.
+    """
+    smoke_arguments = {"temporary_directory": tmp_path, "method": "lejepa", "attention_blocks": attention_blocks,
+                       "averaged_weights": averaged_weights}
+    trainer = build_smoke_trainer(number_iterations=5, **smoke_arguments)
+    assert trainer.run_name.startswith("SSL_")
+    assert trainer.run_name.endswith("_PAVG.32.16_LEJEPA-W0.05-L2x32_ADAMW-WD4e-2")
+    assert ("-ATT4" in trainer.run_name) == attention_blocks
+    assert trainer.tracked_metrics_mapping == TRACKED_METRICS["lejepa"]
+    assert list(trainer.tracked_metrics_mapping) == ["total_loss", "prediction_loss", "sigreg_loss",
+                                                     "image_token_standard_deviation"]
+    assert (trainer.exponential_moving_average is not None) == averaged_weights
+    assert trainer.gram_teacher is None and not trainer.uses_gram_anchoring
+    with patch.object(target=trainer, attribute="report_evaluation", wraps=trainer.report_evaluation) as report_mock:
+        trainer.run_training_loop()
+
+    weights_directory = trainer.weights_directory
+    assert sorted(path.name for path in weights_directory.glob("Iteration_*")) == ["Iteration_2", "Iteration_4",
+                                                                                 "Iteration_5"]
+
+    # Losses and batch metric tracked in training and validation, all finite
+    for split_name in ["Train", "Validation"]:
+        split_events = EventAccumulator(path=str(trainer.tensorboard_directory / split_name))
+        split_events.Reload()
+        for metric_key, display_name in TRACKED_METRICS["lejepa"].items():
+            scalar_events = split_events.Scalars(tag=build_training_tag(metric_key=metric_key,
+                                                                        display_name=display_name))
+            assert scalar_events, (split_name, metric_key)
+            assert all(torch.isfinite(input=torch.tensor(data=event.value)) for event in scalar_events), metric_key
+
+    # The checkpoint of iteration 4 is evaluated with the trained weights, then with the averaged ones if kept, by
+    # the k-NN evaluation of the 6 labelled test images, with its sample images
+    evaluated_results = [call.kwargs["results"] for call in report_mock.call_args_list]
+    assert len(evaluated_results) == (2 if averaged_weights else 1)
+    for results in evaluated_results:
+        assert list(results["metrics"]) == LABELLED_EVALUATION_METRICS
+        assert all(torch.isfinite(input=torch.tensor(data=value)) for value in results["metrics"].values())
+        assert len(results["sample_images"]) == 6
+    evaluation_folder = trainer.experiment_folder / "Evaluation" / "Iteration_4"
+    expected_files = (["EMA"] if averaged_weights else []) + ["Samples", "class_metrics.csv"]
+    assert sorted(path.name for path in evaluation_folder.iterdir()) == expected_files
+
+    # The checkpoint holds the projection head and none of the parts of DINO
+    checkpoint = torch.load(f=weights_directory / "Iteration_5" / "model_000005.pt", map_location="cpu",
+                            weights_only=True)
+    head_names = {tensor_name.split(".")[0] for tensor_name in checkpoint["model_state"]} - {"backbone"}
+    assert head_names == {"projection_head"}
+    assert GRAM_TEACHER_STATE_KEY not in checkpoint
+
+    # Second run with the same settings: same run folder, resumed from iteration 5 with its weights
+    resumed_trainer = build_smoke_trainer(number_iterations=7, **smoke_arguments)
+    assert resumed_trainer.experiment_folder == trainer.experiment_folder
+    assert resumed_trainer.start_iteration == 6
+    for parameter_name, parameter_value in resumed_trainer.model.state_dict().items():
+        assert torch.equal(input=parameter_value.cpu(), other=checkpoint["model_state"][parameter_name])
+    resumed_trainer.run_training_loop()
+    assert (weights_directory / "Iteration_7" / "model_000007.pt").exists()
+
+    # The training loop catches errors and keeps going, so make sure that no iteration failed along the way
+    console_output = capsys.readouterr().out
+    assert "Error encountered during iteration" not in console_output
+    assert "Critical Error" not in console_output
+
+
+def test_lejepa_training_step_follows_its_settings(tmp_path: Path) -> None:
+    """
+    Verifies one training step after another of a LeJEPA run on the same batch: the total loss is the prediction
+    loss weighted by 1 minus 'regularization_weight' plus the SIGReg loss weighted by it, the model draws the
+    directions of the SIGReg loss from the iteration of the step, the gradients are applied as they are, without
+    clipping, every parameter of the backbone and of the head learns, and no teacher is asked for targets.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    trainer = build_smoke_trainer(temporary_directory=tmp_path, number_iterations=4, method="lejepa")
+    batch = next(iter(trainer.train_dataloader))
+    assert trainer.loss_weights == pytest.approx(expected={"prediction_loss": 0.95, "sigreg_loss": 0.05})
+
+    # Total loss of a batch: the weighted sum of the two losses
+    trainer.set_training_mode()
+    total_loss, model_outputs, metric_dictionary = trainer.run_model_iteration(batch=batch, apply_augmentation=True)
+    assert {metric_key for metric_key in metric_dictionary
+            if metric_key.endswith("_loss") and metric_key != "total_loss"} == {"prediction_loss", "sigreg_loss"}
+    assert float(total_loss) == pytest.approx(expected=0.95 * float(model_outputs["prediction_loss"]) +
+                                              0.05 * float(model_outputs["sigreg_loss"]), rel=1e-4)
+    assert "image_token_standard_deviation" in metric_dictionary
+
+    # Three steps, the seed of the directions, the gradient clipping and the targets of a teacher being watched
+    starting_parameters = [parameter.detach().clone() for parameter in trainer.model.parameters()]
+    teacher = trainer.exponential_moving_average.averaged_model
+    with patch.object(target=trainer.model, attribute="compute_lejepa_losses",
+                      wraps=trainer.model.compute_lejepa_losses) as losses_mock, \
+            patch.object(target=teacher, attribute="compute_teacher_targets",
+                         wraps=teacher.compute_teacher_targets) as targets_mock, \
+            patch.object(target=torch.nn.utils, attribute="clip_grad_norm_",
+                         wraps=torch.nn.utils.clip_grad_norm_) as clipping_mock:
+        for iteration in [1, 2, 5]:
+            trainer.run_training_step(batch=batch, iteration=iteration, tracker_dictionary=None)
+
+    assert [call.kwargs["direction_seed"] for call in losses_mock.call_args_list] == [1, 2, 5]
+    assert all(tuple(call.kwargs["global_views"].shape) == (8, 3, 64, 64) and
+               tuple(call.kwargs["local_views"].shape) == (8, 3, 32, 32) for call in losses_mock.call_args_list)
+    assert clipping_mock.call_count == 0 and targets_mock.call_count == 0
+    assert trainer.frozen_prototype_weights is None
+    assert all(not torch.equal(input=parameter, other=starting_value)
+               for parameter, starting_value in zip(trainer.model.parameters(), starting_parameters))
+
+    # The averaged weights, kept for the evaluation only, followed the trained ones
+    assert trainer.exponential_moving_average.number_updates == 3
     trainer.shutdown_loader_workers()
 
 

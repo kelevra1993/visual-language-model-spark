@@ -59,10 +59,11 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `Backbone.modules.attention_starting_block`: `null`, or a block from 4 to the last one. Blocks from it need channels in multiples of 32. Its input map holds at most 4,096 tokens: block 5 or later at 1024 pixels, block 4 or later at 512 ([Attention Blocks](training_reference.md#attention-blocks)).
 
 **SSL**
-- `Optimization.exponential_moving_average.activated`: `True`, the averaged model being the teacher.
-- `Backbone.modules.attention_starting_block`: set, the mask token entering at the first attention block.
-- `ProjectionHead.global_pooling`: `average` or `max`. `ProjectionHead.fully_connected_normalization`: `layer` or `none`.
-- `ProjectionHead.dino.local_view_size`: a multiple of 2 to the power of the number of max poolings, at most `Data.image_settings.size`.
+- `ProjectionHead.method`: `dino` or `lejepa`. The `dino` and `lejepa` blocks are both required; the three next rules apply to the block of the method only.
+- `dino`: `Optimization.exponential_moving_average.activated` is `True`, the averaged model being the teacher. `Backbone.modules.attention_starting_block` is set, the mask token entering at the first attention block. `ProjectionHead.fully_connected_normalization` is `layer` or `none`.
+- `lejepa`: `ProjectionHead.dino.gram_anchoring.activated` is `False`. `fully_connected_normalization` may also be `batch`. `lejepa.regularization_weight` is between 0 and 1.
+- `local_view_size` of the block of the method: a multiple of 2 to the power of the number of max poolings, at most `Data.image_settings.size`.
+- `ProjectionHead.global_pooling`: `average` or `max`.
 
 **Classification heads and temporal modules**
 - `ClassificationHead.global_pooling`: `average`, `max` or `flatten`.
@@ -125,12 +126,13 @@ Should a file still hold one of these removed settings, it is refused before any
 | `MaskHead.mask_scoring` | Masks are ranked by the class scores of their detections. |
 | `Data.data_augmentation.independent_frames`, `shuffle_frames` | Kept in M2O, M2M, CMP and SEL only. |
 
-`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.method`, `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SSL always trains with the DINO method, SimCLR and Barlow Twins being removed. `Data.grouped_batches` went with SimCLR: SSL batches are always random.
+`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SimCLR and Barlow Twins are removed, and `ProjectionHead.method` takes `dino` or `lejepa` only. `Data.grouped_batches` went with SimCLR: SSL batches are always random.
 
 If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS and DET files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.
 - A file with another value than the fixed one is listed with the values its runs change to.
-- A setting the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `ProjectionHead.method: "simclr"` or `Data.grouped_batches.activated: True`) is reported and the file left as it is.
+- A setting or a value the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `Data.grouped_batches.activated: True`, and `REMOVED_VALUES`, e.g. `ProjectionHead.method: "simclr"`) is reported and the file left as it is.
+- An SSL file written before LeJEPA gets `method: "dino"` and the `lejepa` block, with the local views of its `dino` block.
 - Without `--write_files`, it only lists the files to convert.
 
 ```bash
@@ -276,8 +278,9 @@ The table lists every token, the setting it comes from and its tasks.
 | Head | `HPT`, `HRCL`, `HFRZ` | pretrained, without class layer, frozen | CLS, M2O, M2M, CMP, SEL |
 | Classes | `MC<classes>`, `ML<classes>` (multi-label) | `ClassificationHead.output_mode` | CLS, M2O, M2M, CMP, SEL (`ML`: CLS) |
 | Selection | `FPC<frames>`, `SLW<weight>` | `frames_per_class`, `selection_loss_weight` above 0 | SEL |
-| Prototype heads | `PAVG.<layers>`, `PMAX.<…>`, `PLN` | `ProjectionHead` pooling, layers, layer normalization | SSL |
-| Method | `DINO-K<prototypes>-L<views>x<size>` | `ProjectionHead.dino`: the prototypes and the local views, `dino.gram_anchoring` giving no token | SSL |
+| Self-supervised heads | `PAVG.<layers>`, `PMAX.<…>`, `PLN`, `PBN` | `ProjectionHead` pooling, layers, layer or batch normalization | SSL |
+| Method | `DINO-K<prototypes>-L<views>x<size>` | `ProjectionHead.method: dino`, with the prototypes and the local views of `ProjectionHead.dino`, `dino.gram_anchoring` giving no token | SSL |
+| Method | `LEJEPA-W<weight>-L<views>x<size>` | `ProjectionHead.method: lejepa`, with the SIGReg weight and the local views of `ProjectionHead.lejepa` | SSL |
 | High resolution network | `HRSE`, `HRRES`, `HRBN`, `HRLN`, `HRNN` | `HRNet` modules, normalization | KPT |
 | High resolution network | `HR<width>.<modules of every stage>x<blocks>`, `HRPT`, `HRFRZ` | `base_width`, `modules_per_stage`, `blocks_per_branch`, pretrained, frozen | KPT |
 | Keypoint head | `K<channels>`, `KH<width>`, `HH` | heatmap channels, `hidden_width` above 0, `higher_resolution` | KPT |

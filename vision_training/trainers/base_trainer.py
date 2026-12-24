@@ -637,7 +637,7 @@ class BaseTrainer(ABC):
         Gives the weight of every loss of the model in the total loss of run_model_iteration, keyed by the name of the
         loss output, read once when the trainer is built. Every loss counts once by default; the object detection and
         instance segmentation trainers read 'Optimization.loss_weights', and the self-supervised trainer reads the
-        weights of the DINO method again at every training step.
+        weights of its method again at every training step.
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output, or None when every loss counts once.
@@ -1122,7 +1122,7 @@ class BaseTrainer(ABC):
         Applies the gradients of a training step to the model parameters, once step_optimizer has set the learning
         rates and before it moves the moving average of the weights: one step of the optimizer by default. The
         self-supervised trainer clips the gradients of the DINO method here and leaves its prototype layers unchanged
-        during the first iterations.
+        during the first iterations, a LeJEPA run keeping the default.
 
         Args:
             iteration (int): The training iteration.

@@ -164,9 +164,10 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     **{f"Selection.{key_name}": ("frame_selection",) for key_name in [
         "decoding", "frames_per_class", "selection_loss_weight", "unselected_category"]},
 
-    # Prototype heads of the self-supervised task
+    # Method and heads of the self-supervised task
     **{f"ProjectionHead.{key_name}": ("self_supervised",) for key_name in [
-        "global_pooling", "fully_connected", "fully_connected_normalization", "dino.number_prototypes",
+        "global_pooling", "fully_connected", "fully_connected_normalization", "method",
+        "lejepa.regularization_weight", "lejepa.number_local_views", "lejepa.local_view_size", "dino.number_prototypes",
         "dino.number_local_views", "dino.local_view_size", "dino.teacher_temperature_warmup_iterations",
         "dino.prototype_freeze_iterations", "dino.gram_anchoring.activated", "dino.gram_anchoring.start_iteration",
         "dino.gram_anchoring.teacher_iteration", "dino.gram_anchoring.weight",

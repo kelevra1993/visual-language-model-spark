@@ -1,6 +1,6 @@
 # Improving Grade Plan
 
-In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the seven areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, hybrid attention blocks in the backbone (implemented, not benchmarked), the DINO self-supervised method with the Gram anchoring of DINOv3 (implemented, no run of a real size yet), and the JEPA self-supervised methods (planned, no code). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
+In order to raise the repository from a single-workstation vision workbench to a stronger training and serving tool without adding unused cloud infrastructure, this plan covers the seven areas that matter here: ConvNeXt blocks inside the existing backbone (tested, then removed), stricter export and TensorRT serving parity, simple two-node distributed training across two DGX Sparks, decoupling local machine paths for fast onboarding, hybrid attention blocks in the backbone (implemented, not benchmarked), the DINO self-supervised method with the Gram anchoring of DINOv3 (implemented, no run of a real size yet), and the JEPA self-supervised methods (LeJEPA implemented, no run of a real size yet). Plain ViT, `timm`, and general testing/documentation rework are deliberately left out.
 
 ## Table Of Content
 - [1. ConvNeXt Blocks In The Backbone](#1-convnext-blocks-in-the-backbone)
@@ -726,7 +726,7 @@ So that nothing DINOv3 changed is forgotten, these parts are not implemented. Th
 
 Suppose you want a second self-supervised method next to DINO, and to know which of the two gives the better backbone on the same images.
 
-**Status (2026-12-23): plan only, no code.** On 2026-12-23 the user asked for a plan of the JEPA methods, to be compared with DINO on a dataset still to choose. The official code and the passages of the papers quoted below were read for this section, not the whole papers. File paths are those of `facebookresearch/ijepa` (commit 52c1ae9), `rbalestr-lab/lejepa` (c293d29) and `kaland313/CNN-JEPA` (b7b246c).
+**Status (2026-12-24): LeJEPA implemented, no run of a real size yet.** On 2026-12-23 the user asked for a plan of the JEPA methods, and on 2026-12-24 for LeJEPA to be implemented and compared with DINO on ImageNet-100. `ProjectionHead.method: "lejepa"` trains it; the checks made on the CPU are in [JEPA Verification](#jepa-verification). I-JEPA is not started. The official code and the passages of the papers quoted below were read for this section, not the whole papers. File paths are those of `facebookresearch/ijepa` (commit 52c1ae9), `rbalestr-lab/lejepa` (c293d29) and `kaland313/CNN-JEPA` (b7b246c).
 
 ### Which JEPA First
 
@@ -767,11 +767,11 @@ SIGReg grows with the batch size once the vectors leave the target, so `w` and t
 
 ### How LeJEPA Maps To The Repository
 
-Should you need the choices to confirm before the code, they are these:
+Should you need the choices taken in the code, they are these:
 
 | Part | Paper and official code | Here |
 |---|---|---|
-| Views | 2 global on 30 % to 100 % of the area, 6 or 8 local on 5 % to 30 % (`README.md:55-58`, paper §6.1) | The views of DINO, unchanged: 2 global on 32 % to 100 %, 8 local on 5 % to 32 % (`draw_dino_views`) |
+| Views | 2 global on 30 % to 100 % of the area, 6 or 8 local on 5 % to 30 % (`README.md:55-58`, paper §6.1) | The views of DINO, unchanged: 2 global on 32 % to 100 %, 8 local on 5 % to 32 % (`draw_views`) |
 | Views of a convolution backbone | Every view at the global size and used in the centre (Algorithm 2) | Local views at `local_view_size`, as for DINO; to revisit if a convolution backbone learns badly |
 | Image vector | Class token, or mean of the patch tokens | The pooled final map (`represent`), as for DINO |
 | Head | 3 layers with batch normalization: `MLP(512, [2048, 2048, proj_dim])` (`MINIMAL.md:88`) | `fully_connected: [2048, 2048, 128]` with "batch", no L2 normalization and no prototypes |
@@ -785,7 +785,7 @@ Should you need the choices to confirm before the code, they are these:
 
 ### LeJEPA Keys
 
-So that one key switches the method, `ProjectionHead.method` comes back. It is a removed setting today, refused by the checker. Every block is required whatever the method, as it was with three methods:
+So that one key switches the method, `ProjectionHead.method` is a required key again. Every block is required whatever the method, as it was with three methods, and only the block of the method is checked against the other sections:
 
 ```yaml
 ProjectionHead:
@@ -807,7 +807,7 @@ The number of directions, the points and the range of the test stay constants of
 
 ### JEPA Files And Changes
 
-To keep the change in the places that build the self-supervised task, edit these files:
+To find the change in the places that build the self-supervised task, these files hold it:
 
 1. **`vision_training/losses/self_supervised_losses.py`**: the prediction loss and SIGReg.
 2. **`vision_training/models/self_supervised/prototype_head.py`**: split `PrototypeHead` into the layers up to the bottleneck, used by LeJEPA, and the prototypes added on top for DINO, the tensor names of the saved runs staying the same.
@@ -821,14 +821,16 @@ Unchanged: the evaluation (k-NN, effective rank), the exported encoder, the tran
 
 ### JEPA Verification
 
-Before any long run, these points must hold on a small input, on the CPU:
+Before any long run, these points were checked on a small input, on the CPU, on 2026-12-24:
 
-- **SIGReg**: equal to a loop written from the formula, about 1 on Gaussian vectors and above 20 on 64 identical ones.
-- **DINO untouched**: with `method: "dino"`, the losses of a seeded step are the same before and after the change.
-- **Collapse**: on a tiny backbone, `regularization_weight: 0.0` collapses (standard deviation of the image tokens near 0) and 0.05 does not. This shows that the term does its work.
-- **Both kinds of backbone**: a tiny hybrid and a tiny convolution backbone train, save, evaluate and resume through `main()`.
-- **Transfer and export**: a classification run starts from the LeJEPA backbone, and its encoder is exported.
-- **Full suite**: no new failure against the baseline.
+- **SIGReg**: equal to a reference written from the formula with complex numbers, about 1 on Gaussian vectors (1.07, 1.16 and 0.99 for 64, 256 and 1,024 images) and above 20 on 64 identical ones (`tests/losses/test_lejepa_losses.py`).
+- **DINO untouched**: with `method: "dino"`, the four losses, the gradient norm and the tensor names of a seeded step are identical before and after the change (8.886, 5.265, 2.598 and 8.841 for the global, iBOT, KoLeo and local losses).
+- **Collapse**: on the test backbone, 150 steps with `regularization_weight: 0.0` leave an embedding standard deviation of 0.03 to 0.06, and 0.92 to 0.97 with 0.05, with and without attention block. The term does its work.
+- **Both kinds of backbone**: a tiny hybrid backbone with averaged weights and a tiny convolution backbone without them trained 6 iterations, saved, were evaluated and resumed to 8 through `main()`.
+- **Two processes**: a LeJEPA run trains in two CPU processes and ends with the same weights in both (`tests/trainers/test_distributed_training.py`).
+- **Transfer**: a classification run started from each of the two LeJEPA backbones and trained.
+- **Export**: the exported encoder holds the backbone only for both methods (`tests/models/self_supervised/test_self_supervised_model.py`). `export_model.py` builds its model on the GPU and was not run, no GPU run being launched for now.
+- **Full suite**: 1,956 passed and 52 skipped, no failure, against 1,918 passed and 52 skipped before the two LeJEPA changes.
 
 ### Comparing JEPA And DINO
 
@@ -900,4 +902,4 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
 | **5** | Hybrid attention blocks (Section 5) | Implemented 2026-12-19: `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind. Next: the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
 | **6** | DINO self-supervised method (Section 6) | Implemented 2026-12-22: DINO as the method of the task, then the `gram_anchoring` key. Next: a run of a real size on the GPU | Builds on the hybrid attention blocks of Section 5, which give its patch tokens. |
-| **7** | JEPA self-supervised method (Section 7) | Planned 2026-12-23: LeJEPA behind `ProjectionHead.method`, then its comparison with DINO. I-JEPA only if that comparison calls for it | Reuses the views, the evaluation and the transfer of Section 6; the comparison needs a DINO run of a real size. |
+| **7** | JEPA self-supervised method (Section 7) | Implemented 2026-12-24: LeJEPA behind `ProjectionHead.method`. Next: its comparison with DINO on ImageNet-100. I-JEPA only if that comparison calls for it | Reuses the views, the evaluation and the transfer of Section 6; the comparison needs a DINO run of a real size. |

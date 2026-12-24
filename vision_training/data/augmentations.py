@@ -806,7 +806,7 @@ class DataAugmenter:
                      torch.Tensor, torch.Tensor, List[AugmentationReport], List[AugmentationReport]]:
         """
         Draws two random views of every image of a training or validation batch of the self-supervised task, the global
-        views of the DINO method, which draws its local views next to them (create_local_views): every view of every
+        views of its methods, which draw their local views next to them (create_local_views): every view of every
         image goes through every activated type with its own draws and the self-supervised strengths, so that the only
         thing the two views of an image share is its content. The global 'probability' is ignored, every image getting
         its two views, and the types of SECOND_VIEW_ONLY_TYPES are drawn for the second view only. The views are
@@ -848,9 +848,9 @@ class DataAugmenter:
                            view_size: int, crop_area_range: Tuple[float, float] = MULTI_CROP_LOCAL_AREA_RANGE) -> Tuple[
                            torch.Tensor, List[List[AugmentationReport]]]:
         """
-        Draws the local views of every image of a training or validation batch of the DINO method of the
-        self-supervised task, next to its two global views (create_views): small random resized crops of the image,
-        resized to a smaller square input, which only the student sees and must describe as the teacher describes the
+        Draws the local views of every image of a training or validation batch of the self-supervised task, next to
+        its two global views (create_views): small random resized crops of the image, resized to a smaller square
+        input, which only the student of the DINO method sees and must describe as the teacher describes the
         global views, so that the backbone learns to tell the whole from a part. Every local view goes through the
         same activated types as the global views, with its own draws, the crop being resized to the view size before
         the other types, which then cost less than on a global view, and without the types of SECOND_VIEW_ONLY_TYPES.
@@ -996,10 +996,10 @@ class DataAugmenter:
                 the network input, inside which the random resized crop of a view is drawn (create_views), or None
                 for the whole input. Defaults to None.
             crop_area_range (Optional[Tuple[float, float]]): The share of the area of the image kept by the random
-                resized crop of a view of the DINO method, or None for the range of the strengths. Defaults to None.
+                resized crop of a self-supervised view, or None for the range of the strengths. Defaults to None.
             output_size (Optional[Tuple[int, int]]): The height and width the random resized crop of a local view of
-                the DINO method is resized to, the next types then working at that size, or None for the size of the
-                image. Defaults to None.
+                the self-supervised task is resized to, the next types then working at that size, or None for the
+                size of the image. Defaults to None.
 
         Returns:
             Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
@@ -1156,8 +1156,8 @@ class DataAugmenter:
     def should_apply(self, augmentation_type: str, view_index: Optional[int] = None) -> bool:
         """
         Draws whether an augmentation type is applied to the current sample or view, only the second view of the
-        self-supervised task drawing the types of SECOND_VIEW_ONLY_TYPES: neither its first view nor the local views
-        of the DINO method do.
+        self-supervised task drawing the types of SECOND_VIEW_ONLY_TYPES: neither its first view nor its local views
+        do.
 
         Args:
             augmentation_type (str): The name of the augmentation type.
@@ -1458,9 +1458,10 @@ class DataAugmenter:
                         torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
         """
         Cuts a region out of an image and resizes it back to the size of the image, or to the smaller size of a local
-        view of the DINO method, moving the boxes and the mask with it, shared by 'random_crop', whose region keeps the
-        aspect ratio of the image, and 'random_aspect_crop', whose region changes it. Boxes leaving the region, or
-        keeping too small a share of their area inside it, are removed afterwards by 'clean_bounding_boxes'.
+        view of the self-supervised task, moving the boxes and the mask with it, shared by 'random_crop', whose region
+        keeps the aspect ratio of the image, and 'random_aspect_crop', whose region changes it. Boxes leaving the
+        region, or keeping too small a share of their area inside it, are removed afterwards by
+        'clean_bounding_boxes'.
 
         Args:
             image (torch.Tensor): The image [C, H, W] or sequence [T, C, H, W].

@@ -71,6 +71,7 @@ To find your way in this reference, the sections are:
   - [Representation Standard Deviation](#representation-standard-deviation)
 - [Self-Supervised Training Metrics (SSL)](#self-supervised-training-metrics-ssl)
   - [DINO Losses](#dino-losses)
+  - [LeJEPA Losses](#lejepa-losses)
   - [Patch Similarity Images](#patch-similarity-images)
 
 ## Classification (CLS, M2O, CMP)
@@ -618,10 +619,10 @@ The animation shows a collapse step by step.
 A simpler collapse signal: the mean standard deviation of the L2-normalized representations times sqrt(F) (`compute_embedding_standard_deviation`). Points spread over the sphere give about 1, one vector 0. Only a fall towards 0 means collapse.
 
 ## Self-Supervised Training Metrics (SSL)
-To watch the training, these batch metrics come from the losses of the DINO method (`TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`).
+To watch the training, these batch metrics come from the losses of the method of the run, DINO or LeJEPA (`TRACKED_METRICS` of `vision_training/trainers/self_supervised_trainer.py`, one list per method).
 
 ### DINO Losses
-Whenever a run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`). A run with `gram_anchoring.activated` tracks a fifth loss, the Gram loss.
+Whenever a DINO run trains, it tracks four losses, each before its weight, and one collapse signal (`compute_dino_losses` of `vision_training/models/self_supervised/self_supervised_model.py`). A run with `gram_anchoring.activated` tracks a fifth loss, the Gram loss.
 
 | Metric | What it measures | Weight in the total loss |
 |---|---|---|
@@ -641,6 +642,23 @@ G is the number of global views (2) and L the number of local views (`compute_di
 - The patch similarity of two positions is the cosine similarity of their final map vectors (`compute_patch_similarities`). The Gram loss is 0 when the student and the Gram teacher give every pair of positions the same similarity, and at most 4.
 - Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. The curve restarts from a higher value at the next iteration, the Gram teacher no longer following the student.
 - During the anchoring the weight of `DINO Local Loss` goes from its value above towards that value times `gram_anchoring.local_loss_weight`.
+
+### LeJEPA Losses
+Each time a LeJEPA run trains, it tracks two losses, each before its weight, and the same collapse signal (`compute_lejepa_losses` of `vision_training/models/self_supervised/self_supervised_model.py`).
+
+| Metric | What it measures | Weight in the total loss |
+|---|---|---|
+| `Prediction Loss` | Mean squared difference between the embedding of every view and the mean embedding of the global views of its image (`compute_prediction_loss`) | 1 - `regularization_weight` |
+| `SIGReg Loss` | Epps-Pulley test of the embeddings of every view against the unit Gaussian law, on 1,024 random directions, averaged over the views (`compute_sigreg_loss`) | `regularization_weight` |
+| `Image Token Standard Deviation` | The [representation standard deviation](#representation-standard-deviation) of the image tokens of the first global views | not a loss |
+
+The symbols of the SIGReg loss: N is the number of images of the batch, K the embedding size, and a direction is a random unit vector of K values.
+- Every embedding is projected on a direction, which gives N numbers per view. The test compares their characteristic function with the one of the unit Gaussian law, at 17 points between 0 and 3, and multiplies the weighted squared difference by N.
+- The 1,024 directions are drawn again at every step, from the training iteration: a resumed run and every process of a distributed training draw the same ones.
+- Embeddings drawn from the unit Gaussian law give about 1 whatever N: 1.07, 1.16 and 0.99 for 64, 256 and 1,024 images of 128 values.
+- Collapsed embeddings give a value that grows with N. With 8 of 128 values alive: 20.16, 81.76 and 326.13 for the same three batch sizes. Compare SIGReg losses at one batch size only.
+- The prediction loss is 0 when every view of an image has the same embedding. Alone it collapses: on a small test model, 150 steps with `regularization_weight: 0.0` left an embedding standard deviation of 0.03 to 0.06, against 0.92 to 0.97 with 0.05.
+- In a distributed training the test reads the embeddings of every process, so N counts the images of all the processes.
 
 ### Patch Similarity Images
 If you are looking for a view of the final map that needs no label, the sample images of an evaluation hold a second row of three panels (`build_patch_similarity_row` of `vision_training/trainers/self_supervised_trainer.py`, `draw_patch_similarity_maps` of `vision_training/utilities/visualization.py`).

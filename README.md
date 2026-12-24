@@ -42,7 +42,7 @@
 ## Description
 In order to reach vision-language-action models, this repository grows one step at a time:
 
-1. **Vision (today)**: the classic computer vision tasks, and self-supervised pre-training with DINO. JEPA methods come next.
+1. **Vision (today)**: the classic computer vision tasks, and self-supervised pre-training with DINO or LeJEPA.
 2. **Promptable segmentation**: models in the style of Segment Anything.
 3. **Language**: multimodal models, so that a text prompts the vision models.
 4. **Action**: models that act on the world.
@@ -152,7 +152,7 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=frame_selection
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml"
 
-# Self-supervised learning (SSL, DINO method) on the classification dataset generated above
+# Self-supervised learning (SSL): DINO method, or LeJEPA with ProjectionHead.method "lejepa", on the dataset generated for CLS
 uv run python -m vision_training.main --configuration_path="vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
 ```
 
@@ -704,11 +704,11 @@ The table gives the headline metric of each task and what it evaluates:
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
 
 ## Implementation Plan
-In case you want to follow what comes next, the JEPA self-supervised methods are planned and not implemented. The full plan is in [improving_grade.md, section 7](documentation/improving_grade.md#7-jepa-self-supervised-methods).
+In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and no run of a real size is launched yet. The design is in [improving_grade.md, section 7](documentation/improving_grade.md#7-jepa-self-supervised-methods).
 
-1. Choose the dataset on which JEPA and DINO are compared (ImageNet-100 recommended first).
-2. Add LeJEPA next to DINO, chosen by `ProjectionHead.method`.
-3. Check it on small runs: it must not collapse, and DINO must give the same losses as before.
-4. Train both methods with the same backbone, images, views and number of iterations.
+1. Write the ImageNet-100 manifests and the launch files of both methods.
+2. Write the plan of the comparison of LeJEPA with DINO.
+3. Update the tutorials that show the self-supervised task.
+4. Train both methods with the same backbone, images, views and number of iterations, once the GPU is free.
 5. Compare the linear probe, the transfer to the other tasks and the training time.
 6. Add I-JEPA only if LeJEPA is weak on segmentation and detection.

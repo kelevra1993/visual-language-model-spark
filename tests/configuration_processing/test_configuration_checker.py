@@ -1089,8 +1089,8 @@ def keep_the_former_class_layers_name(configuration: Dict[str, Any]) -> None:
 
 def keep_the_removed_methods(configuration: Dict[str, Any]) -> None:
     """
-    Gives the projection head the settings of a file written for SimCLR and Barlow Twins, next to those of the DINO
-    method, and an unknown optimizer.
+    Gives the projection head the blocks of a file written for SimCLR and Barlow Twins, next to those of the kept
+    methods, with the SimCLR method, and an unknown optimizer.
 
     Args:
         configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
@@ -1136,8 +1136,7 @@ def keep_the_grouped_batches(configuration: Dict[str, Any]) -> None:
     ("self_supervised", keep_the_fixed_head_settings, ["ProjectionHead.batch_normalization_momentum"],
      "'Optimization.optimizer' must be one of"),
     ("self_supervised", keep_the_removed_methods,
-     ["ProjectionHead.method", "ProjectionHead.simclr", "ProjectionHead.barlow_twins"],
-     "'Optimization.optimizer' must be one of"),
+     ["ProjectionHead.simclr", "ProjectionHead.barlow_twins"], "'Optimization.optimizer' must be one of"),
     ("self_supervised", keep_the_grouped_batches, ["Data.grouped_batches"],
      "'Optimization.optimizer' must be one of")])
 def test_removed_settings_are_refused_alone(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
@@ -2802,6 +2801,53 @@ def set_gram_teacher_after_the_start(configuration: Dict[str, Any]) -> None:
                                                                     "teacher_iteration": 1500})
 
 
+def set_removed_method(configuration: Dict[str, Any]) -> None:
+    """
+    Names SimCLR, a method removed from the code, as the method of the run, without its block.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["method"] = "simclr"
+
+
+def set_invalid_lejepa_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Gives the settings of the LeJEPA method invalid values in a file trained with DINO, the block of every method
+    being checked whatever the method: a SIGReg weight above 1, a negative number of local views and local views of 0
+    pixels.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["lejepa"].update({"regularization_weight": 1.5, "number_local_views": -1,
+                                                      "local_view_size": 0})
+
+
+def set_lejepa_method_with_what_it_refuses(configuration: Dict[str, Any]) -> None:
+    """
+    Trains with LeJEPA a file whose Gram anchoring, a phase of DINO, is on, with a SIGReg weight given as a boolean
+    and local views of 100 pixels, which the 5 poolings of the backbone cannot halve.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["method"] = "lejepa"
+    configuration["ProjectionHead"]["lejepa"].update({"regularization_weight": True, "local_view_size": 100})
+    configuration["ProjectionHead"]["dino"]["gram_anchoring"]["activated"] = True
+
+
+def set_lejepa_local_views_larger_than_the_images(configuration: Dict[str, Any]) -> None:
+    """
+    Trains with LeJEPA with local views of 512 pixels, larger than the 256 pixel global views.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"]["method"] = "lejepa"
+    configuration["ProjectionHead"]["lejepa"]["local_view_size"] = 512
+
+
 def remove_what_the_dino_method_needs(configuration: Dict[str, Any]) -> None:
     """
     Takes out of the other sections what the DINO method needs from them: no moving average of the weights, no
@@ -2867,9 +2913,22 @@ def set_invalid_reference_images(configuration: Dict[str, Any]) -> None:
         "'ProjectionHead.dino.gram_anchoring.teacher_iteration' (1500) must be at most "
         "'ProjectionHead.dino.gram_anchoring.start_iteration' (1000): the first Gram teacher is a checkpoint saved "
         "before the anchoring starts."]),
+    (set_removed_method, ["'ProjectionHead.method' must be one of ['dino', 'lejepa'], got 'simclr': SimCLR was "
+                          "removed from the code."]),
+    (set_invalid_lejepa_settings, [
+        "'ProjectionHead.lejepa.regularization_weight' must be a number between 0 and 1, got 1.5.",
+        "'ProjectionHead.lejepa.number_local_views' must be an integer >= 0, got -1.",
+        "'ProjectionHead.lejepa.local_view_size' must be an integer >= 1, got 0."]),
+    (set_lejepa_method_with_what_it_refuses, [
+        "'ProjectionHead.lejepa.regularization_weight' must be a number between 0 and 1, got True.",
+        "'ProjectionHead.dino.gram_anchoring.activated' must be False when 'ProjectionHead.method' is \"lejepa\"",
+        "'ProjectionHead.lejepa.local_view_size' (100) must be a multiple of 32"]),
+    (set_lejepa_local_views_larger_than_the_images, [
+        "'ProjectionHead.lejepa.local_view_size' (512) must be at most 'Data.image_settings.size' (256)"]),
     (remove_what_the_dino_method_needs, [
-        "'Optimization.exponential_moving_average.activated' must be True for the self-supervised task",
-        "'Backbone.modules.attention_starting_block' must be set for the self-supervised task",
+        "'Optimization.exponential_moving_average.activated' must be True for the DINO method of the self-supervised "
+        "task",
+        "'Backbone.modules.attention_starting_block' must be set for the DINO method of the self-supervised task",
         "'Data.data_augmentation.types.random_crop.probability' must be 1.0 for the self-supervised task, got 0.5",
         "'ProjectionHead.dino.local_view_size' (100) must be a multiple of 32"]),
     (set_local_views_larger_than_the_images_without_crop, [
@@ -2881,9 +2940,9 @@ def test_inconsistent_self_supervised_configuration_is_rejected(tmp_path: Path, 
                                                                 modify_function: Callable[[Dict[str, Any]], None],
                                                                 expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the self-supervised sections (heads, settings of the DINO method and what it
-    needs from the other sections, reference images of the k-NN evaluation) stops the loading with a short message
-    naming the faulty key.
+    Verifies that every inconsistency of the self-supervised sections (method, heads, settings of the DINO and of the
+    LeJEPA method and what the method of the run needs from the other sections, reference images of the k-NN
+    evaluation) stops the loading with a short message naming the faulty key.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -2916,6 +2975,7 @@ def test_layer_normalized_heads_are_accepted_and_the_run_is_named_after_its_prot
                                                   configuration_name="configuration_synthetic_shapes.yaml",
                                                   modify_function=None)
     experiment_configuration, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
+    assert model_configuration["ProjectionHead"]["method"] == "dino"
     assert model_configuration["ProjectionHead"]["dino"] == {"number_prototypes": 4096, "number_local_views": 8,
                                                              "local_view_size": 96,
                                                              "teacher_temperature_warmup_iterations": 30000,
@@ -2933,6 +2993,44 @@ def test_layer_normalized_heads_are_accepted_and_the_run_is_named_after_its_prot
     configuration_path.write_text(data=yaml.safe_dump(data=configuration))
     _, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
     assert model_configuration["ProjectionHead"]["fully_connected_normalization"] == "layer"
+
+
+def set_lejepa_method_on_a_convolution_backbone(configuration: Dict[str, Any]) -> None:
+    """
+    Trains the shipped file with LeJEPA as its paper does, with a batch normalized head of 128 values, on a backbone
+    of convolution blocks only and without the moving average of the weights, neither of which the method needs, and
+    leaves the DINO block with local views of 100 pixels, which a LeJEPA run never draws.
+
+    Args:
+        configuration (Dict[str, Any]): The raw self-supervised configuration, modified in place.
+    """
+    configuration["ProjectionHead"].update({"method": "lejepa", "fully_connected": [2048, 2048, 128],
+                                            "fully_connected_normalization": "batch"})
+    configuration["ProjectionHead"]["dino"]["local_view_size"] = 100
+    configuration["Backbone"]["modules"]["attention_starting_block"] = None
+    configuration["Optimization"]["exponential_moving_average"]["activated"] = False
+
+
+def test_lejepa_method_is_accepted_without_teacher_nor_attention_blocks(tmp_path: Path) -> None:
+    """
+    Verifies that a LeJEPA file loads without what DINO needs (set_lejepa_method_on_a_convolution_backbone), the
+    requirements of DINO and the local views of its block not being checked for it, and that its run is named after
+    its batch normalized head, the weight of its SIGReg loss and its own local views.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = write_task_configuration(temporary_directory=tmp_path, task_folder="self_supervised",
+                                                  configuration_name="configuration_synthetic_shapes.yaml",
+                                                  modify_function=set_lejepa_method_on_a_convolution_backbone)
+    experiment_configuration, model_configuration = load_experiment_configuration(configuration_path=configuration_path)
+    assert model_configuration["ProjectionHead"]["method"] == "lejepa"
+    assert model_configuration["ProjectionHead"]["lejepa"] == {"regularization_weight": 0.05,
+                                                               "number_local_views": 8, "local_view_size": 96}
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == (
+        "SSL_IN-KAR-256_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.2048.2048.128-PBN_LEJEPA-W0.05-L8x96"
+        "_ADAMW-WD4e-2")
 
 
 def write_keypoint_configuration(temporary_directory: Path, configuration_name: str,

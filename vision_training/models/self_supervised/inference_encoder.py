@@ -1,8 +1,8 @@
 """
 Inference-only wrapper of the trained SelfSupervisedModel returning the L2 normalized representations of preprocessed
-images, without views, loss nor prototype heads, for the similarity searches and nearest neighbour classifications of a
-deployment. Built by vision_training/deployment/export_specifications.py for the TorchScript and ONNX exports served by
-Triton.
+images, without views, loss nor the heads of its method, for the similarity searches and nearest neighbour
+classifications of a deployment. Built by vision_training/deployment/export_specifications.py for the TorchScript and
+ONNX exports served by Triton.
 """
 
 import torch
@@ -17,15 +17,15 @@ class InferenceEncoder(nn.Module):
     """
     Inference-only version of the trained self-supervised model, used for deployment (TorchScript and ONNX exports
     served by Triton) and for local inference: it returns the representation of every image, the pooled final feature
-    map of the backbone before the prototype heads, L2 normalized so that the dot product of two representations is
+    map of the backbone before the heads of its method, L2 normalized so that the dot product of two representations is
     their cosine similarity, the similarity of the k-nearest neighbour evaluation of the training.
     """
 
     def __init__(self, model: SelfSupervisedModel) -> None:
         """
         Keeps the backbone and the global pooling of a trained self-supervised model, the parts its representations
-        read: the prototype heads, used by the training losses only and most of the weights of a model with a small
-        backbone, stay out of the exported files.
+        read: the heads of its method (DINO or LeJEPA), used by the training losses only and most of the weights of a
+        model with a small backbone, stay out of the exported files.
 
         Args:
             model (SelfSupervisedModel): The trained self-supervised model.

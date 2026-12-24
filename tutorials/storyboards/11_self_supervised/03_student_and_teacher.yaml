@@ -148,7 +148,7 @@ scenes:
   - kind: html
     page: diagram
     title: "Topic 2 of 4 · The views of a step"
-    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_dino_views"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_views"
     # Position of the topic in the agenda, and the two global views
     literal_numbers: ["2", "4", "two"]
     elements:
@@ -179,12 +179,12 @@ scenes:
 
   - kind: code
     title: "Topic 2 of 4 · Drawing the views"
-    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_dino_views"
+    code_reference: "vision_training/trainers/self_supervised_trainer.py · SelfSupervisedTrainer.draw_views"
     # Position of the topic in the agenda, the two global views and a run without local views
     literal_numbers: ["2", "4", "two", "zero"]
     source:
       file: vision_training/trainers/self_supervised_trainer.py
-      function: SelfSupervisedTrainer.draw_dino_views
+      function: SelfSupervisedTrainer.draw_views
     highlights:
       - {match: "create_views\\(", sentences: [0]}
       - {match: "global_views = torch.cat", sentences: [1]}
@@ -251,7 +251,7 @@ scenes:
   - kind: html
     page: diagram
     title: "Topic 3 of 4 · Two heads at launch"
-    code_reference: "vision_training/models/self_supervised/prototype_head.py · print_prototype_heads_summary"
+    code_reference: "vision_training/models/self_supervised/prototype_head.py · print_heads_summary"
     # Position of the topic in the agenda, and the two heads
     literal_numbers: ["3", "4", "two"]
     elements:

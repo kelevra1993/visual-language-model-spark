@@ -779,7 +779,7 @@ def add_caption_bar(image: np.ndarray, caption: str,
 def draw_patch_similarity_maps(image: np.ndarray, similarity_maps: np.ndarray,
                                reference_positions: List[Tuple[int, int]]) -> np.ndarray:
     """
-    Draws the patch similarity images of the evaluation of a DINO self-supervised run, a view of the dense features of
+    Draws the patch similarity images of the evaluation of a self-supervised run, a view of the dense features of
     its backbone that needs no label: for every reference position of the final feature map, the image under the
     cosine similarity between the token of that position and the token of every position (dark for 0 and below,
     bright for 1), each position enlarged to its square of the image without smoothing and the reference position

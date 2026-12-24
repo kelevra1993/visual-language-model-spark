@@ -6,10 +6,9 @@ normalization momentums of the task heads, the strict fallback assignment, the l
 of the region proposal network of the detection tasks, then the gradient clipping norm, then the anchor centres of the
 detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off, then the
 'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks, then
-the 'method', 'simclr' and 'barlow_twins' settings of the 'ProjectionHead' section of the self-supervised task, always
-trained with the DINO method, then the 'grouped_batches' block of its 'Data' section, off, its batches always being
-random), and adds the sections and the settings a task now requires with the values reproducing
-the runs written before them
+the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the self-supervised task, methods no longer
+trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random), and adds the
+sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
 object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
@@ -31,10 +30,11 @@ image; the 'residual_projections' setting of the 'modules' of the 'Backbone' sec
 without projection; the 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
 PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
 every task, null, convolution blocks only; the 'gram_anchoring' block of the 'dino' block of the 'ProjectionHead'
-section of the self-supervised task, off), and renames the settings of RENAMED_SETTINGS
-('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'), so that the training_configuration.yaml of
-the saved runs, reloaded to resume a run, by scripts/evaluation/evaluate_checkpoint.py and by the export, and the
-launch files of vision_training/main.py load again.
+section of the self-supervised task, off; the 'method' setting of that section, "dino", the method of every run
+written before LeJEPA, and its 'lejepa' block, with the local views of the 'dino' block), and renames the settings of
+RENAMED_SETTINGS ('SegmentationDecoder.pretrained.load_class_layers', now 'class_layers'), so that the
+training_configuration.yaml of the saved runs, reloaded to resume a run, by scripts/evaluation/evaluate_checkpoint.py
+and by the export, and the launch files of vision_training/main.py load again.
 The files are edited as text: their comments stay, the comment lines directly above a removed setting go with it, the
 sections left empty are removed, a renamed setting keeps its value and the comments of its section name it under its
 new name, and the settings still held by some tasks are kept in their files (the sequence settings of the sequence
@@ -43,11 +43,12 @@ conversion changing anything else than the removed, added and renamed settings a
 script. A file holding another value than the fixed one is listed with the values its runs change to, except for the
 settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of the region
 proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt blocks,
-SimCLR and Barlow Twins, grouped batches): such a file is reported and left as it is, its runs staying as records. A
-file whose backbone would change (inception modules starting at another block) is refused, the code no longer building
-its layers. Run as a script with the run roots and the configuration folders searched given as arguments
-(parse_conversion_arguments), at least one folder being needed, the files only listed unless --write_files is given,
-and its help printed when no argument is given.
+grouped batches) and for the values of REMOVED_VALUES, values of a kept setting the code no longer trains (the
+SimCLR and Barlow Twins methods of 'ProjectionHead.method'): such a file is reported and left as it is, its runs
+staying as records. A file whose backbone would change (inception modules starting at another block) is refused, the
+code no longer building its layers. Run as a script with the run roots and the configuration folders searched given as
+arguments (parse_conversion_arguments), at least one folder being needed, the files only listed unless --write_files is
+given, and its help printed when no argument is given.
 """
 
 import argparse
@@ -71,7 +72,7 @@ from vision_training.tracking.experiment_tracker import ARTIFACTS_FOLDER_NAME
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
 # Removed settings whose value is fixed in the code, the code taking the value of FIXED_VALUES instead of the one of the
-# file, or not read by the runs of a file (the settings of SimCLR and Barlow Twins in a file trained with DINO). The
+# file, or not read by the runs of a file (the blocks of SimCLR and Barlow Twins in a file trained with DINO). The
 # other removed settings of REMOVED_SETTINGS (the views of the self-supervised task, the view losses) moved to other
 # settings, which a deletion would lose, or were renamed (RENAMED_SETTINGS)
 FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfiguration.tracking.log_artifacts",
@@ -83,7 +84,7 @@ FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfigu
                   "RegionProposal.strict_fallback_assignment", "RegionProposal.localisation_loss_beta",
                   "Detector.localisation_loss_beta", "RegionProposal.box_loss", "Optimization.gradient_clipping_norm",
                   "RegionProposal.anchor_centres", "MaskHead.mask_scoring", "Backbone.modules.convnext",
-                  "Backbone.modules.drop_path_rate", "ProjectionHead.method",
+                  "Backbone.modules.drop_path_rate",
                   *(f"ProjectionHead.{method_name}" for method_name in REMOVED_SELF_SUPERVISED_METHODS),
                   "Data.grouped_batches"]
 
@@ -103,8 +104,7 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
                 "Detector.localisation_loss_beta": "1/9", "RegionProposal.box_loss": "smooth_l1",
                 "Optimization.gradient_clipping_norm": None, "RegionProposal.anchor_centres": "cell_corners",
                 "MaskHead.mask_scoring.activated": False, "Backbone.modules.convnext": False,
-                "Backbone.modules.drop_path_rate": 0.0, "ProjectionHead.method": "dino",
-                "Data.grouped_batches.activated": False}
+                "Backbone.modules.drop_path_rate": 0.0, "Data.grouped_batches.activated": False}
 
 # Fixed settings whose other values trained otherwise than the code now can, with the reason: a file holding another
 # value than the one of FIXED_VALUES is not converted, its runs staying as records (their numbers kept in the results
@@ -119,10 +119,14 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                                                            "masks always being ranked by their class scores",
                         "Backbone.modules.convnext": "the ConvNeXt blocks of the backbone were removed, its layers "
                                                      "no longer being built",
-                        "ProjectionHead.method": "SimCLR and Barlow Twins were removed, the self-supervised task "
-                                                 "always training with the DINO method",
                         "Data.grouped_batches.activated": "the grouped batches of the self-supervised task were "
                                                           "removed, its batches always being random"}
+
+# Values of settings the files keep that the code no longer trains, as (values, reason): a file holding one of them
+# is not converted either, its runs staying as records
+REMOVED_VALUES = {"ProjectionHead.method": (list(REMOVED_SELF_SUPERVISED_METHODS),
+                                            "SimCLR and Barlow Twins were removed, the self-supervised task training "
+                                            "with the DINO or the LeJEPA method")}
 
 # Lines of the 'pretrained' block added to the 'Neck' section of the detection runs written before the neck transfer,
 # whose neck started from random weights
@@ -222,6 +226,25 @@ PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES = [
     '  maximum_updates: 3',
     '  # 1, or 2 for a Gram teacher seeing the global views enlarged twice, its final map resized back (bicubic).',
     '  teacher_resolution_factor: 1']
+
+# Lines of the 'method' setting added to the 'ProjectionHead' section of the self-supervised runs written before the
+# LeJEPA method, all trained with DINO
+PROJECTION_HEAD_METHOD_LINES = [
+    '# Self-supervised method: "dino" (student and teacher: needs attention blocks and the averaged weights) or',
+    '# "lejepa" (no teacher, any backbone). Each reads its block below; DINO or LEJEPA token.',
+    'method: "dino"']
+
+# Lines of the 'lejepa' block added to the same runs, unused by them, with the local views of their 'dino' block so
+# that the file trains with LeJEPA by its 'method' setting alone
+PROJECTION_HEAD_LEJEPA_LINES = [
+    '# LeJEPA method (documentation/improving_grade.md section 7): every view predicts the mean of the global views,',
+    '# SIGReg keeps the batch spread; "batch" normalization allowed. LEJEPA-W<weight>-L<views>x<size> tokens.',
+    'lejepa:',
+    '  # Weight of the SIGReg loss, between 0 and 1, the prediction loss weighing 1 minus it; W<weight> token.',
+    '  regularization_weight: 0.05',
+    '  # Local views of an image (0 for none) and their side in pixels, as for DINO; L<views>x<size> token.',
+    '  number_local_views: {number_local_views}',
+    '  local_view_size: {local_view_size}']
 
 # Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, and
 # its number of unlabelled images per batch with the teacher score of their boxes
@@ -463,7 +486,15 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                       "lines": BACKBONE_ATTENTION_STARTING_BLOCK_LINES},
                   "ProjectionHead.dino.gram_anchoring": {
                       "tasks": ["self_supervised"], "after": "ProjectionHead.dino.prototype_freeze_iterations",
-                      "lines": PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES}}
+                      "lines": PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES},
+                  "ProjectionHead.method": {
+                      "tasks": ["self_supervised"], "after": "ProjectionHead.fully_connected_normalization",
+                      "lines": PROJECTION_HEAD_METHOD_LINES},
+                  "ProjectionHead.lejepa": {
+                      "tasks": ["self_supervised"], "after": "ProjectionHead.dino",
+                      "lines": PROJECTION_HEAD_LEJEPA_LINES,
+                      "values_from": {"number_local_views": "ProjectionHead.dino.number_local_views",
+                                      "local_view_size": "ProjectionHead.dino.local_view_size"}}}
 
 # Settings renamed in the files of some tasks, by their path before the renaming: the tasks holding the setting and its
 # new name, the setting keeping its value and its place, and the mentions of the old name in the comments of its
@@ -509,8 +540,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # block of the self-supervised task added on 2026-12-21, then '_before_gram_anchoring' for its 'gram_anchoring'
 # block added on 2026-12-22, then '_before_contrastive_removal' for the removal of the 'ProjectionHead.method',
 # 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22, then '_before_grouped_batches_removal' for
-# the removal of the 'Data.grouped_batches' of the self-supervised task on 2026-12-22
-DEFAULT_BACKUP_SUFFIX = "_before_grouped_batches_removal"
+# the removal of the 'Data.grouped_batches' of the self-supervised task on 2026-12-22, then '_before_lejepa' for the
+# 'ProjectionHead.method' and the 'ProjectionHead.lejepa' block added on 2026-12-24
+DEFAULT_BACKUP_SUFFIX = "_before_lejepa"
 
 
 def get_indentation(line: str) -> int:
@@ -760,7 +792,9 @@ def select_added_lines(added_setting: Dict[str, Any], settings: Dict[str, Any]) 
     reproducing the runs written before it depends on another setting of the file is added with the right value: its
     'lines', or the 'lines' of its 'lines_when_set' when the file sets the setting named there to another value than
     null, e.g. 'class_layer: True' for a classification head transferred from another run, which loaded its class
-    layer, and 'class_layer: False' for a head trained from random weights.
+    layer, and 'class_layer: False' for a head trained from random weights. A setting with 'values_from' takes the
+    values of other settings of the file, written in place of the '{name}' fields of its lines, e.g. the local views
+    of the 'lejepa' block, those of the 'dino' block of the file.
 
     Args:
         added_setting (Dict[str, Any]): A value of ADDED_SETTINGS.
@@ -768,7 +802,20 @@ def select_added_lines(added_setting: Dict[str, Any], settings: Dict[str, Any]) 
 
     Returns:
         List[str]: The comment lines and the setting to add.
+
+    Raises:
+        ValueError: If the file lacks a setting whose value an added setting takes.
     """
+    # Lines filled with the values of other settings of the file
+    if "values_from" in added_setting:
+        flattened_settings = flatten_settings(settings=settings)
+        missing_paths = [source_path for source_path in added_setting["values_from"].values()
+                         if source_path not in flattened_settings]
+        if missing_paths:
+            raise ValueError(f"The file lacks {', '.join(missing_paths)}, whose value(s) an added setting takes.")
+        copied_values = {field_name: flattened_settings[source_path]
+                         for field_name, source_path in added_setting["values_from"].items()}
+        return [line.format(**copied_values) for line in added_setting["lines"]]
     if "lines_when_set" not in added_setting:
         return added_setting["lines"]
 
@@ -987,7 +1034,8 @@ def convert_fixed_settings(run_roots: List[Path], configuration_folders: List[Pa
     Converts the configuration files of the saved runs and of the launch folders to the fixed settings, the added
     sections and settings and the renamed settings, each checked by check_conversion and copied to its backup before
     being written, or only lists them without writing anything. A file holding a setting of RECORD_ONLY_SETTINGS with
-    another value than the fixed one is reported and left as it is, whatever write_files.
+    another value than the fixed one, or a value of REMOVED_VALUES, is reported and left as it is, whatever
+    write_files.
 
     Args:
         run_roots (List[Path]): The folders searched for the training_configuration.yaml of run folders.
@@ -1020,6 +1068,9 @@ def convert_fixed_settings(run_roots: List[Path], configuration_folders: List[Pa
                               for key_path, reason in RECORD_ONLY_SETTINGS.items()
                               if key_path in flattened_settings and
                               flattened_settings[key_path] != FIXED_VALUES[key_path]]
+        record_only_values += [f"{key_path} {flattened_settings[key_path]!r} ({reason})"
+                               for key_path, (removed_values, reason) in REMOVED_VALUES.items()
+                               if key_path in flattened_settings and flattened_settings[key_path] in removed_values]
         if record_only_values:
             print_color(color="red", output=f"Not converted, its runs staying as records: {path_link}: "
                                             f"{', '.join(record_only_values)}")

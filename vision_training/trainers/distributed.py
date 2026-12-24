@@ -7,8 +7,8 @@ number of GPUs), and DistributedDataParallel averaging their gradients at every 
 wrap its model (wrap_training_model), average its metrics (average_metrics_across_processes), stop every process at
 the same iteration (StopRequest) and leave every file of the run to the first process; the loaders of
 vision_training/data/loaders.py share the batches out, and the losses measuring a statistic of the whole batch average
-it over the processes with its gradients (average_across_processes). A launch without torchrun (no WORLD_SIZE) trains in one
-process, exactly as before, without any process group.
+it over the processes with its gradients (average_across_processes). A launch without torchrun (no WORLD_SIZE) trains
+in one process, exactly as before, without any process group.
 """
 
 import os
