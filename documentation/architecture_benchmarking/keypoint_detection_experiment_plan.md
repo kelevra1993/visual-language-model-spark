@@ -145,7 +145,7 @@ To see whether 1e-3 suits the batch of 64, the two nearest values were trained i
 - **5e-4 loses:** its gap is twice the 0.43 points between its two launches, and its pair is behind at every evaluation and on every object size.
 - **2e-3 ties:** its pair is 0.08 points below, well inside the 0.83 points between its two launches, so the earlier value stays.
 - **2e-3 learns faster at first, then loses its lead:** its pair is ahead by 0.66 points at 500 and by 0.34 at 2,000, and behind from 4,000 on.
-- **Not trained yet:** 4e-3 and 1e-4, the two outer values of the stage.
+- **Not trained:** 4e-3 and 1e-4, the two outer values of the stage. The score is flat from 1e-3 to 2e-3 and already lower at 5e-4, so the user chose to go on to stage 2 (2026-12-24).
 
 ![Keypoint detection, stage 1: Learning Rate](figures/keypoint_detection/stage_1_learning_rate.png)
 
@@ -161,6 +161,10 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_4` | 1, 5e-4 B | `run-4.yaml` | 2026-12-23 07:33 | Finished at 15:10 |
 | `run_5` | 1, 2e-3 A | `run-5.yaml` | 2026-12-23 15:11 | Finished at 22:46 |
 | `run_6` | 1, 2e-3 B | `run-6.yaml` | 2026-12-23 22:47 | Finished on 2026-12-24 at 06:26 |
+| `run_7` | 2, sigma 1.5 A | `run-7.yaml` | 2026-12-24 06:37 | `run_7` to `run_10` trained one after the other by `launch_stage.sh` |
+| `run_8` | 2, sigma 1.5 B | `run-8.yaml` | not yet | After `run_7` |
+| `run_9` | 2, sigma 3 A | `run-9.yaml` | not yet | After `run_8` |
+| `run_10` | 2, sigma 3 B | `run-10.yaml` | not yet | After `run_9` |
 
 ## Not Planned
 
