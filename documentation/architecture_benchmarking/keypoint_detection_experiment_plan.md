@@ -15,6 +15,7 @@
 - [The Stages](#the-stages)
   - [Stage 0: Reference](#stage-0-reference)
   - [Stage 0b: Grouping Thresholds (evaluation only)](#stage-0b-grouping-thresholds-evaluation-only)
+  - [Stage 1: Learning Rate](#stage-1-learning-rate)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -131,6 +132,23 @@ Since the two thresholds act after the network, the 10,000 checkpoints of `run_1
 
 `keypoint_detection_stage_0b_results.csv` next to this plan holds every score of every pair, written by the git-ignored `hyperparameter_experiments/keypoint_detection/run_stage_0b_evaluations.py`.
 
+### Stage 1: Learning Rate
+
+To see whether 1e-3 suits the batch of 64, the two nearest values were trained in pairs first, 5e-4 and 2e-3. The stage ended on 2026-12-24 at 06:26:
+
+| `learning_rate` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 1e-3 | Trained weights |
+|---|---|---|---|---|---|
+| 5e-4 | `run_3`, `run_4` | 91.01 %, 91.44 % | 91.22 % | -0.86 points | 90.32 % |
+| **1e-3** (kept) | `run_1`, `run_2` | 91.91 %, 92.26 % | **92.08 %** | | 90.82 % |
+| 2e-3 | `run_5`, `run_6` | 92.41 %, 91.58 % | 92.00 % | -0.08 points | 90.69 % |
+
+- **5e-4 loses:** its gap is twice the 0.43 points between its two launches, and its pair is behind at every evaluation and on every object size.
+- **2e-3 ties:** its pair is 0.08 points below, well inside the 0.83 points between its two launches, so the earlier value stays.
+- **2e-3 learns faster at first, then loses its lead:** its pair is ahead by 0.66 points at 500 and by 0.34 at 2,000, and behind from 4,000 on.
+- **Not trained yet:** 4e-3 and 1e-4, the two outer values of the stage.
+
+![Keypoint detection, stage 1: Learning Rate](figures/keypoint_detection/stage_1_learning_rate.png)
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -138,11 +156,11 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
 | `run_1` | 0, A | `run-1.yaml` | 2026-12-21 22:37 | Launched alone, as the user asked; finished on 2026-12-22 at 09:19, after 10 h 42 min (about 2.8 seconds per iteration and 9 minutes per evaluated checkpoint, other trainings sharing the GPU). At 10,000: OKS mAP@[0.5:0.95] 91.91 % with the averaged weights (its score) and 90.77 % with the trained ones, mAP@0.95 79.19 %, PCK@0.05 96.03 %, mean keypoint error 2.68 pixels with the averaged weights |
-| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | 2026-12-22 15:27 | Launched once the video inference of the acquisition project had left the GPU; finished on 2026-12-22 at 23:03, after 7 h 36 min (about 2 seconds per iteration, one other training sharing the GPU) |
-| `run_3` | 1, 5e-4 A | `run-3.yaml` | 2026-12-23 00:06 | Trained one after the other by `launch_stage.sh` of the launch folder |
-| `run_4` | 1, 5e-4 B | `run-4.yaml` | not yet | After `run_3` |
-| `run_5` | 1, 2e-3 A | `run-5.yaml` | not yet | After `run_4` |
-| `run_6` | 1, 2e-3 B | `run-6.yaml` | not yet | After `run_5` |
+| `run_2` | 0, B | `run-2.yaml` (the settings of `run-1.yaml`, without the per-class report) | 2026-12-22 15:27 | Launched once another program had left the GPU; finished on 2026-12-22 at 23:03, after 7 h 36 min (about 2 seconds per iteration, one other training sharing the GPU) |
+| `run_3` | 1, 5e-4 A | `run-3.yaml` | 2026-12-23 00:06 | `run_3` to `run_6` trained one after the other by `launch_stage.sh` of the launch folder, about 7 h 35 min each, one other training sharing the GPU |
+| `run_4` | 1, 5e-4 B | `run-4.yaml` | 2026-12-23 07:33 | Finished at 15:10 |
+| `run_5` | 1, 2e-3 A | `run-5.yaml` | 2026-12-23 15:11 | Finished at 22:46 |
+| `run_6` | 1, 2e-3 B | `run-6.yaml` | 2026-12-23 22:47 | Finished on 2026-12-24 at 06:26 |
 
 ## Not Planned
 
