@@ -35,7 +35,7 @@ scenes:
     # The number of the chapter in the footnote, and the three chapters on the method
     literal_numbers: ["3", "three"]
     narration:
-      - "DINO is the method of the self-supervised task: a student network learns to give the scores of a teacher, a slow copy of itself, on other views of the same image."
+      - "DINO is the method of the self-supervised task this series follows: a student network learns to give the scores of a teacher, a slow copy of itself, on other views of the same image."
       - "It takes three chapters: this one covers the student and the teacher, the views, the prototype head and the targets of the DINO loss; the next one the hidden patches, and the last one the Gram anchoring."
       - "No run of a real size exists yet for the task, so these chapters draw their figures from the code and from the launch file of the repository, not from a trained run."
 
@@ -98,11 +98,12 @@ scenes:
       file: vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml
       keys: [Optimization.exponential_moving_average, Backbone.modules.attention_starting_block,
              ProjectionHead.global_pooling, ProjectionHead.fully_connected, ProjectionHead.fully_connected_normalization,
-             ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
+             ProjectionHead.method, ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
              ProjectionHead.dino.local_view_size, ProjectionHead.dino.teacher_temperature_warmup_iterations,
              ProjectionHead.dino.prototype_freeze_iterations]
       comments: false
     highlights:
+      - {key: ProjectionHead.method, sentences: [0]}
       - {key: ProjectionHead.dino.number_prototypes, sentences: [0]}
       - {key: ProjectionHead.dino.number_local_views, sentences: [0]}
       - {key: ProjectionHead.dino.local_view_size, sentences: [0]}
@@ -114,10 +115,10 @@ scenes:
       - {key: ProjectionHead.global_pooling, sentences: [3]}
       - {key: ProjectionHead.fully_connected_normalization, sentences: [3]}
     narration:
-      - "Still on the first topic: the settings of the method live in the dino block of the projection head section, the prototypes, the local views, and the lengths of a warm-up and of a freeze, each explained in its topic."
+      - "Still on the first topic: the method key names DINO, and its settings live in the dino block of the projection head section, the prototypes, the local views, and the lengths of a warm-up and of a freeze, each explained in its topic."
       - "The moving average of the weights must be activated, since it is the teacher, and its decay is the teacher momentum."
       - "The backbone must end with attention blocks, the hybrid backbone of the foundations series: the hidden patches of the next chapter enter at the first attention block."
-      - "The pooling is average or max, never flatten, the views coming in two sizes; and the layers of the head take a layer normalization or none, never a batch normalization."
+      - "The pooling is average or max, never flatten, the views coming in two sizes; and with DINO the layers of the head take a layer normalization or none, never a batch normalization."
 
   - kind: html
     page: diagram
@@ -239,11 +240,11 @@ scenes:
       file: vision_training/models/self_supervised/prototype_head.py
       function: PrototypeHead.forward
     highlights:
-      - {match: "bottleneck_vectors = self", sentences: [0]}
+      - {match: "bottleneck_vectors = super", sentences: [0]}
       - {match: "normalization_dtype = |normalized_vectors = |p=2.0, dim=-1", sentences: [1]}
       - {match: "torch_functional.linear\\(|weight=self.compute_prototypes", sentences: [2, 3]}
     narration:
-      - "Still on the head: its forward pass runs the layers down to the bottleneck vectors."
+      - "Still on the head: its forward pass first runs the layers of the projection head it extends, down to the bottleneck vectors."
       - "It normalizes them in float32 at least, so that the norm keeps its precision under the bfloat16 mixed precision of a run."
       - "Then it scores them against the prototypes, whose rows are normalized too and multiplied by one learned length each: the weight normalization of DINOv2."
       - "DINOv3 writes a plain layer instead; tried on the short verification run of the design document, it left both DINO losses at the value of a uniform prediction, so the head keeps the normalized one."
@@ -397,7 +398,7 @@ scenes:
     literal_numbers: ["2", "two", "four"]
     items:
       - {text: "The student is trained; the teacher is the moving average of its weights", sentences: [0]}
-      - {text: "The launch requires the average on, attention blocks, no batch norm in the head", sentences: [1]}
+      - {text: "DINO requires the average on, attention blocks, no batch norm in the head", sentences: [1]}
       - {text: "2 global views for both networks, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_local_views}} local views for the student", sentences: [2]}
       - {text: "Prototype head: bottleneck, unit length, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_prototypes:,}} prototypes", sentences: [3]}
       - {text: "Sinkhorn-Knopp: every prototype receives the same share of a batch", sentences: [4]}
@@ -405,7 +406,7 @@ scenes:
       - {text: "DINO loss: cross entropy over pairs of views, ln(prototypes) when uniform", sentences: [6]}
     narration:
       - "To recap: DINO trains a student to give the scores of a teacher, and the teacher is the moving average of the student's weights, the model the run keeps."
-      - "The launch requires the moving average, a backbone ending with attention blocks, and a head without batch normalization, and lists what is missing."
+      - "With DINO, the launch requires the moving average, a backbone ending with attention blocks, and a head without batch normalization, and lists what is missing."
       - "Every image gives global views, seen by both networks, and smaller local views, seen by the student alone, which must tell what the whole image holds."
       - "The prototype head maps the pooled final map to a normalized bottleneck, then scores it against learned prototypes; its two copies are thrown away after training."
       - "The Sinkhorn-Knopp normalization spreads every batch over all the prototypes, which is what keeps a method without negatives from collapsing."

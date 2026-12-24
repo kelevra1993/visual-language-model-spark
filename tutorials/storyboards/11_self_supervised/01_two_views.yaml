@@ -35,7 +35,8 @@ scenes:
     narration:
       - "The self-supervised task, SSL, trains the backbone without a single label, from random views of every image."
       - "This first chapter covers what it is for, how a run is launched, the keys of its views and of its heads, the checks at launch and its run name."
-      - "The second chapter judges a checkpoint without a classifier, and the last three cover DINO, the method of the task."
+      - "The second chapter judges a checkpoint without a classifier, and the last three cover DINO, the method this series follows."
+      - "The task also trains LeJEPA, chosen by the method key of the launch file; its chapter will come with its first run of a real size."
 
   - kind: html
     page: diagram
@@ -118,13 +119,14 @@ scenes:
       keys: [ExperimentConfiguration.evaluation.number_neighbours,
              ExperimentConfiguration.evaluation.number_reference_images_per_class,
              ProjectionHead.global_pooling, ProjectionHead.fully_connected, ProjectionHead.fully_connected_normalization,
-             ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
+             ProjectionHead.method, ProjectionHead.dino.number_prototypes, ProjectionHead.dino.number_local_views,
              ProjectionHead.dino.local_view_size]
       comments: false
     highlights:
       - {key: ProjectionHead.global_pooling, sentences: [0]}
       - {key: ProjectionHead.fully_connected, sentences: [1]}
       - {key: ProjectionHead.fully_connected_normalization, sentences: [1]}
+      - {key: ProjectionHead.method, sentences: [2]}
       - {key: ProjectionHead.dino.number_prototypes, sentences: [2]}
       - {key: ProjectionHead.dino.number_local_views, sentences: [2]}
       - {key: ProjectionHead.dino.local_view_size, sentences: [2]}
@@ -133,7 +135,7 @@ scenes:
     narration:
       - "Second topic: the task adds one section, the projection head. Its global pooling turns the last feature map into the representation, the vector that is evaluated, exported and transferred."
       - "Its fully connected layers are those of the prototype heads, which serve the loss alone: here hidden layers of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[0]}} units, normalized as fully connected normalization sets, then a bottleneck of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.fully_connected[2]}} values."
-      - "Its dino block sets the method: the prototypes the heads score, and the local views drawn next to the global ones, both explained in the third chapter."
+      - "Its method key names the method, DINO here, and its dino block sets it: the prototypes the heads score, and the local views drawn next to the global ones, both explained in the third chapter."
       - "The evaluation reads no head: it votes with {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} neighbours among {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_reference_images_per_class}} training images per class, the subject of the next chapter. That closes the section."
 
   - kind: yaml
@@ -277,7 +279,7 @@ scenes:
     items:
       - {text: "Pre-train the backbone on unlabelled images, transfer it with Backbone.pretrained", sentences: [0]}
       - {text: "Labels only serve the k-NN evaluation; unmapped images get {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}", sentences: [1]}
-      - {text: "ProjectionHead: pooling to the representation, layers of the prototype heads", sentences: [2]}
+      - {text: "ProjectionHead: pooling to the representation, layers of the heads, the method", sentences: [2]}
       - {text: "No run of a real size yet: figures from the code and the launch file", sentences: [3]}
       - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}}", sentences: [4]}
       - {text: "Solarize and black-out on the second global view only", sentences: [5]}
@@ -285,7 +287,7 @@ scenes:
     narration:
       - "To recap: the task pre-trains the backbone on images without labels, and another task starts from it through the pre-trained settings of its backbone section."
       - "The labels only serve the nearest neighbour evaluation; an image without a mapped category gets the ignored label and is trained on like the others."
-      - "The projection head section pools the last map into the representation, the vector that is evaluated and transferred, and sets the layers of the prototype heads, which serve the loss alone."
+      - "The projection head section pools the last map into the representation, the vector that is evaluated and transferred, sets the layers of the heads, which serve the loss alone, and names the method, DINO in this series."
       - "No run of a real size exists yet for the task, so the figures of this series come from the code and from the launch file."
       - "The data augmentation section draws the views and must be on, and the random crop is activated at a probability of one, since it cuts every view inside the window of its image."
       - "Solarization and black-out are drawn for the second global view only, so that the two global views of an image never share them."

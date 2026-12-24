@@ -706,8 +706,8 @@ The table gives the headline metric of each task and what it evaluates:
 ## Implementation Plan
 In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and its comparison with DINO on ImageNet-100 is planned in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised_experiment_plan.md). No run of a real size is launched yet.
 
-1. Update the tutorials that show the self-supervised task.
-2. Confirm the backbone of the comparison, then run its stage 0 once the GPU is free: speed, memory and the reference launches of both methods.
-3. Tune each method (stage 1), then train the long runs (stage 2).
-4. Compare the linear probe, the transfer to the other tasks and the training time.
+1. Confirm the backbone of the comparison, then run its stage 0 once the GPU is free: speed, memory and the reference launches of both methods.
+2. Tune each method (stage 1), then train the long runs (stage 2).
+3. Compare the linear probe, the transfer to the other tasks and the training time.
+4. Write the LeJEPA chapter of the tutorials from its first run of a real size, and build the videos of the self-supervised series.
 5. Add I-JEPA only if LeJEPA is weak on the dense tasks.

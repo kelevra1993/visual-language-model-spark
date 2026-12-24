@@ -248,4 +248,4 @@ scenes:
       - "The export serves the image encoder: L2-normalized representations without the prototype heads, so that a dot product is a cosine similarity."
       - "Another task starts from this backbone through its backbone pre-trained settings, with the same attention starting block, or with convolution blocks only, which take the convolution blocks of this run."
       - "A relaunch with other views resumes the previous folder unless a run name suffix is set, the views leaving no run name token."
-      - "The next chapter opens DINO, the method of the task: a student network and its teacher."
+      - "The next chapter opens DINO, the method this series follows: a student network and its teacher."
