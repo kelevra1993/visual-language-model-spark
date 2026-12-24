@@ -688,7 +688,7 @@ def test_teacher_run_adds_the_distillation_section() -> None:
 
     # A teacher, whatever its other settings, then with an optimizer section and a suffix around the section
     model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "temperature": 4.0,
-                                                "weight": 0.9, "unlabelled_data_folder": "/data/trucks"})
+                                                "weight": 0.9, "unlabelled_data_folder": "/data/parcels"})
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == \
         f"{CLASSIFICATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"

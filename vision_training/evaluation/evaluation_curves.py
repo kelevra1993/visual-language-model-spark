@@ -67,7 +67,7 @@ WEIGHTS_SHORT_NAMES = {"trained": "Trained", "ema": "EMA"}
 AVERAGING_WINDOW_OPACITY = 0.12
 CONFIGURED_WINDOW_COLOR = "#5f6670"
 
-# Size in inches and resolution of the figure, so that a Notion page or an image viewer shows it at its full width
+# Size in inches and resolution of the figure, so that a report page or an image viewer shows it at its full width
 CURVES_FIGURE_SIZE = (9.0, 4.2)
 CURVES_DOTS_PER_INCH = 200
 

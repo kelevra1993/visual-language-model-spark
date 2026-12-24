@@ -207,12 +207,12 @@ def write_detection_iteration(run_folder: Path) -> str:
             annotations.append({"id": len(annotations), "image_id": image_id, "category_id": category, "bbox": box,
                                 "iscrowd": crowd})
     (split_folder / "labels.json").write_text(json.dumps({
-        "images": [{"id": image_id, "file_name": f"truck/image_{image_id}.jpg", "width": 100, "height": 100}
+        "images": [{"id": image_id, "file_name": f"parcel/image_{image_id}.jpg", "width": 100, "height": 100}
                    for image_id in DETECTION_OBJECTS],
         "annotations": annotations, "categories": [{"id": 1, "name": "cat"}, {"id": 2, "name": "dog"}]}))
     with open(file=iteration_folder / "predictions.jsonl", mode="w") as predictions_file:
         for image_id, detections in DETECTIONS.items():
-            predictions_file.write(json.dumps({"image_id": image_id, "file_name": f"truck/image_{image_id}.jpg",
+            predictions_file.write(json.dumps({"image_id": image_id, "file_name": f"parcel/image_{image_id}.jpg",
                                                "width": 100, "height": 100, "detections": [
                                                    {"box": box, "score": score, "class_name": class_name}
                                                    for box, class_name, score in detections]}) + "\n")
@@ -233,17 +233,17 @@ def test_detections_match_the_objects_at_the_chosen_score(example: ExampleRun) -
     every_image = ask(route=route_detections, context=context, query=query)
     assert every_image["counts"] == {"objects": 3, "found": 2, "missed": 1, "false_detections": 1}
     first = every_image["rows"][0]
-    assert first["image"] == str(Path(every_image["test_data_folder"]) / "data" / "truck" / "image_1.jpg")
+    assert first["image"] == str(Path(every_image["test_data_folder"]) / "data" / "parcel" / "image_1.jpg")
     assert [detection["status"] for detection in first["detections"]] == ["found", "false", "crowd"]
     assert [object_entry["status"] for object_entry in first["objects"]] == ["found", "missed", "crowd"]
     assert first["objects"][0]["box"] == [10, 10, 40, 40]
 
     # Images of errors, a lower score, one class
     errors = ask(route=route_detections, context=context, query={**query, "show": "errors", "sort": "errors"})
-    assert [row["file_name"] for row in errors["rows"]] == ["truck/image_1.jpg"]
+    assert [row["file_name"] for row in errors["rows"]] == ["parcel/image_1.jpg"]
     low_score = ask(route=route_detections, context=context, query={**query, "minimum_score": "0.2"})
     assert low_score["counts"] == {"objects": 3, "found": 3, "missed": 0, "false_detections": 1}
     dogs = ask(route=route_detections, context=context, query={**query, "class": "dog", "show": "right"})
-    assert [row["file_name"] for row in dogs["rows"]] == ["truck/image_2.jpg"] and dogs["counts"]["found"] == 1
+    assert [row["file_name"] for row in dogs["rows"]] == ["parcel/image_2.jpg"] and dogs["counts"]["found"] == 1
     with pytest.raises(PanelError, match="Unknown class"):
         ask(route=route_detections, context=context, query={**query, "class": "horse"})

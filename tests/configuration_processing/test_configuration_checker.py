@@ -435,7 +435,7 @@ def give_unlabelled_images_without_teacher(configuration: Dict[str, Any]) -> Non
     Args:
         configuration (Dict[str, Any]): The raw configuration, modified in place.
     """
-    configuration["Distillation"].update({"teacher_experiment_folder": None, "unlabelled_data_folder": "/data/trucks"})
+    configuration["Distillation"].update({"teacher_experiment_folder": None, "unlabelled_data_folder": "/data/parcels"})
 
 
 def remove_distillation_section(configuration: Dict[str, Any]) -> None:

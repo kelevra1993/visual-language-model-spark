@@ -656,11 +656,11 @@ def test_predictions_file_restores_every_detection_to_its_original_image(tmp_pat
                    "final_detection_labels": torch.tensor(data=[[1, 2, 0]])}
     batch = {"sample_identifiers": torch.tensor(data=[7]), "image_windows": torch.from_numpy(image_window[None])}
     trainer = build_prediction_test_trainer(
-        image_entries={7: {"id": 7, "file_name": "truck/image.jpg", "width": 200, "height": 100}},
+        image_entries={7: {"id": 7, "file_name": "parcel/image.jpg", "width": 200, "height": 100}},
         keep_ratio=keep_ratio)
     image_prediction = trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)
     assert {key: image_prediction[key] for key in ["image_id", "file_name", "width", "height"]} == {
-        "image_id": 7, "file_name": "truck/image.jpg", "width": 200, "height": 100}
+        "image_id": 7, "file_name": "parcel/image.jpg", "width": 200, "height": 100}
     assert [(detection["score"], detection["class_index"], detection["class_name"])
             for detection in image_prediction["detections"]] == [(0.9, 1, "circle"), (0.3, 2, "square")]
     restored_boxes = np.array([detection["box"] for detection in image_prediction["detections"]])
@@ -676,13 +676,13 @@ def test_predictions_file_restores_every_detection_to_its_original_image(tmp_pat
     # A labels.json size that is not the one of the image file is refused when the letterbox window tells them apart
     if keep_ratio:
         wrong_trainer = build_prediction_test_trainer(
-            image_entries={7: {"id": 7, "file_name": "truck/image.jpg", "width": 100, "height": 200}},
+            image_entries={7: {"id": 7, "file_name": "parcel/image.jpg", "width": 100, "height": 200}},
             keep_ratio=keep_ratio)
         with pytest.raises(expected_exception=ValueError, match=r"is not the size of the image file"):
             wrong_trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)
 
     # An entry without its size is refused
-    sizeless_trainer = build_prediction_test_trainer(image_entries={7: {"id": 7, "file_name": "truck/image.jpg"}},
+    sizeless_trainer = build_prediction_test_trainer(image_entries={7: {"id": 7, "file_name": "parcel/image.jpg"}},
                                                      keep_ratio=keep_ratio)
     with pytest.raises(expected_exception=ValueError, match=r"has no width or height"):
         sizeless_trainer.build_image_prediction(batch=batch, predictions=predictions, image_index=0)

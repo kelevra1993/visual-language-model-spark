@@ -73,7 +73,7 @@
   11. "For … to …" (e.g. "For `dvc push` to reach the bucket, …")
   12. "After a change to …"
   13. "To keep … apart, …" / "To find your way in …"
-- *Example*: instead of "### 3. Configure environment variables" followed directly by `cp .env.example .env`, write "In order to download dataset versions from Picsellia, `download_picsellia.py` needs your Picsellia token and organization. Restoring or comparing versions does not need them." then the command.
+- *Example*: instead of "### 3. Configure environment variables" followed directly by `cp .env.example .env`, write "In order to download dataset versions from their hosting service, `download_dataset.py` needs your access token and organization. Restoring or comparing versions does not need them." then the command.
 
 
 ## 9. Other
@@ -193,7 +193,7 @@
 - **Keep Everything in Sync**: Code, tests, README, configuration files and CLI help text are updated in the same change.
 
 ### 14.4 Verification
-- **Run It for Real**: Execute the changed code path on a small real input (one truck, ten images, one batch) and inspect the output: open the files, count them, look at the images, print shapes, dtypes and value ranges.
+- **Run It for Real**: Execute the changed code path on a small real input (one sequence, ten images, one batch) and inspect the output: open the files, count them, look at the images, print shapes, dtypes and value ranges.
 - **Small Run Before Long Run**: Long jobs (downloads, dataset builds, training) are first run on a small subset, and that output is checked, before the full run is launched.
 - **Sanity-Check Numbers**: Totals must match the source, counts must add up, and nothing should be NaN, negative or suspiciously round. A result that looks too good is investigated, not reported.
 - **Prove the Test Tests Something**: A new test must fail without the change and pass with it.

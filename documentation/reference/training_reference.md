@@ -218,7 +218,7 @@ The other types have the same strength in both:
 - `random_blur`: 9x9 Gaussian, sigma 2.5. `random_motion_blur`: line of 5 to 15 pixels, angle 0 to 180 degrees.
 - `random_erasing`: black rectangle of 2 % to 15 % of the area.
 
-Should you need to see a type at both strengths, `scripts/data/visualize_augmentation_strengths.py` writes one `<type>.png` per type. `--split_folder` and `--output_folder` are required; the configuration defaults to the synthetic shapes classifier, with 4 images and the seed 0.
+Should you need to see a type at both strengths, `scripts/data/visualize_augmentation_strengths.py` writes one `<type>.png` per type. `--split_folder` and `--output_folder` are required; the configuration defaults to the synthetic shapes classifier, with 4 images and the seed 0. `--group_key` names the group of a sample that says where its image comes from, so that the images come from different sources.
 
 ```bash
 # Draw every augmentation type at both strengths on 4 validation images

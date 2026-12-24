@@ -99,7 +99,7 @@ def test_class_records_count_every_split(tmp_path: Path) -> None:
     """
     # A training split of two categories merged into one class, a validation split naming a third one, an empty test
     split_labels = {
-        "train": {"categories": [{"id": 1, "name": "car"}, {"id": 2, "name": "truck"}],
+        "train": {"categories": [{"id": 1, "name": "car"}, {"id": 2, "name": "bus"}],
                   "images": [{"id": 1, "file_name": "1.png"}, {"id": 2, "file_name": "2.png"}],
                   "annotations": [{"image_id": 1, "category_id": 1}, {"image_id": 1, "category_id": 2},
                                   {"image_id": 2, "category_id": 1}]},
@@ -112,13 +112,13 @@ def test_class_records_count_every_split(tmp_path: Path) -> None:
 
     # One record per class in class index order, with its images and objects counted in every split
     class_records = build_class_records(
-        class_names=["background", "car+truck", "person"], label_dictionary={"background": 0, 1: 1, 2: 1, 3: 2},
+        class_names=["background", "car+bus", "person"], label_dictionary={"background": 0, 1: 1, 2: 1, 3: 2},
         label_mode="multi_class", unmapped_class_index=None,
         split_data_folders={split_name: tmp_path / split_name for split_name in split_labels})
     assert class_records == [
         {"class_index": 0, "class_name": "background", "category_ids": [],
          "images": {"train": 0, "validation": 0, "test": 0}, "annotations": {"train": 0, "validation": 0, "test": 0}},
-        {"class_index": 1, "class_name": "car+truck", "category_ids": [1, 2],
+        {"class_index": 1, "class_name": "car+bus", "category_ids": [1, 2],
          "images": {"train": 2, "validation": 0, "test": 0}, "annotations": {"train": 3, "validation": 0, "test": 0}},
         {"class_index": 2, "class_name": "person", "category_ids": [3],
          "images": {"train": 0, "validation": 1, "test": 0}, "annotations": {"train": 0, "validation": 1, "test": 0}}]

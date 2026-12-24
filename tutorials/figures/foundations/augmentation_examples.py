@@ -157,16 +157,18 @@ def make_augmentation_examples(output_folder: Path, run_folder: Path, force: boo
     write_example_split(split_folder=split_folder)
     written_paths = visualize_augmentation_strengths(configuration_path=run_folder / "training_configuration.yaml",
                                                      split_folder=split_folder, output_folder=examples_folder,
-                                                     number_images=EXAMPLE_IMAGE_COUNT, seed=EXAMPLE_SEED)
+                                                     number_images=EXAMPLE_IMAGE_COUNT, seed=EXAMPLE_SEED,
+                                                     group_key=None)
 
     # Boxes of the cells of every figure, then the name and class of the example image
     facts = {}
     for figure_path in written_paths:
         facts.update(measure_cell_boxes(figure_path=figure_path,
                                         image_size=run_configuration["Data"]["image_settings"]["size"]))
-    examples = select_example_images(split_folder=split_folder, number_images=EXAMPLE_IMAGE_COUNT, seed=EXAMPLE_SEED)
+    examples = select_example_images(split_folder=split_folder, number_images=EXAMPLE_IMAGE_COUNT, seed=EXAMPLE_SEED,
+                                     group_key=None)
     for example_index, example in enumerate(examples):
-        facts[f"augmentation_examples.image_{example_index + 1}.name"] = example["truck"]
+        facts[f"augmentation_examples.image_{example_index + 1}.name"] = example["source"]
         facts[f"augmentation_examples.image_{example_index + 1}.category"] = example["category"]
     write_reused_facts(facts_path=facts_path, figure_paths=written_paths, facts=facts)
     return facts

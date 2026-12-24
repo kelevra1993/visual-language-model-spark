@@ -100,7 +100,7 @@ PANEL_MINIMUM_PRECISION = 0.6
 PRECISION_AXIS_MARGIN = 0.05
 PANEL_COLUMNS = 3
 
-# Sizes in inches and resolutions of the figures, so that a Notion page shows each one at its full width: the
+# Sizes in inches and resolutions of the figures, so that a report page shows each one at its full width: the
 # precision-recall figure (the height of a row of panels) and the groups chart, the training curves keeping those of
 # the evaluation curves
 BINARY_FIGURE_SIZE = (11.0, 7.0)

@@ -50,15 +50,15 @@ AVERAGED_CURVE = {50: 0.6, 100: 0.74, 150: 0.73}
 TARGET_PRECISIONS = [0.9, 0.8]
 SAVED_TEMPERATURE = 2.0
 
-# Trucks of the samples: the training samples come from the first four trucks only, so that the validation samples
+# Sensors of the samples: the training samples come from the first four sensors only, so that the validation samples
 # of the last two are never seen in training
-TRUCK_NAMES = ["t1", "t2", "t3", "t4", "t5", "t6"]
-TRAINING_TRUCK_NAMES = ["t1", "t2", "t3", "t4"]
+SENSOR_NAMES = ["s1", "s2", "s3", "s4", "s5", "s6"]
+TRAINING_SENSOR_NAMES = ["s1", "s2", "s3", "s4"]
 
 # Common settings of the figures drawn by the tests
 FIGURE_SETTINGS = {"evaluation_folder_name": "Checkpoint_Evaluation", "sample_kind": "images",
                    "split_name": "validation", "minimum_recall": 0.0, "file_name_key": "file_name",
-                   "group_key": "truck", "group_plural": "trucks", "training_labels_path": None,
+                   "group_key": "sensor", "group_plural": "sensors", "training_labels_path": None,
                    "predictions_path": None, "font_family": None}
 
 # Every argument of the script, which its help must describe
@@ -90,7 +90,7 @@ def write_fake_run(run_folder: Path, class_names: List[str], weights: str, saved
     scripts/evaluation/evaluate_checkpoint.py write them: 20 validation images per class whose logits favour their
     class with a few errors (class_logits.npz, confusion_matrix.csv, class_thresholds.json at a temperature of 1, and
     saved_temperature_thresholds.json when a temperature is saved), predictions.csv, the test curves of the training,
-    its configuration pointing to a training split of 24 images, and the manifest of the truck of every image.
+    its configuration pointing to a training split of 24 images, and the manifest of the sensor of every image.
 
     Args:
         run_folder (Path): The run folder to write.
@@ -102,7 +102,7 @@ def write_fake_run(run_folder: Path, class_names: List[str], weights: str, saved
 
     Returns:
         Dict[str, Any]: The 'evaluation_folder', the 'manifest_path', the 'labels' and 'predicted' class indices, the
-            'file_names' and 'trucks' of the validation images, and the 'record' of the class logits.
+            'file_names' and 'sensors' of the validation images, and the 'record' of the class logits.
     """
     # Logits favouring the class of every image, a few images given another class
     generator = torch.Generator().manual_seed(7)
@@ -111,7 +111,7 @@ def write_fake_run(run_folder: Path, class_names: List[str], weights: str, saved
     class_logits[torch.arange(len(labels)), labels] += 2.5
     predicted = class_logits.argmax(dim=1)
     file_names = [f"image_{index:03d}.jpg" for index in range(len(labels))]
-    trucks = [TRUCK_NAMES[index % len(TRUCK_NAMES)] for index in range(len(labels))]
+    sensors = [SENSOR_NAMES[index % len(SENSOR_NAMES)] for index in range(len(labels))]
 
     # Evaluation folder of the kept checkpoint, its thresholds at a temperature of 1 and the saved ones
     evaluation_folder = run_folder / "Checkpoint_Evaluation" / f"Iteration_{KEPT_ITERATION}"
@@ -139,7 +139,7 @@ def write_fake_run(run_folder: Path, class_names: List[str], weights: str, saved
                            "correct": int(label == predicted_index)}
                           for file_name, label, predicted_index in zip(file_names, labels, predicted)])
 
-    # Test curves of the training, and the training split of the first trucks only
+    # Test curves of the training, and the training split of the first sensors only
     write_test_curves(test_folder=run_folder / "Tensorboard" / "Test", curve=TRAINED_CURVE)
     if averaged_curve is not None:
         write_test_curves(test_folder=run_folder / "Tensorboard" / "Test_EMA", curve=averaged_curve)
@@ -151,15 +151,15 @@ def write_fake_run(run_folder: Path, class_names: List[str], weights: str, saved
     (run_folder / "training_configuration.yaml").write_text(data=yaml.safe_dump(
         data={"ExperimentConfiguration": {"task": "classification", "train_data_folder": str(train_folder)}}))
 
-    # Manifest of the truck of every training and validation image
+    # Manifest of the sensor of every training and validation image
     manifest_path = run_folder.parent / "data" / "frames_manifest.jsonl"
-    manifest_records = ([{"file_name": sample["file_name"], "truck": TRAINING_TRUCK_NAMES[index % 4]}
+    manifest_records = ([{"file_name": sample["file_name"], "sensor": TRAINING_SENSOR_NAMES[index % 4]}
                          for index, sample in enumerate(training_samples)] +
-                        [{"file_name": file_name, "truck": truck} for file_name, truck in zip(file_names, trucks)])
+                        [{"file_name": file_name, "sensor": sensor} for file_name, sensor in zip(file_names, sensors)])
     manifest_path.write_text(data="".join(json.dumps(obj=manifest_record) + "\n"
                                           for manifest_record in manifest_records))
     return {"evaluation_folder": evaluation_folder, "manifest_path": manifest_path, "labels": labels,
-            "predicted": predicted, "file_names": file_names, "trucks": trucks, "record": record}
+            "predicted": predicted, "file_names": file_names, "sensors": sensors, "record": record}
 
 
 def compute_balanced_accuracy(labels: List[int], predicted: List[int]) -> float:
@@ -184,7 +184,7 @@ def test_report_figures_are_drawn_from_the_evaluation_and_the_training(tmp_path:
     The four figures and report_values.json are written in Report_Figures of the evaluation folder: the thresholds are
     the saved ones at their temperature, written with the fewest decimals selecting the same images, the kept
     checkpoint is the balanced accuracy of its weights during the training, and the groups chart splits the validation
-    images of the trucks with training images from those of the trucks never seen.
+    images of the sensors with training images from those of the sensors never seen.
 
     Args:
         tmp_path (Path): The temporary folder of the test, holding the fake run.
@@ -237,9 +237,9 @@ def test_report_figures_are_drawn_from_the_evaluation_and_the_training(tmp_path:
     assert report_values["training_kept_balanced_accuracy"] == pytest.approx(AVERAGED_CURVE[KEPT_ITERATION])
 
     # Groups: the images of t5 and t6 are never seen, their balanced accuracy computed on them only
-    never_seen_indices = [index for index, truck in enumerate(fake_run["trucks"]) if truck in ("t5", "t6")]
+    never_seen_indices = [index for index, sensor in enumerate(fake_run["sensors"]) if sensor in ("s5", "s6")]
     groups = report_values["groups"]
-    assert groups["never_seen_groups"] == ["t5", "t6"]
+    assert groups["never_seen_groups"] == ["s5", "s6"]
     assert (groups["seen"]["groups"], groups["never_seen"]["groups"], groups["all"]["groups"]) == (4, 2, 6)
     assert groups["never_seen"]["samples"] == len(never_seen_indices) == 20
     assert groups["seen"]["samples"] + groups["never_seen"]["samples"] == len(labels)
@@ -300,7 +300,7 @@ def test_saved_thresholds_must_be_found_again_from_the_logits(tmp_path: Path) ->
 def test_groups_chart_inputs_are_checked_before_any_figure(tmp_path: Path) -> None:
     """
     The groups chart needs the predictions of the evaluation itself (they give its confusion matrix), the group of
-    every image, and images of trucks both seen and never seen; each of these inputs is refused before any figure is
+    every image, and images of sensors both seen and never seen; each of these inputs is refused before any figure is
     drawn, the folder of the figures never being created.
 
     Args:
@@ -334,16 +334,16 @@ def test_groups_chart_inputs_are_checked_before_any_figure(tmp_path: Path) -> No
     assert not figures_folder.exists()
     predictions_path.write_text(data=predictions_text)
 
-    # An image without truck in the manifest
+    # An image without sensor in the manifest
     manifest_lines = fake_run["manifest_path"].read_text().splitlines(keepends=True)
     fake_run["manifest_path"].write_text(data="".join(manifest_lines[:-1]))
     with pytest.raises(ValueError, match="1 samples have no group"):
         draw_report_figures(**draw_settings)
     assert not figures_folder.exists()
 
-    # Every truck seen in training: nothing to compare
+    # Every sensor seen in training: nothing to compare
     fake_run["manifest_path"].write_text(data="".join(
-        json.dumps(obj={**json.loads(s=line), "truck": "t1"}) + "\n" for line in manifest_lines))
+        json.dumps(obj={**json.loads(s=line), "sensor": "s1"}) + "\n" for line in manifest_lines))
     with pytest.raises(ValueError, match="0 from groups never seen"):
         draw_report_figures(**draw_settings)
     assert not figures_folder.exists()
@@ -409,12 +409,12 @@ def test_confusion_matrix_and_manifest_are_checked(tmp_path: Path) -> None:
     assert class_names == ["cat", "dog"] and confusion_matrix.tolist() == [[1, 2], [3, 4]]
 
     manifest_path = tmp_path / "frames_manifest.jsonl"
-    manifest_path.write_text(data='{"file_name": "a.jpg", "truck": "t1"}\n{"file_name": "a.jpg", "truck": "t2"}\n')
+    manifest_path.write_text(data='{"file_name": "a.jpg", "sensor": "s1"}\n{"file_name": "a.jpg", "sensor": "s2"}\n')
     with pytest.raises(ValueError, match="gives a.jpg the groups"):
-        read_sample_groups(manifest_path=manifest_path, file_name_key="file_name", group_key="truck")
-    manifest_path.write_text(data='{"file_name": "a.jpg", "truck": "t1"}\n\n{"file_name": "b.jpg", "truck": null}\n')
+        read_sample_groups(manifest_path=manifest_path, file_name_key="file_name", group_key="sensor")
+    manifest_path.write_text(data='{"file_name": "a.jpg", "sensor": "s1"}\n\n{"file_name": "b.jpg", "sensor": null}\n')
     with pytest.raises(ValueError, match="Line 3"):
-        read_sample_groups(manifest_path=manifest_path, file_name_key="file_name", group_key="truck")
+        read_sample_groups(manifest_path=manifest_path, file_name_key="file_name", group_key="sensor")
 
 
 def test_missing_report_font_keeps_the_default_font(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -478,14 +478,14 @@ def test_report_arguments_reach_every_setting(tmp_path: Path, monkeypatch: pytes
         "--experiment_folder=~/run", "--iteration", str(KEPT_ITERATION), "--weights", "ema",
         "--evaluation_folder_name", "Evaluation", "--class_display_names", "dog=Dog", "cat=Cat = Feline",
         "--sample_kind", "frames", "--split_name", "validation", "--minimum_recall", "0.98",
-        "--group_manifest_path=~/frames_manifest.jsonl", "--file_name_key", "image", "--group_key", "truck",
-        "--group_plural", "trucks", "--training_labels_path=~/labels.json", "--predictions_path=~/predictions.csv"])
+        "--group_manifest_path=~/frames_manifest.jsonl", "--file_name_key", "image", "--group_key", "sensor",
+        "--group_plural", "sensors", "--training_labels_path=~/labels.json", "--predictions_path=~/predictions.csv"])
     assert vars(parsed_arguments) == {"experiment_folder": tmp_path / "run", "iteration": KEPT_ITERATION,
                                       "weights": "ema", "evaluation_folder_name": "Evaluation",
                                       "class_display_names": {"dog": "Dog", "cat": "Cat = Feline"},
                                       "sample_kind": "frames", "split_name": "validation", "minimum_recall": 0.98,
                                       "group_manifest_path": tmp_path / "frames_manifest.jsonl",
-                                      "file_name_key": "image", "group_key": "truck", "group_plural": "trucks",
+                                      "file_name_key": "image", "group_key": "sensor", "group_plural": "sensors",
                                       "training_labels_path": tmp_path / "labels.json",
                                       "predictions_path": tmp_path / "predictions.csv"}
     assert list(parsed_arguments.class_display_names) == ["dog", "cat"]
@@ -494,7 +494,7 @@ def test_report_arguments_reach_every_setting(tmp_path: Path, monkeypatch: pytes
 def test_parsed_report_arguments_draw_the_figures(tmp_path: Path) -> None:
     """
     Verifies that the arguments read from a command line draw the figures of a run as the main block passes them, the
-    averaged weights of the kept checkpoint and the groups chart of its trucks.
+    averaged weights of the kept checkpoint and the groups chart of its sensors.
 
     Args:
         tmp_path (Path): The temporary folder of the test, holding the fake run.
@@ -504,14 +504,14 @@ def test_parsed_report_arguments_draw_the_figures(tmp_path: Path) -> None:
     parsed_arguments = parse_report_arguments(arguments=[
         "--experiment_folder", str(tmp_path / "run"), "--iteration", str(KEPT_ITERATION), "--weights", "ema",
         "--split_name", "validation", "--group_manifest_path", str(fake_run["manifest_path"]), "--group_key",
-        "truck", "--group_plural", "trucks"])
+        "sensor", "--group_plural", "sensors"])
 
     output_folder = draw_report_figures(**vars(parsed_arguments), font_family=None)
 
     report_values = json.loads(s=(output_folder / REPORT_VALUES_FILE_NAME).read_text())
     assert output_folder == fake_run["evaluation_folder"] / REPORT_FIGURES_FOLDER_NAME
     assert (report_values["weights"], report_values["logit_temperature"]) == ("ema", SAVED_TEMPERATURE)
-    assert report_values["groups"]["never_seen_groups"] == ["t5", "t6"]
+    assert report_values["groups"]["never_seen_groups"] == ["s5", "s6"]
 
 
 @pytest.mark.parametrize(argnames="arguments", argvalues=[

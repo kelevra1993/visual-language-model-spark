@@ -6,8 +6,9 @@ at the strengths of the supervised tasks (SUPERVISED_AUGMENTATION_STRENGTHS), th
 self-supervised task (SELF_SUPERVISED_AUGMENTATION_STRENGTHS), the values drawn for each written under it. Two more
 figures explain the aspect ratio of the random resized crop of the views and the levels of the noise. Every figure is
 written as '<type>.png' in the output folder, the explanations as '<type>_..._explained.png' next to their type. The
-split and the output folder are required arguments, the configuration, the number of images and the seed optional
-(DEFAULT_CONFIGURATION_PATH, DEFAULT_EXAMPLE_SETTINGS), the help being printed when no argument is given.
+split and the output folder are required arguments, the configuration, the number of images, the seed and the group
+naming the source of an image optional (DEFAULT_CONFIGURATION_PATH, DEFAULT_EXAMPLE_SETTINGS), the help being printed
+when no argument is given.
 """
 
 import argparse
@@ -55,57 +56,81 @@ REGION_COLOURS = [(0, 0, 230), (0, 170, 0), (230, 0, 0)]
 EXPLAINED_NOISE_LEVELS = [10.0, 20.0, 30.0, 40.0]
 
 # Configuration giving the input size, the padding and the black-out grid by default, the synthetic shapes classifier
-# of the repository, and the number of example images (one per row of every figure) and the seed of their choice and of
-# the draws by default
+# of the repository, and the number of example images (one per row of every figure), the seed of their choice and of
+# the draws, and the group naming the source of an image (none: every image is its own source) by default
 DEFAULT_CONFIGURATION_PATH = (Path(__file__).absolute().parents[2] / "vision_training" / "configurations" /
                               "classification" / "configuration_synthetic_shapes.yaml")
-DEFAULT_EXAMPLE_SETTINGS = {"number_images": 4, "seed": 0}
+DEFAULT_EXAMPLE_SETTINGS = {"number_images": 4, "seed": 0, "group_key": None}
 
 
-def select_example_images(split_folder: Path, number_images: int, seed: int) -> List[Dict[str, Any]]:
+def read_sample_source(sample: Dict[str, Any], group_key: Optional[str], fallback: str) -> str:
+    """
+    Gives the source of a sample of a split manifest for the choice of the example images of the figures: its group of
+    the given key (the camera of an image for instance), or the fallback when no key is given or the sample holds no
+    such group, so that such an image counts as its own source.
+
+    Args:
+        sample (Dict[str, Any]): The sample of 'labels.json', with its 'groups' in some layouts.
+        group_key (Optional[str]): The key of the 'groups' naming the source of an image, None for no group.
+        fallback (str): The source of a sample without that group, a name of its own.
+
+    Returns:
+        str: The source of the sample.
+    """
+    if group_key is None or group_key not in sample.get("groups", {}):
+        return fallback
+    return str(sample["groups"][group_key])
+
+
+def select_example_images(split_folder: Path, number_images: int, seed: int,
+                          group_key: Optional[str]) -> List[Dict[str, Any]]:
     """
     Chooses the example images of the figures among the labelled images of a split ('labels.json' of the
-    self-supervised and classification datasets, whose samples hold 'file_name', 'category_id' and, in some layouts, the
-    'truck' of their 'groups', the source the image comes from), so that they show different sources and categories:
-    the samples are shuffled with the seed, then taken in that order when their truck and their category are both new,
-    the samples of a new truck only completing the choice when the split holds fewer categories than images. A sample
-    without groups counts as its own truck.
+    self-supervised and classification datasets, whose samples hold 'file_name', 'category_id' and, in some layouts,
+    'groups' naming the source the image comes from, its camera for instance), so that they show different sources and
+    categories: the samples are shuffled with the seed, then taken in that order when their source and their category
+    are both new, the samples of a new source only completing the choice when the split holds fewer categories than
+    images. The source of a sample is its group of the given key; without a key, or for a sample without that group,
+    the image counts as its own source.
 
     Args:
         split_folder (Path): The split folder holding 'data/' and 'labels.json'.
         number_images (int): The number of images chosen.
         seed (int): The seed of the shuffling, the same seed giving the same images.
+        group_key (Optional[str]): The key of the 'groups' of a sample naming its source ("camera" for instance), None
+            for every image as its own source.
 
     Returns:
-        List[Dict[str, Any]]: The 'path', 'truck' and 'category' of every chosen image.
+        List[Dict[str, Any]]: The 'path', 'source' and 'category' of every chosen image.
 
     Raises:
-        ValueError: If the split holds fewer labelled images of different trucks than asked for.
+        ValueError: If the split holds fewer labelled images of different sources than asked for.
     """
     manifest = read_json(path=str(split_folder / "labels.json"))
     category_names = {category["id"]: category["name"] for category in manifest["categories"]}
     labelled_samples = [sample for sample in manifest["samples"] if sample.get("category_id") in category_names]
     shuffled_samples = random.Random(seed).sample(population=labelled_samples, k=len(labelled_samples))
 
-    # First the samples bringing a new truck and a new category, then those bringing a new truck only
-    chosen_samples, chosen_trucks, chosen_categories = [], set(), set()
+    # First the samples bringing a new source and a new category, then those bringing a new source only
+    chosen_samples, chosen_sources, chosen_categories = [], set(), set()
     for requires_new_category in [True, False]:
         for sample in shuffled_samples:
-            truck = sample.get("groups", {}).get("truck", sample["file_name"])
+            source = read_sample_source(sample=sample, group_key=group_key, fallback=sample["file_name"])
             if len(chosen_samples) == number_images:
                 break
-            if truck in chosen_trucks or (requires_new_category and sample["category_id"] in chosen_categories):
+            if source in chosen_sources or (requires_new_category and sample["category_id"] in chosen_categories):
                 continue
             chosen_samples.append(sample)
-            chosen_trucks.add(truck)
+            chosen_sources.add(source)
             chosen_categories.add(sample["category_id"])
 
     # Fail loudly instead of drawing fewer rows than asked for
     if len(chosen_samples) < number_images:
         raise ValueError(f"The split {format_path_link(path=split_folder)} holds labelled images of "
-                         f"{len(chosen_samples)} different trucks, fewer than the {number_images} images asked for")
+                         f"{len(chosen_samples)} different sources, fewer than the {number_images} images asked for")
     return [{"path": split_folder / "data" / sample["file_name"],
-             "truck": sample.get("groups", {}).get("truck", Path(sample["file_name"]).stem),
+             "source": read_sample_source(sample=sample, group_key=group_key,
+                                          fallback=Path(sample["file_name"]).stem),
              "category": category_names[sample["category_id"]]} for sample in chosen_samples]
 
 
@@ -395,7 +420,7 @@ def build_noise_levels_figure(images: torch.Tensor, image_descriptions: List[str
 
 
 def visualize_augmentation_strengths(configuration_path: Path, split_folder: Path, output_folder: Path,
-                                     number_images: int, seed: int) -> List[Path]:
+                                     number_images: int, seed: int, group_key: Optional[str]) -> List[Path]:
     """
     Writes the figure of every augmentation type and the two explanation figures for example images of a split, the
     images resized to the input of a configuration, whose 'Data.data_augmentation' section also gives the grid size of
@@ -409,6 +434,8 @@ def visualize_augmentation_strengths(configuration_path: Path, split_folder: Pat
             replaced.
         number_images (int): The number of example images, one per row of every figure.
         seed (int): The seed of the choice of the images and of the draws.
+        group_key (Optional[str]): The key of the 'groups' of a sample naming its source, so that the example images
+            come from different sources, None for every image as its own source.
 
     Returns:
         List[Path]: The written figures, the types in the order of AUGMENTATION_TYPES, then the explanations.
@@ -423,11 +450,12 @@ def visualize_augmentation_strengths(configuration_path: Path, split_folder: Pat
     augmenters = (DataAugmenter(augmentation_configuration=augmentation_configuration, self_supervised=False),
                   DataAugmenter(augmentation_configuration=augmentation_configuration, self_supervised=True))
 
-    # Example images of different trucks and streams, as the network receives them
-    examples = select_example_images(split_folder=split_folder, number_images=number_images, seed=seed)
+    # Example images of different sources and categories, as the network receives them
+    examples = select_example_images(split_folder=split_folder, number_images=number_images, seed=seed,
+                                     group_key=group_key)
     images = load_example_images(image_paths=[example["path"] for example in examples],
                                  image_size=image_settings["size"], keep_ratio=image_settings["keep_ratio"])
-    image_descriptions = [f"{example['truck']}, {example['category']}" for example in examples]
+    image_descriptions = [f"{example['source']}, {example['category']}" for example in examples]
 
     # One figure per type, then the explanations of the crop of the views and of the noise levels
     figures = {f"{augmentation_type}.png": build_type_figure(images=images, image_descriptions=image_descriptions,
@@ -455,9 +483,9 @@ def parse_augmentation_strengths_arguments(arguments: List[str]) -> argparse.Nam
     """
     Reads the settings of the augmentation figures from the command line of the script, so that the figures of a split
     are written without editing the file: the split and the output folder are required, the configuration defaults to
-    DEFAULT_CONFIGURATION_PATH and the number of images and the seed to DEFAULT_EXAMPLE_SETTINGS. Launched without any
-    argument, the script prints the help of every argument and stops. A '~' left by the shell at the start of a path
-    ('--split_folder=~/Data/...') is expanded to the home folder.
+    DEFAULT_CONFIGURATION_PATH and the number of images, the seed and the group key to DEFAULT_EXAMPLE_SETTINGS.
+    Launched without any argument, the script prints the help of every argument and stops. A '~' left by the shell at
+    the start of a path ('--split_folder=~/Data/...') is expanded to the home folder.
 
     Args:
         arguments (List[str]): The command line arguments, without the script name.
@@ -496,6 +524,11 @@ def parse_augmentation_strengths_arguments(arguments: List[str]) -> argparse.Nam
                         help="Number of example images, one per row of every figure (default: %(default)s).")
     parser.add_argument("--seed", type=int, default=DEFAULT_EXAMPLE_SETTINGS["seed"],
                         help="Seed of the choice of the images and of the draws (default: %(default)s).")
+    # The group of the samples naming where an image comes from, for example images of different sources
+    parser.add_argument("--group_key", type=str, default=DEFAULT_EXAMPLE_SETTINGS["group_key"],
+                        help="Key of the 'groups' of the samples naming the source of an image, 'camera' for "
+                             "instance, so that the example images come from different sources (default: every "
+                             "image is its own source).")
 
     # Without any argument, the script describes its arguments instead of failing on the missing folders
     if not arguments:
@@ -510,14 +543,15 @@ def parse_augmentation_strengths_arguments(arguments: List[str]) -> argparse.Nam
 
 
 if __name__ == "__main__":
-    # Split, output folder, configuration, number of images and seed read from the command line, the help printed when
-    # none is given
+    # Split, output folder, configuration, number of images, seed and group key read from the command line, the help
+    # printed when none is given
     figure_arguments = parse_augmentation_strengths_arguments(arguments=sys.argv[1:])
 
     written_paths = visualize_augmentation_strengths(configuration_path=figure_arguments.configuration_path,
                                                      split_folder=figure_arguments.split_folder,
                                                      output_folder=figure_arguments.output_folder,
                                                      number_images=figure_arguments.number_images,
-                                                     seed=figure_arguments.seed)
+                                                     seed=figure_arguments.seed,
+                                                     group_key=figure_arguments.group_key)
     print_color(color="green", output=f"{len(written_paths)} figures written to "
                                       f"{format_path_link(path=figure_arguments.output_folder)}")
