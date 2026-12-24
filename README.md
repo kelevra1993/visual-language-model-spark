@@ -704,11 +704,10 @@ The table gives the headline metric of each task and what it evaluates:
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
 
 ## Implementation Plan
-In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and no run of a real size is launched yet. The design is in [improving_grade.md, section 7](documentation/improving_grade.md#7-jepa-self-supervised-methods).
+In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and its comparison with DINO on ImageNet-100 is planned in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised_experiment_plan.md). No run of a real size is launched yet.
 
-1. Write the ImageNet-100 manifests and the launch files of both methods.
-2. Write the plan of the comparison of LeJEPA with DINO.
-3. Update the tutorials that show the self-supervised task.
-4. Train both methods with the same backbone, images, views and number of iterations, once the GPU is free.
-5. Compare the linear probe, the transfer to the other tasks and the training time.
-6. Add I-JEPA only if LeJEPA is weak on segmentation and detection.
+1. Update the tutorials that show the self-supervised task.
+2. Confirm the backbone of the comparison, then run its stage 0 once the GPU is free: speed, memory and the reference launches of both methods.
+3. Tune each method (stage 1), then train the long runs (stage 2).
+4. Compare the linear probe, the transfer to the other tasks and the training time.
+5. Add I-JEPA only if LeJEPA is weak on the dense tasks.

@@ -1,0 +1,187 @@
+# Self-Supervised Experiment Plan
+
+- **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`
+- **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
+- **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
+- **Status (2026-12-24):** the plan, the dataset and the launch files of stage 0 are written. Nothing is launched: the launches wait for room on the GPU and for the user's word
+
+## Table Of Content
+- [Strategy](#strategy)
+- [The Dataset](#the-dataset)
+- [Fixed Settings](#fixed-settings)
+- [Before Stage 0](#before-stage-0)
+  - [The Backbone](#the-backbone)
+- [Starting Values](#starting-values)
+- [Stages](#stages)
+- [Scores](#scores)
+  - [Linear Probe](#linear-probe)
+  - [Few Labels](#few-labels)
+  - [Dense Tasks](#dense-tasks)
+  - [During A Launch](#during-a-launch)
+  - [Time](#time)
+- [Launches](#launches)
+- [Not Planned](#not-planned)
+
+## Strategy
+
+So that the comparison says something about DINO and LeJEPA and not about their settings, it follows the method of the other benchmarks:
+
+- both methods train the same backbone on the same images, with the same views, batch size, number of iterations, optimizer and schedule; only `ProjectionHead.method`, the head of the method and its own block differ;
+- each method gets the same number of launches to tune its settings (stage 1);
+- every value is trained twice, A and B, without random seed;
+- the score of a value is the test accuracy of its linear probe ([Linear Probe](#linear-probe)), averaged over its two launches;
+- a gap smaller than the larger gap between the two launches of either value is a tie. A tie between two values of a method keeps the earlier value. A tie between the methods keeps the faster one;
+- the losses of the two methods are never compared: they are different losses;
+- every launch is gathered in `hyperparameter_experiments/self_supervised/results.csv` by `uv run python -m scripts.evaluation.collect_experiment_results --task self_supervised` (k-NN accuracy at every checkpoint, trained and averaged weights, a mean row per pair). When a stage is recorded here, the file is copied next to this plan as `self_supervised_results.csv`;
+- no stage starts before the user says so.
+
+## The Dataset
+
+In order to write the dataset again, on this machine or another one, these commands cut it from the ImageNet-1k manifests. No image is copied: the `data` of every split is a link to the images of ImageNet-1k, and nothing is written in the ImageNet-1k folder.
+
+```bash
+# ImageNet-100: the three splits of the 100 classes
+uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-1k/manifests" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --class_names_file documentation/architecture_benchmarking/self_supervised_imagenet_100_classes.txt
+
+# Its training split with 1 % of the labels
+uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100-labels-1-percent" --splits train --sample_fraction 0.01
+
+# Its training split with 10 % of the labels
+uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100-labels-10-percent" --splits train --sample_fraction 0.1
+```
+
+| Folder | Split | Images | Images per class |
+|---|---|---|---|
+| `imagenet-100` | `train` | 125,689 | 744 to 1,290 |
+| `imagenet-100` | `validation` | 1,000 | 10 |
+| `imagenet-100` | `test` | 5,000 | 50 |
+| `imagenet-100-labels-1-percent` | `train` | 1,264 | 7 to 13 |
+| `imagenet-100-labels-10-percent` | `train` | 12,569 | 74 to 129 |
+
+- **Classes:** the 100 WordNet identifiers of `self_supervised_imagenet_100_classes.txt`, the list of the paper "Contrastive Multiview Coding" (Tian et al., 2020), also the list of the solo-learn library. All 100 are classes of the ImageNet-1k on disk.
+- **Splits:** those of the ImageNet-1k on disk. The test split is the 50 official validation images of every class. The validation split is 10 training images per class, held out, so the training split has 125,689 images where the published ImageNet-100 has 126,689.
+- **Labels:** the categories are numbered again from 1 to 100, in the order of ImageNet-1k, and `label_mapping.json` gives the class indices 0 to 99. Every sample keeps its identifier and file name of ImageNet-1k.
+- **Few labels:** every class keeps 1 % or 10 % of its own training images, drawn once with the seed 0.
+- **Checked on 2026-12-24:** every file of the five manifests exists, every sample is in the folder of its class, the ImageNet-1k manifests have the same SHA-256 before and after, and the three splits load through `ClassificationDataset` as a self-supervised launch reads them (100 classes, no sample without class).
+
+## Fixed Settings
+
+For both methods to see the same data and be judged the same way, these settings are the same in every launch, unless a stage changes one of them:
+
+- `batch_size` 256 images of 256 pixels (`Data.image_settings.size`, aspect ratio kept): 491 iterations for one pass over the training images;
+- the views of `configuration_example.yaml`: 2 global views of 256 pixels and 8 local views of 96 pixels per image, with its augmentation types and probabilities;
+- AdamW with a weight decay of 0.04, a linear warm-up over the first tenth of the iterations, then a cosine down to a hundredth of the learning rate at the last iteration;
+- a moving average of the weights with a decay of 0.994. It is the teacher of DINO. LeJEPA does not read it, and it is evaluated for both methods (`Test_EMA`);
+- one checkpoint and test evaluation every tenth of the iterations (`weight_saving_iterations`), no validation batch (`validation_iteration_ratio` 0);
+- the k-NN evaluation with 20 neighbours among 100 training images per class (`number_reference_images_per_class`), 10,000 reference images in all, the same at every evaluation;
+- each method keeps the head of its paper: `[2048, 2048, 256]` without normalization and 4,096 prototypes for DINO, `[2048, 2048, 128]` with batch normalization for LeJEPA;
+- the Gram anchoring of DINO off.
+
+## Before Stage 0
+
+One choice is made with the user before the first launch.
+
+### The Backbone
+
+Before any stage, the backbone is confirmed with the user. DINO needs attention blocks, so it is a hybrid backbone for both methods. The launch files of stage 0 hold the backbone of `configuration_example.yaml`, the first row of this table. The parameters were counted on the CPU on 2026-12-24:
+
+| `Backbone.convolutions`, attention from block 4 | Backbone parameters | Representation |
+|---|---|---|
+| `1x64.2x64.2x64.4x64.5x64.5x64` (in `run-1.yaml` to `run-4.yaml`) | 0.87 M | 64 values |
+| `1x64.2x64.2x64.4x128.5x128.5x128` | 2.96 M | 128 values |
+| `1x32.2x32.2x64.4x128.5x256.5x256` | 8.83 M | 256 values |
+| `1x64.2x64.2x64.4x128.5x256.5x256` | 8.91 M | 256 values |
+
+- **What the choice changes:** the linear probe reads the representation only. With 64 values for 100 classes, the first backbone may hide a gap between the methods that a wider one shows.
+- **Heads:** with the first backbone, the two heads of DINO hold 5.91 M parameters each and the head of LeJEPA 4.60 M. They are dropped after the training.
+- **Published numbers:** the papers train a ResNet-50 with a representation of 2,048 values for 400 passes (83.93 % for LeJEPA, Table 4 of its paper). They are not a target for these backbones.
+- **Memory and speed:** not measured, the GPU being busy. Stage 0 starts with `diagnosis_modes.benchmark_speed` on both methods. That mode has not been run on a self-supervised file yet; if it fails, the console throughput of the first launch gives the time.
+
+## Starting Values
+
+`run-1.yaml` (DINO) and `run-2.yaml` (LeJEPA) take the values of `configuration_example.yaml` with the fixed settings above. `run-3.yaml` and `run-4.yaml` are their second launches. All four pass `check_configuration --check_paths`.
+
+| Parameter | DINO (`run-1.yaml`, `run-3.yaml`) | LeJEPA (`run-2.yaml`, `run-4.yaml`) |
+|---|---|---|
+| `ProjectionHead.method` | `"dino"` | `"lejepa"` |
+| `number_iterations` | 10,000 (20 passes) | 10,000 |
+| `learning_rate` | 5e-4 | 5e-4 |
+| `warmup_iterations`, `decay_iterations` | 1,000, 9,000 | 1,000, 9,000 |
+| `ProjectionHead.fully_connected` | `[2048, 2048, 256]` | `[2048, 2048, 128]` |
+| `ProjectionHead.fully_connected_normalization` | `"none"` | `"batch"` |
+| Settings of the method | `number_prototypes` 4,096, `teacher_temperature_warmup_iterations` 3,000, `prototype_freeze_iterations` 500 | `regularization_weight` 0.05 |
+| Run name | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x64.2x64.2x64.4x64.5x64.5x64_PAVG.2048.2048.256_DINO-K4096-L8x96_ADAMW-WD4e-2` | `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x64.2x64.2x64.4x64.5x64.5x64_PAVG.2048.2048.128-PBN_LEJEPA-W0.05-L8x96_ADAMW-WD4e-2` |
+
+The two schedule settings of DINO follow the length of the launch: the teacher temperature warms up over the first three tenths of the iterations and the prototypes stay at their starting weights for about one pass. `configuration_example.yaml` sets 30,000 and 1,000 for a run of 100,000 iterations and more, which a launch of 10,000 would never leave.
+
+## Stages
+
+To see the order and the reason of every stage at once, the table lists them. Each value is one pair of launches per method:
+
+| Stage | Short name | What runs, and what it gives |
+|---|---|---|
+| 0 | Speed, memory and reference | `diagnosis_modes.benchmark_speed` on `run-1.yaml` and `run-2.yaml`, without training, then the four launches of the starting values. It gives the time and the memory of a launch of each method, whether two fit at once with 25 GB left, the gap between two launches of the same settings and the first probe scores. The number of iterations of stage 2 is set from its speed. |
+| 1 | Settings of each method | The learning rate first: 5e-4 against 2.5e-4 and 1e-3. Then the setting of each method: `regularization_weight` 0.05 against 0.02 and 0.1 for LeJEPA, `number_prototypes` 4,096 against 1,024 and 16,384 for DINO. 4 challenger pairs per method, 16 launches of 10,000 iterations. Each method keeps its best values. |
+| 2 | Long runs | 2 launches per method with its best values, at about 100 passes (49,100 iterations) unless stage 0 shows that it takes too long. One supervised classification run of the same backbone, from random weights, gives the accuracy that labels reach. This stage is the comparison itself. |
+| 3 | Transfer | From the backbone of every long run and from random weights: the trainings with 1 % and 10 % of the labels, then one dense task. It shows what the pre-training is for. |
+
+After stage 3, the method that wins becomes the one to train on a larger dataset. I-JEPA is only planned if LeJEPA wins on the whole images and loses on the dense task ([improving_grade.md, section 7](../improving_grade.md#i-jepa-as-a-second-step)).
+
+## Scores
+
+So that every launch is judged the same way, the scores are these, in the order they decide.
+
+### Linear Probe
+
+If one wishes to know what a backbone has learned without changing it, a linear probe trains one layer on top of it. It is a classification launch and needs no new code. This was checked on the CPU on 2026-12-24 with a small LeJEPA run.
+
+| Setting | Value |
+|---|---|
+| `task` | `"classification"`, on the three splits of `imagenet-100` |
+| `Backbone` | the backbone of the self-supervised launch, with `pretrained.experiment_folder` its run folder and `pretrained.freeze` True |
+| `ClassificationHead` | `global_pooling` "average", `fully_connected` `[]`, `fully_connected_normalization` "none", `dropout_rate` 0.0, `class_weighting` "none" |
+| Training | 4,910 iterations (10 passes) at a batch of 256, Adam at 1e-3, the random crop and the left-right flip only |
+| Weights read | the averaged weights of the launch when the probe sets `Optimization.exponential_moving_average.activated` True, its trained weights when False |
+
+- **Two probes per launch:** one on the averaged weights (the teacher, for DINO) and one on the trained weights. Both run names are the same, so each probe gets its own `experiment_folder`.
+- **Score of a probe:** the test accuracy of its `Test` evaluation at the last iteration, over the 5,000 test images.
+- **Score of a launch:** the better of its two probes. Both are reported.
+- **Check at stage 0:** the learning rate and the length of the probe are confirmed on the first launch, by reading whether its test accuracy still rises at the end.
+
+### Few Labels
+
+Suppose labels are scarce: the whole network is trained, not frozen, from each backbone on `imagenet-100-labels-1-percent` (1,264 images) and on `imagenet-100-labels-10-percent` (12,569 images), with the validation and test splits of `imagenet-100`. The same training from random weights gives the gain of each pre-training. Stage 3 only.
+
+### Dense Tasks
+
+Should the whole-image scores tie, a dense task separates the methods. LeJEPA has no loss on the patches while DINO has iBOT, so DINO may win there. The task and its dataset are chosen with the user before stage 3.
+
+### During A Launch
+
+To follow a launch before its probes exist, every checkpoint gives the k-NN accuracy and the effective rank of `Test` and `Test_EMA`. They do not decide a stage. A k-NN accuracy that stops rising or an effective rank that falls stops a launch early.
+
+### Time
+
+Every score is given by iterations and by hours. DINO also runs its teacher on the global views, so a LeJEPA step should be faster; stage 0 measures it.
+
+## Launches
+
+To follow which launch has run, every launch is listed with its folder in `hyperparameter_experiments/self_supervised`:
+
+| Launch | Stage | Configuration | Started | Notes |
+|---|---|---|---|---|
+| `run_1` | 0, DINO A | `run-1.yaml` | not yet | |
+| `run_2` | 0, LeJEPA A | `run-2.yaml` | not yet | |
+| `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
+| `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
+
+## Not Planned
+
+In case a later comparison wants them, these were left out:
+
+- I-JEPA and the other parts of the table "Left Out Of The JEPA Plan" of [improving_grade.md, section 7](../improving_grade.md#left-out-of-the-jepa-plan).
+- The Gram anchoring of DINO: it starts late in a long run (`start_iteration` 100,000 in `configuration_example.yaml`), after these launches end.
+- A backbone of convolution blocks only: LeJEPA trains one, DINO does not, so it would not compare the methods.
+- The same head for both methods: the head is part of each method.
+- Another image size or another number of views: they would change the images seen and the time of a launch together.
+- ImageNet-1k: ten times the cost. It comes after this comparison, for the method that wins.

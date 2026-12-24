@@ -1,6 +1,7 @@
 """
 When run, gathers the test evaluations of the launches of a hyperparameter experiment (classification, sequence
-labelling, object detection or keypoint detection) into one CSV file, to compare the settings of every stage: each
+labelling, object detection, keypoint detection or self-supervised) into one CSV file, to compare the settings of every
+stage: each
 run_<n> launch folder of the experiment folder (run_<n><letters> for a repeat launch of the same settings, such as
 run_23b) holds the run folder of one training (vision_training/main.py, one configuration file per launch), whose
 Tensorboard/Test curves give the test metric at every evaluated checkpoint and whose training_configuration.yaml gives
@@ -76,31 +77,44 @@ KEYPOINT_DETECTION_SWEPT_SETTINGS = {
     "tag_pull_weight": ("KeypointHead", "tag_pull_weight"), "tag_push_weight": ("KeypointHead", "tag_push_weight"),
     "higher_resolution": ("KeypointHead", "higher_resolution"), "hidden_width": ("KeypointHead", "hidden_width"),
     "exponential_moving_average": ("Optimization", "exponential_moving_average", "activated")}
+# In the comparison of the self-supervised methods, the method of every launch, the learning rate and the setting each
+# method tunes (the SIGReg weight of LeJEPA, the number of prototypes of DINO), so that the launches of the two methods
+# and of every tuned value are grouped apart
+SELF_SUPERVISED_SWEPT_SETTINGS = {
+    "method": ("ProjectionHead", "method"), "learning_rate": ("ExperimentConfiguration", "learning_rate"),
+    "regularization_weight": ("ProjectionHead", "lejepa", "regularization_weight"),
+    "number_prototypes": ("ProjectionHead", "dino", "number_prototypes"),
+    "exponential_moving_average": ("Optimization", "exponential_moving_average", "activated")}
 TASK_SWEPT_SETTINGS = {"classification": CLASSIFICATION_SWEPT_SETTINGS,
                        "sequence_labelling": SEQUENCE_LABELLING_SWEPT_SETTINGS,
                        "object_detection": OBJECT_DETECTION_SWEPT_SETTINGS,
-                       "keypoint_detection": KEYPOINT_DETECTION_SWEPT_SETTINGS}
+                       "keypoint_detection": KEYPOINT_DETECTION_SWEPT_SETTINGS,
+                       "self_supervised": SELF_SUPERVISED_SWEPT_SETTINGS}
 
 # Folder of the hyperparameter experiment of every task, holding a run_<n> or run_<n><letters> folder per launch (the
 # experiment_folder of every launch configuration file): the git-ignored hyperparameter_experiments folder of the
-# repository for the classification, its sequence_labelling, object_detection and keypoint_detection subfolders for the
-# others
+# repository for the classification, its sequence_labelling, object_detection, keypoint_detection and self_supervised
+# subfolders for the others
 EXPERIMENTS_ROOT_FOLDER = Path(__file__).absolute().parents[2] / "hyperparameter_experiments"
 TASK_EXPERIMENT_FOLDERS = {"classification": EXPERIMENTS_ROOT_FOLDER,
                            "sequence_labelling": EXPERIMENTS_ROOT_FOLDER / "sequence_labelling",
                            "object_detection": EXPERIMENTS_ROOT_FOLDER / "object_detection",
-                           "keypoint_detection": EXPERIMENTS_ROOT_FOLDER / "keypoint_detection"}
+                           "keypoint_detection": EXPERIMENTS_ROOT_FOLDER / "keypoint_detection",
+                           "self_supervised": EXPERIMENTS_ROOT_FOLDER / "self_supervised"}
 
 # Test curve compared between the launches of every task, one of the scalars of Tensorboard/Test: the accuracy for the
 # classification task, the Macro F1 for the sequence labelling task, which weighs the frames of every change as much as
 # the far more frequent frames without change, the mean average precision over the intersection over union
 # thresholds 0.5 to 0.95 (the area under the precision recall curves) for the object detection task, and the same mean
-# average precision over the object keypoint similarity (OKS) thresholds for the keypoint detection task. The metric
-# columns of the results file are named after the metric of every task
+# average precision over the object keypoint similarity (OKS) thresholds for the keypoint detection task, and the
+# accuracy of the k-nearest neighbour classification of the test images for the self-supervised task, which follows a
+# launch while the linear probes of its plan give the score. The metric columns of the results file are named after the
+# metric of every task
 TASK_METRICS = {"classification": "Accuracy", "sequence_labelling": "Macro F1",
-                "object_detection": "mAP@[0.5:0.95]/area", "keypoint_detection": "OKS mAP@[0.5:0.95]/area"}
+                "object_detection": "mAP@[0.5:0.95]/area", "keypoint_detection": "OKS mAP@[0.5:0.95]/area",
+                "self_supervised": "k-NN Accuracy"}
 TASK_METRIC_COLUMNS = {"classification": "accuracy", "sequence_labelling": "macro_f1", "object_detection": "map_50_95",
-                       "keypoint_detection": "oks_map_50_95"}
+                       "keypoint_detection": "oks_map_50_95", "self_supervised": "knn_accuracy"}
 
 # Number of last iterations evaluated in the experiment averaged by the <metric>_last_<n>_mean column unless the
 # command line gives another one, 4 giving the mean of iterations 1250 to 2000 when the launches are evaluated every

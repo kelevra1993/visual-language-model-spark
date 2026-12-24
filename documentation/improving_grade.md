@@ -836,11 +836,11 @@ Before any long run, these points were checked on a small input, on the CPU, on 
 
 So that the comparison says something about the methods and not about their settings, it follows the rules of the [classification benchmark](architecture_benchmarking/experiment_plan.md): two launches per value, and a gap smaller than the gap inside a pair is a tie.
 
-**Dataset**, to be chosen by the user:
+**Dataset**: ImageNet-100, chosen by the user on 2026-12-24 and written the same day. The launches, their settings and their scores are in the [self-supervised experiment plan](architecture_benchmarking/self_supervised_experiment_plan.md), which replaces the outline below where they differ. The datasets considered were:
 
 | Dataset | Training images | Iterations per epoch, batch 256 | What it tells |
 |---|---|---|---|
-| **ImageNet-100 (recommended first)** | About 127,000, 100 classes of the ImageNet-1k on disk | 494 | Real images at a tenth of the cost of ImageNet-1k. Published linear probes of a ResNet-50: 83.93 % for LeJEPA (400 epochs, Table 4), 73.26 % for CNN-JEPA and 79.02 % for BYOL (CNN-JEPA, Table I). Needs a new manifest, written outside the ImageNet folders |
+| **ImageNet-100 (chosen)** | 125,689, 100 classes of the ImageNet-1k on disk | 491 | Real images at a tenth of the cost of ImageNet-1k. Published linear probes of a ResNet-50: 83.93 % for LeJEPA (400 epochs, Table 4), 73.26 % for CNN-JEPA and 79.02 % for BYOL (CNN-JEPA, Table I). Its manifests are in `imagenet-100`, outside the ImageNet folders |
 | ImageNet-1k | 1,271,167 | 4,965 | The dataset of most published numbers |
 | A dataset of your own domain | | | What counts in the end. On Galaxy10 (11,000 images), the paper gives 75.95 % for a frozen ResNet-18 trained with LeJEPA and 71.38 % for the frozen DINOv3 ViT-S/16 |
 | Synthetic shapes | 500,000 | 1,953 | A check of the code only: the short DINO run did not beat the untrained model there |

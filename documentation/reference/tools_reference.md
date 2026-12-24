@@ -155,7 +155,7 @@ Say you collect another experiment, or launches kept elsewhere: the arguments se
 
 | Argument | Meaning |
 |---|---|
-| `--task` | required: `classification`, `sequence_labelling`, `object_detection` or `keypoint_detection`, choosing folder, swept settings and compared curve (`Accuracy`, `Macro F1`, `mAP@[0.5:0.95]/area`, `OKS mAP@[0.5:0.95]/area`) |
+| `--task` | required: `classification`, `sequence_labelling`, `object_detection`, `keypoint_detection` or `self_supervised`, choosing folder, swept settings and compared curve (`Accuracy`, `Macro F1`, `mAP@[0.5:0.95]/area`, `OKS mAP@[0.5:0.95]/area`, `k-NN Accuracy`) |
 | `--experiment_folder` | the folder of the `run_<n>` folders, by default `<repository>/hyperparameter_experiments`, its `<task>/` subfolder for the other tasks |
 | `--number_last_evaluations` | the last evaluations averaged in a second mean column, 4 by default |
 | `--output_path` | `<experiment_folder>/results.csv` by default |

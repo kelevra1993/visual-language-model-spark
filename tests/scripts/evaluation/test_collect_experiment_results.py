@@ -7,7 +7,9 @@ in the configuration. The script prints its help when launched without arguments
 folder, the number of last evaluations and the results file from its command line, the folder of the task and its
 results.csv for those not given, refuses a missing task or an unknown value, and writes the results file its arguments
 name. The keypoint detection experiment reads its swept settings from the keys of the shipped keypoint configuration
-and writes the OKS mAP@[0.5:0.95] of the trained and averaged weights of every launch.
+and writes the OKS mAP@[0.5:0.95] of the trained and averaged weights of every launch, and the comparison of the
+self-supervised methods reads its own from the shipped self-supervised configuration and writes the k-NN accuracy of
+the launches of each method apart.
 """
 
 import csv
@@ -33,6 +35,11 @@ COLLECTION_SCRIPT_ARGUMENTS = ["--task", "--experiment_folder", "--number_last_e
 # Shipped keypoint detection configuration, the starting point of the launch files of the keypoint detection experiment
 KEYPOINT_CONFIGURATION_PATH = (Path(collect_experiment_results.__file__).absolute().parents[2] / "vision_training"
                                / "configurations" / "keypoint_detection" / "configuration_synthetic_shapes.yaml")
+
+# Shipped self-supervised configuration, the starting point of the launch files comparing the self-supervised methods
+SELF_SUPERVISED_CONFIGURATION_PATH = (Path(collect_experiment_results.__file__).absolute().parents[2]
+                                      / "vision_training" / "configurations" / "self_supervised"
+                                      / "configuration_example.yaml")
 
 # Swept settings of the fake experiment: a scalar one, the convolutions of the mask heads and the skips of their
 # finer inputs, both lists, and the averaged weights flag every experiment reads
@@ -307,3 +314,58 @@ def test_collection_script_writes_the_keypoint_launches(tmp_path: Path, monkeypa
         "0.500000", "0.600000", "0.550000", "0.600000", "0.700000", "0.650000", "0.700000", "0.700000", "0.800000",
         "0.800000"]
     assert [row["learning_rate"] for row in written_rows] == ["0.001"] * 6 + ["0.002"] * 4
+
+
+def test_collection_script_writes_the_launches_of_each_self_supervised_method(tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the collection script given the self-supervised task finds every swept setting in the shipped
+    self-supervised configuration, reads the k-NN accuracy of the trained and averaged weights of every launch, and
+    groups the two launches of DINO apart from the two launches of LeJEPA, whose other settings are the same, each
+    method getting its mean rows in the knn_accuracy columns.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory, holding the experiment and the results file.
+        monkeypatch (pytest.MonkeyPatch): Sets the command line of the script.
+    """
+    # Two launches per method, each with the shipped configuration and its method, a test curve of its trained weights
+    # and one of its averaged weights, 0.1 above
+    experiment_folder = tmp_path / "experiment"
+    shipped_configuration = yaml.safe_load(stream=SELF_SUPERVISED_CONFIGURATION_PATH.read_text(encoding="utf-8"))
+    for launch_name, method, value in [("run_1", "dino", 0.3), ("run_2", "lejepa", 0.5), ("run_3", "dino", 0.4),
+                                       ("run_4", "lejepa", 0.6)]:
+        run_folder = experiment_folder / launch_name / f"SSL_{launch_name}"
+        run_folder.mkdir(parents=True)
+        configuration = {**shipped_configuration,
+                         "ExperimentConfiguration": {**shipped_configuration["ExperimentConfiguration"],
+                                                     "number_iterations": 1000},
+                         "ProjectionHead": {**shipped_configuration["ProjectionHead"], "method": method}}
+        (run_folder / "training_configuration.yaml").write_text(data=yaml.safe_dump(data=configuration),
+                                                                encoding="utf-8")
+        for test_folder_name, folder_value in [(TEST_FOLDERS["trained"], value), (TEST_FOLDERS["ema"], value + 0.1)]:
+            writer = SummaryWriter(log_dir=str(run_folder / "Tensorboard" / test_folder_name))
+            writer.add_scalar(tag=TASK_METRICS["self_supervised"], scalar_value=folder_value, global_step=1000)
+            writer.close()
+
+    # The script run as a module would run it, on the comparison of the self-supervised methods
+    output_path = tmp_path / "self_supervised_results.csv"
+    monkeypatch.setattr(target=sys, name="argv", value=[
+        collect_experiment_results.__file__, "--task", "self_supervised", "--experiment_folder",
+        str(experiment_folder), "--output_path", str(output_path)])
+    runpy.run_path(path_name=collect_experiment_results.__file__, run_name="__main__")
+
+    # The launches of one method share a mean row, the trained and averaged weights apart
+    with output_path.open(encoding="utf-8", newline="") as results_file:
+        written_rows = list(csv.DictReader(f=results_file))
+    assert [(row["launch"], row["evaluated_weights"], row["method"]) for row in written_rows] == [
+        ("run_1", "trained", "dino"), ("run_3", "trained", "dino"), ("mean", "trained", "dino"),
+        ("run_1", "ema", "dino"), ("run_3", "ema", "dino"), ("mean", "ema", "dino"),
+        ("run_2", "trained", "lejepa"), ("run_4", "trained", "lejepa"), ("mean", "trained", "lejepa"),
+        ("run_2", "ema", "lejepa"), ("run_4", "ema", "lejepa"), ("mean", "ema", "lejepa")]
+    assert [row["knn_accuracy_1000"] for row in written_rows] == [
+        "0.300000", "0.400000", "0.350000", "0.400000", "0.500000", "0.450000", "0.500000", "0.600000", "0.550000",
+        "0.600000", "0.700000", "0.650000"]
+    lejepa_settings, dino_settings = (shipped_configuration["ProjectionHead"][method] for method in ["lejepa", "dino"])
+    assert {row["regularization_weight"] for row in written_rows} == {str(lejepa_settings["regularization_weight"])}
+    assert {row["number_prototypes"] for row in written_rows} == {str(dino_settings["number_prototypes"])}
+
