@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-24):** the plan, the dataset and the launch files of stage 0 are written, and the backbone is chosen. Nothing is launched: the launches wait for room on the GPU and for the user's word
+- **Status (2026-12-25):** stage 0 is started with DINO alone: `run_1` is running. The other launches wait for its result and for the user's word
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -95,7 +95,7 @@ So that the linear probe has room to separate 100 classes, the comparison trains
 - **Why this one:** the linear probe reads the representation only. With 64 values for 100 classes, the first backbone may hide a gap between the methods that a wider one shows. The chosen one gives 256 values and keeps its first blocks light, at 32 channels.
 - **Heads:** with the chosen backbone, the two heads of DINO hold 6.30 M parameters each and the head of LeJEPA 4.99 M. They are dropped after the training.
 - **Published numbers:** the papers train a ResNet-50 with a representation of 2,048 values for 400 passes (83.93 % for LeJEPA, Table 4 of its paper). They are not a target for these backbones.
-- **Memory and speed:** not measured, the GPU being busy. Stage 0 starts with `diagnosis_modes.benchmark_speed` on both methods. That mode has not been run on a self-supervised file yet; if it fails, the console throughput of the first launch gives the time.
+- **Memory and speed of DINO, measured on 2026-12-25:** 51.2 GiB at the batch of 256 and 42 images per second alone on the GPU, so 10,000 iterations take about 17 hours, evaluations left out. LeJEPA is not measured yet.
 
 ## Starting Values
 
@@ -120,9 +120,9 @@ To see the order and the reason of every stage at once, the table lists them. Ea
 
 | Stage | Short name | What runs, and what it gives |
 |---|---|---|
-| 0 | Speed, memory and reference | `diagnosis_modes.benchmark_speed` on `run-1.yaml` and `run-2.yaml`, without training, then the four launches of the starting values. It gives the time and the memory of a launch of each method, whether two fit at once with 25 GB left, the gap between two launches of the same settings and the first probe scores. The number of iterations of stage 2 is set from its speed. |
+| 0 | Speed, memory and reference | The four launches of the starting values, `run_1` (DINO) first and alone, their console giving the speed. It gives the time and the memory of a launch of each method, whether two fit at once with 25 GB left, the gap between two launches of the same settings and the first probe scores. The number of iterations of stage 2 is set from its speed. |
 | 1 | Settings of each method | The learning rate first: 5e-4 against 2.5e-4 and 1e-3. Then the setting of each method: `regularization_weight` 0.05 against 0.02 and 0.1 for LeJEPA, `number_prototypes` 4,096 against 1,024 and 16,384 for DINO. 4 challenger pairs per method, 16 launches of 10,000 iterations. Each method keeps its best values. |
-| 2 | Long runs | 2 launches per method with its best values, at about 100 passes (49,100 iterations) unless stage 0 shows that it takes too long. One supervised classification run of the same backbone, from random weights, gives the accuracy that labels reach. This stage is the comparison itself. |
+| 2 | Long runs | 2 launches per method with its best values, on 300 classes of ImageNet-1k instead of 100 (about 381,000 images, the 100 classes of ImageNet-100 among them, so that the probes stay the same), chosen by the user on 2026-12-25. 49,100 iterations are about 33 passes, unless stage 0 shows that it takes too long. The dataset is written before this stage. One supervised classification run of the same backbone, from random weights, gives the accuracy that labels reach. This stage is the comparison itself. |
 | 3 | Transfer | From the backbone of every long run and from random weights: the trainings with 1 % and 10 % of the labels, then one dense task. It shows what the pre-training is for. |
 
 After stage 3, the method that wins becomes the one to train on a larger dataset. I-JEPA is only planned if LeJEPA wins on the whole images and loses on the dense task ([improving_grade.md, section 7](../improving_grade.md#i-jepa-as-a-second-step)).
@@ -170,7 +170,7 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
-| `run_1` | 0, DINO A | `run-1.yaml` | not yet | |
+| `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Running, sharing the GPU with another training for its first minutes |
 | `run_2` | 0, LeJEPA A | `run-2.yaml` | not yet | |
 | `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
 | `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
