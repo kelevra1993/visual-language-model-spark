@@ -80,13 +80,13 @@ scenes:
       - {type: arrow, points: [[1340, 190], [1450, 300]], colour: dim, appear: 1}
       - {type: arrow, points: [[1340, 530], [1450, 420]], colour: dim, appear: 1}
       - {type: box, box: [1400, 300, 1740, 420], text: "cross entropy:\nthe student learns\nthe targets", font: diagram_small, outline: yellow, appear: 1, highlight: [1]}
-      - {type: text, position: [510, 650], text: "scored as Test_EMA, loaded first by Backbone.pretrained", font: diagram_tiny, colour: violet, appear: 3}
+      - {type: text, position: [510, 650], text: "scored as Test_EMA, loaded by Backbone.pretrained\nwhen the new run keeps a moving average too", font: diagram_tiny, colour: violet, appear: 3}
       - {type: text, position: [1010, 20], text: "no negatives: no image is pushed\naway from another", font: diagram_small, colour: dim, appear: 4}
     narration:
       - "Suppose a batch holds two images of the same star: a contrastive method, which pulls the views of an image together and pushes every other image of the batch away, would push these two stars apart."
       - "DINO pushes no image away from another. Two networks of the same architecture see views of one image, and the student is trained to give the scores the teacher gives."
       - "The teacher receives no gradient: its weights are the moving average of those of the student, with a decay of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Optimization.exponential_moving_average.decay}} in the launch file."
-      - "That average is the model the run keeps: the evaluation scores it as Test EMA next to the student, and another task starting from the run loads it first."
+      - "That average is the model the run keeps: the evaluation scores it as Test EMA next to the student, and another task starting from the run loads it when it keeps a moving average too."
       - "Without negatives, what keeps both networks from giving the same answer for every image is the way the targets are built, the last topic of this chapter."
 
   - kind: yaml
@@ -193,7 +193,7 @@ scenes:
       - {match: "local_views.flatten", sentences: [3]}
       - {match: "number_local_views\"\\] > 0", sentences: [4]}
     narration:
-      - "Still on the views: draw dino views calls create views, the function of the first chapter, for the two global views."
+      - "Still on the views: draw views calls create views, the function of the first chapter, for the two global views."
       - "Both global views are joined into one batch, {{self_supervised.dino.global_views_per_batch}} views for the {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} images of a batch."
       - "Create local views draws the local views with the same augmentation types, each resized to the local view size."
       - "Flattened, they make a second batch of {{self_supervised.dino.local_views_per_batch:,}} small images: the backbone runs once per size, its attention blocks and its pooling accepting any map."

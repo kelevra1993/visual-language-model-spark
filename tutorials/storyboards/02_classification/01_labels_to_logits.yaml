@@ -28,6 +28,7 @@ references:
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "documentation/task workflows/classification_workflow.md"
   - "documentation/architecture_benchmarking/experiment_plan.md"
+  - "documentation/reference/training_reference.md"
   - "documentation/suggestions.md"
 scenes:
   - kind: title_card
@@ -360,16 +361,20 @@ scenes:
       - {type: box, box: [1338, 170, 1740, 290], text: "classification loss\nand batch accuracy:\nlabelled images only", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
       - {type: arrow, points: [[1260, 390], [1330, 390]], appear: 3}
       - {type: box, box: [1338, 330, 1740, 450], text: "distillation loss: every image\nunlabelled_images_only:\nthe images without labels", font: diagram_small, outline: yellow, appear: 3, highlight: [3, 4]}
-      - {type: box, box: [20, 500, 1740, 600], text: "TensorBoard: Loss/Distillation · Teacher Agreement, the images whose most probable class is the one of the teacher\nvalidation and test batches: labelled images only", font: diagram_small, outline: violet, appear: 5, highlight: [5]}
-      - {type: box, box: [20, 630, 1740, 710], text: "the defaults are usual starting points, not values tuned on this repository", font: diagram_small, outline: red, appear: 6, highlight: [6]}
+      # The comparison of "Teacher On Every Image" of documentation/reference/training_reference.md: the same small
+      # student without teacher, with a teacher on every image and with a teacher on the images without labels only
+      - {type: box, box: [20, 474, 1740, 536], text: "keep unlabelled_images_only False: measured on one small student, the teacher on every image did best", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
+      - {type: box, box: [20, 552, 1740, 646], text: "TensorBoard: Loss/Distillation · Teacher Agreement, the images whose most probable class is the one of the teacher\nvalidation and test batches: labelled images only", font: diagram_small, outline: violet, appear: 6, highlight: [6]}
+      - {type: box, box: [20, 662, 1740, 724], text: "temperature, weight, unlabelled images per batch: usual starting points, not values tuned on this repository", font: diagram_small, outline: red, appear: 7, highlight: [7]}
     narration:
       - "The weight splits the total loss: one minus the weight times the classification loss of the labelled images, plus the weight times the distillation loss, at {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.weight}} in this file."
       - "With an unlabelled data folder, which is optional, every training batch gets {{config:vision_training/configurations/classification/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size:words}} images without labels, added before the augmentation, so that the teacher labels them as the student sees them."
       - "A labelled mask tells them apart: the classification loss and the batch accuracy count the labelled images alone."
       - "By default, the teacher classifies every image of a training batch, labelled or not, so a run without unlabelled folder still learns from it."
       - "With unlabelled images only set to true, the teacher classifies the images without labels alone, which needs the folder, the labelled images learning from their labels only, and the run name section becomes KD-U."
+      - "Keep this setting at false: the same small student did better with the teacher on every image than with the teacher on the images without labels only, and better than without any teacher."
       - "TensorBoard tracks the distillation loss in its Loss section and the teacher agreement, the share of images whose most probable class is the one of the teacher; the validation batches never hold unlabelled images."
-      - "No tutorial run measures this feature: its defaults are usual starting points, not values tuned on this repository."
+      - "The temperature, the weight and the number of unlabelled images per batch are usual starting points, not values tuned on this repository."
 
   - kind: image
     title: "Batch accuracy and the learning rate"
@@ -410,5 +415,5 @@ scenes:
       - "Flatten keeps all {{classification.head.input_features:,}} values of the last map, so the first layer holds {{classification.head.first_linear_share:percent}} of the parameters, and the head only transfers to a run of the same image size."
       - "Balanced weights scale the whole smoothed loss of every image by the inverse frequency of its true class, so they combine with label smoothing; in the multi label mode they weigh the positive targets."
       - "Decorrelation gives no run name token, so it can be turned on when a run resumes; batch noise alone never lets the term vanish, so aim its weight at about a tenth of the classification loss."
-      - "Distillation lets a frozen teacher run of the same classes teach a smaller student, through its probabilities softened by the temperature, on every image or on the images without labels only, the weight splitting the loss."
+      - "Distillation lets a frozen teacher run of the same classes teach a smaller student, through its probabilities softened by the temperature, best on every image rather than on the images without labels only, the weight splitting the loss."
       - "The next chapter judges this classifier: its evaluation files, its confusions, its thresholds, the measured effects of the head settings, its pitfalls and its export."

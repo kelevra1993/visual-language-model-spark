@@ -203,7 +203,7 @@ scenes:
       - "Then both move on a cosine over {{constant:vision_training/trainers/dino_schedules.py#GRAM_WEIGHT_RAMP_ITERATIONS:,}} iterations, a constant of dino schedules: the Gram weight rises to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.gram_anchoring.weight}}, passing {{self_supervised.dino.gram.half_gram_weight}} half-way, and the multiplier of the local views falls to {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.gram_anchoring.local_loss_weight}}."
       - "With {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.number_local_views:words}} local views, the DINO local loss ends at {{self_supervised.dino.gram.final_local_loss_weight:.2f}} in the total loss instead of {{self_supervised.dino.weights.dino_local_loss:.2f}}."
       - "Before the start, the Gram loss is already tracked once the key is activated: it is measured against the teacher of the same step, without gradient."
-      - "At the first iteration of the anchoring, its curve restarts from a higher value, the Gram teacher no longer following the student. That closes the key."
+      - "After the start, it is measured against the Gram teacher, which no longer follows the student, so its curve may rise while the student moves on. That closes the key."
 
   - kind: html
     page: diagram

@@ -61,7 +61,7 @@ scenes:
     literal_numbers: [two]
     narration:
       - "The evaluation pastes every mask into the image at its box by bilinear sampling at the pixel centers, written with separable tent weights, one matrix for the rows and one for the columns of every box."
-      - "Two batched matrix products then paste all the masks of an image at once on the device, and the pixels from the mask threshold of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.inference.mask_threshold}} belong to the object."
+      - "Two batched matrix products then paste many masks at once on the device, and the pixels from the mask threshold of {{config:vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml#MaskHead.inference.mask_threshold}} belong to the object."
 
   - kind: image
     title: "Pasted masks against the ground truth"

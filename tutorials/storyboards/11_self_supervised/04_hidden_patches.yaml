@@ -134,7 +134,7 @@ scenes:
     narration:
       - "Still on the hidden patches: a position is not hidden in the image. The convolution blocks of the backbone read the whole view."
       - "At the first attention block, block {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Backbone.modules.attention_starting_block:words}} in the launch file, the mask drawn on the final map is enlarged to the map of that block, {{self_supervised.dino.masks.block_grid_size}} positions a side: one hidden position covers {{self_supervised.dino.masks.block_positions_per_token:words}} of its positions."
-      - "There, the hidden positions lose their vector for the mask token, one learned vector of {{self_supervised.dino.mask_token_channels}} values, a parameter of the model trained with the backbone. This is why the launch requires attention blocks."
+      - "There, the hidden positions lose their vector for the mask token, one learned vector of {{self_supervised.dino.mask_token_channels}} values, a parameter of the model trained with the backbone. This is why DINO requires attention blocks."
       - "It also differs from a vision transformer: the convolutions before the mask have already mixed neighbouring pixels, so a hidden position leaks into its neighbours more than a hidden patch does."
       - "The teacher sees the same global views without any mask."
 
@@ -233,7 +233,7 @@ scenes:
       - {match: "if iteration > self.dino_configuration", sentences: [2]}
       - {match: "self.frozen_prototype_weights = \\[parameter.detach|parameter.copy_\\(starting_value\\)", sentences: [3]}
     narration:
-      - "Still on the step: the optimizer step of this task differs from the step of the other tasks in two ways. First, the gradients are clipped to a norm of {{constant:vision_training/trainers/dino_schedules.py#GRADIENT_CLIPPING_NORM}}."
+      - "Still on the step: the optimizer step of DINO differs from the step of the other tasks in two ways. First, the gradients are clipped to a norm of {{constant:vision_training/trainers/dino_schedules.py#GRADIENT_CLIPPING_NORM}}."
       - "The clipping is done per group, {{self_supervised.dino.clipping_group_count:words}} groups: the backbone with its mask token, the DINO head, and the iBOT head. A burst of gradient in one head does not shrink the gradients of the backbone."
       - "Second, the prototypes do not move during the first iterations, {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ProjectionHead.dino.prototype_freeze_iterations:,}} in the launch file: the layers below first learn to place the views among fixed prototypes."
       - "Their starting values are copied once and put back after every step. The official code sets the learning rate of that layer to zero instead; here the optimizer is left as it is."
@@ -303,7 +303,7 @@ scenes:
     narration:
       - "Still on reading a run: the losses of a self-supervised run do not say whether the features are good."
       - "The evaluation does, and it is the one of chapter two: the nearest neighbour accuracy and the effective rank, on the backbone alone."
-      - "It scores the student as Test and the teacher as Test EMA. The teacher is the model another task loads first, so Test EMA is the curve to follow."
+      - "It scores the student as Test and the teacher as Test EMA. The teacher is the model another task loads when it keeps a moving average too, so Test EMA is the curve to follow."
       - "One caution on what has been measured so far: the method was verified on short CPU runs with small images."
       - "Their losses fell, but their nearest neighbour accuracy stayed at the level of an untrained model, the data set of these runs being too small to tell."
       - "So falling losses tell you the method trains, nothing more: a run of a real size on the GPU has not been made yet, and its curves will join this series once it exists. That closes the last topic."

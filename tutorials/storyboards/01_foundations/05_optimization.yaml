@@ -69,7 +69,7 @@ scenes:
       - {type: box, box: [20, 200, 300, 320], text: "loss of the\ntraining batch", font: diagram_small}
       - {type: arrow, points: [[308, 260], [352, 260]]}
       - {type: box, box: [360, 200, 640, 320], text: "backward:\nthe gradients", font: diagram_small, highlight: [0]}
-      - {type: text, position: [500, 340], text: "used as they are,\nnever clipped", font: diagram_small, colour: dim, anchor: ma, align: center, appear: 0}
+      - {type: text, position: [500, 340], text: "used as they are,\nclipped by DINO only", font: diagram_small, colour: dim, anchor: ma, align: center, appear: 0}
       - {type: arrow, points: [[648, 260], [692, 260]], appear: 1}
       - {type: box, box: [700, 200, 1020, 320], text: "learning rate\n× schedule factor", font: diagram_small, outline: blue, appear: 1, highlight: [1]}
       - {type: arrow, points: [[860, 328], [660, 452]], appear: 1}
@@ -83,7 +83,7 @@ scenes:
       - {type: text, position: [1580, 340], text: "when activated", font: diagram_small, colour: dim, anchor: ma, appear: 2}
       - {type: text, position: [880, 670], text: "TensorBoard: Learning Rate, at every iteration", font: diagram_small, colour: dim, anchor: mm, appear: 2}
     narration:
-      - "After the backward pass of every training batch, the step uses the gradients as they are, never clipped."
+      - "After the backward pass of every training batch, the step uses the gradients as they are; only the DINO method of the self-supervised task clips them first."
       - "Then every parameter group gets its learning rate of the moment: the learning rate of the run times the factor of the schedule, and the weights loaded from another run also times their multiplier."
       - "The optimizer takes its step, the moving average of the weights follows it when it is on, and TensorBoard records the learning rate at every iteration."
 

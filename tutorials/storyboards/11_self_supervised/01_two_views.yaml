@@ -240,12 +240,12 @@ scenes:
           - {match: "data_augmentation.activated' must|of every image, which", sentences: [1]}
           - {match: "random_crop.probability' must|the random resized crop is drawn", sentences: [1]}
           - {match: "number_neighbours' must", sentences: [2]}
-          - {match: "batch_size' must|the teacher and the KoLeo loss", sentences: [2]}
+          - {match: "batch_size' must|compare the images of a batch", sentences: [2]}
       - {type: text, position: [880, 640], text: "checked the same way: the layers of the heads, the reference images, what the method requires", font: diagram_small, colour: dim, anchor: mm, appear: 3, highlight: [3]}
     narration:
       - "Last topic, the launch: the self-supervised checks run after the common ones, and every mistake is listed before the run stops: here the launch file, given {{self_supervised.checks.error_count:words}} mistakes."
       - "The augmentation must be on, since its types draw the views, and the random crop must be drawn for every view."
-      - "The evaluation needs at least one neighbour, and a batch at least two images, the targets of the teacher comparing the images of a batch with each other."
+      - "The evaluation needs at least one neighbour, and a batch at least two images, the losses comparing the images of a batch with each other."
       - "The layers of the heads and the reference images per class are checked the same way, and so is what the method requires from the backbone and the optimizer, in the third chapter."
 
   - kind: html
@@ -265,12 +265,12 @@ scenes:
       - {type: arrow, points: [[90, 85], [200, 245]], colour: dim}
       - {type: arrow, points: [[700, 155], [760, 245]], colour: dim, appear: 1}
       - {type: arrow, points: [[1060, 155], [1330, 245]], colour: dim, appear: 1}
-      - {type: box, box: [130, 520, 1630, 700], text: "No token: the views, the batch size, the learning rate, the Gram anchoring\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
+      - {type: box, box: [130, 520, 1630, 700], text: "No token: the augmentations of the views, the batch size, the learning rate, the Gram anchoring\na run with stronger views or larger batches resumes the folder of the previous one\nrun_name_suffix: \"v1\"  →  <run name>_v1", font: diagram_text, outline: yellow, appear: 3, highlight: [3]}
     narration:
       - "Still on the launch: the run name starts with SSL, followed by the input and backbone tokens of every task; it has no class count, since the training reads no label."
       - "The heads give P with the pooling and the layer sizes, followed by PLN when their hidden layers are layer normalized; the method gives DINO, then K with its prototypes and L with its local views and their size."
       - "The optimizer section closes the name, as in every task."
-      - "Say you relaunch with stronger views or larger batches: the views, the batch size, the learning rate and the Gram anchoring leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set. That closes the last topic."
+      - "Say you relaunch with stronger views or larger batches: the augmentations of the views, the batch size, the learning rate and the Gram anchoring leave no token, so the run resumes the folder of the previous one, unless a run name suffix is set. That closes the last topic."
 
   - kind: summary
     title: "Recap"
@@ -283,7 +283,7 @@ scenes:
       - {text: "No run of a real size yet: figures from the code and the launch file", sentences: [3]}
       - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}}", sentences: [4]}
       - {text: "Solarize and black-out on the second global view only", sentences: [5]}
-      - {text: "No token for the views, batch or learning rate: set run_name_suffix", sentences: [6]}
+      - {text: "No token for the augmentations, batch or learning rate: set run_name_suffix", sentences: [6]}
     narration:
       - "To recap: the task pre-trains the backbone on images without labels, and another task starts from it through the pre-trained settings of its backbone section."
       - "The labels only serve the nearest neighbour evaluation; an image without a mapped category gets the ignored label and is trained on like the others."
@@ -291,5 +291,5 @@ scenes:
       - "No run of a real size exists yet for the task, so the figures of this series come from the code and from the launch file."
       - "The data augmentation section draws the views and must be on, and the random crop is activated at a probability of one, since it cuts every view inside the window of its image."
       - "Solarization and black-out are drawn for the second global view only, so that the two global views of an image never share them."
-      - "The views, the batch size and the learning rate leave no run name token, so a relaunch with stronger views resumes the previous folder unless a run name suffix is set."
+      - "The augmentations of the views, the batch size and the learning rate leave no run name token, so a relaunch with stronger views resumes the previous folder unless a run name suffix is set."
       - "The next chapter judges a checkpoint without a classifier, then exports and transfers its backbone."
