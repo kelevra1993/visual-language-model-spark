@@ -680,7 +680,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "0"
     title: Reference
-    plan_lines: "97-117"
+    plan_lines: "98-118"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -693,7 +693,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "1"
     title: Learning Rate
-    plan_lines: "135-150"
+    plan_lines: "136-151"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -703,3 +703,18 @@ comparisons:
     kept: "1e-3"
     verdict: "1e-3 kept: 92.08 % (91.91 %, 92.26 %) at 10,000 against 92.00 % for 2e-3 (92.41 %, 91.58 %), a tie inside its launch gap of 0.83 points, and 91.22 % for 5e-4 (91.01 %, 91.44 %), which loses 0.86 points."
     notes: "run_1, run_2 (stage 0) are reused without training. 4e-3 and 1e-4, the outer values of the stage, were not trained."
+
+  - experiment: keypoint_detection
+    results_file: keypoint_detection_results.csv
+    stage: "2"
+    title: Heatmap Sigma
+    plan_lines: "153-175"
+    last_iteration: 10000
+    compared_weights: ema
+    arms:
+      - {label: "2 cells", launches: [run_1, run_2], reference: true, trained_as_averaged: false}
+      - {label: "1.5 cells", launches: [run_7, run_8], reference: false, trained_as_averaged: false}
+      - {label: "3 cells", launches: [run_9, run_10], reference: false, trained_as_averaged: false}
+    kept: "2 cells"
+    verdict: "2 cells kept: 92.08 % (91.91 %, 92.26 %) at 10,000 against 92.21 % for 1.5 cells (92.19 %, 92.23 %), a tie inside the launch gap of 0.35 points, and 91.56 % for 3 cells (91.80 %, 91.32 %), which loses 0.53 points."
+    notes: "run_1, run_2 (stage 0) are reused without training. 1.5 cells gains 1.49 points of mAP@0.95 and 1.49 points on the objects under 1/16 of the image side."

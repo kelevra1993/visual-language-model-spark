@@ -16,6 +16,7 @@
   - [Stage 0: Reference](#stage-0-reference)
   - [Stage 0b: Grouping Thresholds (evaluation only)](#stage-0b-grouping-thresholds-evaluation-only)
   - [Stage 1: Learning Rate](#stage-1-learning-rate)
+  - [Stage 2: Heatmap Sigma](#stage-2-heatmap-sigma)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -149,6 +150,30 @@ To see whether 1e-3 suits the batch of 64, the two nearest values were trained i
 
 ![Keypoint detection, stage 1: Learning Rate](figures/keypoint_detection/stage_1_learning_rate.png)
 
+### Stage 2: Heatmap Sigma
+
+Whether a sharper or a wider spot on each keypoint trains better was measured with 1.5 and 3 cells against the 2 cells of the reference. The stage ended on 2026-12-25 at 11:36:
+
+| `heatmap_sigma` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 2 cells | Trained weights |
+|---|---|---|---|---|---|
+| 1.5 cells | `run_7`, `run_8` | 92.19 %, 92.23 % | 92.21 % | +0.13 points | 91.10 % |
+| **2 cells** (kept) | `run_1`, `run_2` | 91.91 %, 92.26 % | **92.08 %** | | 90.82 % |
+| 3 cells | `run_9`, `run_10` | 91.80 %, 91.32 % | 91.56 % | -0.53 points | 90.01 % |
+
+The other Test_EMA scores of the pairs at 10,000 show where the sigma acts, on the strictest matches and on the smallest objects:
+
+| `heatmap_sigma` | mAP@0.75 | mAP@0.95 | mAP@[0.5:0.95], objects under 1/16 of the image side | mAP@[0.5:0.95], objects of half the image side and above | Mean keypoint error |
+|---|---|---|---|---|---|
+| 1.5 cells | 91.91 % | 80.59 % | 92.12 % | 77.28 % | 2.65 pixels |
+| 2 cells | 92.11 % | 79.10 % | 90.63 % | 77.19 % | 2.62 pixels |
+| 3 cells | 91.96 % | 76.28 % | 88.16 % | 77.99 % | 2.66 pixels |
+
+- **3 cells loses:** its gap is a little over the 0.48 points between its two launches, and its pair is behind at every evaluation.
+- **1.5 cells ties:** its gap is inside the 0.35 points between the two launches of the reference, so the earlier value stays.
+- **1.5 cells is more precise:** it gains 1.49 points of mAP@0.95 and 1.49 points on the smallest objects, more than the gaps between launches (at most 0.32 and 0.98 points). It is the value to take when these matter most.
+
+![Keypoint detection, stage 2: Heatmap Sigma](figures/keypoint_detection/stage_2_heatmap_sigma.png)
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -161,10 +186,10 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_4` | 1, 5e-4 B | `run-4.yaml` | 2026-12-23 07:33 | Finished at 15:10 |
 | `run_5` | 1, 2e-3 A | `run-5.yaml` | 2026-12-23 15:11 | Finished at 22:46 |
 | `run_6` | 1, 2e-3 B | `run-6.yaml` | 2026-12-23 22:47 | Finished on 2026-12-24 at 06:26 |
-| `run_7` | 2, sigma 1.5 A | `run-7.yaml` | 2026-12-24 06:37 | `run_7` to `run_10` trained one after the other by `launch_stage.sh` |
-| `run_8` | 2, sigma 1.5 B | `run-8.yaml` | not yet | After `run_7` |
-| `run_9` | 2, sigma 3 A | `run-9.yaml` | not yet | After `run_8` |
-| `run_10` | 2, sigma 3 B | `run-10.yaml` | not yet | After `run_9` |
+| `run_7` | 2, sigma 1.5 A | `run-7.yaml` | 2026-12-24 06:37 | `run_7` to `run_10` trained one after the other by `launch_stage.sh`, about 7 h 30 min each and 6 h 36 min for the last; finished at 14:09 |
+| `run_8` | 2, sigma 1.5 B | `run-8.yaml` | 2026-12-24 14:09 | Finished at 21:34 |
+| `run_9` | 2, sigma 3 A | `run-9.yaml` | 2026-12-24 21:35 | Finished on 2026-12-25 at 05:00 |
+| `run_10` | 2, sigma 3 B | `run-10.yaml` | 2026-12-25 05:00 | Finished at 11:36 |
 
 ## Not Planned
 
