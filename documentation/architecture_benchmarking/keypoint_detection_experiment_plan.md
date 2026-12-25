@@ -156,8 +156,8 @@ Whether a sharper or a wider spot on each keypoint trains better was measured wi
 
 | `heatmap_sigma` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 2 cells | Trained weights |
 |---|---|---|---|---|---|
-| 1.5 cells | `run_7`, `run_8` | 92.19 %, 92.23 % | 92.21 % | +0.13 points | 91.10 % |
-| **2 cells** (kept) | `run_1`, `run_2` | 91.91 %, 92.26 % | **92.08 %** | | 90.82 % |
+| **1.5 cells** (kept) | `run_7`, `run_8` | 92.19 %, 92.23 % | **92.21 %** | +0.13 points | 91.10 % |
+| 2 cells | `run_1`, `run_2` | 91.91 %, 92.26 % | 92.08 % | | 90.82 % |
 | 3 cells | `run_9`, `run_10` | 91.80 %, 91.32 % | 91.56 % | -0.53 points | 90.01 % |
 
 The other Test_EMA scores of the pairs at 10,000 show where the sigma acts, on the strictest matches and on the smallest objects:
@@ -169,8 +169,9 @@ The other Test_EMA scores of the pairs at 10,000 show where the sigma acts, on t
 | 3 cells | 91.96 % | 76.28 % | 88.16 % | 77.99 % | 2.66 pixels |
 
 - **3 cells loses:** its gap is a little over the 0.48 points between its two launches, and its pair is behind at every evaluation.
-- **1.5 cells ties:** its gap is inside the 0.35 points between the two launches of the reference, so the earlier value stays.
-- **1.5 cells is more precise:** it gains 1.49 points of mAP@0.95 and 1.49 points on the smallest objects, more than the gaps between launches (at most 0.32 and 0.98 points). It is the value to take when these matter most.
+- **1.5 cells ties:** its gap is inside the 0.35 points between the two launches of the reference, so the tie rule alone would keep 2 cells.
+- **1.5 cells is more precise:** it gains 1.49 points of mAP@0.95 and 1.49 points on the smallest objects, more than the gaps between launches (at most 0.32 and 0.98 points).
+- **1.5 cells is kept by the user's choice (2026-12-25):** an exception to the tie rule, for this precision. `run_7` and `run_8` are the reference pair of the following stages.
 
 ![Keypoint detection, stage 2: Heatmap Sigma](figures/keypoint_detection/stage_2_heatmap_sigma.png)
 
