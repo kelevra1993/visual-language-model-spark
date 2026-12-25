@@ -8,7 +8,7 @@ The table below gives the configuration behind each stage.
 
 | Stages | Configuration |
 |---|---|
-| 1 and 2 | `configurations/sequence_labelling/configuration_synthetic_sequences.yaml`: at most 50 frames fed whole, 512 pixel frames, batch size 16, a GRU |
+| 1 and 2 | `vision_training/configurations/sequence_labelling/configuration_synthetic_sequences.yaml`: at most 50 frames fed whole, 512 pixel frames, batch size 16, a GRU |
 | 3, 4 and 5 | the same with 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (intermediate every 3), a summary every 4, a validation batch every 10, 2 workers (every loader now has 1), error images and MLflow on |
 
 After 12 iterations the network predicts mostly `no_change` (first loss near ln 71 = 4.263), so the metrics are poor on purpose. The runs were recorded with `top_k: 2` (`Top-2 Accuracy`); the current code fixes k at 5 (`Top-5 Accuracy`). Console rates are shown as the current code writes them (`27.87 %`, `+14.70 %`); files, TensorBoard and MLflow keep values between 0 and 1.
@@ -84,7 +84,7 @@ uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder <run
 uv run python -m scripts.data.create_sequence_split_subset --source_split_folder="<DATA_ROOT>/sequence_data/synthetic_changing_shapes/test" --output_split_folder="<DATA_ROOT>/sequence_data/synthetic_changing_shapes/test_10000"
 ```
 
-Should you start on sequences of your own, `configuration_example.yaml` holds the settings kept by that plan: learning rate 1e-3, `class_weighting: "balanced"`, a bidirectional LSTM of 2 layers of 256, `flatten` frame pooling, batch normalization. The plan kept 2 layers and `flatten` with a pretrained backbone (1 layer and `max` from scratch); the example leaves it off (`Backbone.pretrained.experiment_folder: null`). Its 384 pixel frames end at 64 x 6 x 6, 2,304 values per frame, for `M2M_IN-KAR-384_SE-RES-BN-B1x16.2x32.2x32.4x64.4x64.4x64-LMP_T50_LSTM2x256-BI_HFLAT.256-CWB_MC71` and 7,486,375 parameters (backbone 512,864, LSTM 6,823,936, head 149,575). The plan trained 256 pixel frames.
+Should you start on sequences of your own, `configuration_example.yaml` holds the settings kept by that plan: learning rate 1e-3, `class_weighting: "balanced"`, a bidirectional LSTM of 2 layers, `flatten` frame pooling, batch normalization. The plan kept 2 layers and `flatten` with a pretrained backbone (1 layer and `max` from scratch); the example leaves it off (`Backbone.pretrained.experiment_folder: null`). Its 384 pixel frames end at 64 x 6 x 6, 2,304 values per frame, for `M2M_IN-KAR-384_SE-RES-BN-B1x16.2x32.2x32.4x64.4x64.4x64-LMP_T50_LSTM2x256-BI_HFLAT.256-CWB_MC71` and 7,486,375 parameters (backbone 512,864, LSTM 6,823,936, head 149,575). Its sizes are larger than those of the plan, which trained 256 pixel frames, LSTM layers of 96 units and a head of `[96, 96]`.
 
 ### Configuration Keys To Know First
 Before editing a configuration, the table below gives the keys that change this task most.
@@ -120,7 +120,7 @@ In case a run looks good or bad for the wrong reason, check these.
 - **`no_change` everywhere keeps a fair frame accuracy.** The former README run (`readme_screenshots`, this configuration, 2000 iterations from scratch, 2026-10-23, October dataset, deleted since) gave Accuracy 46.97 % (the share of `no_change` frames), Balanced Accuracy 1.41 % (1/71), Macro F1 0.90 % and Sequence Exact Match 5.89 % (the 589 sequences without change). Read the balanced accuracy, the macro F1 and the segment metrics. That run has no class weights; in the plan, a launch without them stayed at the macro F1 of an all-`no_change` model for 6000 iterations, so the plan kept `class_weighting: "balanced"`.
 - **Unmapped categories get the label -100.** They are left out of the loss and the metrics, and end a segment. A sequence without one category per frame is refused (Step 2.8). A batch without labelled frame gives a loss of 0; a test sequence without one is left out of `Sequence Exact Match` and of `<S> Test Sequences`.
 - **`class_weighting: "balanced"` weighs a `no_change` frame 0.030** against 1.82 to 1.89 for a change class on the October training split (819,173 of 1,749,690 frames). The loss divides by the weights of the batch, so the weights only act within a batch: a batch of `no_change` frames alone weighs as much as a batch of change frames. With `label_smoothing`, the weight of the true class multiplies the whole smoothed loss of a frame, so the smoothing does not pull frames towards the rare classes.
-- **`test_10000` copies the labels and links the frames** of `synthetic_changing_shapes/test`: generating the dataset again makes its labels name other frames without error. The full 50,000 test sequences took 26 minutes to evaluate at 256 pixels.
+- **`test_10000` copies the labels and links the frames** of `synthetic_changing_shapes/test`: generating the dataset again with another `--seed` makes its labels name other frames without error, and so does any new generation over a dataset older than the seed (2026-12-18), such as the October one. The full 50,000 test sequences took 26 minutes to evaluate at 256 pixels.
 - **No windows.** A sequence over `maximum_sequence_length` is left out, never cut (Step 2.8). A step runs the backbone on up to `batch_size` x `maximum_sequence_length` frames.
 - **The TensorRT FP32 engine misses the tolerance of the export check.** TensorRT runs it with TF32, which moves the probabilities over 50 frames far beyond 1e-4. The check accepts it within 4 times the difference TF32 makes in the eager model ([TensorRT check](../reference/tools_reference.md#tensorrt-check)). The FP16 engine misses the tolerance against the eager FP16 copy too (2.58e-02 against 1e-02): FP16 moves the uncertain probabilities of this model by 1e-02 to 3e-02, in the eager model as in the engine. The check accepts it within 4 times the difference FP16 makes in the eager model.
 
@@ -265,7 +265,7 @@ collate      functools.partial(<function collate_padded_sequences>, members_per_
 data.json    classes[0] = {'class_index': 0, 'class_name': 'no_change', 'category_ids': [1],
                            'frames': {'train': 1609, 'validation': 193, 'test': 231}}
 ```
-This record comes from a dataset generated again with the same settings (3,401 training frames instead of 3,388).
+This record comes from a dataset generated again with the same settings (3,401 training frames instead of 3,388), before the generator took a seed: since 2026-12-18 the same `--seed`, task and split sizes write the same files.
 
 ### Step 2.8 — `SequenceDataset.__init__(split_name=...)`
 Sequences are read as in `sequence_classification_workflow.md`, Step 2.9, but every sequence gives `frame_category_ids`. The record keeps the class of each frame, -100 if unmapped. A list of the wrong length raises a `ValueError` listing the first 20 such sequences (`MAXIMUM_LISTED_INVALID_SEQUENCES`, `list_invalid_sequences()`). A sequence over `maximum_sequence_length` is left out with a red warning; `split_name` names the split.
@@ -562,7 +562,7 @@ test_000032,test_000032/000002.png,no_change,no_change,1,0.017983, ...
 ```
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The block of iteration 12, also appended to `Results.txt`:
+The block of iteration 12, also appended to `Results.txt`. The current code opens a block with three rule lines (`BLOCK_RULE_COUNT`), double for the trained weights and dashed for the averaged ones, the header in the last one, and leaves an empty line between the notes (`sequence_classification_workflow.md`, Step 4.13):
 ```text
 Iteration 12 · 60 Test Sequences, 427 Labelled Frames · 2026-10-18 08:48 ───────────────────────────────────────────────
   Accuracy               27.87 %   Balanced Accuracy   0.84 %

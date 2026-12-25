@@ -641,7 +641,7 @@ class_index,class,pixels,iou,dice,boundary_iou,boundary_f1,precision,recall
 ```
 
 ### Step 4.11 — `save_confusion_matrix_table()` + `save_confusion_matrix_image()`
-`confusion_matrix.csv` is the pixel confusion matrix of Step 4.8. With `per_class_report`, the image (`Pixel Confusion Matrix · Iteration N · Mean IoU ... · Pixel Accuracy ...`) shows only the share of every true class (`74.64 %`), counts being too large. `save_score_curve_images()` then draws the curves as for the classification (`classification_workflow.md`, Step 4.15) into `roc_curves.png` and `precision_recall_curves.png`, also logged to TensorBoard (`Test Images/ROC Curves`, `Test Images/Precision Recall Curves`) and MLflow.
+`confusion_matrix.csv` is the pixel confusion matrix of Step 4.8. With `per_class_report`, the image (`Pixel Confusion Matrix · Iteration N · Mean IoU ... · Pixel Accuracy ...`) shows only the share of every true class (`79.41 %` for the background found as background), counts being too large. `save_score_curve_images()` then draws the curves as for the classification (`classification_workflow.md`, Step 4.15) into `roc_curves.png` and `precision_recall_curves.png`, also logged to TensorBoard (`Test Images/ROC Curves`, `Test Images/Precision Recall Curves`) and MLflow.
 
 ### Step 4.12 — the notes and the predicted masks
 The notes name what was scored: the labelled pixel count and the resolution (`network resolution`, `original resolution of the images`, or `images scaled by <scale>, segmented tile by tile`), and the boundary tolerance. With `save_predicted_masks`, the `Predicted_Masks` folder and its image count are added.

@@ -3,7 +3,7 @@
 This document follows one self-supervised run from `main()` to the evaluation of a checkpoint: which function runs when, what it receives and what it returns. The **Call Tree Overview** gives the whole run on one page. Each stage then has one step per function, with a short explanation and a **real** output. The steps shared by every task are explained in `classification_workflow.md`. Here they keep a short note; the steps specific to this task (the global and local views, the hidden patches, the targets of the teacher, the DINO, iBOT and KoLeo losses, the optimizer step, the k-NN evaluation, the effective rank) are explained in full.
 
 The examples come from real runs on the CPU, made on 2026-12-22:
-- **Stages 1 and 2**: `configurations/self_supervised/configuration_synthetic_shapes.yaml` (35 shape classes, 256 pixel images, batch size 128), run folder in a temporary folder.
+- **Stages 1 and 2**: `vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml` (35 shape classes, 256 pixel images, batch size 128), run folder in a temporary folder.
 - **Stages 3, 4 and 5**: the same configuration shortened to 128 pixel images, local views of 64 pixels, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a console summary every 4, a validation batch every 10, no learning rate warm-up, the first 1000 test images, MLflow on, seeded with 0. Stage 5 evaluates on the first 200 test images. After 12 iterations nothing is learned yet, so the metrics are poor on purpose.
 - **Gram anchoring**: a 64 pixel run of 2,000 images, resumed twice ([Gram Anchoring](#gram-anchoring)).
 - **LeJEPA**: a 64 pixel run of 16 images and 6 iterations on the CPU, made on 2026-12-24 ([LeJEPA Runs](#lejepa-runs)).
@@ -12,7 +12,7 @@ The examples come from real runs on the CPU, made on 2026-12-22:
 
 The self-supervised task (`task: "self_supervised"`, run name code `SSL`) trains the backbone without labels, with the method of `ProjectionHead.method`. This document follows a DINO run (`method: "dino"`); what a LeJEPA run changes is in [LeJEPA Runs](#lejepa-runs). Every image gives two global views and `number_local_views` smaller local views, drawn by `Data.data_augmentation` (with the hard-coded `SELF_SUPERVISED_AUGMENTATION_STRENGTHS`). The **teacher**, the moving average of the weights, scores the whole global views against the prototypes of its two heads. The **student**, the trained model, sees the global views with some patches hidden and the local views. It learns to give the scores of the teacher: for the image (the two DINO losses) and for the hidden patches (the iBOT loss). The KoLeo loss spreads the images of a batch apart. The labels are read only by the test evaluation: a k-nearest neighbour classification of the test images among a fixed sample of training images, next to the effective rank that watches the collapse.
 
-Choose it to pre-train the backbone on images too many to label, then load it into any task with `Backbone.pretrained` (the two heads are dropped). Choose CLS when the images are labelled. The task reuses the dataset, loaders and metrics code of CLS. The exported encoder (`image_encoder`) returns L2-normalized representations for similarity searches. The method, its settings and its launch requirements are explained in the [tasks reference](../reference/tasks_reference.md#self-supervised-learning-ssl), its design in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
+Choose it to pre-train the backbone on images too many to label, then load it into any task with `Backbone.pretrained` (the two heads are dropped). The new backbone needs the same `attention_starting_block`, or convolution blocks only: it then takes the convolution blocks of the run. Choose CLS when the images are labelled. The task reuses the dataset, loaders and metrics code of CLS. The exported encoder (`image_encoder`) returns L2-normalized representations for similarity searches. The method, its settings and its launch requirements are explained in the [tasks reference](../reference/tasks_reference.md#self-supervised-learning-ssl), its design in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
 
 ### The Task At A Glance
 
@@ -140,7 +140,7 @@ Suppose a self-supervised run behaves unexpectedly: these behaviours are the fir
 - **Both DINO losses start near ln(`number_prototypes`)**, the loss of a student scoring every prototype equally: 8.32 for 4,096 prototypes. They stay near it during the first hundreds of iterations, then fall ([metrics reference](../reference/metrics_reference.md#dino-losses)).
 - **Early checkpoints sit at chance.** The evaluation uses the running statistics of the batch normalization of the convolution blocks (momentum 0.1, `BATCH_NORMALIZATION_MOMENTUM`), far from the data after a few iterations, so the test representations are closer to each other than in training mode (Step 4.9).
 - **A local view can miss a small object.** Local crops go down to 5 % of the area: on a small shape such a view holds background only, and the loss pulls it towards the image all the same.
-- **Views, batch size, learning rate and Gram anchoring give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set.
+- **The augmentations of the views, the batch size, the learning rate and Gram anchoring give no run name token.** Changing only these resumes the previous folder unless `run_name_suffix` is set. The number and size of the local views have a token (`L8x96`).
 - **The k-NN only predicts the classes of its reference images.** A test class without labelled training image is never right (yellow note). The reference images are encoded again at every evaluation, once for the student and once for the teacher: 1,750 for the 35 classes of the synthetic configuration.
 
 ### Gram Anchoring
@@ -282,7 +282,7 @@ scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]
 
 ## Stage 1 — Entry Point and Configuration Loading
 
-> The examples below are real outputs of the loader on `configurations/self_supervised/configuration_synthetic_shapes.yaml`.
+> The examples below are real outputs of the loader on `vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml`.
 
 ### Step 1.1 — `main()`
 The entry point of every task (`classification_workflow.md`, Step 1.1). `parse_configuration_path()` reads `--configuration_path`. `main()` loads the file, looks up the trainer of `ExperimentConfiguration.task` and starts its loop. Loading and construction run inside `read_manifests_once()` (`vision_training/data/manifest_cache.py`), so every `labels.json` is parsed once per launch.
@@ -293,7 +293,7 @@ python -m vision_training.main --configuration_path vision_training/configuratio
 ```
 
 ### Step 1.2 — `load_experiment_configuration()`
-It splits the YAML into the experiment and model dictionaries and converts the types (`1e10` is read as a string). It adds `tracking_root`, `run_name` (None, built in Step 2.4) and `standalone_evaluation_folder` (None for a training, Step 5.2). It adds `label_mode` and `label_dictionary` to `Data` (Step 1.4) and runs the checks (Step 1.5). The task has one section of its own, `ProjectionHead`, holding the two heads and the `dino` block.
+It splits the YAML into the experiment and model dictionaries and converts the types (`1e10` is read as a string). It adds `tracking_root`, `run_name` (None, built in Step 2.4) and `standalone_evaluation_folder` (None for a training, Step 5.2). It adds `label_mode` and `label_dictionary` to `Data` (Step 1.4) and runs the checks (Step 1.5). The task has one section of its own, `ProjectionHead`, holding the layers of the heads, the `method` and one block per method, `dino` and `lejepa`.
 
 **Example: the sections and the converted values**
 ```text
@@ -303,11 +303,13 @@ model keys:             ['Optimization', 'Data', 'Backbone', 'ProjectionHead']
 task:                   'self_supervised'
 learning_rate: 0.0005   batch_size: 128   information_dump: 10   weight_saving_iterations: 250
 ProjectionHead:         {'global_pooling': 'average', 'fully_connected': [1024, 1024, 256], 'fully_connected_normalization': 'none',
+                         'method': 'dino',
                          'dino': {'number_prototypes': 4096, 'number_local_views': 8, 'local_view_size': 96,
                                   'teacher_temperature_warmup_iterations': 30000, 'prototype_freeze_iterations': 1000,
                                   'gram_anchoring': {'activated': False, 'start_iteration': 100000, 'teacher_iteration': None,
                                                      'weight': 2.0, 'local_loss_weight': 0.5, 'update_interval': 10000,
-                                                     'maximum_updates': 3, 'teacher_resolution_factor': 1}}}
+                                                     'maximum_updates': 3, 'teacher_resolution_factor': 1}},
+                         'lejepa': {'regularization_weight': 0.05, 'number_local_views': 8, 'local_view_size': 96}}
 ```
 
 ### Step 1.3 — `load_configuration()`
@@ -333,7 +335,7 @@ The common checks run first, then `check_self_supervised_configuration()` (`visi
 | Part | Checks |
 |---|---|
 | data | `check_self_supervised_data_configuration()`: `multi_class` label mode, classes 0 to K-1; `Data.data_augmentation.activated` True (its types draw the views); `random_crop` activated, at probability 1.0; no sequence settings (`check_image_task_sequence_settings()`) |
-| heads | `check_projection_head_configuration()`: pooling `"average"` or `"max"`, layers (positive integers, bottleneck size last), normalization `"layer"` or `"none"` (`"none"` with the bottleneck layer only), at least 2 prototypes, a positive `local_view_size`, and `number_local_views`, `teacher_temperature_warmup_iterations` and `prototype_freeze_iterations` at 0 or more |
+| heads | `check_projection_head_configuration()`: pooling `"average"` or `"max"`, layers (positive integers, bottleneck size last), normalization `"layer"` or `"none"`, or `"batch"` with LeJEPA (`"none"` with the bottleneck layer only). Both blocks are checked whatever the method: `lejepa.regularization_weight` between 0 and 1, at least 2 prototypes, a positive `local_view_size` and `number_local_views` at 0 or more in each block, `teacher_temperature_warmup_iterations` and `prototype_freeze_iterations` at 0 or more |
 | Gram anchoring | `check_gram_anchoring_configuration()`: `start_iteration` and `maximum_updates` at 0 or more, `update_interval` at least 1, `teacher_iteration` null or a checkpoint no later than `start_iteration`, the two weights at 0 or more, `teacher_resolution_factor` 1 or 2 |
 | method | `ProjectionHead.method` is `"dino"` or `"lejepa"`, then the checks of that method only. `check_dino_method_configuration()`: the moving average of the weights on (the teacher), `Backbone.modules.attention_starting_block` set, a `local_view_size` every pooling halves and at most the image size (`check_local_view_size()`). `check_lejepa_method_configuration()`: the Gram anchoring off, and the same rule for the `local_view_size` of the `lejepa` block |
 | batch and evaluation | `check_self_supervised_evaluation_configuration()`: batch size of at least 2; `number_neighbours` and `number_reference_images_per_class` positive integers |
@@ -344,7 +346,7 @@ Every error is listed before the program stops.
 ```text
 Invalid Configuration File : configuration_wrong.yaml
   - 'Data.data_augmentation.types.random_crop.probability' must be 1.0 for the self-supervised task, got 0.5: the random resized crop is drawn for every view.
-  - 'Optimization.exponential_moving_average.activated' must be True for the self-supervised task: the moving average of the weights is its teacher.
+  - 'Optimization.exponential_moving_average.activated' must be True for the DINO method of the self-supervised task: the moving average of the weights is its teacher.
   - 'ProjectionHead.dino.local_view_size' (100) must be a multiple of 32, 2 to the power of the Backbone pooling layers, like 'Data.image_settings.size'.
 ```
 
@@ -372,7 +374,7 @@ Invalid Configuration File : configuration_with_removed_method.yaml
 
 ## Stage 2 — Trainer Initialization
 
-> The examples below are real outputs of building the trainer on `configurations/self_supervised/configuration_synthetic_shapes.yaml` (256 pixels, batch size 128), run folder in a temporary folder. The construction took 21.4 s on the CPU.
+> The examples below are real outputs of building the trainer on `vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml` (256 pixels, batch size 128), run folder in a temporary folder. The construction took 21.4 s on the CPU.
 
 ### Step 2.1 — `SelfSupervisedTrainer.__init__()`
 Before `BaseTrainer.__init__()`, it stores `self.method` (`ProjectionHead.method`), `self.method_configuration` (the block of that method, with its local views), `self.dino_configuration` (`ProjectionHead.dino`), `self.gram_configuration` (its `gram_anchoring` block), `self.number_neighbours` and `self.number_reference_images_per_class` (from `evaluation`). After it, `build_reference_dataloader()` chooses the reference images of the k-NN with `select_reference_samples()`: in every class, the labelled training images of smallest file name MD5 hash, so the same images whatever the shuffling. Their loader reads them in order, without augmentation. A labelled test split next to a training split without labels stops with a `ValueError`. A test class without labelled training image is announced in yellow. The class attributes `DROPS_LAST_TRAINING_BATCH` (Step 2.19) and `SELF_SUPERVISED_AUGMENTATION` (Step 2.5) inform the shared code.
@@ -401,7 +403,7 @@ For Training We Will Be Using device: cpu
 ```
 
 ### Step 2.4 — `get_run_name()` → `build_run_name()`
-The run name gives the task (`SSL`), the input, the backbone (`ATT4`: attention blocks from block 4), then the sections of `build_self_supervised_sections()`: `PAVG` (average pooling) with the head layers, `PLN` when the heads are layer-normalized, and `DINO-K<prototypes>-L<views>x<size>`. The optimizer tokens end the name. There is no class count, and Gram anchoring gives no token. A `run_name_suffix` such as `v1` is added at the end; it is needed to start a new folder when only the views, the batch size or the learning rate change.
+The run name gives the task (`SSL`), the input, the backbone (`ATT4`: attention blocks from block 4), then the sections of `build_self_supervised_sections()`: `PAVG` (average pooling) with the head layers, `PLN` when the heads are layer-normalized, and `DINO-K<prototypes>-L<views>x<size>`. The optimizer tokens end the name. There is no class count, and Gram anchoring gives no token. A `run_name_suffix` such as `v1` is added at the end; it is needed to start a new folder when only the augmentations of the views, the batch size or the learning rate change.
 
 **Example output**
 ```text
@@ -432,7 +434,7 @@ crop_area_range: (0.32, 1.0)   crop_aspect_ratio_range: (0.5, 2.0)   brightness_
 ### Step 2.6 — `setup_training_paths()`
 It creates the run folder, copies the YAML file as written and writes `label_dictionary.json`; the data record follows once the loaders exist. Before it, `restore_run_label_dictionary()` and `check_resumed_data()` handle a resumed run, as for every task (`classification_workflow.md`, Step 2.6).
 
-**Example: the run folder after the construction** (the configuration is a copy of the shipped file with its paths written out, 18,110 bytes; the shipped file is 18,016 bytes)
+**Example: the run folder after the construction** (the configuration is a copy of the shipped file of that day, with its paths written out)
 ```text
 Tensorboard/                    folder
 Weights/                        folder
@@ -1080,7 +1082,7 @@ After the four evaluations, `Tensorboard/Test` and `Tensorboard/Test_EMA` each h
 > The examples below are real outputs of `scripts/evaluation/evaluate_checkpoint.py` on the Stage 3 run (checkpoints 3, 6, 9 and 12), with `--iteration all`, `--batch_size 16` and the first 200 test images as `--test_data_folder` (`test_200`). A second evaluation of iteration 12 uses the same images without categories (`test_unlabelled_200`).
 
 ### Step 5.1 — `scripts/evaluation/evaluate_checkpoint.py`
-The script of every task (`classification_workflow.md`, Stage 5), set by its arguments: `--experiment_folder` (the run folder, required), `--iteration` (an integer or `all`, the last checkpoint by default), `--test_data_folder`, `--batch_size` (128 by default) and `--track_evaluation` (the `tracking.activated` of the run by default). The task has no `evaluation.error_dumps` section, so `--maximum_error_images_per_class_pair`, `100000` by default, is skipped with a yellow warning unless it is `None`. `--save_predictions`, `--target_precisions`, `--nms_criterion` and `--nms_distance_exponent` are skipped the same way when given. The split needs no labels (Step 5.6). A run trained with SimCLR or Barlow Twins is refused: its `training_configuration.yaml` holds the removed `ProjectionHead.method` (Step 1.5).
+The script of every task (`classification_workflow.md`, Stage 5), set by its arguments: `--experiment_folder` (the run folder, required), `--iteration` (an integer or `all`, the last checkpoint by default), `--test_data_folder`, `--batch_size` (128 by default) and `--track_evaluation` (the `tracking.activated` of the run by default). The task has no `evaluation.error_dumps` section, so `--maximum_error_images_per_class_pair`, `100000` by default, is skipped with a yellow warning unless it is `None`. `--save_predictions`, `--target_precisions`, `--nms_criterion` and `--nms_distance_exponent` are skipped the same way when given. The split needs no labels (Step 5.6). A run trained with SimCLR or Barlow Twins is refused: its `training_configuration.yaml` names a removed method and holds its removed block (Step 1.5).
 
 **Example output: the first line**
 ```text
