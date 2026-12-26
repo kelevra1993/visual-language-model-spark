@@ -10,8 +10,8 @@ the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the se
 trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification, the
-object detection, the sequence classification and the sequence labelling, without teacher; ADDED_SETTINGS: the
-'box_loss' of
+object detection, the sequence classification, the sequence labelling and the semantic segmentation, without teacher;
+ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
 the greedy NMS, the 'proposal_selection' of their 'RegionProposal' section, over all the levels at once, the
 'instance_index_maps' of the 'Data' section of the instance segmentation, one mask per object, and the finer inputs and
@@ -291,10 +291,29 @@ DISTILLATION_SEQUENCE_LABELLING_WEIGHT_LINES = [
     '# labelled frames weighing 1 - a.',
     'weight: 0.5']
 
+# Lines of the 'Distillation' section of the semantic segmentation, its teacher classifying every pixel: its
+# description, its teacher folder (which cuts the tiles of the student with 'Data.tiling'), its distillation loss
+# weight, its number of unlabelled images per batch after the shared lines and its teacher on every image
+DISTILLATION_SEGMENTATION_DESCRIPTION_LINES = [
+    '# Knowledge distillation: the student learns the teacher probabilities of every pixel of its training images,',
+    '# softened by a temperature (Hinton et al., 2015), the labelled pixels also learning their labels.']
+DISTILLATION_SEGMENTATION_TEACHER_FOLDER_LINES = [
+    '# Run folder of the teacher: a trained run of the same task, classes, keep_ratio and tiling (any architecture,',
+    '# any image size without tiling), null for none (KD run name section); read at every training launch.']
+DISTILLATION_SEGMENTATION_WEIGHT_LINES = [
+    '# Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the cross entropy of the labelled',
+    '# pixels weighing 1 - a.',
+    'weight: 0.5']
+DISTILLATION_SEGMENTATION_UNLABELLED_IMAGES_ONLY_LINES = [
+    'unlabelled_batch_size: 4',
+    '# Teacher on the images without labels only (needs unlabelled_data_folder, KD-U run name section), False on',
+    '# every image of the training batch.',
+    'unlabelled_images_only: False']
+
 # Text of the 'Distillation' section of every task holding it, added to the runs written before the knowledge
 # distillation: the classifier learns the softened teacher probabilities of its unlabelled images, the detector those
 # of its sampled proposals and the teacher boxes of its unlabelled images, the sequence classifier those of its
-# sequences, the sequence labeller those of their frames
+# sequences, the sequence labeller those of their frames, the segmenter those of the pixels of its images
 DISTILLATION_SECTION_TEXTS = {
     "classification": "\n".join(
         DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
@@ -312,7 +331,12 @@ DISTILLATION_SECTION_TEXTS = {
     "sequence_labelling": "\n".join(
         DISTILLATION_SEQUENCE_LABELLING_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_SEQUENCE_LABELLING_WEIGHT_LINES +
-            DISTILLATION_SEQUENCE_UNLABELLED_LINES]) + "\n"}
+            DISTILLATION_SEQUENCE_UNLABELLED_LINES]) + "\n",
+    "semantic_segmentation": "\n".join(
+        DISTILLATION_SEGMENTATION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_SEGMENTATION_TEACHER_FOLDER_LINES + DISTILLATION_TEACHER_LINES[2:] +
+            DISTILLATION_SEGMENTATION_WEIGHT_LINES + DISTILLATION_UNLABELLED_LINES +
+            DISTILLATION_SEGMENTATION_UNLABELLED_IMAGES_ONLY_LINES]) + "\n"}
 
 # Sections a task now requires, added to the files of its runs written before them: the top-level section it is written
 # before, and its text for every task holding it, whose values reproduce those runs
@@ -582,8 +606,8 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22, then '_before_grouped_batches_removal' for
 # the removal of the 'Data.grouped_batches' of the self-supervised task on 2026-12-22, then '_before_lejepa' for the
 # 'ProjectionHead.method' and the 'ProjectionHead.lejepa' block added on 2026-12-24, then
-# '_before_distillation_of_more_tasks' for the 'Distillation' section of the sequence classification and of the
-# sequence labelling added on 2026-12-26
+# '_before_distillation_of_more_tasks' for the 'Distillation' section of the sequence classification, of the
+# sequence labelling and of the semantic segmentation added on 2026-12-26
 DEFAULT_BACKUP_SUFFIX = "_before_distillation_of_more_tasks"
 
 

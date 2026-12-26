@@ -77,7 +77,10 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
     ('Data.image_settings.keep_ratio'), so that the trainer can resize the augmented images of the student to its
     size. A teacher of the sequence tasks classifies the whole sequences of the student: one whose transformer
     learnt a position per frame ('TemporalModel.positional_embedding') must have been trained with sequences at least
-    as long ('Data.sequence_settings.maximum_sequence_length'), the other temporal modules taking any length.
+    as long ('Data.sequence_settings.maximum_sequence_length'), the other temporal modules taking any length. A
+    teacher of the semantic segmentation segments the images or the tiles of the student: both must train on whole
+    images, or both on tiles ('Data.tiling.activated') of the same scale and size, a tile resized to another size
+    showing the teacher its objects at another scale than the one it learnt.
 
     Args:
         distillation_configuration (Dict[str, Any]): The 'Distillation' section of the student, with its
@@ -85,8 +88,8 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
         task (str): The task of the student, 'ExperimentConfiguration.task'.
         class_names (Optional[List[str]]): The class names of the student in class index order
             (BaseTrainer.list_class_names), the background first for the detector.
-        data_configuration (Dict[str, Any]): The 'Data' section of the student, with its image settings and, for the
-            sequence tasks, its sequence settings.
+        data_configuration (Dict[str, Any]): The 'Data' section of the student, with its image settings, for the
+            sequence tasks its sequence settings and for the semantic segmentation its tiling settings.
         device (torch.device): The device of the student, on which the teacher runs.
 
     Returns:
@@ -97,8 +100,8 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
         FileNotFoundError: If the teacher folder holds no saved configuration, or no checkpoint of the iteration.
         ValueError: If the configuration of the teacher cannot be loaded (a run written before a section it now
             needs, converted by scripts/configuration_processing/convert_fixed_settings.py), or if the teacher is a
-            run of another task, predicts other classes, resizes its images another way or learnt the positions of
-            fewer frames than the sequences of the student hold.
+            run of another task, predicts other classes, resizes its images another way, learnt the positions of
+            fewer frames than the sequences of the student hold or cuts other tiles than the student.
     """
     teacher_folder = Path(distillation_configuration["teacher_experiment_folder"])
     configuration_path = teacher_folder / RUN_CONFIGURATION_FILE_NAME
@@ -150,6 +153,25 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
                             f"frames ('Data.sequence_settings.maximum_sequence_length' with "
                             f"'TemporalModel.positional_embedding'), the student reads sequences of up to "
                             f"{maximum_sequence_length} frames")
+
+    # A teacher of the semantic segmentation sees the images of the student resized to its input, or its very tiles:
+    # both train on whole images, or both on tiles of the same scale and size
+    if teacher_task == task and "tiling" in data_configuration:
+        tiling_configuration = data_configuration["tiling"]
+        teacher_tiling_configuration = teacher_model_configuration["Data"]["tiling"]
+        tile_size = data_configuration["image_settings"]["size"]
+        teacher_tile_size = teacher_model_configuration["Data"]["image_settings"]["size"]
+        if teacher_tiling_configuration["activated"] != tiling_configuration["activated"]:
+            problems.append(f"the teacher has 'Data.tiling.activated' {teacher_tiling_configuration['activated']}, "
+                            f"the student {tiling_configuration['activated']}: both train on whole images, or both "
+                            f"on tiles")
+        elif tiling_configuration["activated"] and (
+                teacher_tiling_configuration["scale"] != tiling_configuration["scale"] or
+                teacher_tile_size != tile_size):
+            problems.append(f"the teacher cuts tiles of {teacher_tile_size} pixels at the scale "
+                            f"{teacher_tiling_configuration['scale']:g} ('Data.image_settings.size' and "
+                            f"'Data.tiling.scale'), the student tiles of {tile_size} pixels at the scale "
+                            f"{tiling_configuration['scale']:g}: with 'Data.tiling' both cut the same tiles")
     if problems:
         raise ValueError(f"The teacher run cannot teach this run: {'; '.join(problems)}. "
                          f"{format_path_link(path=teacher_folder)}")

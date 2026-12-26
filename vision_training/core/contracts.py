@@ -173,11 +173,14 @@ class SequenceBatch(TypedDict):
 class SegmentationBatch(TypedDict):
     """
     Batch of the semantic segmentation task, on the device and in the precision of the model: [B, 3, H, W] images and
-    the [B, H, W] int64 class index of every pixel, IGNORED_LABEL_INDEX on the padding and the unlabelled pixels.
+    the [B, H, W] int64 class index of every pixel, IGNORED_LABEL_INDEX on the padding and the unlabelled pixels. A
+    training batch of a distillation with images without labels holds them after the labelled ones, every pixel of
+    their masks ignored, told apart by the [B] boolean 'labelled_mask'.
     """
     images: torch.Tensor
     masks: torch.Tensor
     sample_identifiers: torch.Tensor
+    labelled_mask: NotRequired[torch.Tensor]
 
 
 class DetectionBatch(TypedDict):

@@ -3,9 +3,9 @@ Loss of the knowledge distillation of the tasks holding the 'Distillation' secti
 probabilities a trained teacher run gives to the same augmented images, both softened by a temperature, instead of
 only the one-hot labels (Hinton et al., 2015, "Distilling the Knowledge in a Neural Network").
 The classification trainer compares the logits of the images, the sequence classification trainer those of the
-sequences, the sequence labelling trainer those of their real frames, the detection trainer the logits of the
-proposals sampled by the student, which the teacher classifies on its own feature maps
-(TwoStageDetector.classify_proposals).
+sequences, the sequence labelling trainer those of their real frames, the segmentation trainer those of the pixels,
+the detection trainer the logits of the proposals sampled by the student, which the teacher classifies on its own
+feature maps (TwoStageDetector.classify_proposals).
 """
 
 import torch

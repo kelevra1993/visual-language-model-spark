@@ -558,14 +558,15 @@ def get_unlabelled_dataloader(image_folder: Path, model_configuration: Dict[str,
     ('Distillation.unlabelled_data_folder'), read with the image settings of the student, whose batches the trainers
     of the tasks holding the 'Distillation' section add to every training batch (BaseTrainer.add_unlabelled_images):
     the images of the folder, or for the sequence tasks its sequences, one per folder holding images, of at most
-    'Data.sequence_settings.maximum_sequence_length' frames and padded to the longest one of their batch. The samples
-    are shuffled at every pass over the folder, and every batch is full, so that every training batch gets the same
-    number of unlabelled samples.
+    'Data.sequence_settings.maximum_sequence_length' frames and padded to the longest one of their batch. The images
+    of a semantic segmentation run trained on tiles ('Data.tiling') are scaled and cut into one random tile each,
+    like those of its training split. The samples are shuffled at every pass over the folder, and every batch is
+    full, so that every training batch gets the same number of unlabelled samples.
 
     Args:
         image_folder (Path): The folder of the images or of the sequences, searched with its subfolders.
-        model_configuration (Dict[str, Any]): The model configuration, giving the image settings of 'Data', and its
-            sequence settings for the sequences.
+        model_configuration (Dict[str, Any]): The model configuration, giving the image settings of 'Data', its
+            sequence settings for the sequences, and its tiling settings for the semantic segmentation.
         batch_size (int): The number of unlabelled samples of a batch, 'Distillation.unlabelled_batch_size'.
         sequences (bool): Whether the samples are sequences (BaseTrainer.UNLABELLED_SEQUENCES), True for the sequence
             tasks, instead of images.
@@ -586,8 +587,11 @@ def get_unlabelled_dataloader(image_folder: Path, model_configuration: Dict[str,
             maximum_sequence_length=data_configuration["sequence_settings"]["maximum_sequence_length"])
         collate_function = partial(collate_padded_sequences, members_per_sample=1)
     else:
-        dataset = UnlabelledImageDataset(image_folder=image_folder, image_size=image_settings["size"],
-                                         keep_ratio=image_settings["keep_ratio"])
+        # Whole images resized to the network input, or one random tile per image for a run trained on tiles
+        trains_on_tiles = "tiling" in data_configuration and data_configuration["tiling"]["activated"]
+        dataset = UnlabelledImageDataset(
+            image_folder=image_folder, image_size=image_settings["size"], keep_ratio=image_settings["keep_ratio"],
+            tiling_scale=data_configuration["tiling"]["scale"] if trains_on_tiles else None)
         collate_function = None
     sample_name = "sequences" if sequences else "images"
     if len(dataset) < batch_size:

@@ -1,16 +1,19 @@
 """
-Smoke tests of the knowledge distillation of the classification, object detection, sequence classification and
-sequence labelling trainers ('Distillation' section) on synthetic datasets: a tiny teacher run is trained, then a
+Smoke tests of the knowledge distillation of the classification, object detection, sequence classification, sequence
+labelling and semantic segmentation trainers ('Distillation' section) on synthetic datasets: a tiny teacher run is
+trained, then a
 student at another image size learns from it with a folder of images, or of sequences, without labels. The student
 run gets the 'KD' run name section, the teacher is loaded frozen in evaluation mode at its own input size, sees the
 augmented images of the student resized to it, and keeps its weights; the unlabelled samples join every training
 batch, and the distillation loss is finite on every batch. The classifier learns the softened probabilities of every
 image of its training batches, or of its unlabelled images only with 'Distillation.unlabelled_images_only', the
 sequence classifier those of its sequences, of other lengths than the labelled ones, the sequence labeller those of
-their real frames, and the detector those of its sampled proposals, the teacher boxes of the unlabelled images
+their real frames, the segmenter those of every pixel of its images, the logits of the teacher being brought back
+to its size, and the detector those of its sampled proposals, the teacher boxes of the unlabelled images
 becoming their ground truth. A teacher of another task, other classes or
-another way of resizing the images, a folder without run, a run written before the 'Distillation' section and a
-transformer teacher that learnt the positions of fewer frames than the sequences of the student hold are refused.
+another way of resizing the images, a folder without run, a run written before the 'Distillation' section, a
+transformer teacher that learnt the positions of fewer frames than the sequences of the student hold and a
+segmentation teacher cutting other tiles than its student are refused.
 """
 
 import pytest
@@ -30,8 +33,8 @@ from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGO
 from vision_training.evaluation.sequence.sequence_metrics import compute_frame_accuracy
 from vision_training.losses import distillation_losses
 from vision_training.models.model_loading import RUN_CONFIGURATION_FILE_NAME, load_distillation_teacher
-from vision_training.trainers import classification_trainer, detection_trainer
-from tests.trainers import (test_classification_trainer, test_detection_trainer,
+from vision_training.trainers import base_trainer, detection_trainer
+from tests.trainers import (test_classification_trainer, test_detection_trainer, test_segmentation_trainer,
                             test_sequence_classification_trainer, test_sequence_labelling_trainer)
 
 # Image size of the classification teacher, twice the one of the smoke student, of the detection teacher, twice
@@ -40,6 +43,10 @@ from tests.trainers import (test_classification_trainer, test_detection_trainer,
 CLASSIFICATION_TEACHER_IMAGE_SIZE = 2 * test_classification_trainer.SMOKE_IMAGE_SIZE
 DETECTION_TEACHER_IMAGE_SIZE = 2 * test_detection_trainer.SMOKE_IMAGE_SIZE
 SEQUENCE_TEACHER_IMAGE_SIZE = 2 * test_sequence_classification_trainer.SMOKE_IMAGE_SIZE
+
+# Image size of the segmentation teacher, twice the one of the smoke student, so that the student images are resized
+# to the teacher input and the pixel logits of the teacher back to the size of the student
+SEGMENTATION_TEACHER_IMAGE_SIZE = 2 * test_segmentation_trainer.SMOKE_IMAGE_SIZE
 
 # Images without labels added to every training batch of the students, and sequences without labels added to those
 # of the sequence students, another number than their batch of 2 labelled sequences
@@ -326,7 +333,7 @@ def test_classification_student_learns_from_its_teacher(tmp_path: Path, capsys: 
     with patch.object(target=trainer.teacher_model, attribute="forward",
                       side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
                                           input_shapes=teacher_inputs)), \
-            patch.object(target=classification_trainer, attribute="compute_distillation_loss",
+            patch.object(target=base_trainer, attribute="compute_distillation_loss",
                          side_effect=partial(record_distillation_loss, records=distillation_records)):
         trainer.run_training_loop()
 
@@ -515,7 +522,7 @@ def test_sequence_classification_student_learns_from_its_teacher(tmp_path: Path,
     with patch.object(target=trainer.teacher_model, attribute="forward",
                       side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
                                           input_shapes=teacher_inputs)), \
-            patch.object(target=classification_trainer, attribute="compute_distillation_loss",
+            patch.object(target=base_trainer, attribute="compute_distillation_loss",
                          side_effect=partial(record_distillation_loss, records=distillation_records)):
         trainer.run_training_loop()
 
@@ -650,7 +657,7 @@ def test_sequence_labelling_student_learns_from_its_teacher(tmp_path: Path, caps
     with patch.object(target=trainer.teacher_model, attribute="forward",
                       side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
                                           input_shapes=teacher_inputs, real_frame_counts=real_frame_counts)), \
-            patch.object(target=classification_trainer, attribute="compute_distillation_loss",
+            patch.object(target=base_trainer, attribute="compute_distillation_loss",
                          side_effect=partial(record_distillation_loss, records=distillation_records)):
         trainer.run_training_loop()
 
@@ -744,3 +751,225 @@ def test_sequence_labelling_student_learns_from_its_teacher(tmp_path: Path, caps
     check_sequence_teacher_refusals(teacher_folder=teacher_folder, task="sequence_labelling",
                                     class_names=class_names, data_configuration=trainer.data_configuration,
                                     temporary_directory=tmp_path)
+
+
+def check_tiling_teacher_refusals(teacher_folder: Path, class_names: List[str], data_configuration: Dict[str, Any],
+                                  temporary_directory: Path) -> None:
+    """
+    Verifies the tiles a segmentation teacher may teach (load_distillation_teacher): a teacher trained on whole images
+    is refused for a student trained on tiles, and a copy of it trained on tiles for a student trained on whole
+    images, on tiles of another scale or on tiles of another size, while it teaches a student cutting its very tiles.
+
+    Args:
+        teacher_folder (Path): The run folder of the trained teacher, trained on whole images.
+        class_names (List[str]): The class names of the teacher.
+        data_configuration (Dict[str, Any]): The 'Data' section of a student trained on whole images the teacher can
+            teach.
+        temporary_directory (Path): The pytest temporary directory, receiving the copy of the teacher.
+    """
+    device = torch.device("cpu")
+    teacher_configuration = yaml.safe_load(stream=(teacher_folder / RUN_CONFIGURATION_FILE_NAME).read_text())
+    teacher_image_size = teacher_configuration["Data"]["image_settings"]["size"]
+    student_image_size = data_configuration["image_settings"]["size"]
+    assert teacher_image_size != student_image_size and not data_configuration["tiling"]["activated"]
+
+    # Copy of the teacher saved as a run trained on tiles of half the scale
+    tiled_teacher_folder = temporary_directory / "tiled_teacher"
+    shutil.copytree(src=teacher_folder, dst=tiled_teacher_folder)
+    teacher_configuration["Data"]["tiling"].update({"activated": True, "scale": 0.5, "overlap": 16})
+    (tiled_teacher_folder / RUN_CONFIGURATION_FILE_NAME).write_text(data=yaml.safe_dump(data=teacher_configuration))
+
+    # Students on whole images or on tiles, of the scale and of the size of the teacher tiles or of others
+    student_data_configurations = {
+        (tiling_activated, tiling_scale, image_size): {
+            **data_configuration, "image_settings": {**data_configuration["image_settings"], "size": image_size},
+            "tiling": {"activated": tiling_activated, "scale": tiling_scale, "overlap": 16}}
+        for tiling_activated, tiling_scale, image_size in [
+            (True, 1.0, student_image_size), (False, 1.0, student_image_size), (True, 1.0, teacher_image_size),
+            (True, 0.5, student_image_size), (True, 0.5, teacher_image_size)]}
+    for refused_folder, student_key, expected_message in [
+            (teacher_folder, (True, 1.0, student_image_size), "both train on whole images, or both on tiles"),
+            (tiled_teacher_folder, (False, 1.0, student_image_size), "both train on whole images, or both on tiles"),
+            (tiled_teacher_folder, (True, 1.0, teacher_image_size), "with 'Data.tiling' both cut the same tiles"),
+            (tiled_teacher_folder, (True, 0.5, student_image_size), "with 'Data.tiling' both cut the same tiles")]:
+        with pytest.raises(expected_exception=ValueError, match=expected_message):
+            load_distillation_teacher(
+                distillation_configuration={"teacher_experiment_folder": str(refused_folder),
+                                            "teacher_iteration": None, "teacher_averaged_weights": False},
+                task="semantic_segmentation", class_names=class_names,
+                data_configuration=student_data_configurations[student_key], device=device)
+
+    # The same tiles: the teacher is loaded
+    teacher_model, _, _ = load_distillation_teacher(
+        distillation_configuration={"teacher_experiment_folder": str(tiled_teacher_folder), "teacher_iteration": None,
+                                    "teacher_averaged_weights": False},
+        task="semantic_segmentation", class_names=class_names,
+        data_configuration=student_data_configurations[(True, 0.5, teacher_image_size)], device=device)
+    assert not teacher_model.training
+    shutil.rmtree(path=tiled_teacher_folder)
+
+
+def test_segmentation_student_learns_from_its_teacher(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the distillation of a semantic segmenter: a teacher trained at twice the image size of the student
+    teaches it with the validation images as images without labels. The student run name ends with the 'KD' section,
+    every training batch holds the labelled images then the unlabelled ones, whose masks are wholly ignored, the
+    teacher segments every one of them at its own input size, or the unlabelled ones only with
+    'Distillation.unlabelled_images_only', the distillation loss compares the two models on every pixel of these
+    images, the row of a pixel holding its class logits and those of the teacher brought back to the size of the
+    student, the losses and the batch metrics of the labelled pixels are those of the labelled images alone, the
+    distillation loss and the agreement with the teacher are tracked and finite, the loss weights follow
+    'Distillation.weight', and the teacher keeps its weights. A teacher that cannot teach the student is refused, one
+    cutting other tiles included.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainers.
+    """
+    dataset_folder = tmp_path / "synthetic_shapes"
+    test_segmentation_trainer.create_smoke_dataset(dataset_folder=dataset_folder)
+    image_size = test_segmentation_trainer.SMOKE_IMAGE_SIZE
+
+    # Teacher run, at twice the image size, trained for one iteration
+    (tmp_path / "teacher").mkdir()
+    teacher_configuration_path = update_configuration(
+        configuration_path=test_segmentation_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "teacher", dataset_folder=dataset_folder, number_iterations=1,
+            section_settings={}, evaluation_settings={}),
+        image_size=SEGMENTATION_TEACHER_IMAGE_SIZE, distillation_settings={})
+    teacher_trainer = test_segmentation_trainer.build_trainer(configuration_path=teacher_configuration_path)
+    assert teacher_trainer.teacher_model is None and not teacher_trainer.run_name.endswith("_KD")
+    assert teacher_trainer.get_loss_weights() is None
+    assert "teacher_agreement" not in teacher_trainer.get_tracked_metrics()
+    teacher_trainer.run_training_loop()
+    teacher_folder = teacher_trainer.experiment_folder
+
+    # Student at the smoke image size, taught with the validation images, without their masks, as unlabelled images
+    (tmp_path / "student").mkdir()
+    student_configuration_path = update_configuration(
+        configuration_path=test_segmentation_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "student", dataset_folder=dataset_folder, number_iterations=3,
+            section_settings={}, evaluation_settings={}),
+        image_size=image_size,
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "temperature": 2.0, "weight": 0.7,
+                               "unlabelled_data_folder": str(dataset_folder / "validation" / "data"),
+                               "unlabelled_batch_size": UNLABELLED_BATCH_SIZE})
+    trainer = test_segmentation_trainer.build_trainer(configuration_path=student_configuration_path)
+    assert trainer.run_name.endswith("_KD")
+    assert trainer.teacher_image_size == SEGMENTATION_TEACHER_IMAGE_SIZE
+    assert not trainer.teacher_model.training
+    assert not any(parameter.requires_grad for parameter in trainer.teacher_model.parameters())
+    assert trainer.get_loss_weights() == pytest.approx(expected={
+        "segmentation_loss": 0.3, "distillation_loss": 0.7, "dice_loss": 1.0, "lovasz_loss": 1.0,
+        "boundary_loss": 1.0, "deep_supervision_loss": 1.0})
+    assert {"distillation_loss", "teacher_agreement"} <= set(trainer.get_tracked_metrics())
+    teacher_state = read_state_dictionary(model=trainer.teacher_model)
+
+    # Training with every distillation loss and every teacher input recorded
+    teacher_inputs, distillation_records = [], []
+    with patch.object(target=trainer.teacher_model, attribute="forward",
+                      side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
+                                          input_shapes=teacher_inputs)), \
+            patch.object(target=base_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=distillation_records)):
+        trainer.run_training_loop()
+
+    # Training batches of 4 labelled and 2 unlabelled images, every pixel of which is compared with the teacher, and
+    # validation batches of 4 labelled images, the teacher seeing every image at its own size
+    batch_size = trainer.experiment_configuration["batch_size"]
+    image_pixels = image_size * image_size
+    distilled_pixel_counts = [pixel_count for pixel_count, _ in distillation_records]
+    distillation_losses_values = [loss for _, loss in distillation_records]
+    assert batch_size != UNLABELLED_BATCH_SIZE
+    assert set(distilled_pixel_counts) == {(batch_size + UNLABELLED_BATCH_SIZE) * image_pixels,
+                                           batch_size * image_pixels}
+    assert distilled_pixel_counts.count((batch_size + UNLABELLED_BATCH_SIZE) * image_pixels) == 3
+    assert [shape[0] * image_pixels for shape in teacher_inputs] == distilled_pixel_counts
+    assert {shape[1:] for shape in teacher_inputs} == {(3, SEGMENTATION_TEACHER_IMAGE_SIZE,
+                                                        SEGMENTATION_TEACHER_IMAGE_SIZE)}
+    assert all(torch.isfinite(input=torch.tensor(data=value)) and value >= 0.0 for value in distillation_losses_values)
+    assert any(value > 0.0 for value in distillation_losses_values)
+
+    # The teacher keeps its weights, and the console names it with the unlabelled folder and the loss it weighs
+    assert all(torch.equal(teacher_state[key], value.cpu())
+               for key, value in trainer.teacher_model.state_dict().items())
+    printed_output = capsys.readouterr().out
+    assert "Distillation Teacher" in printed_output and "Unlabelled Data Folder" in printed_output
+    assert "Distilled Images        : every image" in printed_output
+    assert "distillation 0.7, ground truth cross entropy x 0.3" in printed_output
+    assert f"{SEGMENTATION_TEACHER_IMAGE_SIZE} pixels" in printed_output
+
+    # A merged batch: the labelled images first with their masks, then the unlabelled ones, every pixel ignored
+    labelled_batch = next(iter(trainer.train_dataloader))
+    merged_batch = trainer.merge_unlabelled_batch(batch=labelled_batch,
+                                                  unlabelled_batch=next(iter(trainer.unlabelled_dataloader)))
+    trainer.shutdown_loader_workers()
+    number_images = batch_size + UNLABELLED_BATCH_SIZE
+    assert merged_batch["labelled_mask"].tolist() == [True] * batch_size + [False] * UNLABELLED_BATCH_SIZE
+    assert tuple(merged_batch["images"].shape) == (number_images, 3, image_size, image_size)
+    assert merged_batch["masks"].dtype == labelled_batch["masks"].dtype
+    assert torch.equal(merged_batch["masks"][:batch_size], labelled_batch["masks"])
+    assert torch.all(merged_batch["masks"][batch_size:] == IGNORED_LABEL_INDEX)
+    assert merged_batch["sample_identifiers"].shape[0] == number_images
+
+    # On that batch the teacher segments every image, then the unlabelled images only with
+    # 'Distillation.unlabelled_images_only': the row of a pixel holds its class logits, those of the teacher resized
+    # to the size of the student. The augmentation keeps the mask telling the labelled images apart
+    prepared_batch = trainer.prepare_batch(batch=merged_batch)
+    augmented_batch = trainer.augment_batch(batch=prepared_batch)
+    assert torch.equal(augmented_batch["labelled_mask"], prepared_batch["labelled_mask"])
+    assert augmented_batch["masks"].shape == prepared_batch["masks"].shape
+    assert torch.all(augmented_batch["masks"][batch_size:] == IGNORED_LABEL_INDEX)
+    trainer.model.eval()
+    for unlabelled_images_only, first_teacher_image in [(False, 0), (True, batch_size)]:
+        trainer.distillation_configuration["unlabelled_images_only"] = unlabelled_images_only
+        teacher_image_count = number_images - first_teacher_image
+        with torch.no_grad():
+            model_outputs = trainer.forward_pass(batch=prepared_batch)
+            teacher_maps = trainer.teacher_model(input_tensor=trainer.resize_teacher_images(
+                images=prepared_batch["images"][first_teacher_image:]))["class_logits"]
+        batch_metrics = trainer.compute_batch_metrics(batch=prepared_batch, model_outputs=model_outputs)
+        assert tuple(teacher_maps.shape[-2:]) == (SEGMENTATION_TEACHER_IMAGE_SIZE, SEGMENTATION_TEACHER_IMAGE_SIZE)
+        resized_teacher_maps = torch.nn.functional.interpolate(
+            input=teacher_maps.to(dtype=torch.float32), size=(image_size, image_size), mode="bilinear",
+            align_corners=False, antialias=True)
+        number_classes = model_outputs["class_logits"].shape[1]
+        assert tuple(model_outputs["class_logits"].shape) == (number_images, number_classes, image_size, image_size)
+        assert tuple(model_outputs["teacher_class_logits"].shape) == (teacher_image_count * image_pixels,
+                                                                      number_classes)
+        assert model_outputs["distilled_class_logits"].shape == model_outputs["teacher_class_logits"].shape
+        student_rows = model_outputs["distilled_class_logits"].unflatten(
+            dim=0, sizes=(teacher_image_count, image_size, image_size))
+        teacher_rows = model_outputs["teacher_class_logits"].unflatten(
+            dim=0, sizes=(teacher_image_count, image_size, image_size))
+        for image_index, row_index, column_index in [(0, 0, 0), (teacher_image_count - 1, image_size - 1, 3),
+                                                     (1, 5, image_size - 2)]:
+            assert torch.equal(
+                student_rows[image_index, row_index, column_index],
+                model_outputs["class_logits"][first_teacher_image + image_index, :, row_index, column_index])
+            assert torch.allclose(input=teacher_rows[image_index, row_index, column_index],
+                                  other=resized_teacher_maps[image_index, :, row_index, column_index], atol=1e-5)
+        assert 0.0 <= batch_metrics["teacher_agreement"].item() <= 1.0
+        assert torch.isfinite(input=model_outputs["distillation_loss"])
+
+    # The losses and the metrics of the labelled pixels are those of the labelled images alone, the model being in
+    # evaluation mode so that the images of a batch do not change the features of the others
+    with torch.no_grad():
+        labelled_outputs = trainer.training_model(input_tensor=prepared_batch["images"][:batch_size],
+                                                  masks=prepared_batch["masks"][:batch_size])
+    labelled_metrics = trainer.compute_batch_metrics(
+        batch={**prepared_batch, "masks": prepared_batch["masks"][:batch_size]},
+        model_outputs={"class_logits": labelled_outputs["class_logits"]})
+    ground_truth_loss_keys = [key for key in labelled_outputs if key.endswith("_loss")]
+    assert "segmentation_loss" in ground_truth_loss_keys and "distillation_loss" not in ground_truth_loss_keys
+    for loss_key in ground_truth_loss_keys:
+        assert model_outputs[loss_key].item() == pytest.approx(expected=labelled_outputs[loss_key].item(), abs=1e-4)
+    for metric_key in ["pixel_accuracy", "mean_iou"]:
+        assert batch_metrics[metric_key].item() == pytest.approx(expected=labelled_metrics[metric_key].item())
+
+    # Refusals of a teacher that cannot teach the student, and the tiles a teacher accepts
+    class_names = trainer.list_class_names()
+    check_teacher_refusals(teacher_folder=teacher_folder, task="semantic_segmentation", class_names=class_names,
+                           data_configuration=trainer.data_configuration, temporary_directory=tmp_path)
+    check_tiling_teacher_refusals(teacher_folder=teacher_folder, class_names=class_names,
+                                  data_configuration=trainer.data_configuration, temporary_directory=tmp_path)
