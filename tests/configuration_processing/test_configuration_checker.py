@@ -439,6 +439,65 @@ def give_unlabelled_images_without_teacher(configuration: Dict[str, Any]) -> Non
     configuration["Distillation"].update({"teacher_experiment_folder": None, "unlabelled_data_folder": "/data/parcels"})
 
 
+def set_invalid_detection_distillation_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Writes, in the settings of the 'Distillation' section held by the object detection alone, a negative box
+    distillation weight, a feature distillation weight as text, a region proposal distillation weight as a boolean,
+    an ignore score above the score of the teacher boxes, and the flag of the teacher on the unlabelled images as text.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"box_weight": -1, "feature_weight": "high", "proposal_weight": True,
+                                          "pseudo_label_score_threshold": 0.7,
+                                          "pseudo_label_ignore_score_threshold": 0.9,
+                                          "unlabelled_images_only": "yes"})
+
+
+def distil_boxes_without_teacher_on_labelled_images(configuration: Dict[str, Any]) -> None:
+    """
+    Asks for the box distillation, computed on the ground truth boxes of the labelled images, with a teacher kept on
+    the images without labels.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "box_weight": 0.5,
+                                          "unlabelled_data_folder": "/data/parcels", "unlabelled_images_only": True})
+
+
+def keep_teacher_on_missing_unlabelled_images(configuration: Dict[str, Any]) -> None:
+    """
+    Keeps the teacher on the images without labels of a run that gives no folder of them.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher",
+                                          "unlabelled_data_folder": None, "unlabelled_images_only": True})
+
+
+def set_teacher_teaching_nothing(configuration: Dict[str, Any]) -> None:
+    """
+    Sets a teacher without images to label and with every distillation weight at 0, which would teach nothing.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0, "box_weight": 0,
+                                          "feature_weight": 0, "proposal_weight": 0, "unlabelled_data_folder": None})
+
+
+def remove_box_distillation_weight(configuration: Dict[str, Any]) -> None:
+    """
+    Removes the box distillation weight, as in the detection files written before it and not converted.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    del configuration["Distillation"]["box_weight"]
+
+
 def remove_distillation_section(configuration: Dict[str, Any]) -> None:
     """
     Removes the 'Distillation' section, as in the files written before the knowledge distillation and not converted.
@@ -529,6 +588,25 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
     (give_unlabelled_images_without_teacher, ["'Distillation.unlabelled_data_folder' must be null when "
                                               "'Distillation.teacher_experiment_folder' is null: the teacher gives "
                                               "the unlabelled images their targets."]),
+    (set_invalid_detection_distillation_settings, [
+        "'Distillation.unlabelled_images_only' must be True or False, got 'yes'.",
+        "'Distillation.pseudo_label_ignore_score_threshold' must be null or a number above 0 and below "
+        "'Distillation.pseudo_label_score_threshold', got 0.9.",
+        "'Distillation.box_weight' must be a number at or above 0, got -1.",
+        "'Distillation.feature_weight' must be a number at or above 0, got 'high'.",
+        "'Distillation.proposal_weight' must be a number at or above 0, got True."]),
+    (distil_boxes_without_teacher_on_labelled_images, [
+        "'Distillation.box_weight' must be 0 when 'Distillation.unlabelled_images_only' is True: the box distillation "
+        "compares the two detectors on the ground truth boxes of the labelled images, which the teacher then does "
+        "not see."]),
+    (keep_teacher_on_missing_unlabelled_images, [
+        "'Distillation.unlabelled_data_folder' must be set when 'Distillation.unlabelled_images_only' is True: the "
+        "teacher then only classifies the images without labels."]),
+    (set_teacher_teaching_nothing, [
+        "One of 'Distillation.weight', 'Distillation.box_weight', 'Distillation.feature_weight' and "
+        "'Distillation.proposal_weight' must be above 0 when 'Distillation.teacher_experiment_folder' is set without "
+        "'Distillation.unlabelled_data_folder': the teacher would teach nothing."]),
+    (remove_box_distillation_weight, ["Missing configuration key 'Distillation.box_weight'."]),
     (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."])])
 def test_inconsistent_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                 modify_function: Callable[[Dict[str, Any]], None],
@@ -3296,15 +3374,15 @@ def add_teacher_box_score(configuration: Dict[str, Any]) -> None:
     configuration["Distillation"]["pseudo_label_score_threshold"] = 0.7
 
 
-def add_unlabelled_images_only(configuration: Dict[str, Any]) -> None:
+def add_box_distillation_weight(configuration: Dict[str, Any]) -> None:
     """
-    Adds the flag of the classification teacher on the images without labels only to the 'Distillation' section of a
-    detector, whose teacher classifies the sampled proposals.
+    Adds the box distillation weight of the object detection to the 'Distillation' section of a classifier, which has
+    no boxes.
 
     Args:
-        configuration (Dict[str, Any]): The raw object detection configuration, modified in place.
+        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
     """
-    configuration["Distillation"]["unlabelled_images_only"] = True
+    configuration["Distillation"]["box_weight"] = 0.5
 
 
 def add_distillation_section(configuration: Dict[str, Any]) -> None:
@@ -3328,9 +3406,8 @@ def add_distillation_section(configuration: Dict[str, Any]) -> None:
      "Distillation.pseudo_label_score_threshold", ["object_detection"]),
     ("semantic_segmentation", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
      "Distillation.pseudo_label_score_threshold", ["object_detection"]),
-    ("object_detection", "configuration_synthetic_shapes.yaml", add_unlabelled_images_only,
-     "Distillation.unlabelled_images_only", ["classification", "semantic_segmentation", "sequence_classification",
-                                             "sequence_labelling"]),
+    ("classification", "configuration_synthetic_shapes.yaml", add_box_distillation_weight,
+     "Distillation.box_weight", ["object_detection"]),
     ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
      ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
       "sequence_labelling"]),
@@ -3347,9 +3424,8 @@ def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: py
     """
     Verifies that the 'Distillation' section is read by the classification, the object detection, the sequence
     classification, the sequence labelling and the semantic segmentation only, the instance segmentation, the
-    sequence comparison and the frame selection refusing it, that the score of the teacher boxes is read by the
-    object detection only, and the flag of the teacher on the samples without labels only by the classification, the
-    sequence classification, the sequence labelling and the semantic segmentation only.
+    sequence comparison and the frame selection refusing it, and that the score of the teacher boxes and the box
+    distillation weight are read by the object detection only.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

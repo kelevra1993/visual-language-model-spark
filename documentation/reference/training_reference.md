@@ -418,9 +418,10 @@ The student learns the teacher probabilities as follows:
 - M2M: a teacher reading the frames in both directions can teach a causal student, each keeping its own temporal module.
 - SEG: as CLS, on every pixel. The pixel logits of the teacher are brought back to the size of the student, then the distillation loss compares the two on every pixel of the images the teacher segmented, the pixels without class included.
 - SEG: the cross entropy is multiplied by 1 − `weight` and the distillation loss weighs `weight`. The Dice, Lovász, boundary and deep supervision losses are unchanged.
-- DET: the teacher classifies the proposals sampled by the student, background included, each at the level of its best teacher anchor (`TwoStageDetector.classify_proposals`). `detection_classification_loss` is multiplied by 1 − `weight`, the distillation loss weighs `weight`, and the box losses are unchanged.
+- DET: the teacher classifies the proposals sampled by the student, background included, each at the level of its best teacher anchor (`TwoStageDetector.predict_proposals`). `detection_classification_loss` is multiplied by 1 − `weight`, the distillation loss weighs `weight`, and the box losses are unchanged.
+- DET: with `unlabelled_images_only` True, the teacher runs on the images without labels only, and the two detectors are compared on these images. Three more losses and ignored boxes are optional ([Detection Losses And Ignored Boxes](#detection-losses-and-ignored-boxes)).
 
-In case you have images without labels, `unlabelled_data_folder` adds them to the training (required with a CLS, M2O, M2M or SEG teacher on the unlabelled samples only):
+In case you have images without labels, `unlabelled_data_folder` adds them to the training (required with a teacher on the unlabelled samples only):
 - Every image of the folder and its subfolders is read; other files (a `labels.json`, notes) are left out.
 - M2O and M2M: every folder holding images is one sequence, its frames in file name order (`frame_2` before `frame_10`). The `data` folder of a sequence split can be given as it is.
 - M2O and M2M: a sequence longer than `Data.sequence_settings.maximum_sequence_length` is left out with a red warning. The labelled and unlabelled sequences of a batch are padded to the longest one.
@@ -428,7 +429,7 @@ In case you have images without labels, `unlabelled_data_folder` adds them to th
 - SEG: give a folder of images only, since the masks of a labelled split are image files too. A run trained on tiles (`Data.tiling`) cuts one random tile out of every unlabelled image, like its training images.
 - CLS, M2O, M2M and SEG: they get the distillation loss only. For SEG, every pixel of their masks is ignored, so the other losses and the batch metrics count the labelled images alone.
 - DET: the teacher detections at or above `pseudo_label_score_threshold` become their boxes, those narrower or lower than 1 pixel (`MINIMUM_BOX_SIDE`) left out. Every loss of the detector trains on them.
-- Validation and test batches never hold them. A CLS, M2O, M2M or SEG validation batch is classified wholly by the teacher, so its distillation loss and agreement are measured on held-out samples.
+- Validation and test batches never hold them. A validation batch is seen wholly by the teacher, so its distillation loss and agreement are measured on held-out samples.
 
 The teacher must match the student:
 - Same task, same class names in the same order (the `data.json` of both runs), same `Data.image_settings.keep_ratio`. The architecture and the image size may differ.
@@ -438,12 +439,13 @@ The teacher must match the student:
 - A teacher run written before the section is converted first ([Fixed Settings](configuration_reference.md#fixed-settings)).
 
 What the run shows:
-- The run name gets the `KD` section, `KD-U` for a CLS, M2O, M2M or SEG teacher on the unlabelled samples only, so the two never resume each other's run. The teacher, temperature, weight and unlabelled images give no token, so they can change between two resumptions.
-- The console names the teacher, its checkpoint, its input size, the loss weights and the unlabelled folder, and for CLS, M2O, M2M and SEG the images or sequences the teacher classifies.
-- TensorBoard tracks `Loss/Distillation`, and for CLS, M2O, M2M and SEG `Teacher Agreement`, the share of the samples the teacher classified (frames for M2M, pixels for SEG) whose most probable class is the one of the teacher.
+- The run name gets the `KD` section, `KD-U` for a teacher on the unlabelled samples only, so the two never resume each other's run. The teacher, temperature, weights, scores and unlabelled images give no token, so they can change between two resumptions.
+- The console names the teacher, its checkpoint, its input size, the loss weights, the unlabelled folder and the images or sequences the teacher classifies. For DET, it adds the other loss weights and the two teacher box scores.
+- TensorBoard tracks `Loss/Distillation` and `Teacher Agreement`, the share of the samples the teacher classified (frames for M2M, pixels for SEG, sampled proposals for DET) whose most probable class is the one of the teacher.
+- DET also tracks `Teacher Boxes Per Image` and the losses of the next section whose weight is above 0.
 - MLflow tags the run with `distillation_teacher`.
 
-The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, M2O and M2M batches of 4 unlabelled sequences, SEG batches of 4 unlabelled images, DET batches of 4 with a teacher score of 0.7) are usual starting points, not values tuned on this repository.
+The defaults (T = 2, `weight` 0.5, CLS batches of 32 unlabelled images, M2O and M2M batches of 4 unlabelled sequences, SEG batches of 4 unlabelled images, DET batches of 4 with a teacher score of 0.7 and its other losses off) are usual starting points, not values tuned on this repository.
 
 ### Teacher On Every Image
 When choosing which images the teacher classifies in a CLS run, **keep `unlabelled_images_only` False: the teacher on every image, labelled ones included, gave the best results**. It beat the teacher on the images without labels only in both batch compositions tried, and the student without teacher.
@@ -462,3 +464,21 @@ The five runs train the same small student (SE-ResNet, 14 MB exported) for 20,00
 - The mean of the last six evaluations is the fairer comparison, the best one being picked on the same test images.
 - A likely reason: on 3,000 random images without labels, the teacher found the rare class on 0.6 % only, so they teach little about it. The labelled images hold the balanced, hard cases.
 - Each setting was run once (December 2026). The gaps between the two `KD` runs, and between `KD-U` with 320 + 32 and no teacher, are too small to rank them.
+
+### Detection Losses And Ignored Boxes
+Should the class probabilities not be enough for a DET student, three more losses compare it with its teacher. Each is off at a weight of 0:
+- `box_weight`: the bounded regression loss of Chen et al., 2017 ([Learning Efficient Object Detection Models with Knowledge Distillation](https://proceedings.neurips.cc/paper/2017/file/e1e32e235eee1f970470a3a6658dfdd5-Paper.pdf)). On every foreground sampled proposal of a labelled image, the student pays its squared box offset error only when it exceeds the one of the teacher. A student better than its teacher is never pulled back.
+- `box_weight` reads ground truth boxes, so it is refused with `unlabelled_images_only` True.
+- `feature_weight`: the attention transfer of Zagoruyko and Komodakis, 2017 ([Paying More Attention to Attention](https://arxiv.org/abs/1612.03928)). The attention map of a level is its mean squared activation over the channels, scaled to a unit norm. The loss is the squared distance between the maps of the two detectors, within [0, 2]. It needs no adapter layer between detectors of other channel counts.
+- `proposal_weight`: the objectness map of a level holds the highest objectness logit of the anchors of every position. The student learns the softened objectness of the teacher at every position, with the same temperature. This comparison per position is a choice of this repository, since the two detectors may have other anchors.
+- Every student level is compared with the teacher level whose map is the closest in size, the teacher map being resized (`match_teacher_levels`). The levels, strides and input sizes may differ.
+
+In case the teacher is unsure of an object of an unlabelled image, `pseudo_label_ignore_score_threshold` keeps it from being trained as background:
+- The teacher detections from this score up to `pseudo_label_score_threshold` become ignored boxes.
+- A background anchor or proposal with more than half of its area inside an ignored box is never sampled (`ignore_background_targets`). The foreground ones keep their object.
+- null trains every region without a confident teacher box as background.
+
+To judge the teacher during a run, two metrics are tracked on every batch:
+- `Teacher Agreement`: the share of the compared proposals, background included, whose most probable class is the one of the teacher.
+- `Teacher Boxes Per Image`: the teacher boxes given to the unlabelled images of a training batch, per image. On a validation batch, it counts the teacher detections of every image at or above the score.
+- Near 0 boxes per unlabelled image, the score is too high for this teacher and the images are trained as empty.

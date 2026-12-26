@@ -3,7 +3,8 @@ Tests of scripts/configuration_processing/convert_fixed_settings.py, the convers
 before the fixed settings and the added sections and settings: the values changed by a conversion, the neck section
 added to the detection files, the 'Distillation' section without teacher added to the classification, object
 detection, sequence classification, sequence labelling and semantic segmentation files, with the
-'unlabelled_images_only' setting of the classification, the box loss added to their detector
+'unlabelled_images_only' setting of the classification and of the object detection and the box, feature and region
+proposal distillation weights and the ignore score of the object detection, the box loss added to their detector
 section, the box loss of their region proposal section removed (a CIoU one leaving the file as it is), the turned off
 gradient clipping norm removed (a clipping file left as it is), the final NMS settings added to their detector section,
 the proposal selection added to their region proposal section, the anchors centred on the cell corners removed (a file
@@ -35,7 +36,9 @@ from typing import List
 from scripts.configuration_processing import convert_fixed_settings as conversion_script
 from scripts.configuration_processing.convert_fixed_settings import (
     BACKBONE_ATTENTION_STARTING_BLOCK_LINES, BACKBONE_RESIDUAL_PROJECTIONS_LINES,
-    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES,
+    DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES, DISTILLATION_DETECTION_BOX_WEIGHT_LINES,
+    DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES, DISTILLATION_DETECTION_IGNORE_SCORE_LINES,
+    DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES, PROJECTION_HEAD_DINO_GRAM_ANCHORING_LINES,
     PROJECTION_HEAD_LEJEPA_LINES, PROJECTION_HEAD_METHOD_LINES)
 from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BACKUP_SUFFIX, DETECTOR_SHARED_LINES,
                                                                       DISTILLATION_SECTION_TEXTS,
@@ -1321,7 +1324,10 @@ def test_conversion_adds_the_unlabelled_images_only_setting_to_the_classificatio
     """
     Verifies that the conversion writes 'unlabelled_images_only: False', with its comment lines, right after
     'unlabelled_batch_size' in the 'Distillation' section of a classification file written before it, the teacher of
-    its runs classifying every image, and that the 'Distillation' section of the object detection gets nothing.
+    its runs classifying every image, and that the 'Distillation' section of an object detection file written before
+    2026-12-26 gets it at the same place, with its box, feature and region proposal distillation weights at 0 after
+    its distillation weight and its ignore score at null after the score of its teacher boxes, the values of the
+    runs trained before these settings.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -1341,12 +1347,30 @@ def test_conversion_adds_the_unlabelled_images_only_setting_to_the_classificatio
     assert check_conversion(original_text=original_text, converted_text=converted_text, task="classification",
                             configuration_path=configuration_path) == []
 
-    # The object detection section holds no such setting
-    detection_text = add_distillation_section(configuration_text=CLASSIFICATION_HEAD_TEXT.format(
-        task="object_detection", experiment_folder="null"), task="object_detection")
-    assert "unlabelled_images_only" not in add_required_settings(configuration_text=detection_text,
-                                                                 task="object_detection",
-                                                                 configuration_path=configuration_path)
+    # An object detection section written before its new settings gets them all, each at its place, the draft
+    # holding the neck section of the detection files
+    converted_detection_text = add_distillation_section(configuration_text=CLASSIFICATION_HEAD_TEXT.format(
+        task="object_detection", experiment_folder="null") + NECK_SECTION_TEXT, task="object_detection")
+    original_detection_text = converted_detection_text
+    for added_lines in [DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES,
+                        DISTILLATION_DETECTION_BOX_WEIGHT_LINES, DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES,
+                        DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES, DISTILLATION_DETECTION_IGNORE_SCORE_LINES]:
+        added_text = "".join(f"  {line}\n" for line in added_lines)
+        assert original_detection_text.count(added_text) == 1
+        original_detection_text = original_detection_text.replace(added_text, "")
+    original_settings = yaml.safe_load(stream=original_detection_text)["Distillation"]
+    assert list(original_settings) == ["teacher_experiment_folder", "teacher_iteration", "teacher_averaged_weights",
+                                       "temperature", "weight", "unlabelled_data_folder", "unlabelled_batch_size",
+                                       "pseudo_label_score_threshold"]
+    converted_text = add_required_settings(configuration_text=original_detection_text, task="object_detection",
+                                           configuration_path=configuration_path)
+    assert converted_text == converted_detection_text
+    assert check_conversion(original_text=original_detection_text, converted_text=converted_text,
+                            task="object_detection", configuration_path=configuration_path) == []
+    converted_settings = yaml.safe_load(stream=converted_text)["Distillation"]
+    assert {key: converted_settings[key] for key in converted_settings if key not in original_settings} == {
+        "box_weight": 0.0, "feature_weight": 0.0, "proposal_weight": 0.0, "unlabelled_images_only": False,
+        "pseudo_label_ignore_score_threshold": None}
 
 
 # Optimization section written before the weight initialization, the lines of the setting the conversion adds after

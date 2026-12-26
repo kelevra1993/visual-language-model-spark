@@ -6,7 +6,9 @@ and proposal recall of the detection trainers. The box loss of the configuration
 criterion of its final NMS suppresses the detections of the evaluation, and the padding copies of the proposal filter
 never become detections of the evaluation, which match those of the deployed detector. The training targets returned
 for the training target viewer are those the losses were computed on. As the teacher of a knowledge distillation, the
-detector classifies the boxes of its student with the heads of the level of their best anchor (classify_proposals).
+detector predicts the classes and box offsets of the boxes of its student with the heads of the level of their best
+anchor (predict_proposals); as the student, it leaves the background anchors and proposals inside its ignored boxes
+out of its training samples and returns the outputs of its region proposal heads.
 The training and validation passes skip the decoded boxes, the regrouping by image and the final detections they
 never read, at the losses recorded before.
 """
@@ -372,9 +374,10 @@ def test_training_targets_are_those_the_losses_were_computed_on() -> None:
 def test_teacher_classifies_boxes_with_the_heads_of_their_best_anchor_level(neck_type: str,
                                                                            shared_detector: bool) -> None:
     """
-    Verifies that the detector classifying the boxes of another detector (the teacher of a distillation) gives every
-    box the logits its detection heads give it at the level of its best anchor among its levels, in the order of the
-    boxes, with one head per level or one head shared by the levels, and no logits without any box.
+    Verifies that the detector predicting the boxes of another detector (the teacher of a distillation) gives every
+    box the class logits and the box offsets its detection heads give it at the level of its best anchor among its
+    levels, in the order of the boxes, with one head per level or one head shared by the levels, and none without any
+    box.
 
     Args:
         neck_type (str): The 'Neck.type' of the detector, a neck giving the levels the equal channels of a shared head.
@@ -412,16 +415,25 @@ def test_teacher_classifies_boxes_with_the_heads_of_their_best_anchor_level(neck
         for level in levels], dim=-1)[0]
     proposal_levels = [levels[level_position] for level_position in best_level_overlaps.argmax(dim=-1).tolist()]
     with torch.no_grad(), patch.object(target=model, attribute="get_level_anchors", return_value=level_anchors):
-        class_logits = model.classify_proposals(feature_maps=feature_maps, proposals=proposals)
+        class_logits, box_regressions = model.predict_proposals(feature_maps=feature_maps, proposals=proposals)
         level_outputs = model.predict_level_detections(
             feature_maps=feature_maps, level_proposals={level_name: proposals for level_name in feature_maps})
-        empty_class_logits = model.classify_proposals(feature_maps=feature_maps, proposals=proposals[:0])
+        empty_class_logits, empty_box_regressions = model.predict_proposals(feature_maps=feature_maps,
+                                                                            proposals=proposals[:0])
     expected_class_logits = torch.stack(tensors=[level_outputs[str(level)][0][box_index]
                                                  for box_index, level in enumerate(proposal_levels)])
+    expected_box_regressions = torch.stack(tensors=[level_outputs[str(level)][1][box_index]
+                                                    for box_index, level in enumerate(proposal_levels)])
     assert len(set(proposal_levels)) > 1
     assert class_logits.shape == (proposals.shape[0], model.number_classes)
     assert torch.allclose(input=class_logits, other=expected_class_logits)
     assert empty_class_logits.shape == (0, model.number_classes)
+
+    # Box offsets of every class from the same heads, those of two levels differing for the same box
+    assert box_regressions.shape == (proposals.shape[0], model.number_classes, 4)
+    assert torch.allclose(input=box_regressions, other=expected_box_regressions)
+    assert not torch.allclose(input=level_outputs[str(levels[0])][1], other=level_outputs[str(levels[1])][1])
+    assert empty_box_regressions.shape == (0, model.number_classes, 4)
 
 
 def test_launch_panels_give_one_row_per_detection_level(capsys: pytest.CaptureFixture) -> None:
@@ -479,3 +491,53 @@ def test_detection_modules_move_to_a_column_when_the_heads_differ(capsys: pytest
     detector.print_detection_summary()
     assert [(row[0], row[4], row[-1]) for row in read_panel_rows(console_output=capsys.readouterr().out)] == [
         ("5", "1 × 64", "-"), ("6", "2 × 64", "Residual Shortcuts"), ("7", "2 × 64", "Residual Shortcuts")]
+
+
+def test_ignored_boxes_leave_background_anchors_and_proposals_out_of_the_samples() -> None:
+    """
+    Verifies the ignored boxes of forward_detection_stages, the uncertain teacher detections of a knowledge
+    distillation: with an ignored box covering the whole second image, its background anchors become ignored anchors
+    and neither a negative anchor nor a background proposal of that image is sampled, its objects still giving their
+    foreground anchors and proposals, while the first image, without ignored box, keeps the anchor labels it has
+    without them and its negative samples. The losses stay finite, the outputs of the region proposal heads of every
+    level are returned, and ignored boxes without ground truth are refused.
+    """
+    model = build_test_model(dtype=torch.float64).train()
+    images, boxes, labels = get_fixed_batch()
+    ignored_boxes = [torch.zeros(size=(0, 4), dtype=torch.float64),
+                     torch.tensor(data=[[-2000.0, -2000.0, 4000.0, 4000.0]], dtype=torch.float64)]
+    torch.manual_seed(seed=2)
+    with torch.no_grad():
+        stages = model.forward_detection_stages(input_tensor=images, ground_truth_bounding_boxes=boxes,
+                                                ground_truth_labels=labels, ignored_bounding_boxes=ignored_boxes)
+        reference_stages = model.forward_detection_stages(input_tensor=images, ground_truth_bounding_boxes=boxes,
+                                                          ground_truth_labels=labels)
+    targets, reference_targets = stages["training_targets"], reference_stages["training_targets"]
+
+    # Anchors: the background ones of the second image are ignored, its foreground ones and the first image unchanged
+    assert torch.equal(input=targets["anchor_labels"][0], other=reference_targets["anchor_labels"][0])
+    assert bool((reference_targets["anchor_labels"][1] == 0).any())
+    assert torch.equal(input=targets["anchor_labels"][1], other=reference_targets["anchor_labels"][1].masked_fill(
+        mask=reference_targets["anchor_labels"][1] == 0, value=-1.0))
+    assert int(targets["sampled_negative_anchors"][1].sum()) == 0
+    assert int(targets["sampled_negative_anchors"][0].sum()) > 0
+    assert int(targets["sampled_positive_anchors"][1].sum()) > 0
+
+    # Sampled proposals: only foreground ones in the second image, both kinds in the first
+    sampled_images = targets["sampled_proposals"][:, 0]
+    assert bool((targets["sampled_labels"][sampled_images == 1] > 0).all()) and bool((sampled_images == 1).any())
+    assert bool((targets["sampled_labels"][sampled_images == 0] == 0).any())
+    assert bool((reference_targets["sampled_labels"][reference_targets["sampled_proposals"][:, 0] == 1] == 0).any())
+    assert all(bool(torch.isfinite(input=loss_value)) for loss_name, loss_value in
+               stages["model_output_dictionary"].items() if loss_name.endswith("_loss"))
+
+    # Outputs of the region proposal head of every level, one objectness logit per anchor
+    region_proposal_outputs = stages["region_proposal_output_tensor_dictionary"]
+    assert list(region_proposal_outputs) == list(stages["backbone_output_tensor_dictionary"])
+    for level_name, level_outputs in region_proposal_outputs.items():
+        assert level_outputs["classification_scores"].shape == (
+            images.shape[0], model.level_anchor_generators[level_name].anchors.shape[0])
+
+    # The ignored boxes are read with the ground truth only
+    with pytest.raises(expected_exception=ValueError, match="read with the ground truth boxes only"):
+        model.forward_detection_stages(input_tensor=images, ignored_bounding_boxes=ignored_boxes)

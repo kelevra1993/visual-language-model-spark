@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from vision_training.models.detection.box_operations import (apply_regression_predictions,
                                                              get_normalized_centre_distance)
 from vision_training.models.detection.target_assignment import (batch_assign_targets_to_anchors,
+                                                                ignore_background_targets,
                                                                 sample_positive_and_negative_training_targets,
                                                                 turn_boxes_to_transformation_targets)
 
@@ -129,13 +130,17 @@ def compute_localisation_loss(box_loss: str, regression_predictions: torch.Tenso
 
 
 def assign_region_proposal_targets(ground_truth_bounding_boxes: List[torch.Tensor], anchors: torch.Tensor,
-                                   region_proposal_configuration: Dict[str, Any]) -> Dict[str, torch.Tensor]:
+                                   region_proposal_configuration: Dict[str, Any],
+                                   ignored_bounding_boxes: Optional[List[torch.Tensor]] = None
+                                   ) -> Dict[str, torch.Tensor]:
     """
     Prepares the training targets of the region proposal network of the two-stage detector for
     compute_region_proposal_losses: the label of every anchor (foreground, background or ignored), its regression
     offsets towards its object, and the random sample of positive and negative anchors that the losses are computed
     on. Run once per forward pass with ground truth, its anchors are also returned by forward_detection_stages for the
-    training target viewer ('view_training_targets'), which draws the very anchors the losses were computed on.
+    training target viewer ('view_training_targets'), which draws the very anchors the losses were computed on. The
+    background anchors lying inside an ignored box, an uncertain teacher detection of a knowledge distillation, are
+    ignored too (ignore_background_targets).
 
     Args:
         ground_truth_bounding_boxes (List[torch.Tensor]): The [G_i, 4] ground truth boxes of every image, in network
@@ -143,6 +148,8 @@ def assign_region_proposal_targets(ground_truth_bounding_boxes: List[torch.Tenso
         anchors (torch.Tensor): The [B, A, 4] anchors of every image, those of every level concatenated.
         region_proposal_configuration (Dict[str, Any]): The 'RegionProposal' configuration section, giving the
             anchor IoU thresholds and the sampling counts.
+        ignored_bounding_boxes (Optional[List[torch.Tensor]]): The [I_i, 4] ignored boxes of every image, or None
+            for none.
 
     Returns:
         Dict[str, torch.Tensor]: The [B, A] 'anchor_labels' (1 foreground, 0 background, -1 ignored), the [B, A, 4]
@@ -154,6 +161,11 @@ def assign_region_proposal_targets(ground_truth_bounding_boxes: List[torch.Tenso
         batched_ground_truth_boxes=ground_truth_bounding_boxes, batched_anchors=anchors,
         background_iou_threshold=region_proposal_configuration['background_iou_threshold'],
         foreground_iou_threshold=region_proposal_configuration['foreground_iou_threshold'])
+
+    # Background anchors inside an ignored box are left out of the sampled anchors
+    if ignored_bounding_boxes is not None:
+        region_proposal_anchor_labels = ignore_background_targets(
+            labels=region_proposal_anchor_labels, boxes=anchors, batched_ignored_boxes=ignored_bounding_boxes)
 
     # Compute region proposal regression targets
     region_proposal_regression_targets = turn_boxes_to_transformation_targets(
