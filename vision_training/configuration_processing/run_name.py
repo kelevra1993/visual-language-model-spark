@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List
 
 from vision_training.configuration_processing.common_checks import (CLASS_LAYER_OPTION_SECTIONS,
                                                                    PRETRAINED_CLASS_LAYER_KEYS)
+from vision_training.configuration_processing.distillation_checks import UNLABELLED_ONLY_TASKS
 from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
 
 # Run name code of every feature map normalization strategy, also giving the HBN and HLN tokens of the normalized
@@ -51,7 +52,7 @@ UPSAMPLING_CODES = {"transposed": "UTC", "bilinear": "UBL"}
 
 # Section of the run names of the runs taught by a teacher run ('Distillation.teacher_experiment_folder' set), written
 # after the optimizer section, the runs without teacher having none so that the runs written before keep their names,
-# followed by 'U' (e.g. 'KD-U') for a classifier whose teacher classifies the images without labels only
+# followed by 'U' (e.g. 'KD-U') for a student whose teacher classifies the samples without labels only
 # ('Distillation.unlabelled_images_only'), so that the two kinds of teaching never resume each other's run
 DISTILLATION_TOKEN = "KD"
 UNLABELLED_IMAGES_ONLY_TOKEN = "U"
@@ -785,11 +786,12 @@ def build_run_name(experiment_configuration: Dict[str, Any], model_configuration
     SEL, SSL or KPT), the input and backbone sections shared by every task (build_input_tokens,
     build_backbone_tokens), the sections of the task (e.g. build_detection_sections), then the optimizer section
     (build_optimizer_tokens), left out when empty, the distillation section 'KD' of a run taught by a teacher run
-    ('Distillation.teacher_experiment_folder' set), 'KD-U' for a classifier whose teacher classifies the images
+    ('Distillation.teacher_experiment_folder' set), 'KD-U' for a student whose teacher classifies the samples
     without labels only ('Distillation.unlabelled_images_only'; the teacher, its temperature, its weight and the
     unlabelled images giving no token, so that they can change between two resumptions of a run), and last the
-    suffix of 'ExperimentConfiguration.run_name_suffix' when it is not null (e.g. '_v1'), which gives a run of the same settings with another batch size, augmentation or
-    learning rate a folder of its own instead of resuming the run without suffix.
+    suffix of 'ExperimentConfiguration.run_name_suffix' when it is not null (e.g. '_v1'), which gives a run of the
+    same settings with another batch size, augmentation or learning rate a folder of its own instead of resuming the
+    run without suffix.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration, with its task and run
@@ -809,11 +811,11 @@ def build_run_name(experiment_configuration: Dict[str, Any], model_configuration
     if optimizer_tokens:
         sections.append(optimizer_tokens)
 
-    # Distillation section, only written when a teacher run teaches the run (classification and object detection)
+    # Distillation section, only written when a teacher run teaches the run (the tasks holding the section)
     if "Distillation" in model_configuration and \
             model_configuration["Distillation"]["teacher_experiment_folder"] is not None:
         distillation_tokens = [DISTILLATION_TOKEN]
-        if task == "classification" and model_configuration["Distillation"]["unlabelled_images_only"]:
+        if task in UNLABELLED_ONLY_TASKS and model_configuration["Distillation"]["unlabelled_images_only"]:
             distillation_tokens.append(UNLABELLED_IMAGES_ONLY_TOKEN)
         sections.append(distillation_tokens)
 

@@ -316,7 +316,7 @@ uv run python -m scripts.models.download_pretrained_models
 ```
 
 ### Knowledge Distillation
-Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, on its images and on images without labels. A CLS teacher classifies every training image, or the images without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS), object detection (DET) or sequence classification (M2O) training, on its images and on images without labels. A CLS or M2O teacher classifies every training image or sequence, or the ones without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
 
 ```yaml
 Distillation:
@@ -711,3 +711,11 @@ In case you want to follow what comes next: LeJEPA is implemented next to DINO a
 3. Compare the linear probe, the transfer to the other tasks and the training time.
 4. Write the LeJEPA chapter of the tutorials from its first run of a real size, and build the videos of the self-supervised series.
 5. Add I-JEPA only if LeJEPA is weak on the dense tasks.
+
+### Knowledge Distillation For More Tasks
+In case you follow the extension of the knowledge distillation beyond CLS and DET: it is added task by task, each step merged once its tests pass.
+
+1. Sequence labelling (M2M): the teacher classifies every real frame of the sequences of a training batch, with folders of frames as sequences without labels (done for the sequence classification, M2O).
+2. Semantic segmentation (SEG): the same on every pixel, the teacher logits resized to the student input.
+3. Object detection (DET): box regression, region proposals and feature maps distilled, an ignore band under the pseudo-label score, the teacher agreement and teacher boxes tracked, the teacher on the unlabelled images only, and a measured student with and without teacher.
+4. Instance segmentation (INS): the DET distillation, with the teacher masks of the unlabelled images and the mask logits distilled.

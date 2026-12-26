@@ -5,7 +5,8 @@ per-class metrics with the confidence interval of every recall, confusion matrix
 precision-recall curves with the per-class report, error images and the predictions file), and the knowledge
 distillation of a teacher run ('Distillation': the teacher probabilities of the augmented training images, or of the
 images without labels only with 'Distillation.unlabelled_images_only', learnt through the distillation loss).
-Registered for the classification task and extended by the sequence classification trainer.
+Registered for the classification task and extended by the sequence classification trainer, whose teacher classifies
+sequences through the same distillation hooks.
 """
 
 import csv
@@ -229,15 +230,18 @@ class ClassificationTrainer(BaseTrainer):
     def print_distillation_settings(self) -> None:
         """
         Prints the distillation settings of a run taught by a teacher run (BaseTrainer.print_distillation_settings),
-        followed by the images the teacher of the classifier classifies in a training batch: every image, or the
-        images without labels only ('Distillation.unlabelled_images_only'). Nothing is printed without teacher.
+        followed by the samples the teacher of the classifier classifies in a training batch: every image (every
+        sequence for the sequence tasks), or the ones without labels only ('Distillation.unlabelled_images_only').
+        Nothing is printed without teacher.
         """
         super().print_distillation_settings()
         if not self.distills:
             return
-        distilled_images = ("images without labels only" if self.distillation_configuration["unlabelled_images_only"]
-                            else "every image")
-        print_color(color="blue", output=f"- Distilled Images        : {distilled_images}")
+        sample_names = self.SAMPLE_NAME.lower()
+        distilled_samples = (f"{sample_names} without labels only"
+                             if self.distillation_configuration["unlabelled_images_only"]
+                             else f"every {sample_names.removesuffix('s')}")
+        print_color(color="blue", output=f"- {f'Distilled {self.SAMPLE_NAME}':<24}: {distilled_samples}")
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
@@ -338,12 +342,12 @@ class ClassificationTrainer(BaseTrainer):
 
     def select_distilled_images(self, batch: Dict[str, Any]) -> Optional[torch.Tensor]:
         """
-        Tells which images of a batch the teacher of a distillation classifies, for the distillation loss of
-        forward_pass and the agreement with the teacher of compute_batch_metrics: every image of a training batch, or
+        Tells which images of a batch the teacher of a distillation classifies, for the distillation loss and the
+        agreement with the teacher of add_distillation_outputs: every image of a training batch, or
         its images without labels only with 'Distillation.unlabelled_images_only' (the labelled ones then learning from
         their labels alone), and every image of a validation batch, which holds none without labels, so that the
         distillation loss and the agreement stay measured on held-out images (without gradient, the validation never
-        training the student).
+        training the student). The sequence trainers inherit it, their samples being sequences.
 
         Args:
             batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
@@ -361,15 +365,15 @@ class ClassificationTrainer(BaseTrainer):
         Runs the classifier with the labels of the batch, so that it returns its classification loss. With a teacher
         run, the classification loss is computed on the labelled images only, and the teacher classifies every image of
         the training batch, or its images without labels only with 'Distillation.unlabelled_images_only'
-        (select_distilled_images), augmented as the student sees them and resized to its input size, the distillation
-        loss comparing the softened probabilities of the two on those images.
+        (add_distillation_outputs).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
             Dict[str, Any]: The classifier outputs, with its classification loss, and with a teacher its
-                'distillation_loss' and the 'teacher_class_logits' of the images it classified.
+                'distillation_loss' and the 'teacher_class_logits' and 'distilled_class_logits' of the images the
+                teacher classified.
         """
         if self.teacher_model is None:
             return self.training_model(input_tensor=batch["images"], labels=batch["labels"])
@@ -378,22 +382,78 @@ class ClassificationTrainer(BaseTrainer):
         labelled_mask = batch["labelled_mask"] if "labelled_mask" in batch else None
         model_outputs = self.training_model(input_tensor=batch["images"], labels=batch["labels"],
                                             labelled_mask=labelled_mask)
+        return self.add_distillation_outputs(batch=batch, model_outputs=model_outputs)
 
-        # Images the teacher classifies: every image, or those without labels of a training batch only
-        distilled_mask = self.select_distilled_images(batch=batch)
+    def predict_teacher_logits(self, batch: Dict[str, Any], distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Classifies with the teacher of a distillation the images of a batch it teaches, augmented as the student sees
+        them and resized to its input size. The sequence trainers override it to give the teacher the frames and the
+        sequence mask of its sequences.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher classifies, or
+                None for every image (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [N, K] class logits of the teacher on those N images.
+        """
         distilled_images = batch["images"] if distilled_mask is None else batch["images"][distilled_mask]
-        student_class_logits = (model_outputs["class_logits"] if distilled_mask is None
-                                else model_outputs["class_logits"][distilled_mask])
+        return self.teacher_model(input_tensor=self.resize_teacher_images(images=distilled_images))["class_logits"]
 
-        # Teacher on those augmented images, without gradient, then the distillation loss of those images
+    def add_distillation_outputs(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Adds the distillation loss of a batch to the outputs of the student, for the classifier of images and, through
+        the sequence trainers, of sequences: the teacher classifies, without gradient, every sample of the batch or
+        its samples without labels only (select_distilled_images, predict_teacher_logits), and the loss compares the
+        softened probabilities of the two on those samples. Their logits are kept in the outputs for the agreement of
+        the student with its teacher (compute_teacher_agreement).
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            model_outputs (Dict[str, Any]): The outputs of the student on every sample of the batch, with its
+                'class_logits'.
+
+        Returns:
+            Dict[str, Any]: The outputs with the 'distillation_loss', and the [N, K] 'teacher_class_logits' and
+                'distilled_class_logits' of the teacher and of the student on the N samples the teacher classified.
+        """
+        # Samples the teacher classifies: every one, or those without labels of a training batch only
+        distilled_mask = self.select_distilled_images(batch=batch)
+        distilled_class_logits = (model_outputs["class_logits"] if distilled_mask is None
+                                  else model_outputs["class_logits"][distilled_mask])
+
+        # Teacher on those augmented samples, without gradient, then the distillation loss of those samples
         with torch.no_grad():
-            teacher_class_logits = self.teacher_model(
-                input_tensor=self.resize_teacher_images(images=distilled_images))["class_logits"]
+            teacher_class_logits = self.predict_teacher_logits(batch=batch, distilled_mask=distilled_mask)
         model_outputs["teacher_class_logits"] = teacher_class_logits
+        model_outputs["distilled_class_logits"] = distilled_class_logits
         model_outputs["distillation_loss"] = compute_distillation_loss(
-            student_logits=student_class_logits, teacher_logits=teacher_class_logits,
+            student_logits=distilled_class_logits, teacher_logits=teacher_class_logits,
             temperature=self.distillation_configuration["temperature"], output_mode=self.output_mode)
         return model_outputs
+
+    def compute_teacher_agreement(self, model_outputs: Dict[str, Any]) -> torch.Tensor:
+        """
+        Measures how often the student of a distillation decides like its teacher on the samples the teacher
+        classified (add_distillation_outputs): the share of them whose most probable class is the one of the teacher,
+        or in multi-label mode the share of their class decisions equal to those of the teacher, a logit of 0 being a
+        probability of 0.5. Tracked on every training and validation batch as 'Teacher Agreement'.
+
+        Args:
+            model_outputs (Dict[str, Any]): The outputs of a batch with a teacher, holding the [N, K]
+                'distilled_class_logits' of the student and 'teacher_class_logits' of the teacher.
+
+        Returns:
+            torch.Tensor: The scalar agreement, within [0, 1].
+        """
+        student_logits = model_outputs["distilled_class_logits"]
+        teacher_logits = model_outputs["teacher_class_logits"]
+        if self.output_mode == "multi_class":
+            agreements = student_logits.argmax(dim=-1) == teacher_logits.argmax(dim=-1)
+        else:
+            agreements = (student_logits >= 0.0) == (teacher_logits >= 0.0)
+        return agreements.to(dtype=torch.float32).mean()
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -413,9 +473,8 @@ class ClassificationTrainer(BaseTrainer):
         forward pass: the share of samples whose most probable class is right, or in multi-label mode the share of
         class decisions (probability above 0.5) that are right, over the labelled images of a batch holding images
         without labels. With the decorrelation on, it also gives the mean absolute correlation of the decorrelated
-        hidden features, returned by the classifier with its loss, and with a teacher run the share of the images
-        the teacher classified (select_distilled_images) whose most probable class is the one of the teacher, or in
-        multi-label mode the share of their class decisions equal to those of the teacher.
+        hidden features, returned by the classifier with its loss, and with a teacher run the agreement of the student
+        with its teacher on the images the teacher classified (compute_teacher_agreement).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
@@ -438,18 +497,9 @@ class ClassificationTrainer(BaseTrainer):
                 correct_predictions = (class_probabilities >= MULTI_LABEL_THRESHOLD) == (batch["labels"] >= 0.5)
             batch_metrics = {"accuracy": correct_predictions.to(dtype=torch.float32).mean()}
 
-            # Decisions of the student equal to those of its teacher, on the images the teacher classified, a logit
-            # of 0 being a probability of 0.5 in multi-label mode
+            # Decisions of the student equal to those of its teacher, on the images the teacher classified
             if "teacher_class_logits" in model_outputs:
-                distilled_mask = self.select_distilled_images(batch=batch)
-                student_logits = (model_outputs["class_logits"] if distilled_mask is None
-                                  else model_outputs["class_logits"][distilled_mask])
-                teacher_logits = model_outputs["teacher_class_logits"]
-                if self.output_mode == "multi_class":
-                    agreements = student_logits.argmax(dim=-1) == teacher_logits.argmax(dim=-1)
-                else:
-                    agreements = (student_logits >= 0.0) == (teacher_logits >= 0.0)
-                batch_metrics["teacher_agreement"] = agreements.to(dtype=torch.float32).mean()
+                batch_metrics["teacher_agreement"] = self.compute_teacher_agreement(model_outputs=model_outputs)
 
         # Correlation of the decorrelated hidden features, computed by the classifier with the decorrelation loss
         if self.decorrelation_activated:

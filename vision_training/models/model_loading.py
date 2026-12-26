@@ -65,15 +65,19 @@ def load_trained_model(configuration_path: Path, checkpoint_path: Path, device: 
 
 
 def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: str, class_names: Optional[List[str]],
-                              keep_ratio: bool, device: torch.device) -> Tuple[TaskModel, Dict[str, Any], Path]:
+                              data_configuration: Dict[str, Any],
+                              device: torch.device) -> Tuple[TaskModel, Dict[str, Any], Path]:
     """
     Loads the teacher run of a knowledge distillation ('Distillation.teacher_experiment_folder'), whose predictions on
-    the training images the classification and object detection trainers make their student learn: the model of its
-    saved configuration with the weights of its checkpoint, in evaluation mode (running batch statistics, no dropout)
-    and frozen, so that it never changes during the training of the student. The teacher may have any architecture
-    and image size, but it must be a run of the same task, predicting the same classes at the same indices (the class
-    names recorded in its data.json), on images resized the same way ('Data.image_settings.keep_ratio'), so that the
-    trainer can resize the augmented images of the student to its size.
+    the training samples the trainers of the tasks holding the 'Distillation' section make their student learn: the
+    model of its saved configuration with the weights of its checkpoint, in evaluation mode (running batch statistics,
+    no dropout) and frozen, so that it never changes during the training of the student. The teacher may have any
+    architecture and image size, but it must be a run of the same task, predicting the same classes at the same
+    indices (the class names recorded in its data.json), on images resized the same way
+    ('Data.image_settings.keep_ratio'), so that the trainer can resize the augmented images of the student to its
+    size. A teacher of the sequence tasks classifies the whole sequences of the student: one whose transformer
+    learnt a position per frame ('TemporalModel.positional_embedding') must have been trained with sequences at least
+    as long ('Data.sequence_settings.maximum_sequence_length'), the other temporal modules taking any length.
 
     Args:
         distillation_configuration (Dict[str, Any]): The 'Distillation' section of the student, with its
@@ -81,7 +85,8 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
         task (str): The task of the student, 'ExperimentConfiguration.task'.
         class_names (Optional[List[str]]): The class names of the student in class index order
             (BaseTrainer.list_class_names), the background first for the detector.
-        keep_ratio (bool): Whether the student keeps the aspect ratio of its images ('Data.image_settings.keep_ratio').
+        data_configuration (Dict[str, Any]): The 'Data' section of the student, with its image settings and, for the
+            sequence tasks, its sequence settings.
         device (torch.device): The device of the student, on which the teacher runs.
 
     Returns:
@@ -92,7 +97,8 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
         FileNotFoundError: If the teacher folder holds no saved configuration, or no checkpoint of the iteration.
         ValueError: If the configuration of the teacher cannot be loaded (a run written before a section it now
             needs, converted by scripts/configuration_processing/convert_fixed_settings.py), or if the teacher is a
-            run of another task, predicts other classes or resizes its images another way.
+            run of another task, predicts other classes, resizes its images another way or learnt the positions of
+            fewer frames than the sequences of the student hold.
     """
     teacher_folder = Path(distillation_configuration["teacher_experiment_folder"])
     configuration_path = teacher_folder / RUN_CONFIGURATION_FILE_NAME
@@ -124,10 +130,26 @@ def load_distillation_teacher(distillation_configuration: Dict[str, Any], task: 
     elif teacher_class_names != class_names:
         problems.append(f"the teacher predicts the classes {teacher_class_names}, the student {class_names}: both "
                         f"must hold the same classes in the same order")
+    keep_ratio = data_configuration["image_settings"]["keep_ratio"]
     teacher_keep_ratio = teacher_model_configuration["Data"]["image_settings"]["keep_ratio"]
     if teacher_keep_ratio != keep_ratio:
         problems.append(f"the teacher has 'Data.image_settings.keep_ratio' {teacher_keep_ratio}, the student "
                         f"{keep_ratio}: the augmented images of the student are resized to the teacher input")
+
+    # A teacher of the sequence tasks classifies the whole sequences of the student: its transformer with one
+    # learnt position per frame places no frame beyond its own longest sequence, the other modules taking any length
+    if teacher_task == task and "sequence_settings" in data_configuration:
+        maximum_sequence_length = data_configuration["sequence_settings"]["maximum_sequence_length"]
+        teacher_maximum_sequence_length = teacher_model_configuration["Data"]["sequence_settings"][
+            "maximum_sequence_length"]
+        teacher_temporal_configuration = teacher_model_configuration["TemporalModel"]
+        if (teacher_temporal_configuration["type"] == "transformer" and
+                teacher_temporal_configuration["positional_embedding"] and
+                teacher_maximum_sequence_length < maximum_sequence_length):
+            problems.append(f"the transformer of the teacher learnt the positions of {teacher_maximum_sequence_length} "
+                            f"frames ('Data.sequence_settings.maximum_sequence_length' with "
+                            f"'TemporalModel.positional_embedding'), the student reads sequences of up to "
+                            f"{maximum_sequence_length} frames")
     if problems:
         raise ValueError(f"The teacher run cannot teach this run: {'; '.join(problems)}. "
                          f"{format_path_link(path=teacher_folder)}")

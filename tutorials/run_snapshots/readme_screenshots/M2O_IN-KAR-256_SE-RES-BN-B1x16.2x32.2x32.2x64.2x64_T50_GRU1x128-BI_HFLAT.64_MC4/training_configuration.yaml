@@ -106,6 +106,31 @@ Optimization:
     # iterations (1,000 at 0.999, 5,000 at 0.9998), reached after a warm-up of about 9 / (1 - decay) iterations.
     decay: 0.9998
 
+# Knowledge distillation: the student learns the teacher probabilities of its training sequences, softened by a
+# temperature (Hinton et al., 2015), the labelled sequences also learning their labels.
+Distillation:
+  # Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image
+  # size), null for none (KD run name section); read at every training launch.
+  teacher_experiment_folder: null
+  # Teacher checkpoint iteration, null for the last one.
+  teacher_iteration: null
+  # Loads the moving average of the teacher weights (its checkpoint must hold one), False its trained weights.
+  teacher_averaged_weights: False
+  # Temperature T dividing the teacher and student logits, above 0 (higher spreads the probabilities); the loss is
+  # multiplied by T x T.
+  temperature: 2.0
+  # Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the
+  # labelled sequences weighing 1 - a.
+  weight: 0.5
+  # Folder of sequences without labels, one per folder holding images (frames in file name order, subfolders
+  # searched), added to every training batch and labelled by the teacher, null for none.
+  unlabelled_data_folder: null
+  # Unlabelled sequences added to every training batch, with unlabelled_data_folder.
+  unlabelled_batch_size: 4
+  # Teacher on the sequences without labels only (needs unlabelled_data_folder, KD-U run name section), False on
+  # every sequence of the training batch.
+  unlabelled_images_only: False
+
 Data:
   image_settings:
     # Input resolution of every frame: 128, the size of the synthetic frames, gives a flattened frame vector of 4096

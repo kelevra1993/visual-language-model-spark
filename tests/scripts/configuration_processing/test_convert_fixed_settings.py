@@ -1,8 +1,9 @@
 """
 Tests of scripts/configuration_processing/convert_fixed_settings.py, the conversion of the configuration files written
 before the fixed settings and the added sections and settings: the values changed by a conversion, the neck section
-added to the detection files, the 'Distillation' section without teacher added to the classification and object
-detection files, with the 'unlabelled_images_only' setting of the classification, the box loss added to their detector
+added to the detection files, the 'Distillation' section without teacher added to the classification, object
+detection and sequence classification files, with the 'unlabelled_images_only' setting of the classification, the box
+loss added to their detector
 section, the box loss of their region proposal section removed (a CIoU one leaving the file as it is), the turned off
 gradient clipping norm removed (a clipping file left as it is), the final NMS settings added to their detector section,
 the proposal selection added to their region proposal section, the anchors centred on the cell corners removed (a file
@@ -112,9 +113,10 @@ Backbone:
 
 def add_distillation_section(configuration_text: str, task: str) -> str:
     """
-    Appends to a partial draft of a classification or object detection file the 'Distillation' section without teacher
-    the files of these tasks hold since 2026-12-05, so that a test of another conversion step expects no section to be
-    added, as the neck section appended to the detection drafts; the drafts of the other tasks are left as they are.
+    Appends to a partial draft of a file of a task holding the 'Distillation' section (the classification and the
+    object detection since 2026-12-05, the sequence classification since 2026-12-26) its section without teacher, so
+    that a test of another conversion step expects no section to be added, as the neck section appended to the
+    detection drafts; the drafts of the other tasks are left as they are.
 
     Args:
         configuration_text (str): The text of the draft.
@@ -160,6 +162,42 @@ def test_conversion_lists_the_changed_values_and_refuses_other_changes(tmp_path:
         converted_text=add_required_sections(configuration_text=remove_fixed_settings(
             configuration_text=unused_block_text, task="classification"), task="classification",
             configuration_path=tmp_path / "configuration.yaml"))
+
+
+def test_conversion_adds_the_distillation_section_to_the_sequence_classification_files(tmp_path: Path) -> None:
+    """
+    Verifies that the conversion writes the 'Distillation' section without teacher of the sequence classification,
+    whose teacher classifies whole sequences, before the data section of a file written before it, that the added
+    section changes no value of the file, that a file already holding it is left as it is, and that the files of the
+    sequence comparison, a task without distillation, get no section.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    configuration_path = tmp_path / "configuration.yaml"
+    section_text = DISTILLATION_SECTION_TEXTS["sequence_classification"]
+    original_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task="sequence_classification"),
+                                          task="sequence_classification")
+
+    # The section is written once, before the data section, with the settings of a run without teacher
+    converted_text = add_required_sections(configuration_text=original_text, task="sequence_classification",
+                                           configuration_path=configuration_path)
+    assert converted_text == original_text.replace("Data:\n", f"{section_text}\nData:\n")
+    assert yaml.safe_load(stream=converted_text)["Distillation"] == {
+        "teacher_experiment_folder": None, "teacher_iteration": None, "teacher_averaged_weights": False,
+        "temperature": 2.0, "weight": 0.5, "unlabelled_data_folder": None, "unlabelled_batch_size": 4,
+        "unlabelled_images_only": False}
+    assert "sequences" in section_text and "one per folder holding images" in section_text
+    assert check_conversion(original_text=original_text, converted_text=converted_text,
+                            task="sequence_classification", configuration_path=configuration_path) == []
+
+    # A file holding the section is left as it is, and a task without distillation gets none
+    assert add_required_sections(configuration_text=converted_text, task="sequence_classification",
+                                 configuration_path=configuration_path) == converted_text
+    comparison_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task="sequence_comparison"),
+                                            task="sequence_comparison")
+    assert add_required_sections(configuration_text=comparison_text, task="sequence_comparison",
+                                 configuration_path=configuration_path) == comparison_text
 
 
 # Detection sections written before the head settings were fixed, with a strict fallback assignment turned on
@@ -1523,8 +1561,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the method key and the LeJEPA block of the self-supervised task
-    assert DEFAULT_BACKUP_SUFFIX == "_before_lejepa"
+    # The default names the latest conversion, the 'Distillation' section of the sequence classification
+    assert DEFAULT_BACKUP_SUFFIX == "_before_distillation_of_more_tasks"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS

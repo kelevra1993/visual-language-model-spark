@@ -1,9 +1,10 @@
 """
-Loss of the knowledge distillation of the classification and object detection tasks ('Distillation' section): the
-student learns the class probabilities a trained teacher run gives to the same augmented images, both softened by a
-temperature, instead of only the one-hot labels (Hinton et al., 2015, "Distilling the Knowledge in a Neural Network").
-The classification trainer compares the logits of the images, the detection trainer the logits of the proposals
-sampled by the student, which the teacher classifies on its own feature maps (TwoStageDetector.classify_proposals).
+Loss of the knowledge distillation of the tasks holding the 'Distillation' section: the student learns the class
+probabilities a trained teacher run gives to the same augmented images, both softened by a temperature, instead of
+only the one-hot labels (Hinton et al., 2015, "Distilling the Knowledge in a Neural Network").
+The classification trainer compares the logits of the images, the sequence classification trainer those of the
+sequences, the detection trainer the logits of the proposals sampled by the student, which the teacher classifies on
+its own feature maps (TwoStageDetector.classify_proposals).
 """
 
 import torch
@@ -14,13 +15,14 @@ from torch.nn import functional
 def compute_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch.Tensor, temperature: float,
                               output_mode: str) -> torch.Tensor:
     """
-    Computes the distillation loss of the classification and detection trainers: the Kullback-Leibler divergence from
-    the teacher probabilities to the student probabilities, both computed from the logits divided by the temperature,
-    times the square of the temperature so that its gradients keep the scale of those of the ground truth loss
-    whatever the temperature. A softmax over the classes for one class per sample ("multi_class", the images of the
-    classifier and the proposals of the detector with their background class), an independent sigmoid per class for
-    several classes per sample ("multi_label", the divergence of every class averaged). Computed in float32, the
-    forward passes running in bfloat16, and 0 when the student gives the teacher probabilities.
+    Computes the distillation loss of the trainers teaching a student with a teacher run: the Kullback-Leibler
+    divergence from the teacher probabilities to the student probabilities, both computed from the logits divided by
+    the temperature, times the square of the temperature so that its gradients keep the scale of those of the ground
+    truth loss whatever the temperature. A softmax over the classes for one class per sample ("multi_class", the
+    images or the sequences of the classifiers and the proposals of the detector with their background class), an
+    independent sigmoid per class for several classes per sample ("multi_label", the divergence of every class
+    averaged). Computed in float32, the forward passes running in bfloat16, and 0 when the student gives the teacher
+    probabilities.
 
     Args:
         student_logits (torch.Tensor): The [N, K] logits of the student, with gradient.
