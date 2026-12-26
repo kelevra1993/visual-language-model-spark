@@ -233,7 +233,7 @@ main()                                         entry point of every task: --conf
         │   │   │   ├── global_pooling + ClassificationHead.forward()
         │   │   │   ├── convert_logits_to_probabilities()   softmax, or sigmoids for multi_label
         │   │   │   ├── compute_classification_loss()       (binary) cross entropy, labelled images only
-        │   │   │   └── select_distilled_images(), teacher on resize_teacher_images() + compute_distillation_loss()   with a teacher only
+        │   │   │   └── add_distillation_outputs(): select_distilled_images(), predict_teacher_logits() on resize_teacher_images(), compute_distillation_loss()   with a teacher only
         │   │   └── compute_batch_metrics()    accuracy from the logits, teacher agreement on the images the teacher classified
         │   ├── training_loss.backward()
         │   ├── track_iteration_metrics()  metrics read once, NaN loss check -> MetricTracker.accumulate() + log_to_tensorboard()
@@ -1010,7 +1010,7 @@ changed per image: [False, False, True, True, True, True, False, False]      pix
 ### Step 3.14 — `forward_pass()` → `ImageClassifier.forward()`
 It calls the model with images and labels, so the loss is returned too. Steps 3.15 to 3.18 happen inside the model. A test batch uses `predict_batch()` without labels (4.4).
 
-Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then, without gradient, the teacher classifies every augmented image of the batch, or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images (Step 3.18).
+Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then `add_distillation_outputs()` runs: without gradient, the teacher classifies every augmented image of the batch (`predict_teacher_logits()`), or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images, kept as `distilled_class_logits` (Step 3.18).
 
 The dictionary below was recorded before the forward pass always ran in bfloat16 autocast; logits now come out as `torch.bfloat16` (probabilities too on the CPU), the loss as `torch.float32`.
 ```text
@@ -1060,7 +1060,7 @@ classification_loss = 2.2124        (ln 9 = 2.1972)
 ### Step 3.19 — `compute_batch_metrics()`
 Accuracy from the logits already computed, without a second forward pass or gradients: the share of images whose highest logit is the true class (`multi_label`: the share of right class decisions at 0.5). Monitoring only; the loss is optimized. With the decorrelation on it passes on `hidden_feature_correlation`.
 
-In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` is the share of the images the teacher classified (`select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
+In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` (`compute_teacher_agreement()`) is the share of the images the teacher classified (`select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
 
 The batch of Step 3.8 gives:
 ```text

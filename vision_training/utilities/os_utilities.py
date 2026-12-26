@@ -208,12 +208,28 @@ def get_variable_name(target_variable: Any, namespace: Optional[Dict[str, Any]] 
     return "Unknown_Variable"
 
 
+def natural_sort_key(text: str) -> List[Any]:
+    """
+    Sorts texts holding numbers by the value of the numbers ('Iteration_500' before 'Iteration_1000', 'frame_2' before
+    'frame_10'), for the folders and files the control panel lists and the frames of the sequences without labels of a
+    distillation, read in the order of their file names (data/unlabelled_dataset.py).
+
+    Args:
+        text (str): The text.
+
+    Returns:
+        List[Any]: Its parts, the numbers as integers.
+    """
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(pattern=r"(\d+)", string=text)]
+
+
 def get_image_paths(folder: Path, search_subfolders: bool = False) -> List[Path]:
     """
     Lists the images of a folder, e.g. the 'data' folder of a dataset split, to feed them to the deployed detector
     in the inference client, a class folder whose images are listed in a classification manifest, or a folder of plain
     images searched with its subfolders, embedded by scripts/embedding/cluster_image_embeddings.py or added without
-    labels to the training batches of a distillation (data/unlabelled_dataset.py).
+    labels, alone or as the frames of sequences, to the training batches of a distillation
+    (data/unlabelled_dataset.py).
 
     Args:
         folder (Path): The folder holding the images.

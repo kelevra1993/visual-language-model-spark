@@ -2,7 +2,7 @@
 Checks of the configuration sections specific to the sequence tasks: the sequence settings, the temporal module, the
 fusion of the pairs and the selection settings, for sequence classification (M2O), sequence labelling (M2M), sequence
 comparison (CMP) and frame selection (SEL). Run by configuration_checker.py for these tasks, on top of the
-classification head and data checks.
+classification head and data checks, and of the knowledge distillation checks of the sequence classification.
 """
 
 from typing import Any, Dict, List
@@ -14,6 +14,7 @@ from vision_training.configuration_processing.common_checks import check_pretrai
 from vision_training.configuration_processing.configuration_values import (check_boolean_flags, check_positive_integers,
                                                                            check_probability_value,
                                                                            get_configuration_value)
+from vision_training.configuration_processing.distillation_checks import check_distillation_configuration
 from vision_training.models.sequence.frame_selection_decoding import VALID_DECODINGS
 from vision_training.models.sequence.member_fusion import FUSION_TYPES, SEQUENCE_NORMALIZATION_SCOPES
 from vision_training.models.sequence.temporal_modules import ORDERED_TEMPORAL_TYPES, POOLING_TEMPORAL_TYPES
@@ -138,8 +139,8 @@ def check_sequence_classification_configuration(experiment_configuration: Dict[s
                                                 model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the sequence classification task (many to one): the data settings, classification
-    head and evaluation settings shared with the classification task, the sequence settings, and a temporal module
-    summarising a sequence (any type, not causal).
+    head and evaluation settings shared with the classification task, the sequence settings, a temporal module
+    summarising a sequence (any type, not causal), and its knowledge distillation from a teacher run.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -158,6 +159,8 @@ def check_sequence_classification_configuration(experiment_configuration: Dict[s
     errors += check_temporal_model_configuration(model_configuration=model_configuration,
                                                  valid_types=POOLING_TEMPORAL_TYPES + ORDERED_TEMPORAL_TYPES,
                                                  allow_causal=False)
+    errors += check_distillation_configuration(model_configuration=model_configuration,
+                                               task="sequence_classification")
     return errors
 
 

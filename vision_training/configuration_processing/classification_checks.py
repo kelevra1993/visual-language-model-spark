@@ -3,7 +3,8 @@ Checks of the configuration sections specific to the image classification task: 
 class weighting), the classification head (global pooling, hidden layers and their normalization, output mode,
 dropout, label smoothing), the decorrelation of its hidden features, the evaluation settings and the knowledge
 distillation (distillation_checks.py). Run by configuration_checker.py for the classification task and reused by the
-sequence task checks, except the decorrelation and the distillation, settings of the image classifier only.
+sequence task checks, except the decorrelation, a setting of the image classifier only, and the distillation, which
+the sequence checks run for the sequence tasks holding the section.
 """
 
 from typing import Any, Dict, List

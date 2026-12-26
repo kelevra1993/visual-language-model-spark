@@ -57,6 +57,7 @@ Should you need to change one step of the task, this table names the file and th
 | Frame pooling and head | `vision_training/models/classification/classification_head.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead` |
 | Sequence augmentation | `vision_training/data/augmentations.py` | `DataAugmenter.augment_batch`, `DataAugmenter.shuffle_frames` |
 | Checks, run name | `vision_training/configuration_processing/sequence_checks.py`, `run_name.py` | `check_sequence_classification_configuration`, `build_sequence_sections` |
+| Knowledge distillation | `vision_training/data/unlabelled_dataset.py`, `vision_training/models/model_loading.py`, `vision_training/trainers/classification_trainer.py`, `vision_training/configuration_processing/distillation_checks.py` | `UnlabelledSequenceDataset`, `pad_batch_frames`, `load_distillation_teacher`, `add_distillation_outputs`, `predict_teacher_logits`, `check_distillation_configuration` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `generate_moving_shape_sequence`, `build_sequence_labels` |
 | Export | `vision_training/models/sequence/inference_sequence_model.py` | `InferenceSequenceModel` (model name `sequence_classifier`) |
 | Standalone evaluation | `scripts/evaluation/evaluate_checkpoint.py`, `vision_training/evaluation/checkpoint_evaluation.py` | `evaluate_checkpoints`, `summarise_checkpoint_evaluations` |
@@ -92,6 +93,8 @@ If one wishes to change what the run learns from the frames or how long its sequ
 | `ClassificationHead.fully_connected` | `[64]` | the hidden layer of the head (`.64` of `HFLAT.64`) |
 | `Data.data_augmentation.independent_frames` | `False` | same draws for every frame; True draws the photometric types frame by frame |
 | `Data.data_augmentation.shuffle_frames` | `activated: False, probability: 0.25` | permutes the real frames of training sequences; a yellow warning with an ordered temporal module |
+| `Distillation.teacher_experiment_folder` | `null` | a trained M2O run teaches this one (`KD`): total loss = (1 − `weight`) × classification loss + `weight` × distillation loss at `temperature` (defaults 0.5 and 2.0) |
+| `Distillation.unlabelled_data_folder`, `unlabelled_images_only` | `null`, `False` | with a teacher: `unlabelled_batch_size` (4) sequences without labels, one per folder of frames, added to every training batch; `True` keeps the teacher on them only (`KD-U`) |
 
 ### What A Run Writes
 
@@ -116,6 +119,8 @@ In case a run stays at chance, grows larger than expected or counts its epochs w
 - **`Iterations Per Epoch` counts sequences before the label mapping**, so it is too high when the mapping leaves categories out (`count_split_sequences()`).
 - **`TemporalModel.dropout_rate` does nothing with one GRU or LSTM layer**: PyTorch dropout only acts between stacked layers.
 - **`shuffle_frames` with an ordered temporal module** only prints a yellow warning and destroys the class of the moving shapes.
+- **An M2O file without the `Distillation` section** stops at the checks with `Missing configuration key 'Distillation.teacher_experiment_folder'.` Files and runs written before 2026-12-26 are converted with `scripts/configuration_processing/convert_fixed_settings.py` ([Fixed Settings](../reference/configuration_reference.md#fixed-settings)).
+- **A transformer teacher with `positional_embedding`** needs a `maximum_sequence_length` at least as large as the one of its student; otherwise the launch stops with `The teacher run cannot teach this run: ...` ([Knowledge Distillation](../reference/training_reference.md#knowledge-distillation)).
 
 ## Table of Contents
 - [Read This First](#read-this-first)
@@ -198,6 +203,7 @@ The common checks run first, then `check_sequence_classification_configuration()
 | classification checks | the data, head and evaluation checks of CLS |
 | `check_sequence_settings()` | `maximum_sequence_length` an integer of at least 1; the booleans `independent_frames` and `shuffle_frames.activated` with the `shuffle_frames` probability; a `multi_class` head (one category per sequence) |
 | `check_temporal_model_configuration()` | type, sizes, dropout; not causal (causal modules, which see only past frames, are for M2M and SEL) |
+| `check_distillation_configuration()` | the `Distillation` section, as CLS: teacher, temperature, weight above 0 with a teacher, unlabelled folder and batch size, `unlabelled_images_only` |
 
 Every global pooling is accepted, `flatten` included: the temporal module is built for the width given by `compute_pooled_features()` (Step 2.14). Every problem is reported together, then the program exits.
 
@@ -554,6 +560,8 @@ sequence_mask: changed per sample [False, False, False, False]
 
 ### Step 3.13 — `forward_pass()` → `SequenceClassifier.forward(sequence_mask=..., labels=...)`
 The trainer passes the frames, the mask and the labels, so the model returns its loss with its logits. This run was in float32; since 2026-10-29 the forward passes run in bfloat16 autocast, giving bfloat16 `class_logits` (and `class_probabilities` on the CPU) and a float32 loss.
+
+Should the run have a teacher (`Distillation.teacher_experiment_folder`), the trainer also passes the `labelled_mask`, so the classification loss reads the labelled sequences only. `add_distillation_outputs()` then lets the teacher classify, without gradient, the frames resized to its input size with their mask (`predict_teacher_logits()`), and adds the `distillation_loss` and the `Teacher Agreement`. The sequences without labels were merged into the batch before (`merge_unlabelled_batch()`, both batches padded to the longest sequence by `pad_batch_frames()`).
 
 **Example: the dictionary returned in training mode**
 ```text

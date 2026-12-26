@@ -159,12 +159,15 @@ class SequenceBatch(TypedDict):
     black frames, the [B, T] sequence mask (True for the real frames, which come first), and one int64 class index
     per sequence ([B], many to one) or per frame ([B, T] with -100 on the frames without class, many to many). For the
     sequence comparison task, the frames and the mask hold the before member followed by the after member of every
-    pair ([B, 2T, C, H, W] and [B, 2T], the real frames first within each member), with one class index per pair.
+    pair ([B, 2T, C, H, W] and [B, 2T], the real frames first within each member), with one class index per pair. A
+    training batch of a distillation with sequences without labels holds them after the labelled ones, its labels
+    being those of the labelled sequences only, told apart by the [B] boolean 'labelled_mask'.
     """
     images: torch.Tensor
     sequence_mask: torch.Tensor
     labels: torch.Tensor
     sample_identifiers: torch.Tensor
+    labelled_mask: NotRequired[torch.Tensor]
 
 
 class SegmentationBatch(TypedDict):

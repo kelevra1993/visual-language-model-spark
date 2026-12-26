@@ -9,8 +9,8 @@ detection tasks, then the 'mask_scoring' section of the mask heads of the instan
 the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the self-supervised task, methods no longer
 trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
-(ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification and the
-object detection, without teacher; ADDED_SETTINGS: the 'box_loss' of
+(ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification, the
+object detection and the sequence classification, without teacher; ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
 the greedy NMS, the 'proposal_selection' of their 'RegionProposal' section, over all the levels at once, the
 'instance_index_maps' of the 'Data' section of the instance segmentation, one mask per object, and the finer inputs and
@@ -157,8 +157,8 @@ Neck:
     feature_map_normalization: "batch"
 """ + "".join(f"  {line}\n" for line in NECK_PRETRAINED_LINES)
 
-# Lines of the 'Distillation' section shared by the classification and the object detection, added to the runs written
-# before the knowledge distillation, trained without teacher: the teacher settings, then the temperature
+# Lines of the 'Distillation' section shared by the tasks holding it, added to the runs written before the knowledge
+# distillation, trained without teacher: the teacher settings, then the temperature
 DISTILLATION_TEACHER_LINES = [
     '# Run folder of the teacher: a trained run of the same task, classes and keep_ratio (any architecture or image',
     '# size), null for none (KD run name section); read at every training launch.',
@@ -260,9 +260,30 @@ DISTILLATION_DETECTION_UNLABELLED_LINES = [
     '# Teacher score from which a detection of an unlabelled image becomes one of its boxes, within (0, 1].',
     'pseudo_label_score_threshold: 0.7']
 
+# Lines of the 'Distillation' section of the sequence classification, as those of the classification, its samples
+# being sequences: its description, its distillation loss weight, its sequences without labels and their number per
+# batch, and its teacher on every sequence
+DISTILLATION_SEQUENCE_CLASSIFICATION_DESCRIPTION_LINES = [
+    '# Knowledge distillation: the student learns the teacher probabilities of its training sequences, softened by a',
+    '# temperature (Hinton et al., 2015), the labelled sequences also learning their labels.']
+DISTILLATION_SEQUENCE_CLASSIFICATION_WEIGHT_LINES = [
+    '# Weight a of the distillation loss, within [0, 1] (above 0 with a teacher), the classification loss of the',
+    '# labelled sequences weighing 1 - a.',
+    'weight: 0.5']
+DISTILLATION_SEQUENCE_UNLABELLED_LINES = [
+    '# Folder of sequences without labels, one per folder holding images (frames in file name order, subfolders',
+    '# searched), added to every training batch and labelled by the teacher, null for none.',
+    'unlabelled_data_folder: null',
+    '# Unlabelled sequences added to every training batch, with unlabelled_data_folder.',
+    'unlabelled_batch_size: 4',
+    '# Teacher on the sequences without labels only (needs unlabelled_data_folder, KD-U run name section), False on',
+    '# every sequence of the training batch.',
+    'unlabelled_images_only: False']
+
 # Text of the 'Distillation' section of every task holding it, added to the runs written before the knowledge
 # distillation: the classifier learns the softened teacher probabilities of its unlabelled images, the detector those
-# of its sampled proposals and the teacher boxes of its unlabelled images
+# of its sampled proposals and the teacher boxes of its unlabelled images, the sequence classifier those of its
+# sequences
 DISTILLATION_SECTION_TEXTS = {
     "classification": "\n".join(
         DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
@@ -272,7 +293,11 @@ DISTILLATION_SECTION_TEXTS = {
     "object_detection": "\n".join(
         DISTILLATION_DETECTION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
-            DISTILLATION_UNLABELLED_LINES + DISTILLATION_DETECTION_UNLABELLED_LINES]) + "\n"}
+            DISTILLATION_UNLABELLED_LINES + DISTILLATION_DETECTION_UNLABELLED_LINES]) + "\n",
+    "sequence_classification": "\n".join(
+        DISTILLATION_SEQUENCE_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_SEQUENCE_CLASSIFICATION_WEIGHT_LINES +
+            DISTILLATION_SEQUENCE_UNLABELLED_LINES]) + "\n"}
 
 # Sections a task now requires, added to the files of its runs written before them: the top-level section it is written
 # before, and its text for every task holding it, whose values reproduce those runs
@@ -541,8 +566,10 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # block added on 2026-12-22, then '_before_contrastive_removal' for the removal of the 'ProjectionHead.method',
 # 'ProjectionHead.simclr' and 'ProjectionHead.barlow_twins' on 2026-12-22, then '_before_grouped_batches_removal' for
 # the removal of the 'Data.grouped_batches' of the self-supervised task on 2026-12-22, then '_before_lejepa' for the
-# 'ProjectionHead.method' and the 'ProjectionHead.lejepa' block added on 2026-12-24
-DEFAULT_BACKUP_SUFFIX = "_before_lejepa"
+# 'ProjectionHead.method' and the 'ProjectionHead.lejepa' block added on 2026-12-24, then
+# '_before_distillation_of_more_tasks' for the 'Distillation' section of the sequence classification added on
+# 2026-12-26
+DEFAULT_BACKUP_SUFFIX = "_before_distillation_of_more_tasks"
 
 
 def get_indentation(line: str) -> int:

@@ -1,7 +1,9 @@
 """
 Trainer of the sequence classification task (M2O): the loaders of the whole sequences of the 'labels.json'
 manifests, the sequence classifier, the sequence augmentations and the frame grids of the input viewer,
-the error images and the sample images, the losses and evaluation being those of the classification trainer. Registered
+the error images and the sample images, the losses and evaluation being those of the classification trainer, as is the
+knowledge distillation of a teacher run ('Distillation'), which classifies the whole sequences of the training
+batches, the sequences without labels being the folders of frames of 'Distillation.unlabelled_data_folder'. Registered
 in the task registry and extended by the sequence labelling and sequence comparison trainers.
 """
 
@@ -14,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from vision_training.core.contracts import SequenceBatch
 from vision_training.data.label_mapping import check_unique_class_names
 from vision_training.data.loaders import get_sequence_dataloaders
+from vision_training.data.sequence.sequence_dataset import pad_batch_frames
 from vision_training.data.split_description import count_split_sequences
 from vision_training.models.sequence.temporal_modules import ORDERED_TEMPORAL_TYPES
 from vision_training.trainers.classification_trainer import ClassificationTrainer
@@ -50,6 +53,9 @@ class SequenceClassificationTrainer(ClassificationTrainer):
 
     # Sequences of a sample stored one after the other along its frame axis: one sequence, two members for the pairs
     MEMBERS_PER_SAMPLE = 1
+
+    # Samples without labels of a distillation: sequences, one per folder of frames
+    UNLABELLED_SEQUENCES = True
 
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
                  configuration_path: str | Path) -> None:
@@ -146,18 +152,71 @@ class SequenceClassificationTrainer(ClassificationTrainer):
         prepared_batch["sequence_mask"] = batch["sequence_mask"].to(device=self.device, dtype=torch.bool)
         return prepared_batch
 
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the sequences without labels of a distillation to a training batch
+        (BaseTrainer.add_unlabelled_images): both batches, each padded to its own longest sequence by the collate,
+        are padded to the longest sequence of the two (pad_batch_frames), then joined, the labels staying those of the
+        labelled sequences placed first, which the 'labelled_mask' tells apart.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the sequence loader gives it.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader, its frames and sequence mask.
+
+        Returns:
+            Dict[str, Any]: The merged batch, with the frames and the sequence mask of every sequence.
+        """
+        number_frames = max(batch["sequence_mask"].shape[1], unlabelled_batch["sequence_mask"].shape[1])
+        padded_batch = pad_batch_frames(batch=batch, number_frames=number_frames)
+        padded_unlabelled_batch = pad_batch_frames(batch=unlabelled_batch, number_frames=number_frames)
+        merged_batch = super().merge_unlabelled_batch(batch=padded_batch, unlabelled_batch=padded_unlabelled_batch)
+        merged_batch["sequence_mask"] = torch.cat(tensors=[padded_batch["sequence_mask"],
+                                                           padded_unlabelled_batch["sequence_mask"]], dim=0)
+        return merged_batch
+
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Runs the sequence model with the labels of the batch, so that it returns its loss.
+        Runs the sequence model with the labels of the batch, so that it returns its loss. With a teacher run, the
+        loss is computed on the labelled sequences only, and the teacher classifies every sequence of the training
+        batch, or its sequences without labels only with 'Distillation.unlabelled_images_only'
+        (ClassificationTrainer.add_distillation_outputs).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The model outputs, with its loss.
+            Dict[str, Any]: The model outputs, with its loss, and with a teacher its 'distillation_loss' and the
+                logits of the teacher and of the student on the sequences the teacher classified.
         """
-        return self.training_model(input_tensor=batch["images"], sequence_mask=batch["sequence_mask"],
-                                   labels=batch["labels"])
+        if self.teacher_model is None:
+            return self.training_model(input_tensor=batch["images"], sequence_mask=batch["sequence_mask"],
+                                       labels=batch["labels"])
+
+        # Student on every sequence, its loss on the labelled ones
+        labelled_mask = batch["labelled_mask"] if "labelled_mask" in batch else None
+        model_outputs = self.training_model(input_tensor=batch["images"], sequence_mask=batch["sequence_mask"],
+                                            labels=batch["labels"], labelled_mask=labelled_mask)
+        return self.add_distillation_outputs(batch=batch, model_outputs=model_outputs)
+
+    def predict_teacher_logits(self, batch: Dict[str, Any], distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Classifies with the teacher of a distillation the sequences of a batch it teaches, their augmented frames
+        resized to its input size and given with their sequence mask, so that the teacher leaves out the padding
+        frames as the student does.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the sequences the teacher classifies, or
+                None for every sequence (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The class logits of the teacher on those sequences.
+        """
+        frames, sequence_mask = batch["images"], batch["sequence_mask"]
+        if distilled_mask is not None:
+            frames, sequence_mask = frames[distilled_mask], sequence_mask[distilled_mask]
+        return self.teacher_model(input_tensor=self.resize_teacher_images(images=frames),
+                                  sequence_mask=sequence_mask)["class_logits"]
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """

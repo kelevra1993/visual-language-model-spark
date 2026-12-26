@@ -198,11 +198,11 @@ def find_missing_pretrained_runs(model_configuration: Dict[str, Any]) -> List[st
 
 def find_missing_distillation_paths(model_configuration: Dict[str, Any]) -> List[str]:
     """
-    Lists what a knowledge distillation lacks for a new training to start, with --check_paths, for the classification
-    and object detection configurations naming a teacher run ('Distillation.teacher_experiment_folder'): the teacher
-    run folder, its 'training_configuration.yaml' and the checkpoint of 'Distillation.teacher_iteration', found as the
-    trainer finds it (get_checkpoint_path), and the folder of the images without labels when one is given, its images
-    being only listed by the training.
+    Lists what a knowledge distillation lacks for a new training to start, with --check_paths, for the configurations
+    of the tasks holding the 'Distillation' section naming a teacher run ('Distillation.teacher_experiment_folder'):
+    the teacher run folder, its 'training_configuration.yaml' and the checkpoint of 'Distillation.teacher_iteration',
+    found as the trainer finds it (get_checkpoint_path), and the folder of the images or sequences without labels when
+    one is given, its images being only listed by the training.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model configuration, already checked.
