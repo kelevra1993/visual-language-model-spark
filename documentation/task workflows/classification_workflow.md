@@ -233,7 +233,7 @@ main()                                         entry point of every task: --conf
         │   │   │   ├── global_pooling + ClassificationHead.forward()
         │   │   │   ├── convert_logits_to_probabilities()   softmax, or sigmoids for multi_label
         │   │   │   ├── compute_classification_loss()       (binary) cross entropy, labelled images only
-        │   │   │   └── add_distillation_outputs(): select_distilled_images(), predict_teacher_logits() on resize_teacher_images(), compute_distillation_loss()   with a teacher only
+        │   │   │   └── add_distillation_outputs(): select_distilled_images(), select_distilled_logits(), predict_teacher_logits() on resize_teacher_images(), compute_distillation_loss()   with a teacher only
         │   │   └── compute_batch_metrics()    accuracy from the logits, teacher agreement on the images the teacher classified
         │   ├── training_loss.backward()
         │   ├── track_iteration_metrics()  metrics read once, NaN loss check -> MetricTracker.accumulate() + log_to_tensorboard()
@@ -1010,7 +1010,7 @@ changed per image: [False, False, True, True, True, True, False, False]      pix
 ### Step 3.14 — `forward_pass()` → `ImageClassifier.forward()`
 It calls the model with images and labels, so the loss is returned too. Steps 3.15 to 3.18 happen inside the model. A test batch uses `predict_batch()` without labels (4.4).
 
-Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then `add_distillation_outputs()` runs: without gradient, the teacher classifies every augmented image of the batch (`predict_teacher_logits()`), or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images, kept as `distilled_class_logits` (Step 3.18).
+Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then `add_distillation_outputs()` runs: without gradient, the teacher classifies every augmented image of the batch (`predict_teacher_logits()`), or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images (`select_distilled_logits()`), kept as `distilled_class_logits` (Step 3.18).
 
 The dictionary below was recorded before the forward pass always ran in bfloat16 autocast; logits now come out as `torch.bfloat16` (probabilities too on the CPU), the loss as `torch.float32`.
 ```text

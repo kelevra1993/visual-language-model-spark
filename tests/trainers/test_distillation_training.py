@@ -1,13 +1,14 @@
 """
-Smoke tests of the knowledge distillation of the classification, object detection and sequence classification
-trainers ('Distillation' section) on synthetic datasets: a tiny teacher run is trained, then a student at another
-image size learns from it with a folder of images, or of sequences, without labels. The student run gets the 'KD' run
-name section, the teacher is loaded frozen in evaluation mode at its own input size, sees the augmented images of the
-student resized to it, and keeps its weights; the unlabelled samples join every training batch, and the distillation
-loss is finite on every batch. The classifier learns the softened probabilities of every image of its training
-batches, or of its unlabelled images only with 'Distillation.unlabelled_images_only', the sequence classifier those
-of its sequences, of other lengths than the labelled ones, and the detector those of its sampled proposals, the
-teacher boxes of the unlabelled images becoming their ground truth. A teacher of another task, other classes or
+Smoke tests of the knowledge distillation of the classification, object detection, sequence classification and
+sequence labelling trainers ('Distillation' section) on synthetic datasets: a tiny teacher run is trained, then a
+student at another image size learns from it with a folder of images, or of sequences, without labels. The student
+run gets the 'KD' run name section, the teacher is loaded frozen in evaluation mode at its own input size, sees the
+augmented images of the student resized to it, and keeps its weights; the unlabelled samples join every training
+batch, and the distillation loss is finite on every batch. The classifier learns the softened probabilities of every
+image of its training batches, or of its unlabelled images only with 'Distillation.unlabelled_images_only', the
+sequence classifier those of its sequences, of other lengths than the labelled ones, the sequence labeller those of
+their real frames, and the detector those of its sampled proposals, the teacher boxes of the unlabelled images
+becoming their ground truth. A teacher of another task, other classes or
 another way of resizing the images, a folder without run, a run written before the 'Distillation' section and a
 transformer teacher that learnt the positions of fewer frames than the sequences of the student hold are refused.
 """
@@ -22,18 +23,20 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
+from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.data.augmentations import MINIMUM_BOX_SIDE
 from vision_training.data.data_record import DATA_RECORD_FILE_NAME
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
+from vision_training.evaluation.sequence.sequence_metrics import compute_frame_accuracy
 from vision_training.losses import distillation_losses
 from vision_training.models.model_loading import RUN_CONFIGURATION_FILE_NAME, load_distillation_teacher
 from vision_training.trainers import classification_trainer, detection_trainer
 from tests.trainers import (test_classification_trainer, test_detection_trainer,
-                            test_sequence_classification_trainer)
+                            test_sequence_classification_trainer, test_sequence_labelling_trainer)
 
 # Image size of the classification teacher, twice the one of the smoke student, of the detection teacher, twice
-# the one of the detection smoke student, and of the sequence classification teacher, twice the one of its smoke
-# student, so that the student images are resized to the teacher input
+# the one of the detection smoke student, and of the teachers of the sequence classification and of the sequence
+# labelling, twice the one of their smoke students, so that the student images are resized to the teacher input
 CLASSIFICATION_TEACHER_IMAGE_SIZE = 2 * test_classification_trainer.SMOKE_IMAGE_SIZE
 DETECTION_TEACHER_IMAGE_SIZE = 2 * test_detection_trainer.SMOKE_IMAGE_SIZE
 SEQUENCE_TEACHER_IMAGE_SIZE = 2 * test_sequence_classification_trainer.SMOKE_IMAGE_SIZE
@@ -44,15 +47,17 @@ UNLABELLED_BATCH_SIZE = 2
 UNLABELLED_SEQUENCE_BATCH_SIZE = 3
 
 
-def update_configuration(configuration_path: Path, image_size: int,
-                         distillation_settings: Dict[str, Any]) -> Path:
+def update_configuration(configuration_path: Path, image_size: int, distillation_settings: Dict[str, Any],
+                         temporal_settings: Optional[Dict[str, Any]] = None) -> Path:
     """
-    Changes the image size and the 'Distillation' settings of a smoke test configuration file, in place.
+    Changes the image size and the 'Distillation' settings of a smoke test configuration file, in place, and the
+    temporal module of a sequence run whose teacher and student differ by it.
 
     Args:
         configuration_path (Path): The configuration file written by a smoke test helper.
         image_size (int): The 'Data.image_settings.size' of the run.
         distillation_settings (Dict[str, Any]): The 'Distillation' settings replaced.
+        temporal_settings (Optional[Dict[str, Any]]): The 'TemporalModel' settings replaced, None to keep them.
 
     Returns:
         Path: The configuration file.
@@ -60,6 +65,8 @@ def update_configuration(configuration_path: Path, image_size: int,
     configuration = yaml.safe_load(stream=configuration_path.read_text())
     configuration["Data"]["image_settings"]["size"] = image_size
     configuration["Distillation"].update(distillation_settings)
+    if temporal_settings is not None:
+        configuration["TemporalModel"].update(temporal_settings)
     configuration_path.write_text(data=yaml.safe_dump(data=configuration))
     return configuration_path
 
@@ -78,18 +85,20 @@ def read_state_dictionary(model: torch.nn.Module) -> Dict[str, torch.Tensor]:
 
 
 def record_teacher_input(input_tensor: torch.Tensor, teacher_forward: Callable[..., Dict[str, Any]],
-                         input_shapes: List[Tuple[int, ...]],
-                         sequence_mask: Optional[torch.Tensor] = None) -> Dict[str, Any]:
+                         input_shapes: List[Tuple[int, ...]], sequence_mask: Optional[torch.Tensor] = None,
+                         real_frame_counts: Optional[List[int]] = None) -> Dict[str, Any]:
     """
-    Stands for the forward pass of the classification teacher, or of the sequence classification teacher: records the
+    Stands for the forward pass of the classification teacher, or of the teacher of a sequence task: records the
     shape of the images or frames it classifies, then classifies them, the sequences with their sequence mask, which
-    must cover their frames.
+    must cover their frames and whose number of real frames is recorded when asked.
 
     Args:
         input_tensor (torch.Tensor): The images, or the frames of the sequences, given to the teacher.
         teacher_forward (Callable[..., Dict[str, Any]]): The forward pass of the teacher.
         input_shapes (List[Tuple[int, ...]]): The recorded shapes, appended to.
         sequence_mask (Optional[torch.Tensor]): The sequence mask given to a sequence teacher, None for images.
+        real_frame_counts (Optional[List[int]]): The recorded numbers of real frames of the sequences given to a
+            sequence teacher, appended to, or None to record none.
 
     Returns:
         Dict[str, Any]: The outputs of the teacher.
@@ -98,6 +107,8 @@ def record_teacher_input(input_tensor: torch.Tensor, teacher_forward: Callable[.
     if sequence_mask is None:
         return teacher_forward(input_tensor=input_tensor)
     assert sequence_mask.dtype == torch.bool and tuple(sequence_mask.shape) == tuple(input_tensor.shape[:2])
+    if real_frame_counts is not None:
+        real_frame_counts.append(int(sequence_mask.sum()))
     return teacher_forward(input_tensor=input_tensor, sequence_mask=sequence_mask)
 
 
@@ -105,7 +116,8 @@ def record_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch
                              output_mode: str, records: List[Tuple[int, float]]) -> torch.Tensor:
     """
     Stands for the distillation loss of the trainers: computes it, checks that the teacher predicts the classes of the
-    student, and records the number of compared samples (images or sampled proposals) with the loss.
+    student, and records the number of compared samples (images, sequences, frames or sampled proposals) with the
+    loss.
 
     Args:
         student_logits (torch.Tensor): The logits of the student.
@@ -572,5 +584,163 @@ def test_sequence_classification_student_learns_from_its_teacher(tmp_path: Path,
     check_teacher_refusals(teacher_folder=teacher_folder, task="sequence_classification", class_names=class_names,
                            data_configuration=trainer.data_configuration, temporary_directory=tmp_path)
     check_sequence_teacher_refusals(teacher_folder=teacher_folder, task="sequence_classification",
+                                    class_names=class_names, data_configuration=trainer.data_configuration,
+                                    temporary_directory=tmp_path)
+
+
+def test_sequence_labelling_student_learns_from_its_teacher(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """
+    Verifies the distillation of a sequence labeller: a teacher reading the sequences in both directions, trained at
+    twice the image size of the student, teaches a causal student with the validation sequences, read from their
+    folders of frames, as sequences without labels. The student run name ends with the 'KD' section, the teacher
+    classifies every sequence of the training batches with their sequence mask, the distillation loss comparing the
+    two models on every real frame of these sequences and on none of their padding frames, or on those of the
+    unlabelled sequences only with 'Distillation.unlabelled_images_only', the classification loss and the accuracy
+    count the frames of the labelled sequences only, the frame classes follow their shuffled frames, the distillation
+    loss and the agreement with the teacher are tracked and finite, and the teacher keeps its weights. A teacher that
+    cannot teach the student is refused.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output of the trainers.
+    """
+    smoke_image_size = test_sequence_labelling_trainer.SMOKE_IMAGE_SIZE
+    dataset_folder = tmp_path / "synthetic_changing_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=smoke_image_size,
+                             split_sizes={"train": 8, "validation": 4, "test": 3},
+                             maximum_objects=test_sequence_labelling_trainer.SMOKE_MAXIMUM_OBJECTS,
+                             minimum_frames=test_sequence_labelling_trainer.SMOKE_MINIMUM_FRAMES,
+                             maximum_frames=test_sequence_labelling_trainer.SMOKE_MAXIMUM_FRAMES, number_workers=2,
+                             task="sequence_labelling")
+
+    # Teacher run, at twice the image size, its recurrent module reading the frames in both directions
+    (tmp_path / "teacher").mkdir()
+    teacher_configuration_path = update_configuration(
+        configuration_path=test_sequence_labelling_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "teacher", dataset_folder=dataset_folder, number_iterations=1),
+        image_size=SEQUENCE_TEACHER_IMAGE_SIZE, distillation_settings={},
+        temporal_settings={"type": "gru", "causal": False, "bidirectional": True})
+    teacher_trainer = test_sequence_labelling_trainer.build_trainer(configuration_path=teacher_configuration_path)
+    assert teacher_trainer.teacher_model is None and not teacher_trainer.run_name.endswith("_KD")
+    teacher_trainer.run_training_loop()
+    teacher_folder = teacher_trainer.experiment_folder
+
+    # Causal student at the smoke image size, taught with the validation sequences as sequences without labels
+    (tmp_path / "student").mkdir()
+    student_configuration_path = update_configuration(
+        configuration_path=test_sequence_labelling_trainer.write_smoke_configuration(
+            temporary_directory=tmp_path / "student", dataset_folder=dataset_folder, number_iterations=3),
+        image_size=smoke_image_size,
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "temperature": 2.0, "weight": 0.7,
+                               "unlabelled_data_folder": str(dataset_folder / "validation"),
+                               "unlabelled_batch_size": UNLABELLED_SEQUENCE_BATCH_SIZE})
+    trainer = test_sequence_labelling_trainer.build_trainer(configuration_path=student_configuration_path)
+    assert trainer.run_name.startswith("M2M_") and "-CAU_" in trainer.run_name and trainer.run_name.endswith("_KD")
+    assert trainer.teacher_image_size == SEQUENCE_TEACHER_IMAGE_SIZE
+    assert not trainer.teacher_model.training
+    assert not any(parameter.requires_grad for parameter in trainer.teacher_model.parameters())
+    assert trainer.get_loss_weights() == pytest.approx(expected={"classification_loss": 0.3, "distillation_loss": 0.7,
+                                                                 "decorrelation_loss": 1.0})
+    assert {"distillation_loss", "teacher_agreement"} <= set(trainer.get_tracked_metrics())
+    assert len(trainer.unlabelled_dataloader.dataset) == 4
+    teacher_state = read_state_dictionary(model=trainer.teacher_model)
+
+    # Training with every distillation loss and every teacher input recorded
+    teacher_inputs, real_frame_counts, distillation_records = [], [], []
+    with patch.object(target=trainer.teacher_model, attribute="forward",
+                      side_effect=partial(record_teacher_input, teacher_forward=trainer.teacher_model.forward,
+                                          input_shapes=teacher_inputs, real_frame_counts=real_frame_counts)), \
+            patch.object(target=classification_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=distillation_records)):
+        trainer.run_training_loop()
+
+    # Training batches of 2 labelled and 3 unlabelled sequences and validation batches of 2 labelled sequences, the
+    # teacher classifying every one of them at its own size, the loss comparing every real frame it was given
+    batch_size = trainer.experiment_configuration["batch_size"]
+    teacher_sequence_counts = [shape[0] for shape in teacher_inputs]
+    distillation_losses_values = [loss for _, loss in distillation_records]
+    assert batch_size != UNLABELLED_SEQUENCE_BATCH_SIZE
+    assert set(teacher_sequence_counts) == {batch_size + UNLABELLED_SEQUENCE_BATCH_SIZE, batch_size}
+    assert teacher_sequence_counts.count(batch_size + UNLABELLED_SEQUENCE_BATCH_SIZE) == 3
+    assert [frame_count for frame_count, _ in distillation_records] == real_frame_counts
+    assert any(frame_count < shape[0] * shape[1] for frame_count, shape in zip(real_frame_counts, teacher_inputs))
+    assert {shape[2:] for shape in teacher_inputs} == {(3, SEQUENCE_TEACHER_IMAGE_SIZE, SEQUENCE_TEACHER_IMAGE_SIZE)}
+    assert all(torch.isfinite(input=torch.tensor(data=value)) and value >= 0.0 for value in distillation_losses_values)
+    assert any(value > 0.0 for value in distillation_losses_values)
+
+    # The teacher keeps its weights, and the console names it with the unlabelled folder and its sequences
+    assert all(torch.equal(teacher_state[key], value.cpu())
+               for key, value in trainer.teacher_model.state_dict().items())
+    printed_output = capsys.readouterr().out
+    assert "Distillation Teacher" in printed_output
+    assert f"(4 sequences, {UNLABELLED_SEQUENCE_BATCH_SIZE} per training batch)" in printed_output
+    assert "Distilled Sequences     : every sequence" in printed_output
+
+    # A labelled batch cut to 3 frames merged with unlabelled sequences of at least 4 frames: both are padded to the
+    # longest sequence, the frame classes of the labelled sequences with the ignored class on their padding frames
+    labelled_batch = next(iter(trainer.train_dataloader))
+    short_batch = {**labelled_batch, "images": labelled_batch["images"][:, :3],
+                   "sequence_mask": torch.ones(size=(batch_size, 3), dtype=torch.bool),
+                   "labels": labelled_batch["labels"][:, :3]}
+    unlabelled_batch = next(iter(trainer.unlabelled_dataloader))
+    trainer.shutdown_loader_workers()
+    unlabelled_frames = unlabelled_batch["sequence_mask"].shape[1]
+    assert unlabelled_frames > 3
+    merged_batch = trainer.merge_unlabelled_batch(batch=short_batch, unlabelled_batch=unlabelled_batch)
+    number_sequences = batch_size + UNLABELLED_SEQUENCE_BATCH_SIZE
+    assert merged_batch["labelled_mask"].tolist() == [True] * batch_size + [False] * UNLABELLED_SEQUENCE_BATCH_SIZE
+    assert tuple(merged_batch["images"].shape) == (number_sequences, unlabelled_frames, 3, smoke_image_size,
+                                                   smoke_image_size)
+    assert tuple(merged_batch["labels"].shape) == (batch_size, unlabelled_frames)
+    assert torch.equal(merged_batch["labels"][:, :3], short_batch["labels"])
+    assert (merged_batch["labels"][:, 3:] == IGNORED_LABEL_INDEX).all().item()
+    assert torch.equal(merged_batch["sequence_mask"][batch_size:], unlabelled_batch["sequence_mask"])
+
+    # On that batch the teacher classifies every sequence, then the unlabelled sequences only with
+    # 'Distillation.unlabelled_images_only': the compared logits are those of the real frames of these sequences
+    trainer.model.eval()
+    prepared_batch = trainer.prepare_batch(batch=merged_batch)
+    number_classes = len(trainer.list_class_names())
+    for unlabelled_images_only, first_distilled_sequence in [(False, 0), (True, batch_size)]:
+        trainer.distillation_configuration["unlabelled_images_only"] = unlabelled_images_only
+        with torch.no_grad():
+            model_outputs = trainer.forward_pass(batch=prepared_batch)
+        batch_metrics = trainer.compute_batch_metrics(batch=prepared_batch, model_outputs=model_outputs)
+        distilled_frames = prepared_batch["sequence_mask"][first_distilled_sequence:]
+        assert not distilled_frames.all().item()
+        assert tuple(model_outputs["class_logits"].shape) == (number_sequences, unlabelled_frames, number_classes)
+        assert tuple(model_outputs["teacher_class_logits"].shape) == (int(distilled_frames.sum()), number_classes)
+        assert torch.equal(model_outputs["distilled_class_logits"],
+                           model_outputs["class_logits"][first_distilled_sequence:][distilled_frames])
+        assert torch.isfinite(input=model_outputs["distillation_loss"]).item()
+        assert 0.0 <= batch_metrics["teacher_agreement"].item() <= 1.0
+        assert 0.0 <= batch_metrics["accuracy"].item() <= 1.0
+
+    # The classification loss and the accuracy of the merged batch are those of its labelled sequences alone
+    labelled_batch_alone = trainer.prepare_batch(batch=short_batch)
+    with torch.no_grad():
+        labelled_outputs = trainer.training_model(input_tensor=labelled_batch_alone["images"],
+                                                  sequence_mask=labelled_batch_alone["sequence_mask"],
+                                                  labels=labelled_batch_alone["labels"])
+    labelled_accuracy = compute_frame_accuracy(predicted_labels=labelled_outputs["class_logits"].argmax(dim=-1),
+                                               labels=labelled_batch_alone["labels"])
+    assert model_outputs["classification_loss"].item() == pytest.approx(
+        expected=labelled_outputs["classification_loss"].item(), abs=1e-4)
+    assert batch_metrics["accuracy"].item() == pytest.approx(expected=labelled_accuracy.item())
+
+    # Shuffled frames: the frame classes of the labelled sequences follow the frame order of their own sequences
+    reversed_orders = torch.arange(end=unlabelled_frames, device=trainer.device).flip(dims=[0]).repeat(
+        number_sequences, 1)
+    with patch.object(target=trainer.data_augmenter, attribute="shuffle_frames",
+                      return_value=(prepared_batch["images"], reversed_orders)):
+        augmented_batch = trainer.augment_batch(batch=prepared_batch)
+    assert torch.equal(augmented_batch["labels"], prepared_batch["labels"].flip(dims=[1]))
+    assert torch.equal(augmented_batch["frame_orders"], reversed_orders)
+
+    # Refusals of a teacher that cannot teach the student, and the sequence lengths a teacher accepts
+    class_names = trainer.list_class_names()
+    check_teacher_refusals(teacher_folder=teacher_folder, task="sequence_labelling", class_names=class_names,
+                           data_configuration=trainer.data_configuration, temporary_directory=tmp_path)
+    check_sequence_teacher_refusals(teacher_folder=teacher_folder, task="sequence_labelling",
                                     class_names=class_names, data_configuration=trainer.data_configuration,
                                     temporary_directory=tmp_path)
