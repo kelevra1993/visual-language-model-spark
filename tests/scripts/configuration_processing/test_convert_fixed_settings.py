@@ -2,8 +2,8 @@
 Tests of scripts/configuration_processing/convert_fixed_settings.py, the conversion of the configuration files written
 before the fixed settings and the added sections and settings: the values changed by a conversion, the neck section
 added to the detection files, the 'Distillation' section without teacher added to the classification, object
-detection and sequence classification files, with the 'unlabelled_images_only' setting of the classification, the box
-loss added to their detector
+detection, sequence classification, sequence labelling and semantic segmentation files, with the
+'unlabelled_images_only' setting of the classification, the box loss added to their detector
 section, the box loss of their region proposal section removed (a CIoU one leaving the file as it is), the turned off
 gradient clipping norm removed (a clipping file left as it is), the final NMS settings added to their detector section,
 the proposal selection added to their region proposal section, the anchors centred on the cell corners removed (a file
@@ -114,7 +114,8 @@ Backbone:
 def add_distillation_section(configuration_text: str, task: str) -> str:
     """
     Appends to a partial draft of a file of a task holding the 'Distillation' section (the classification and the
-    object detection since 2026-12-05, the sequence classification since 2026-12-26) its section without teacher, so
+    object detection since 2026-12-05, the sequence classification, the sequence labelling and the semantic
+    segmentation since 2026-12-26) its section without teacher, so
     that a test of another conversion step expects no section to be added, as the neck section appended to the
     detection drafts; the drafts of the other tasks are left as they are.
 
@@ -164,22 +165,25 @@ def test_conversion_lists_the_changed_values_and_refuses_other_changes(tmp_path:
             configuration_path=tmp_path / "configuration.yaml"))
 
 
-@pytest.mark.parametrize(argnames=("task", "taught_samples"), argvalues=[
-    ("sequence_classification", "probabilities of its training sequences"),
-    ("sequence_labelling", "probabilities of every frame of its training sequences")])
-def test_conversion_adds_the_distillation_section_to_the_sequence_files(tmp_path: Path, task: str,
-                                                                        taught_samples: str) -> None:
+@pytest.mark.parametrize(argnames=("task", "taught_samples", "unlabelled_samples"), argvalues=[
+    ("sequence_classification", "probabilities of its training sequences", "one per folder holding images"),
+    ("sequence_labelling", "probabilities of every frame of its training sequences", "one per folder holding images"),
+    ("semantic_segmentation", "probabilities of every pixel of its training images",
+     "Folder of images without labels")])
+def test_conversion_adds_the_distillation_section_to_the_sequence_and_segmentation_files(
+        tmp_path: Path, task: str, taught_samples: str, unlabelled_samples: str) -> None:
     """
     Verifies that the conversion writes the 'Distillation' section without teacher of the sequence classification,
-    whose teacher classifies whole sequences, and of the sequence labelling, whose teacher classifies every frame,
-    before the data section of a file written before it, that the added section changes no value of the file, that a
-    file already holding it is left as it is, and that the files of the sequence comparison and of the frame
-    selection, tasks without distillation, get no section.
+    whose teacher classifies whole sequences, of the sequence labelling, whose teacher classifies every frame, and of
+    the semantic segmentation, whose teacher classifies every pixel, before the data section of a file written before
+    it, that the added section changes no value of the file, that a file already holding it is left as it is, and
+    that the files of the sequence comparison and of the frame selection, tasks without distillation, get no section.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
-        task (str): The sequence task of the converted file.
+        task (str): The task of the converted file.
         taught_samples (str): The words of the section description naming what the student learns from its teacher.
+        unlabelled_samples (str): The words of the section naming its samples without labels, sequences or images.
     """
     configuration_path = tmp_path / "configuration.yaml"
     section_text = DISTILLATION_SECTION_TEXTS[task]
@@ -193,7 +197,7 @@ def test_conversion_adds_the_distillation_section_to_the_sequence_files(tmp_path
         "teacher_experiment_folder": None, "teacher_iteration": None, "teacher_averaged_weights": False,
         "temperature": 2.0, "weight": 0.5, "unlabelled_data_folder": None, "unlabelled_batch_size": 4,
         "unlabelled_images_only": False}
-    assert taught_samples in section_text and "one per folder holding images" in section_text
+    assert taught_samples in section_text and unlabelled_samples in section_text
     assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
                             configuration_path=configuration_path) == []
 
@@ -1568,7 +1572,8 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the 'Distillation' section of the sequence classification
+    # The default names the latest conversion, the 'Distillation' section of the sequence classification, of the
+    # sequence labelling and of the semantic segmentation
     assert DEFAULT_BACKUP_SUFFIX == "_before_distillation_of_more_tasks"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
@@ -1604,7 +1609,9 @@ def test_conversion_renames_the_class_layers_flag_of_the_segmentation_decoder(tm
         tmp_path (Path): The pytest temporary directory.
     """
     configuration_path = tmp_path / "configuration.yaml"
-    original_text = SEGMENTATION_DECODER_TEXT.format(task="semantic_segmentation")
+    original_text = add_distillation_section(
+        configuration_text=SEGMENTATION_DECODER_TEXT.format(task="semantic_segmentation"),
+        task="semantic_segmentation")
     expected_text = original_text.replace(
         "    load_class_layers: True # loaded", "    class_layers: True # loaded").replace(
         "supervision heads need load_class_layers.", "supervision heads need class_layers.")

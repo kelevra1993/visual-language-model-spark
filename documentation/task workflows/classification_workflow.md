@@ -705,7 +705,7 @@ It prints the launch panel so the settings can be checked before anything long s
 - Run name and clickable folders (with a diagnosis mode, `- Run Folder Not Created  : The Diagnosis Mode Exits Without Training` in yellow); for a resume, the changed settings and data.
 - One block per transferred component (`print_pretrained_components()`), one line per split (Step 2.23), iterations per epoch (`ceil`, or `floor` when the last batch is dropped), checkpoint frequencies, optimization settings, MLflow backend. Split sizes and iterations per epoch are kept for MLflow.
 - The split lines are the last reader of the manifests. Right after the panel, `release_shared_manifests()` (`manifest_cache.py`) frees those shared by `read_manifests_once()` and gives their heap memory back (`release_freed_heap_memory()`), before the checkpoint is loaded and the diagnosis modes measure the free memory: 2.6 GB for the 1.76 GB manifest of the COCO 2017 training split.
-- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`ClassificationTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
+- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`BaseTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
 
 ```text
 - Distillation Teacher    : <teacher run folder>
@@ -972,7 +972,7 @@ n01440764_10029  original (375, 500, 3) -> (256, 256, 3)   image rows 32 to 223
 
 ### Step 3.11 — `run_model_iteration()`
 One function runs a training or validation batch; only `apply_augmentation` differs.
-- For a training batch of a distillation with an unlabelled folder, `add_unlabelled_images()` first takes the next unlabelled batch (`get_next_batch()`, split `Unlabelled`). `ClassificationTrainer.merge_unlabelled_batch()` appends its images after the labelled ones, with a boolean `labelled_mask`; the labels stay those of the labelled images.
+- For a training batch of a distillation with an unlabelled folder, `add_unlabelled_images()` first takes the next unlabelled batch (`get_next_batch()`, split `Unlabelled`). `BaseTrainer.merge_unlabelled_batch()` appends its images after the labelled ones, with a boolean `labelled_mask`; the labels stay those of the labelled images.
 - Prepare (3.12), augment for training (3.13), forward in `bfloat16` autocast (3.14–3.18).
 - Every output whose key ends with `_loss` is summed into the total loss (classification, plus decorrelation when on). With a teacher, `get_loss_weights()` weighs them: classification 1 − `weight`, distillation `weight`, decorrelation 1. TensorBoard gets the losses unweighted and the total weighted.
 - Batch metrics (3.19) are added to the losses. Nothing is read from the device, so a training step queues its backward pass before the metrics are read.

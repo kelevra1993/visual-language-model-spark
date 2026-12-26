@@ -5,8 +5,9 @@ of the distillation loss, the folder and batch size of the samples without label
 the sequence tasks), for the tasks whose teacher only classifies (UNLABELLED_ONLY_TASKS) the flag keeping the teacher
 on the samples without labels only, and for the object detection the score from which a teacher detection becomes a
 box of an unlabelled image. Run by the checks of every task holding the section (classification_checks.py,
-detection_checks.py, sequence_checks.py); the teacher run itself is only read when a training starts
-(load_distillation_teacher), so that a trained student can still be evaluated and exported once its teacher is gone.
+detection_checks.py, sequence_checks.py, segmentation_checks.py); the teacher run itself is only read when a training
+starts (load_distillation_teacher), so that a trained student can still be evaluated and exported once its teacher is
+gone.
 """
 
 from typing import Any, Dict, List
@@ -17,7 +18,8 @@ from vision_training.configuration_processing.configuration_values import (check
                                                                            get_configuration_value, is_number)
 
 # Tasks holding the 'Distillation' section, the instance segmentation (which shares the detection checks) having none
-DISTILLATION_TASKS = ("classification", "object_detection", "sequence_classification", "sequence_labelling")
+DISTILLATION_TASKS = ("classification", "object_detection", "sequence_classification", "sequence_labelling",
+                      "semantic_segmentation")
 
 # Tasks whose teacher also gives the samples without labels their targets, the boxes of the object detection: they hold
 # the score of these targets, and their teacher may teach through them alone, with a distillation weight of 0

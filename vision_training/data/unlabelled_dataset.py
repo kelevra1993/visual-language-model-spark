@@ -1,12 +1,13 @@
 """
 Samples without labels of the knowledge distillation ('Distillation.unlabelled_data_folder'). For the image tasks,
 every image of a folder, searched with its subfolders, read and resized exactly like the images of the labelled
-splits, with the window of the image in the network input. For the sequence tasks, every folder holding images is one
+splits, with the window of the image in the network input, or cut into a random tile like the training images of a
+semantic segmentation run trained on tiles ('Data.tiling'). For the sequence tasks, every folder holding images is one
 sequence, its frames read in the order of their file names like the frames of the labelled sequences. The trainers of
 the tasks holding the 'Distillation' section add a batch of them to every training batch
 (BaseTrainer.add_unlabelled_images), the teacher run giving them their targets: the probabilities the classifiers
-learn, the boxes and the probabilities of the proposals the detector learns. Built by get_unlabelled_dataloader of
-data/loaders.py.
+and the segmenter learn, the boxes and the probabilities of the proposals the detector learns. Built by
+get_unlabelled_dataloader of data/loaders.py.
 """
 
 import numpy as np
@@ -14,9 +15,10 @@ import torch
 
 from pathlib import Path
 from torch.utils.data import Dataset
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from vision_training.data.preprocessing import compute_image_window, preprocess_image, read_image
+from vision_training.data.segmentation.segmentation_dataset import cut_image_tile, scale_tiled_image
 from vision_training.data.sequence.sequence_dataset import (read_sequence_frames, warn_long_sequence,
                                                             warn_long_sequence_total)
 from vision_training.data.serialized_records import SerializedRecords
@@ -29,10 +31,13 @@ class UnlabelledImageDataset(Dataset):
     searched with its subfolders (get_image_paths), so that a split folder with its images in 'data/' or a folder of
     camera subfolders can be given as it is; a 'labels.json' or any other file than an image is left out. The relative
     paths of the images are packed into one read-only buffer (SerializedRecords), the million images of a large
-    unlabelled folder being read by the loader workers without copying the Python objects of the main process.
+    unlabelled folder being read by the loader workers without copying the Python objects of the main process. For a
+    semantic segmentation run trained on tiles, every image is scaled and cut into one random tile at every read,
+    like the images of the training split.
     """
 
-    def __init__(self, image_folder: Path, image_size: int, keep_ratio: bool) -> None:
+    def __init__(self, image_folder: Path, image_size: int, keep_ratio: bool,
+                 tiling_scale: Optional[float] = None) -> None:
         """
         Lists the images of the folder, in the sorted order of their paths.
 
@@ -40,7 +45,10 @@ class UnlabelledImageDataset(Dataset):
             image_folder (Path): The folder of the images, searched with its subfolders.
             image_size (int): The size of the square network input, 'Data.image_settings.size' of the student.
             keep_ratio (bool): Whether the images keep their aspect ratio, padded to the square input
-                ('Data.image_settings.keep_ratio').
+                ('Data.image_settings.keep_ratio'), unused with tiles.
+            tiling_scale (Optional[float]): The scale of the images before a random tile of the network size is cut
+                out of each ('Data.tiling.scale' of a semantic segmentation run trained on tiles), or None to resize
+                the whole images to the network input.
 
         Raises:
             FileNotFoundError: If the folder holds no image.
@@ -48,6 +56,7 @@ class UnlabelledImageDataset(Dataset):
         self.image_folder = Path(image_folder)
         self.image_size = image_size
         self.keep_ratio = keep_ratio
+        self.tiling_scale = tiling_scale
 
         # Relative path of every image, its identifier being its position in the sorted list
         image_paths = get_image_paths(folder=self.image_folder, search_subfolders=True)
@@ -68,7 +77,8 @@ class UnlabelledImageDataset(Dataset):
     def __getitem__(self, sample_index: int) -> Dict[str, Any]:
         """
         Reads and preprocesses one image as the labelled splits are, with the window of the image in the network
-        input, which the teacher detector clips its detections to.
+        input, which the teacher detector clips its detections to. With tiles, the image is scaled and one random
+        tile of the network size is cut out of it, its window being the part of the tile the image covers.
 
         Args:
             sample_index (int): The index of the image.
@@ -79,9 +89,17 @@ class UnlabelledImageDataset(Dataset):
         """
         sample = self.samples[sample_index]
         image = read_image(image_path=self.image_folder / sample["file_name"])
-        resized_image = preprocess_image(image=image, image_size=self.image_size, keep_ratio=self.keep_ratio)
-        image_window = compute_image_window(image_height=image.shape[0], image_width=image.shape[1],
-                                            image_size=self.image_size, keep_ratio=self.keep_ratio)
+        if self.tiling_scale is None:
+            resized_image = preprocess_image(image=image, image_size=self.image_size, keep_ratio=self.keep_ratio)
+            image_window = compute_image_window(image_height=image.shape[0], image_width=image.shape[1],
+                                                image_size=self.image_size, keep_ratio=self.keep_ratio)
+        else:
+            # Random tile of the scaled image, an image smaller than a tile being padded on its bottom and right
+            scaled_image, _ = scale_tiled_image(image=image, mask=None, tiling_scale=self.tiling_scale)
+            resized_image, _ = cut_image_tile(image=scaled_image, mask=None, tile_size=self.image_size,
+                                              tile_sampling="random", sample_identifier=sample["identifier"])
+            image_window = np.array(object=[0.0, 0.0, min(self.image_size, scaled_image.shape[1]),
+                                            min(self.image_size, scaled_image.shape[0])], dtype=np.float32)
         return {"images": torch.from_numpy(np.ascontiguousarray(a=resized_image)).permute(dims=(2, 0, 1)),
                 "image_windows": torch.from_numpy(image_window),
                 "sample_identifiers": torch.tensor(data=sample["identifier"], dtype=torch.int64)}

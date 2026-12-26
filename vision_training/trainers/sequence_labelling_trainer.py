@@ -53,7 +53,7 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
                                 distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
         """
         Keeps, among the class logits of the student on every frame of a batch, those the distillation loss compares
-        with the teacher (ClassificationTrainer.add_distillation_outputs): the logits of the real frames of the
+        with the teacher (BaseTrainer.add_distillation_outputs): the logits of the real frames of the
         sequences the teacher classifies, the padding frames being left out and the frames without class kept, the
         teacher classifying them like the frames of the sequences without labels.
 
@@ -94,7 +94,7 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
         Computes the accuracy of a training or validation batch over its labelled frames, from the logits of its
         forward pass, the sequences without labels of a distillation coming after the labelled ones, and with a
         teacher run the agreement of the student with its teacher on the frames the teacher classified
-        (ClassificationTrainer.compute_teacher_agreement).
+        (BaseTrainer.compute_teacher_agreement).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.

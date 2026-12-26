@@ -1,7 +1,8 @@
 """
 Tests of the samples without labels of the knowledge distillation: UnlabelledImageDataset of
 vision_training/data/unlabelled_dataset.py lists the images of a folder and of its subfolders, other files left out,
-and reads them as the labelled splits are read, with their window in the network input, UnlabelledSequenceDataset
+and reads them as the labelled splits are read, with their window in the network input, or cuts one random tile out
+of each for a semantic segmentation run trained on tiles, UnlabelledSequenceDataset
 gives every folder holding images as one sequence, its frames in the order of their file names, the sequences longer
 than the maximum sequence length left out with red warnings, and get_unlabelled_dataloader of
 vision_training/data/loaders.py gives full batches of them, the sequences padded to the longest one of their batch,
@@ -71,6 +72,62 @@ def test_dataset_reads_every_image_of_the_folder_and_its_subfolders(tmp_path: Pa
                                                keep_ratio=True)
         assert np.array_equal(sample["image_windows"].numpy(), expected_window)
         assert sample["sample_identifiers"].item() == image_index
+
+
+def test_dataset_cuts_one_random_tile_per_image_of_a_run_trained_on_tiles(tmp_path: Path) -> None:
+    """
+    Verifies that, for a semantic segmentation run trained on tiles ('Data.tiling'), the dataset cuts one tile of the
+    network size out of every image, at another place from one read to the next, an image scaled below a tile being
+    padded with black on its bottom and right sides with its window on the image alone, and that the loader gives the
+    tiling scale of the run to the dataset, or none for a run trained on whole images.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    # Image larger than a tile whose pixels hold their own column and row, and a plain image smaller than a tile
+    image_height, image_width = 96, 128
+    columns, rows = np.meshgrid(np.arange(image_width), np.arange(image_height))
+    large_image = np.stack(arrays=[columns, rows, np.full_like(columns, fill_value=7)], axis=-1).astype(np.uint8)
+    (tmp_path / "tiles").mkdir()
+    cv2.imwrite(filename=str(tmp_path / "tiles" / "image_0.png"), img=large_image)
+    cv2.imwrite(filename=str(tmp_path / "tiles" / "image_1.png"),
+                img=np.full(shape=(30, 30, 3), fill_value=150, dtype=np.uint8))
+
+    # Tiles at the full resolution: a part of the image, its columns and rows following each other from its corner
+    dataset = UnlabelledImageDataset(image_folder=tmp_path / "tiles", image_size=TEST_IMAGE_SIZE, keep_ratio=True,
+                                     tiling_scale=1.0)
+    tile_corners = set()
+    for _ in range(20):
+        sample = dataset[0]
+        tile = sample["images"]
+        tile_left, tile_top = int(tile[0, 0, 0]), int(tile[1, 0, 0])
+        tile_corners.add((tile_left, tile_top))
+        assert tile.dtype == torch.uint8 and tuple(tile.shape) == (3, TEST_IMAGE_SIZE, TEST_IMAGE_SIZE)
+        assert torch.equal(tile[0], torch.arange(tile_left, tile_left + TEST_IMAGE_SIZE,
+                                                 dtype=torch.uint8).expand(TEST_IMAGE_SIZE, TEST_IMAGE_SIZE))
+        assert torch.equal(tile[1], torch.arange(tile_top, tile_top + TEST_IMAGE_SIZE,
+                                                 dtype=torch.uint8)[:, None].expand(TEST_IMAGE_SIZE, TEST_IMAGE_SIZE))
+        assert sample["image_windows"].tolist() == [0.0, 0.0, TEST_IMAGE_SIZE, TEST_IMAGE_SIZE]
+    assert len(tile_corners) > 1
+
+    # Image scaled to half its sides, smaller than a tile: black padding on its bottom and right, window on the image
+    half_scale_dataset = UnlabelledImageDataset(image_folder=tmp_path / "tiles", image_size=TEST_IMAGE_SIZE,
+                                                keep_ratio=True, tiling_scale=0.5)
+    small_sample = half_scale_dataset[1]
+    assert tuple(small_sample["images"].shape) == (3, TEST_IMAGE_SIZE, TEST_IMAGE_SIZE)
+    assert torch.all(small_sample["images"][:, :15, :15] == 150)
+    assert torch.all(small_sample["images"][:, 15:] == 0) and torch.all(small_sample["images"][:, :, 15:] == 0)
+    assert small_sample["image_windows"].tolist() == [0.0, 0.0, 15.0, 15.0]
+    assert small_sample["sample_identifiers"].item() == 1
+
+    # The loader reads the tiling of the run: its scale when the run trains on tiles, whole images otherwise
+    for tiling_activated, expected_tiling_scale in [(True, 0.5), (False, None)]:
+        model_configuration = {"Data": {"image_settings": {"size": TEST_IMAGE_SIZE, "keep_ratio": True},
+                                        "tiling": {"activated": tiling_activated, "scale": 0.5, "overlap": 8}}}
+        dataloader = get_unlabelled_dataloader(image_folder=tmp_path / "tiles",
+                                               model_configuration=model_configuration, batch_size=2, sequences=False)
+        assert dataloader.dataset.tiling_scale == expected_tiling_scale
+        assert tuple(next(iter(dataloader))["images"].shape) == (2, 3, TEST_IMAGE_SIZE, TEST_IMAGE_SIZE)
 
 
 def test_loader_gives_full_batches_and_refuses_a_small_folder(tmp_path: Path) -> None:

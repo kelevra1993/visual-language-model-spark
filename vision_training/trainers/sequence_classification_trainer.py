@@ -179,7 +179,7 @@ class SequenceClassificationTrainer(ClassificationTrainer):
         Runs the sequence model with the labels of the batch, so that it returns its loss. With a teacher run, the
         loss is computed on the labelled sequences only, and the teacher classifies every sequence of the training
         batch, or its sequences without labels only with 'Distillation.unlabelled_images_only'
-        (ClassificationTrainer.add_distillation_outputs).
+        (BaseTrainer.add_distillation_outputs).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.

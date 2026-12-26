@@ -57,7 +57,8 @@ If you are looking for the code of a step, the table lists the files of the task
 | Curves and confusion matrix | `vision_training/evaluation/classification/score_curves.py`, `confusion_matrix.py` | `compute_histogram_score_curves`, `save_score_curve_images`, `save_confusion_matrix_image` |
 | Tiles and original resolution | `vision_training/models/segmentation/sliding_window.py`, `vision_training/data/preprocessing.py` | `segment_image_by_tiles`, `restore_prediction_to_original_image` |
 | Sample images | `vision_training/utilities/visualization.py` | `build_segmentation_sample_grid`, `build_segmentation_error_map` |
-| Checks and run name | `vision_training/configuration_processing/segmentation_checks.py`, `run_name.py` | `check_segmentation_configuration`, `build_segmentation_sections` |
+| Checks and run name | `vision_training/configuration_processing/segmentation_checks.py`, `distillation_checks.py`, `run_name.py` | `check_segmentation_configuration`, `check_distillation_configuration`, `build_segmentation_sections` |
+| Knowledge distillation | `vision_training/trainers/base_trainer.py`, `vision_training/data/unlabelled_dataset.py`, `vision_training/models/model_loading.py` | `add_distillation_outputs`, `compute_teacher_agreement`, `UnlabelledImageDataset`, `load_distillation_teacher` |
 | Export | `vision_training/models/segmentation/inference_segmenter.py`, `vision_training/deployment/input_contract.py` | `InferenceSegmenter` (model name `semantic_segmenter`, deep supervision heads left out), `build_input_contract` |
 | Standalone evaluation | `scripts/evaluation/evaluate_checkpoint.py`, `vision_training/evaluation/checkpoint_evaluation.py` | `evaluate_checkpoints`, `summarise_checkpoint_evaluations` |
 
@@ -94,6 +95,8 @@ Before changing the synthetic configuration, look at these keys: they change the
 | `SegmentationLoss.cross_entropy_weight`, `dice_weight` | `1.0`, `1.0` | the two losses of the total; `lovasz_weight` and `boundary_weight` are 0; the region losses cannot all be 0 |
 | `SegmentationLoss.class_weighting`, `focal_gamma`, `label_smoothing` | `"none"`, `0.0`, `0.0` | `"balanced"` weights a class by total pixels / (K x class pixels), cached in `class_pixel_counts.json` |
 | `Data.tiling` | `activated: False`, `scale: 1.0`, `overlap: 128` | training on tiles (`TL<scale>`, Step 2.8) |
+| `Distillation.teacher_experiment_folder` | `null` | a trained SEG run teaches this one on every pixel (`KD`): the cross entropy weighs 1 − `weight`, the distillation loss `weight`, at `temperature` (defaults 0.5 and 2.0) |
+| `Distillation.unlabelled_data_folder`, `unlabelled_images_only` | `null`, `False` | with a teacher: `unlabelled_batch_size` (4) images without labels added to every training batch; `True` keeps the teacher on them only (`KD-U`) |
 | `ExperimentConfiguration.evaluation.boundary_tolerance` | `2` | distance in pixels within which a contour pixel is right, for boundary IoU and F1 |
 | `ExperimentConfiguration.evaluation.save_predicted_masks`, `original_resolution` | `False`, `False` | class index PNG of every test image in `Predicted_Masks/`; scores against the original masks |
 | `ExperimentConfiguration.evaluation.per_class_report` | `True` | per-class scalars, confusion matrix image and curves (Step 4.13) |
@@ -119,6 +122,8 @@ Should a result of the task look wrong, check these behaviours first.
 - **Mean IoU counts falsely painted classes.** A class painted without true pixels counts 0 (Step 4.8). Before 2026-10-25 such classes were left out, so older evaluations can be higher.
 - **Runs before 2026-11-20 learned shifted masks.** Masks were resized with plain `cv2.INTER_NEAREST`, about half a pixel to the bottom right (another half with `random_crop`, `random_aspect_crop`, `random_zoom_out`). They now use pixel centres (`cv2.INTER_NEAREST_EXACT`, `NEAREST_EXACT`). Older runs may have lower boundary scores (not measured).
 - **Some settings give no run name token.** `SegmentationLoss`, head dropout, deep supervision weights and tile overlap: changing them resumes the same run folder (Step 2.4).
+- **A SEG file without the `Distillation` section** stops at the checks with `Missing configuration key 'Distillation.teacher_experiment_folder'.` Files and runs written before 2026-12-26 are converted with `scripts/configuration_processing/convert_fixed_settings.py` ([Fixed Settings](../reference/configuration_reference.md#fixed-settings)).
+- **An unlabelled folder must hold images only.** The folder is searched with its subfolders, so the `masks` folder of a labelled split would be read as images: give its `data` folder ([Knowledge Distillation](../reference/training_reference.md#knowledge-distillation)).
 - **A tiled run is exported with one tile as input.** The client scales and tiles with `segment_image_by_tiles()` ([tools reference, Export](../reference/tools_reference.md#export)); `run_inference.py` refuses such a run (`load_inference_inputs()`). Since version 2, the input contract describes the tiles ([tools reference, Input Contract](../reference/tools_reference.md#input-contract)): with `scale: 0.5` and `overlap: 128` it writes `input_resize` `tiles`, `input_interpolation` `area`, `input_padding_placement` `bottom_right`, `input_tile_scale` `0.5`, `input_tile_overlap` `128`, against `keep_ratio`, `linear`, `centred` and `none` here.
 
 ## Table of Contents
@@ -201,7 +206,7 @@ The mapping file gives the class of every category, a category being its pixel v
 ```
 
 ### Step 1.5 — `check_configuration()`
-The common checks run first, then `check_segmentation_configuration()`: background at 0, categories that are mask values, tiling, no sequence settings, no `random_perspective` or `random_jigsaw` (`check_image_only_augmentation_types()`), one decoder level per skip connection, the losses and the evaluation settings. All problems are reported together, then the program exits.
+The common checks run first, then `check_segmentation_configuration()`: background at 0, categories that are mask values, tiling, no sequence settings, no `random_perspective` or `random_jigsaw` (`check_image_only_augmentation_types()`), one decoder level per skip connection, the losses, the evaluation settings and the `Distillation` section (`check_distillation_configuration()`: teacher, temperature, weight above 0 with a teacher, unlabelled folder and batch size, `unlabelled_images_only`). All problems are reported together, then the program exits.
 
 **Example: output with `upsampling: "nearest"` and `dice_weight: -1.0` in the YAML**
 ```text
@@ -253,7 +258,7 @@ It prints `For Training We Will Be Using device: cpu` here (forced on the CPU; a
 | `MC9` (`BIN`) | foreground classes, background left out (binary mode) |
 | `TL<scale>` | between backbone and decoder for a tiled run (`..._B1x16.2x32.2x32.2x64.2x64.2x128_TL0.5_UTC-DBN-...`) |
 
-Transfer tokens follow the decoder. Loss, head dropout and evaluation settings give no token, so they can change between resumptions.
+Transfer tokens follow the decoder. A teacher run adds `KD` at the end, `KD-U` with `unlabelled_images_only`. Loss, head dropout and evaluation settings give no token, so they can change between resumptions.
 
 **Example output**
 ```text
@@ -374,7 +379,7 @@ Adam, 1 parameter group, learning rate 0.001, weight decay 0.0.
 ### Step 2.21 — `get_tracked_metrics()` + `MetricTracker.__init__()`
 Only losses with a non-zero weight are tracked, so the console, TensorBoard and MLflow show what is trained, plus the batch pixel accuracy and mean IoU (Step 3.16). `get_percent_tracked_metrics()` returns `['pixel_accuracy', 'mean_iou']`, printed as percentages with changes as `+0.52 %`; TensorBoard and MLflow keep them between 0 and 1 (Step 3.20).
 
-Here they are `total_loss`, `segmentation_loss` (Cross Entropy Loss), `dice_loss`, `pixel_accuracy` and `mean_iou`.
+Here they are `total_loss`, `segmentation_loss` (Cross Entropy Loss), `dice_loss`, `pixel_accuracy` and `mean_iou`. A teacher run adds `distillation_loss` and `teacher_agreement`, the latter printed as a percentage.
 
 ### Step 2.22 — `print_experiment_information()` (→ `describe_split()` → `count_split_samples()`)
 Every path is a terminal link (`format_path_link()`). The splits print as `train (2000 images, 9 categories)`. These split lines are the last readers of the manifests read once by `main()`, so `release_shared_manifests()` frees them right after, before the panels of Step 2.23.
@@ -468,6 +473,14 @@ masks:  changed per sample [False, True, True, False]      <- both images got a 
 With the masks passed, the segmenter returns its losses with its logits.
 
 It returns `class_logits` `[4, 10, 64, 64]` with `segmentation_loss` 2.0932 and `dice_loss` 0.9559.
+
+Should the run have a teacher (`Distillation.teacher_experiment_folder`), the steps 3.9 to 3.16 change as follows:
+- `add_unlabelled_images()` appends the images without labels to the training batch. `merge_unlabelled_batch()` gives each a mask whose every pixel is ignored, so the losses above and the batch metrics still count the labelled images alone.
+- `add_distillation_outputs()` lets the teacher segment, without gradient, every image resized to its input size, or the images without labels only with `unlabelled_images_only` (`predict_teacher_logits()`). Its pixel logits are resized back to the size of the student.
+- `select_distilled_logits()` gives one row per pixel of these images, and the `distillation_loss` compares the two models on them, the ignored pixels included.
+- `get_loss_weights()` multiplies `segmentation_loss` by 1 − `weight` and `distillation_loss` by `weight`; the other losses keep their weight.
+- `compute_batch_metrics()` adds the `Teacher Agreement`, the share of these pixels on which the student decides like its teacher.
+- A run trained on tiles gives the teacher its tiles as they are: the teacher must cut the same tiles (`load_distillation_teacher()`).
 
 ### Step 3.13 — `Backbone.forward(return_pre_pooling_outputs=True)`
 The backbone returns its final map and every block output before pooling, keyed by block number: the skip connections.

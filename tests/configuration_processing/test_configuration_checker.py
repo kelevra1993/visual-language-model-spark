@@ -6,7 +6,8 @@ pretrained transfers with the initialisation of their new classes, optimization)
 errors naming their path, the run name suffix being accepted null or made of letters, digits, '-' and '.' only, the
 intermediate weight saving smaller than the evaluated weight saving, and the iteration counts converted by the loader
 taken as integers when written in an integral scientific notation but refused when not integral (instead of being
-truncated). The 'Distillation' section of the classification and object detection is checked (teacher, temperature,
+truncated). The 'Distillation' section of the tasks holding it (the classification, the object detection, the
+sequence classification, the sequence labelling and the semantic segmentation) is checked (teacher, temperature,
 weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled images only, which
 needs their folder, or on every image, which does not, score of the teacher boxes) and refused for the other tasks. The
 augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
@@ -2133,13 +2134,22 @@ def remove_both_losses(configuration: Dict[str, Any]) -> None:
                           "'SegmentationLoss.boundary_distance' must be an integer >= 0, got -1.",
                           "'SegmentationLoss.focal_gamma' must be a number >= 0, got -1.0.",
                           "'SegmentationLoss.label_smoothing' must be a number within [0, 1), got 1.0.",
-                          "'SegmentationLoss.class_weighting' must be one of ['none', 'balanced'], got 'inverse'."])])
+                          "'SegmentationLoss.class_weighting' must be one of ['none', 'balanced'], got 'inverse'."]),
+    (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
+                                         "'Distillation.teacher_experiment_folder' is set: the student learns from "
+                                         "its teacher through the distillation loss only."]),
+    (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
+                                       "'Distillation.unlabelled_images_only' is True: the teacher then only "
+                                       "classifies the images without labels."]),
+    (quote_unlabelled_images_only, ["'Distillation.unlabelled_images_only' must be True or False, got 'yes'."]),
+    (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."])])
 def test_inconsistent_segmentation_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                              modify_function: Callable[[Dict[str, Any]], None],
                                                              expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the semantic segmentation sections stops the loading with a short message
-    naming the faulty key, the decoder levels being checked against the backbone blocks.
+    Verifies that every inconsistency of the semantic segmentation sections, its 'Distillation' section included,
+    stops the loading with a short message naming the faulty key, the decoder levels being checked against the
+    backbone blocks.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -3277,11 +3287,11 @@ def test_keypoint_label_mapping_with_a_gap_is_rejected(tmp_path: Path, capsys: p
 def add_teacher_box_score(configuration: Dict[str, Any]) -> None:
     """
     Adds the score of the teacher boxes of the object detection to the 'Distillation' section of a classifier, of
-    images, of sequences or of their frames, which has no boxes.
+    images, of sequences, of their frames or of pixels, which has no boxes.
 
     Args:
-        configuration (Dict[str, Any]): The raw configuration of the classification, of the sequence classification
-            or of the sequence labelling, modified in place.
+        configuration (Dict[str, Any]): The raw configuration of the classification, of the sequence classification,
+            of the sequence labelling or of the semantic segmentation, modified in place.
     """
     configuration["Distillation"]["pseudo_label_score_threshold"] = 0.7
 
@@ -3316,24 +3326,30 @@ def add_distillation_section(configuration: Dict[str, Any]) -> None:
      "Distillation.pseudo_label_score_threshold", ["object_detection"]),
     ("sequence_labelling", "configuration_synthetic_sequences.yaml", add_teacher_box_score,
      "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+    ("semantic_segmentation", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
+     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
     ("object_detection", "configuration_synthetic_shapes.yaml", add_unlabelled_images_only,
-     "Distillation.unlabelled_images_only", ["classification", "sequence_classification", "sequence_labelling"]),
+     "Distillation.unlabelled_images_only", ["classification", "semantic_segmentation", "sequence_classification",
+                                             "sequence_labelling"]),
     ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "sequence_classification", "sequence_labelling"]),
+     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
+      "sequence_labelling"]),
     ("sequence_comparison", "configuration_synthetic_pairs.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "sequence_classification", "sequence_labelling"]),
+     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
+      "sequence_labelling"]),
     ("frame_selection", "configuration_synthetic_sequences.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "sequence_classification", "sequence_labelling"])])
+     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
+      "sequence_labelling"])])
 def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
                                                       configuration_name: str,
                                                       modify_function: Callable[[Dict[str, Any]], None], key_path: str,
                                                       reading_tasks: List[str]) -> None:
     """
     Verifies that the 'Distillation' section is read by the classification, the object detection, the sequence
-    classification and the sequence labelling only, the instance segmentation, the sequence comparison and the frame
-    selection refusing it, that the score of the teacher boxes is read by the object detection only, and the flag of
-    the teacher on the samples without labels only by the classification, the sequence classification and the
-    sequence labelling only.
+    classification, the sequence labelling and the semantic segmentation only, the instance segmentation, the
+    sequence comparison and the frame selection refusing it, that the score of the teacher boxes is read by the
+    object detection only, and the flag of the teacher on the samples without labels only by the classification, the
+    sequence classification, the sequence labelling and the semantic segmentation only.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

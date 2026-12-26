@@ -32,7 +32,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
-| `Distillation` | CLS, DET, M2O, M2M (`pseudo_label_score_threshold`: DET; `unlabelled_images_only`: CLS, M2O, M2M) |
+| `Distillation` | CLS, DET, M2O, M2M, SEG (`pseudo_label_score_threshold`: DET; `unlabelled_images_only`: CLS, M2O, M2M, SEG) |
 | `TemporalModel`, `Data.sequence_settings`, `Data.data_augmentation.independent_frames` and `shuffle_frames` | M2O, M2M, CMP, SEL |
 | `Fusion` | CMP |
 | `SegmentationDecoder`, `SegmentationLoss`, `Data.tiling`, `evaluation.save_predicted_masks`, `evaluation.boundary_tolerance` | SEG |
@@ -93,12 +93,12 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - The keys of `deep_supervision_weights` are keys of `convolutions` other than the finest level.
 - The categories of a `multi_class` mapping are the mask values 1 to 254.
 
-**Distillation (CLS, DET, M2O, M2M)**
-- `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch.
+**Distillation (CLS, DET, M2O, M2M, SEG)**
+- `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch. For SEG, also the same `Data.tiling.activated` and, with tiles, the same tile scale and size.
 - `teacher_iteration`: null for the last checkpoint, or an integer of at least 1.
-- `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS, M2O and M2M with a teacher.
+- `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS, M2O, M2M and SEG with a teacher.
 - `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
-- `unlabelled_images_only` (CLS, M2O, M2M): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images, or these sequences for M2O and M2M. Keep False: the teacher on every image gave the best results for CLS ([measured](training_reference.md#teacher-on-every-image)).
+- `unlabelled_images_only` (CLS, M2O, M2M, SEG): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images, or these sequences for M2O and M2M. Keep False: the teacher on every image gave the best results for CLS ([measured](training_reference.md#teacher-on-every-image)).
 - `pseudo_label_score_threshold` (DET): within ]0, 1].
 
 **KPT**
@@ -287,8 +287,8 @@ The table lists every token, the setting it comes from and its tasks.
 | Keypoint head | `KHPT`, `KHRCL`, `KHFRZ` | pretrained, without keypoint channel layers, frozen | KPT |
 | Classes | `MC<classes>` | the foreground classes | KPT |
 | Optimizer | `ADAMW`, `SGD`, `WD<decay>` | optimizer other than adam, weight decay above 0 | all |
-| Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET, M2O, M2M |
-| Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS, M2O, M2M |
+| Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET, M2O, M2M, SEG |
+| Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS, M2O, M2M, SEG |
 | Suffix | `<suffix>` | `ExperimentConfiguration.run_name_suffix` | all |
 
 The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.1024.1024.256_DINO-K4096-L8x96_ADAMW-WD4e-2_v1`.
