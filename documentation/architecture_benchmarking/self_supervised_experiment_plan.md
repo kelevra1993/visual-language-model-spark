@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-25):** stage 0 is started with DINO alone: `run_1` is running. The other launches wait for its result and for the user's word
+- **Status (2026-12-26):** the first launch of stage 0, `run_1` (DINO), is finished with a linear probe of 30.28 % ([Results](#results)). The other launches wait for the user's word
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -20,6 +20,7 @@
   - [During A Launch](#during-a-launch)
   - [Time](#time)
 - [Launches](#launches)
+- [Results](#results)
 - [Not Planned](#not-planned)
 
 ## Strategy
@@ -146,7 +147,8 @@ If one wishes to know what a backbone has learned without changing it, a linear 
 - **Two probes per launch:** one on the averaged weights (the teacher, for DINO) and one on the trained weights. Both run names are the same, so each probe gets its own `experiment_folder`.
 - **Score of a probe:** the test accuracy of its `Test` evaluation at the last iteration, over the 5,000 test images.
 - **Score of a launch:** the better of its two probes. Both are reported.
-- **Check at stage 0:** the learning rate and the length of the probe are confirmed on the first launch, by reading whether its test accuracy still rises at the end.
+- **Check at stage 0:** on `run_1`, the test accuracy of the probe still rises by about 0.3 points per pass over its last passes. Every launch is compared at the same 10 passes, so the probe keeps this length.
+- **Launch files:** `vision_training/configurations/classification/run-probe-<n>-averaged.yaml` and `run-probe-<n>-trained.yaml`, git-ignored, their runs in `hyperparameter_experiments/self_supervised_probes`. Two probes run at once, in about one hour.
 
 ### Few Labels
 
@@ -170,10 +172,22 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
-| `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Running, sharing the GPU with another training for its first minutes |
+| `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Finished in 16 h 30, sharing the GPU with another training for its first minutes |
 | `run_2` | 0, LeJEPA A | `run-2.yaml` | not yet | |
 | `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
 | `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
+
+## Results
+
+To judge a launch, compare it with the same backbone untrained: its k-NN accuracy was measured on 2026-12-25, with a learning rate close to zero.
+
+| Launch | k-NN, averaged weights | k-NN, trained weights | Effective rank, averaged weights | Linear probe, averaged weights | Linear probe, trained weights |
+|---|---|---|---|---|---|
+| Untrained | 6.64 % | 6.22 % | 11 | not measured | not measured |
+| `run_1` (DINO) | 17.12 % | 17.32 % | 212 | **30.28 %** | 30.12 % |
+
+- **No collapse:** the effective rank grows from 137 at iteration 1,000 to 212 of 256 values at iteration 10,000.
+- **Not converged:** the k-NN accuracy of the averaged weights rises at each of the 10 evaluations, the last one included. The 20 passes of a stage 0 launch are short.
 
 ## Not Planned
 
