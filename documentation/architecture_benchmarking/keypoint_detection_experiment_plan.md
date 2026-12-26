@@ -191,6 +191,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_8` | 2, sigma 1.5 B | `run-8.yaml` | 2026-12-24 14:09 | Finished at 21:34 |
 | `run_9` | 2, sigma 3 A | `run-9.yaml` | 2026-12-24 21:35 | Finished on 2026-12-25 at 05:00 |
 | `run_10` | 2, sigma 3 B | `run-10.yaml` | 2026-12-25 05:00 | Finished at 11:36 |
+| `run_11` | 3, tag weights 0.5 A | `run-11.yaml` (the settings of `run-7.yaml` with both tag weights at 0.5) | 2026-12-27 00:08 | Trained at the same time as `run_12`, by the user's choice, one other training sharing the GPU; 68 GiB of memory available beside it |
+| `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; 46 GiB available with both training |
 
 ## Not Planned
 
