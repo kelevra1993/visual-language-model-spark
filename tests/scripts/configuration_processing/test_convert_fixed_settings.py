@@ -164,40 +164,47 @@ def test_conversion_lists_the_changed_values_and_refuses_other_changes(tmp_path:
             configuration_path=tmp_path / "configuration.yaml"))
 
 
-def test_conversion_adds_the_distillation_section_to_the_sequence_classification_files(tmp_path: Path) -> None:
+@pytest.mark.parametrize(argnames=("task", "taught_samples"), argvalues=[
+    ("sequence_classification", "probabilities of its training sequences"),
+    ("sequence_labelling", "probabilities of every frame of its training sequences")])
+def test_conversion_adds_the_distillation_section_to_the_sequence_files(tmp_path: Path, task: str,
+                                                                        taught_samples: str) -> None:
     """
     Verifies that the conversion writes the 'Distillation' section without teacher of the sequence classification,
-    whose teacher classifies whole sequences, before the data section of a file written before it, that the added
-    section changes no value of the file, that a file already holding it is left as it is, and that the files of the
-    sequence comparison, a task without distillation, get no section.
+    whose teacher classifies whole sequences, and of the sequence labelling, whose teacher classifies every frame,
+    before the data section of a file written before it, that the added section changes no value of the file, that a
+    file already holding it is left as it is, and that the files of the sequence comparison and of the frame
+    selection, tasks without distillation, get no section.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
+        task (str): The sequence task of the converted file.
+        taught_samples (str): The words of the section description naming what the student learns from its teacher.
     """
     configuration_path = tmp_path / "configuration.yaml"
-    section_text = DISTILLATION_SECTION_TEXTS["sequence_classification"]
-    original_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task="sequence_classification"),
-                                          task="sequence_classification")
+    section_text = DISTILLATION_SECTION_TEXTS[task]
+    original_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task=task), task=task)
 
     # The section is written once, before the data section, with the settings of a run without teacher
-    converted_text = add_required_sections(configuration_text=original_text, task="sequence_classification",
+    converted_text = add_required_sections(configuration_text=original_text, task=task,
                                            configuration_path=configuration_path)
     assert converted_text == original_text.replace("Data:\n", f"{section_text}\nData:\n")
     assert yaml.safe_load(stream=converted_text)["Distillation"] == {
         "teacher_experiment_folder": None, "teacher_iteration": None, "teacher_averaged_weights": False,
         "temperature": 2.0, "weight": 0.5, "unlabelled_data_folder": None, "unlabelled_batch_size": 4,
         "unlabelled_images_only": False}
-    assert "sequences" in section_text and "one per folder holding images" in section_text
-    assert check_conversion(original_text=original_text, converted_text=converted_text,
-                            task="sequence_classification", configuration_path=configuration_path) == []
+    assert taught_samples in section_text and "one per folder holding images" in section_text
+    assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
+                            configuration_path=configuration_path) == []
 
     # A file holding the section is left as it is, and a task without distillation gets none
-    assert add_required_sections(configuration_text=converted_text, task="sequence_classification",
+    assert add_required_sections(configuration_text=converted_text, task=task,
                                  configuration_path=configuration_path) == converted_text
-    comparison_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task="sequence_comparison"),
-                                            task="sequence_comparison")
-    assert add_required_sections(configuration_text=comparison_text, task="sequence_comparison",
-                                 configuration_path=configuration_path) == comparison_text
+    for untaught_task in ["sequence_comparison", "frame_selection"]:
+        untaught_text = remove_fixed_settings(configuration_text=CONFIGURATION_TEXT.format(task=untaught_task),
+                                              task=untaught_task)
+        assert add_required_sections(configuration_text=untaught_text, task=untaught_task,
+                                     configuration_path=configuration_path) == untaught_text
 
 
 # Detection sections written before the head settings were fixed, with a strict fallback assignment turned on

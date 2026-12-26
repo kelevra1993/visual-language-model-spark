@@ -2,7 +2,8 @@
 Checks of the configuration sections specific to the sequence tasks: the sequence settings, the temporal module, the
 fusion of the pairs and the selection settings, for sequence classification (M2O), sequence labelling (M2M), sequence
 comparison (CMP) and frame selection (SEL). Run by configuration_checker.py for these tasks, on top of the
-classification head and data checks, and of the knowledge distillation checks of the sequence classification.
+classification head and data checks, and of the knowledge distillation checks of the sequence classification and of
+the sequence labelling.
 """
 
 from typing import Any, Dict, List
@@ -170,7 +171,7 @@ def check_sequence_labelling_configuration(experiment_configuration: Dict[str, A
     Runs every check specific to the sequence labelling task (many to many): the data settings, classification head
     and evaluation settings shared with the classification task, the sequence settings, and a temporal module keeping
     one vector per frame (the order-blind poolings summarise a whole sequence), possibly causal, then without the
-    sequence normalization of the backbone.
+    sequence normalization of the backbone, and its knowledge distillation from a teacher run.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -188,6 +189,7 @@ def check_sequence_labelling_configuration(experiment_configuration: Dict[str, A
     errors += check_sequence_settings(model_configuration=model_configuration)
     errors += check_temporal_model_configuration(model_configuration=model_configuration,
                                                  valid_types=ORDERED_TEMPORAL_TYPES, allow_causal=True)
+    errors += check_distillation_configuration(model_configuration=model_configuration, task="sequence_labelling")
     return errors
 
 

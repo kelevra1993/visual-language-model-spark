@@ -672,8 +672,9 @@ def test_run_name_suffix_ends_the_run_name(run_name_suffix: str | None, expected
 def test_teacher_run_adds_the_distillation_section() -> None:
     """
     Verifies that a run taught by a teacher run gets the 'KD' section after the optimizer section and before the run
-    name suffix, of the classification, of the object detection and of the sequence classification, 'KD-U' for a
-    teacher of a classifier on the samples without labels only, while a run without teacher keeps its name and the
+    name suffix, of the classification, of the object detection, of the sequence classification and of the sequence
+    labelling, 'KD-U' for a teacher of a classifier on the samples without labels only, while a run without teacher
+    keeps its name and the
     other settings of the distillation (temperature, weight, unlabelled images and their score) give no token, so
     that they can change between two resumptions.
     """
@@ -727,6 +728,19 @@ def test_teacher_run_adds_the_distillation_section() -> None:
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == \
         f"{SEQUENCE_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+
+    # The sequence labelling, with the same sections after its own task code
+    experiment_configuration["task"] = "sequence_labelling"
+    labelling_run_name = SEQUENCE_REFERENCE_RUN_NAME.replace("M2O_", "M2M_")
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{labelling_run_name}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+    model_configuration["Distillation"]["unlabelled_images_only"] = False
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == f"{labelling_run_name}_{DISTILLATION_TOKEN}"
+    model_configuration["Distillation"]["teacher_experiment_folder"] = None
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == labelling_run_name
 
 
 SEGMENTATION_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" /

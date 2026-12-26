@@ -17,7 +17,7 @@ from vision_training.configuration_processing.configuration_values import (check
                                                                            get_configuration_value, is_number)
 
 # Tasks holding the 'Distillation' section, the instance segmentation (which shares the detection checks) having none
-DISTILLATION_TASKS = ("classification", "object_detection", "sequence_classification")
+DISTILLATION_TASKS = ("classification", "object_detection", "sequence_classification", "sequence_labelling")
 
 # Tasks whose teacher also gives the samples without labels their targets, the boxes of the object detection: they hold
 # the score of these targets, and their teacher may teach through them alone, with a distillation weight of 0

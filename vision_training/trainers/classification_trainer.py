@@ -401,13 +401,31 @@ class ClassificationTrainer(BaseTrainer):
         distilled_images = batch["images"] if distilled_mask is None else batch["images"][distilled_mask]
         return self.teacher_model(input_tensor=self.resize_teacher_images(images=distilled_images))["class_logits"]
 
+    def select_distilled_logits(self, batch: Dict[str, Any], class_logits: torch.Tensor,
+                                distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Keeps, among the class logits of the student on every sample of a batch, those the distillation loss compares
+        with the teacher (add_distillation_outputs): the logits of the samples the teacher classifies. The sequence
+        labelling trainer overrides it to keep the real frames of these sequences.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            class_logits (torch.Tensor): The [B, K] class logits of the student on every sample of the batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the samples the teacher classifies, or
+                None for every sample (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [N, K] class logits of the student on those N samples.
+        """
+        return class_logits if distilled_mask is None else class_logits[distilled_mask]
+
     def add_distillation_outputs(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, Any]:
         """
         Adds the distillation loss of a batch to the outputs of the student, for the classifier of images and, through
-        the sequence trainers, of sequences: the teacher classifies, without gradient, every sample of the batch or
-        its samples without labels only (select_distilled_images, predict_teacher_logits), and the loss compares the
-        softened probabilities of the two on those samples. Their logits are kept in the outputs for the agreement of
-        the student with its teacher (compute_teacher_agreement).
+        the sequence trainers, of sequences and of their frames: the teacher classifies, without gradient, every
+        sample of the batch or its samples without labels only (select_distilled_images, predict_teacher_logits), and
+        the loss compares the softened probabilities of the two on those samples (select_distilled_logits). Their
+        logits are kept in the outputs for the agreement of the student with its teacher (compute_teacher_agreement).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
@@ -416,12 +434,13 @@ class ClassificationTrainer(BaseTrainer):
 
         Returns:
             Dict[str, Any]: The outputs with the 'distillation_loss', and the [N, K] 'teacher_class_logits' and
-                'distilled_class_logits' of the teacher and of the student on the N samples the teacher classified.
+                'distilled_class_logits' of the teacher and of the student on the N samples the teacher classified
+                (the real frames of the sequences for the sequence labelling).
         """
         # Samples the teacher classifies: every one, or those without labels of a training batch only
         distilled_mask = self.select_distilled_images(batch=batch)
-        distilled_class_logits = (model_outputs["class_logits"] if distilled_mask is None
-                                  else model_outputs["class_logits"][distilled_mask])
+        distilled_class_logits = self.select_distilled_logits(batch=batch, class_logits=model_outputs["class_logits"],
+                                                              distilled_mask=distilled_mask)
 
         # Teacher on those augmented samples, without gradient, then the distillation loss of those samples
         with torch.no_grad():

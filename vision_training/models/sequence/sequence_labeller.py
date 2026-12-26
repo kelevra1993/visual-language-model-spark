@@ -38,17 +38,21 @@ class SequenceLabeller(SequenceFrameModel):
                                                dtype=dtype)
 
     def forward(self, input_tensor: torch.Tensor, sequence_mask: Optional[torch.Tensor] = None,
-                labels: Optional[torch.Tensor] = None) -> Dict[str, Any]:
+                labels: Optional[torch.Tensor] = None,
+                labelled_mask: Optional[torch.Tensor] = None) -> Dict[str, Any]:
         """
         Classifies every frame of a batch of sequences, and computes the loss over the labelled frames when the labels
-        are given.
+        are given. The training batches of a distillation hold sequences without labels after the labelled ones
+        (labelled_mask): the loss is computed on the frames of the labelled sequences only.
 
         Args:
             input_tensor (torch.Tensor): The [B, T, 3, H, W] float BGR frames in [0, 255].
             sequence_mask (Optional[torch.Tensor]): The [B, T] booleans, True for the real frames, which come first, or
                 None when every frame is real (deployment sequences).
             labels (Optional[torch.Tensor]): The [B, T] class index of every frame (-100 for the frames without class),
-                or None.
+                or None; with a labelled_mask, those of its labelled sequences only.
+            labelled_mask (Optional[torch.Tensor]): The [B] boolean mask of the labelled sequences of a batch holding
+                sequences without labels, or None when every sequence is labelled.
 
         Returns:
             Dict[str, Any]: The 'class_logits' and 'class_probabilities' [B, T, K], plus 'classification_loss' with
@@ -56,9 +60,12 @@ class SequenceLabeller(SequenceFrameModel):
         """
         outputs = self.compute_class_outputs(input_tensor=input_tensor, sequence_mask=sequence_mask)
 
-        # Classification loss over the labelled frames when the labels are given
+        # Classification loss over the labelled frames when the labels are given, the sequences without labels of a
+        # distillation being learnt from the teacher
         if labels is not None:
+            labelled_logits = (outputs["class_logits"] if labelled_mask is None
+                               else outputs["class_logits"][labelled_mask])
             outputs["classification_loss"] = compute_sequence_labelling_loss(
-                class_logits=outputs["class_logits"], labels=labels, label_smoothing=self.label_smoothing,
+                class_logits=labelled_logits, labels=labels, label_smoothing=self.label_smoothing,
                 class_weights=self.class_weights)
         return outputs

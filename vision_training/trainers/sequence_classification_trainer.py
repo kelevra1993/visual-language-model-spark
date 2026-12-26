@@ -296,10 +296,15 @@ class SequenceClassificationTrainer(ClassificationTrainer):
         augmented_batch["images"] = shuffled_images
         augmented_batch["frame_orders"] = frame_orders
 
-        # One class per frame follows its frame, the sequence mask being unchanged since the real frames stay first
+        # One class per frame follows its frame, the sequence mask being unchanged since the real frames stay first;
+        # the batch of a distillation holds the frame classes of its labelled sequences only, which come first
         if augmented_batch["labels"].dim() == 2:
-            augmented_batch["labels"] = torch.gather(input=augmented_batch["labels"], dim=1,
-                                                     index=frame_orders.to(device=augmented_batch["labels"].device))
+            labelled_frame_orders = frame_orders
+            if "labelled_mask" in augmented_batch:
+                labelled_frame_orders = frame_orders[augmented_batch["labelled_mask"].to(device=frame_orders.device)]
+            augmented_batch["labels"] = torch.gather(
+                input=augmented_batch["labels"], dim=1,
+                index=labelled_frame_orders.to(device=augmented_batch["labels"].device))
         return augmented_batch
 
     def build_input_image(self, batch: Dict[str, Any], sample_index: int) -> np.ndarray:
