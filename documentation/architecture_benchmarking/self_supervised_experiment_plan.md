@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-26):** the first launch of stage 0, `run_1` (DINO), is finished with a linear probe of 30.28 % ([Results](#results)). The other launches wait for the user's word
+- **Status (2026-12-26):** the first launch of stage 0, `run_1` (DINO), is finished with a linear probe of 30.28 % ([Results](#results)), and `run_2` (LeJEPA) is running. The other launches wait for the user's word
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -96,7 +96,7 @@ So that the linear probe has room to separate 100 classes, the comparison trains
 - **Why this one:** the linear probe reads the representation only. With 64 values for 100 classes, the first backbone may hide a gap between the methods that a wider one shows. The chosen one gives 256 values and keeps its first blocks light, at 32 channels.
 - **Heads:** with the chosen backbone, the two heads of DINO hold 6.30 M parameters each and the head of LeJEPA 4.99 M. They are dropped after the training.
 - **Published numbers:** the papers train a ResNet-50 with a representation of 2,048 values for 400 passes (83.93 % for LeJEPA, Table 4 of its paper). They are not a target for these backbones.
-- **Memory and speed of DINO, measured on 2026-12-25:** 51.2 GiB at the batch of 256 and 42 images per second alone on the GPU, so 10,000 iterations take about 17 hours, evaluations left out. LeJEPA is not measured yet.
+- **Memory and speed, alone on the GPU at the batch of 256:** DINO takes 51.2 GiB and trains 44 images per second, 16 h 30 for 10,000 iterations with the evaluations. LeJEPA takes 51.0 GiB and trains 51 images per second, about 14 hours. Two launches never fit at once with 25 GB left.
 
 ## Starting Values
 
@@ -173,7 +173,7 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
 | `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Finished in 16 h 30, sharing the GPU with another training for its first minutes |
-| `run_2` | 0, LeJEPA A | `run-2.yaml` | not yet | |
+| `run_2` | 0, LeJEPA A | `run-2.yaml` | 2026-12-26 08:32 | Running |
 | `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
 | `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
 
