@@ -6,12 +6,15 @@ bilinear upsamplings, without and with the finer inputs of the mask heads (image
 convolutions), whose layers and channels are checked against the configuration, and with one mask head shared by the
 levels ('MaskHead.shared'), trained on the positives of every level and refused for levels of different mask heads.
 The stages of the instance segmenter return the mask targets and masks the mask loss was computed on, and the passes
-with ground truth skip the final detections and their masks, at the losses recorded before.
+with ground truth skip the final detections and their masks, at the losses recorded before. As the teacher of a
+knowledge distillation, it predicts the masks of given boxes in their order, each read at the level of its best
+anchor, and its stages pass the ignored boxes to the detector.
 """
 
 import pytest
 import torch
 
+from functools import partial
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -514,6 +517,106 @@ def test_instance_segmentation_stages_return_the_mask_targets_of_the_loss() -> N
             input_tensor=images, image_windows=build_whole_input_windows(images=images))
     assert evaluation_stages["training_targets"] is None
     assert "final_detection_masks" in evaluation_stages["model_output_dictionary"]
+
+
+def spread_boxes_over_levels(proposals: torch.Tensor, levels: List[int]) -> torch.Tensor:
+    """
+    Stands for TwoStageDetector.find_proposal_levels on the test model, whose levels share their anchor sizes so that
+    every box takes its first level: gives every box a level read from its own corners, whatever the other boxes of
+    the call, so that the boxes of one call are read at several levels.
+
+    Args:
+        proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners).
+        levels (List[int]): The detection levels of the model.
+
+    Returns:
+        torch.Tensor: The [K] int64 level of every box.
+    """
+    level_numbers = torch.tensor(data=levels, dtype=torch.int64)
+    return level_numbers[proposals[:, 1:].sum(dim=1).round().long() % len(levels)]
+
+
+@pytest.mark.parametrize(argnames=["mask_head_settings", "neck_type"], argvalues=[
+    (MIXED_MASK_HEAD_SETTINGS, "none"), (EVERY_FINE_INPUT_MASK_HEAD_SETTINGS, "path_aggregation"),
+    (SHARED_IMAGE_BRANCH_MASK_HEAD_SETTINGS, "path_aggregation")])
+def test_segmenter_predicts_the_masks_of_given_boxes(mask_head_settings: Dict[str, Any], neck_type: str) -> None:
+    """
+    Verifies predict_proposal_masks, the masks an instance segmenter predicts as the teacher of a knowledge
+    distillation for boxes it did not sample: one [number_classes, M, M] mask per box and none for no box, the very
+    masks of its own stages for the ground truth boxes added to its own proposals, which both read at the level of
+    their best anchor, and, the boxes being spread over the levels, the mask of every box in the order of the boxes
+    whatever the level each is read at, the one it gets when given alone, which is another one than at the level of
+    its best anchor.
+
+    Args:
+        mask_head_settings (Dict[str, Any]): The mask head settings of the test model.
+        neck_type (str): The 'Neck.type' of the test model.
+    """
+    model = build_test_model(dtype=torch.float32, instance_segmentation=True, mask_head_settings=mask_head_settings,
+                             neck_type=neck_type).eval()
+    images, boxes, labels = get_fixed_batch()
+    images, boxes = images.float(), [image_boxes.float() for image_boxes in boxes]
+    masks = build_box_masks(boxes=boxes, image_size=model.input_image_size)
+    torch.manual_seed(seed=4)
+    with torch.no_grad():
+        stages = model.forward_instance_segmentation_stages(
+            input_tensor=images, image_windows=build_whole_input_windows(images=images),
+            ground_truth_bounding_boxes=boxes, ground_truth_labels=labels, ground_truth_masks=masks)
+    feature_maps = {"feature_maps": stages["backbone_output_tensor_dictionary"],
+                    "skip_feature_maps": stages["backbone_skip_dictionary"]}
+    proposals, own_masks = stages["training_targets"]["mask_proposals"], stages["training_targets"]["mask_logits"]
+
+    # Its own positive proposals and no box: the ground truth copies are read at the level of their best anchor by
+    # its stages too, the other proposals at the level of the region proposal head they come from
+    with torch.no_grad():
+        predicted_masks = model.predict_proposal_masks(**feature_maps, proposals=proposals)
+        no_masks = model.predict_proposal_masks(**feature_maps, proposals=proposals[:0])
+    assert predicted_masks.shape == (proposals.shape[0], model.number_classes, model.mask_size, model.mask_size)
+    assert no_masks.shape == (0, model.number_classes, model.mask_size, model.mask_size)
+    ground_truth_copies = torch.stack(tensors=[
+        (boxes[int(proposal[0])] == proposal[1:]).all(dim=-1).any() for proposal in proposals])
+    assert int(ground_truth_copies.sum()) > 1
+    assert torch.allclose(input=predicted_masks[ground_truth_copies], other=own_masks[ground_truth_copies], atol=1e-5)
+
+    # Boxes spread over the levels: the mask of every box given alone, in the order of the boxes
+    levels = sorted(int(level_name) for level_name in stages["backbone_output_tensor_dictionary"])
+    spread_levels = spread_boxes_over_levels(proposals=proposals, levels=levels)
+    assert len(set(spread_levels.tolist())) == len(levels) and spread_levels.tolist() != sorted(spread_levels.tolist())
+    with patch.object(target=model, attribute="find_proposal_levels",
+                      side_effect=partial(spread_boxes_over_levels, levels=levels)), torch.no_grad():
+        spread_masks = model.predict_proposal_masks(**feature_maps, proposals=proposals)
+        single_masks = torch.cat(tensors=[
+            model.predict_proposal_masks(**feature_maps, proposals=proposals[box_index:box_index + 1])
+            for box_index in range(proposals.shape[0])], dim=0)
+    assert torch.allclose(input=spread_masks, other=single_masks, atol=1e-5)
+    moved_boxes = spread_levels != model.find_proposal_levels(proposals=proposals)
+    assert bool(moved_boxes.any()) and not bool(moved_boxes.all())
+    assert torch.allclose(input=spread_masks[~moved_boxes], other=predicted_masks[~moved_boxes], atol=1e-5)
+    assert not torch.allclose(input=spread_masks[moved_boxes], other=predicted_masks[moved_boxes], atol=1e-3)
+
+
+def test_instance_segmentation_stages_pass_the_ignored_boxes_to_the_detector() -> None:
+    """
+    Verifies that the stages of the instance segmenter give the ignored boxes of a knowledge distillation to the
+    stages of the detector, with the ground truth, so that the background anchors and proposals inside the uncertain
+    detections of a teacher are left out of the samples of the instance segmenter as of the detector.
+    """
+    model = build_test_model(dtype=torch.float32, instance_segmentation=True,
+                             mask_head_settings=MIXED_MASK_HEAD_SETTINGS, neck_type="none").train()
+    images, boxes, labels = get_fixed_batch()
+    images, boxes = images.float(), [image_boxes.float() for image_boxes in boxes]
+    masks = build_box_masks(boxes=boxes, image_size=model.input_image_size)
+    ignored_boxes = [torch.tensor(data=[[0.0, 0.0, 64.0, 64.0]]), torch.zeros(size=(0, 4))]
+    with patch.object(target=model, attribute="forward_detection_stages",
+                      wraps=model.forward_detection_stages) as detection_stages, torch.no_grad():
+        model.forward_instance_segmentation_stages(
+            input_tensor=images, ground_truth_bounding_boxes=boxes, ground_truth_labels=labels,
+            ground_truth_masks=masks, ignored_bounding_boxes=ignored_boxes)
+        model.forward_instance_segmentation_stages(
+            input_tensor=images, ground_truth_bounding_boxes=boxes, ground_truth_labels=labels,
+            ground_truth_masks=masks)
+    assert detection_stages.call_args_list[0].kwargs["ignored_bounding_boxes"] is ignored_boxes
+    assert detection_stages.call_args_list[1].kwargs["ignored_bounding_boxes"] is None
 
 
 def test_passes_with_ground_truth_skip_the_masks_of_the_final_detections() -> None:

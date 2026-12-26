@@ -7,9 +7,10 @@ errors naming their path, the run name suffix being accepted null or made of let
 intermediate weight saving smaller than the evaluated weight saving, and the iteration counts converted by the loader
 taken as integers when written in an integral scientific notation but refused when not integral (instead of being
 truncated). The 'Distillation' section of the tasks holding it (the classification, the object detection, the
-sequence classification, the sequence labelling and the semantic segmentation) is checked (teacher, temperature,
-weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled images only, which
-needs their folder, or on every image, which does not, score of the teacher boxes) and refused for the other tasks. The
+instance segmentation, the sequence classification, the sequence labelling and the semantic segmentation) is checked
+(teacher, temperature, weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled
+images only, which needs their folder, or on every image, which does not, score of the teacher boxes, weight of the
+mask distillation of the instance segmentation) and refused for the other tasks. The
 augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
 jigsaw refuses an image size that is not a multiple of its grid size, a setting removed from the repository is refused
 alone, before the other checks, and so are the keys no code of the task reads (misspelled keys, a reverted setting, the
@@ -2749,6 +2750,41 @@ def remove_shared_mask_head(configuration: Dict[str, Any]) -> None:
     del configuration["MaskHead"]["shared"]
 
 
+def set_invalid_mask_distillation_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Writes a negative mask distillation weight and a score of the teacher boxes above 1 in the 'Distillation'
+    section of the instance segmentation.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "mask_weight": -0.5,
+                                          "pseudo_label_score_threshold": 1.5})
+
+
+def set_segmenter_teacher_teaching_nothing(configuration: Dict[str, Any]) -> None:
+    """
+    Sets a teacher of the instance segmentation without images to label and with every distillation weight at 0,
+    the one of the masks included, which would teach nothing.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0, "box_weight": 0,
+                                          "feature_weight": 0, "proposal_weight": 0, "mask_weight": 0,
+                                          "unlabelled_data_folder": None})
+
+
+def remove_mask_distillation_weight(configuration: Dict[str, Any]) -> None:
+    """
+    Removes the mask distillation weight from the 'Distillation' section of the instance segmentation.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    del configuration["Distillation"]["mask_weight"]
+
+
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
     (remove_level_mask_head, ["'DetectionLevels.7' must hold exactly ['anchors', 'region_proposal', 'detector', "
                               "'mask_head'], got ['anchors', 'detector', 'region_proposal']."]),
@@ -2786,6 +2822,16 @@ def remove_shared_mask_head(configuration: Dict[str, Any]) -> None:
         "channels."]),
     (set_invalid_shared_mask_head, ["'MaskHead.shared' must be True or False, got 'yes'."]),
     (remove_shared_mask_head, ["Missing configuration key 'MaskHead.shared'."]),
+    (set_invalid_mask_distillation_settings, [
+        "'Distillation.mask_weight' must be a number at or above 0, got -0.5.",
+        "'Distillation.pseudo_label_score_threshold' must be a number within (0, 1], got 1.5."]),
+    (set_segmenter_teacher_teaching_nothing, [
+        "One of 'Distillation.weight', 'Distillation.box_weight', 'Distillation.feature_weight', "
+        "'Distillation.proposal_weight' and 'Distillation.mask_weight' must be above 0 when "
+        "'Distillation.teacher_experiment_folder' is set without 'Distillation.unlabelled_data_folder': the teacher "
+        "would teach nothing."]),
+    (remove_mask_distillation_weight, ["Missing configuration key 'Distillation.mask_weight'."]),
+    (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."]),
     (set_invalid_mask_head, ["'MaskHead.mask_resolution' must be an integer >= 1, got 0.",
                              "'MaskHead.upsampling' must be one of ['transposed', 'bilinear'], got 'nearest'.",
                              "'DetectionLevels.5.mask_head.roi_align_pool_size' must be an integer >= 1, got 0.",
@@ -2800,8 +2846,9 @@ def test_inconsistent_instance_segmentation_configuration_is_rejected(
         tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None],
         expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the mask head section and of the instance index maps stops the loading with
-    a short message naming the faulty key, the mask head of every detection level included.
+    Verifies that every inconsistency of the mask head section, of the instance index maps and of the 'Distillation'
+    section of the instance segmentation stops the loading with a short message naming the faulty key, the mask head
+    of every detection level included.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -3385,10 +3432,21 @@ def add_box_distillation_weight(configuration: Dict[str, Any]) -> None:
     configuration["Distillation"]["box_weight"] = 0.5
 
 
+def add_mask_distillation_weight(configuration: Dict[str, Any]) -> None:
+    """
+    Adds the mask distillation weight of the instance segmentation to the 'Distillation' section of a detector,
+    which has no masks.
+
+    Args:
+        configuration (Dict[str, Any]): The raw object detection configuration, modified in place.
+    """
+    configuration["Distillation"]["mask_weight"] = 0.5
+
+
 def add_distillation_section(configuration: Dict[str, Any]) -> None:
     """
     Copies the 'Distillation' section of the object detection example into a configuration of a task without
-    knowledge distillation: the instance segmentation, the sequence comparison or the frame selection.
+    knowledge distillation: the sequence comparison or the frame selection.
 
     Args:
         configuration (Dict[str, Any]): The raw configuration of the task, modified in place.
@@ -3399,33 +3457,33 @@ def add_distillation_section(configuration: Dict[str, Any]) -> None:
 @pytest.mark.parametrize(argnames=("task_folder", "configuration_name", "modify_function", "key_path",
                                    "reading_tasks"), argvalues=[
     ("classification", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
-     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
     ("sequence_classification", "configuration_synthetic_sequences.yaml", add_teacher_box_score,
-     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
     ("sequence_labelling", "configuration_synthetic_sequences.yaml", add_teacher_box_score,
-     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
     ("semantic_segmentation", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
-     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
     ("classification", "configuration_synthetic_shapes.yaml", add_box_distillation_weight,
-     "Distillation.box_weight", ["object_detection"]),
-    ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
-      "sequence_labelling"]),
+     "Distillation.box_weight", ["instance_segmentation", "object_detection"]),
+    ("object_detection", "configuration_synthetic_shapes.yaml", add_mask_distillation_weight,
+     "Distillation.mask_weight", ["instance_segmentation"]),
     ("sequence_comparison", "configuration_synthetic_pairs.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
-      "sequence_labelling"]),
+     ["classification", "instance_segmentation", "object_detection", "semantic_segmentation",
+      "sequence_classification", "sequence_labelling"]),
     ("frame_selection", "configuration_synthetic_sequences.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection", "semantic_segmentation", "sequence_classification",
-      "sequence_labelling"])])
+     ["classification", "instance_segmentation", "object_detection", "semantic_segmentation",
+      "sequence_classification", "sequence_labelling"])])
 def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
                                                       configuration_name: str,
                                                       modify_function: Callable[[Dict[str, Any]], None], key_path: str,
                                                       reading_tasks: List[str]) -> None:
     """
-    Verifies that the 'Distillation' section is read by the classification, the object detection, the sequence
-    classification, the sequence labelling and the semantic segmentation only, the instance segmentation, the
-    sequence comparison and the frame selection refusing it, and that the score of the teacher boxes and the box
-    distillation weight are read by the object detection only.
+    Verifies that the 'Distillation' section is read by the classification, the object detection, the instance
+    segmentation, the sequence classification, the sequence labelling and the semantic segmentation only, the
+    sequence comparison and the frame selection refusing it, that the score of the teacher boxes and the box
+    distillation weight are read by the object detection and the instance segmentation only, and the mask
+    distillation weight by the instance segmentation only.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

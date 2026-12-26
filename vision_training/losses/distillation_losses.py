@@ -10,7 +10,9 @@ The detection trainer may add three losses to it, each with its own weight of th
 box regression of the foreground proposals (compute_bounded_regression_loss), the attention transfer between the
 feature maps of the two detectors (compute_attention_transfer_loss) and the distillation of the objectness maps of
 their region proposal networks (compute_objectness_distillation_loss), the levels of the two detectors being paired
-by the size of their maps (match_teacher_levels).
+by the size of their maps (match_teacher_levels). The instance segmentation trainer adds the distillation of the masks
+of the positive proposals ('Distillation.mask_weight'), every pixel of a mask being one decision of
+compute_distillation_loss.
 """
 
 import math
@@ -33,7 +35,8 @@ def compute_distillation_loss(student_logits: torch.Tensor, teacher_logits: torc
     truth loss whatever the temperature. A softmax over the classes for one class per sample ("multi_class", the
     images or the sequences of the classifiers and the proposals of the detector with their background class), an
     independent sigmoid per class for several classes per sample ("multi_label", the divergence of every class
-    averaged). Computed in float32, the forward passes running in bfloat16, and 0 when the student gives the teacher
+    averaged, the classes being the pixels of a mask for the mask distillation of the instance segmentation).
+    Computed in float32, the forward passes running in bfloat16, and 0 when the student gives the teacher
     probabilities.
 
     Args:

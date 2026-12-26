@@ -9,8 +9,10 @@ matched by the masks, the sample and error images painting the masks under the b
 captioning every detection with its box and mask overlaps with its object, and the training target viewer of the
 detection trainer with the mask targets of a few positive regions of interest of every image. With
 'Data.instance_index_maps', the loaders give one instance index map per image, expanded into the masks on the device
-by prepare_batch (and on the CPU for the input viewer). Registered for the instance segmentation task in the task
-registry.
+by prepare_batch (and on the CPU for the input viewer). With a teacher run ('Distillation'), it adds to the
+distillation of the detection trainer the masks of the teacher detections, which become those of the images without
+labels, and the distillation of the masks of the positive proposals ('Distillation.mask_weight'). Registered for the
+instance segmentation task in the task registry.
 """
 
 import numpy as np
@@ -24,11 +26,12 @@ from vision_training.data.detection.coco_masks import expand_instance_index_maps
 from vision_training.data.preprocessing import restore_boxes_to_original_image
 from vision_training.evaluation.detection.average_precision_report import summarise_average_precisions
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
+from vision_training.losses.distillation_losses import compute_distillation_loss
 from vision_training.models.detection.box_operations import get_intersection_over_union
 from vision_training.models.instance_segmentation.instance_segmenter import InstanceSegmenter
 from vision_training.models.instance_segmentation.mask_operations import (compute_mask_intersection_over_union,
                                                                           paste_instance_masks)
-from vision_training.trainers.detection_trainer import DetectionTrainer
+from vision_training.trainers.detection_trainer import DETECTION_DISTILLATION_LOSSES, DetectionTrainer
 from vision_training.utilities.visualization import (build_mask_target_strip, convert_image_to_array,
                                                      overlay_instance_masks)
 
@@ -56,6 +59,13 @@ class InstanceSegmentationTrainer(DetectionTrainer):
 
     TASK_NAME = "instance_segmentation"
     LOAD_INSTANCE_MASKS = True
+
+    # The distillation runs the stages of the instance segmenter on the student and on its teacher, and adds the
+    # distillation of the masks of the positive proposals to the optional losses of the detection
+    STAGES_METHOD_NAME = "forward_instance_segmentation_stages"
+    OPTIONAL_DISTILLATION_LOSSES = {
+        **DETECTION_DISTILLATION_LOSSES,
+        "distillation_mask_loss": ("mask_weight", "Distillation Mask Loss", "mask distillation")}
 
     # The class thresholds, the confusion matrix and the error images match the detections to the objects by their
     # masks, like the headline mask mAP
@@ -97,12 +107,19 @@ class InstanceSegmentationTrainer(DetectionTrainer):
 
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
-        Lists the losses of the detector and the mask loss, tracked on every training and validation batch.
+        Lists the losses of the detector and the mask loss, tracked on every training and validation batch, the
+        mask loss following the losses of the detector, before the distillation losses and the teacher metrics of a
+        run taught by a teacher (DetectionTrainer.get_tracked_metrics).
 
         Returns:
-            Dict[str, str]: The display name of every tracked loss.
+            Dict[str, str]: The display name of every tracked loss and batch metric.
         """
-        return {**super().get_tracked_metrics(), "mask_loss": "Mask Loss"}
+        tracked_metrics = {}
+        for metric_key, display_name in super().get_tracked_metrics().items():
+            tracked_metrics[metric_key] = display_name
+            if metric_key == "detection_regression_loss":
+                tracked_metrics["mask_loss"] = "Mask Loss"
+        return tracked_metrics
 
     def prepare_batch(self, batch: Dict[str, Any]) -> InstanceSegmentationBatch:
         """
@@ -161,20 +178,161 @@ class InstanceSegmentationTrainer(DetectionTrainer):
         return {**batch, "images": images, "bounding_boxes": bounding_boxes, "labels": labels,
                 "instance_masks": instance_masks, "augmentation_reports": augmentation_reports}
 
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the images without labels of a distillation to a training batch like the detection trainer
+        (DetectionTrainer.merge_unlabelled_batch), each with no mask yet, the teacher giving them theirs in the
+        forward pass with their boxes: no mask per image, or with 'Data.instance_index_maps' an instance index map
+        without any object.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the COCO loader gives it, with its instance masks or its
+                instance index maps.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader.
+
+        Returns:
+            Dict[str, Any]: The merged batch.
+        """
+        merged_batch = super().merge_unlabelled_batch(batch=batch, unlabelled_batch=unlabelled_batch)
+        number_unlabelled = unlabelled_batch["images"].shape[0]
+
+        # Maps without object for the images without labels, expanded into no mask by prepare_batch
+        if "instance_index_maps" in batch:
+            index_maps = batch["instance_index_maps"]
+            empty_maps = torch.zeros(size=(number_unlabelled, *index_maps.shape[1:]), dtype=index_maps.dtype)
+            return {**merged_batch, "instance_index_maps": torch.cat(tensors=[index_maps, empty_maps], dim=0)}
+
+        # No mask per image without labels, at the size of the masks of the labelled images
+        empty_masks = [batch["instance_masks"][0][:0] for _ in range(number_unlabelled)]
+        return {**merged_batch, "instance_masks": list(batch["instance_masks"]) + empty_masks}
+
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
         Runs the instance segmenter with the ground truth boxes, labels and masks of the batch, giving its five losses,
-        with the windows of the images, to which the detections of the validation are clipped.
+        with the windows of the images, to which the detections of the validation are clipped. With a teacher run,
+        the teacher gives the boxes and masks of the images without labels and the two segmenters are compared on the
+        sampled proposals (DetectionTrainer.forward_distillation_pass).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The outputs of the instance segmenter, with its five losses.
+            Dict[str, Any]: The outputs of the instance segmenter, with its five losses, and its distillation losses
+                with a teacher.
         """
+        if self.teacher_model is not None:
+            return self.forward_distillation_pass(batch=batch)
         return self.training_model(input_tensor=batch["images"], image_windows=batch["image_windows"],
                                    ground_truth_bounding_boxes=batch["bounding_boxes"],
                                    ground_truth_labels=batch["labels"], ground_truth_masks=batch["instance_masks"])
+
+    def label_unlabelled_images(self, batch: Dict[str, Any], teacher_outputs: Dict[str, torch.Tensor],
+                                teacher_positions: torch.Tensor, teacher_scale: float
+                                ) -> Tuple[Dict[str, Optional[List[torch.Tensor]]], torch.Tensor]:
+        """
+        Gives the boxes, labels and masks the instance segmenter trains on in a distillation batch: those of the
+        detection trainer (DetectionTrainer.label_unlabelled_images), with the ground truth masks of the labelled
+        images and, for every image without labels, the masks of the confident detections of the teacher, which
+        became its boxes. The mask of a detection is pasted into the image of the run inside its box
+        (paste_instance_masks) and keeps the pixels reaching the mask threshold of the teacher
+        ('MaskHead.inference.mask_threshold' of its run), as its own evaluation reads its masks.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
+                without labels.
+            teacher_outputs (Dict[str, torch.Tensor]): The final detections of the teacher on the images it saw, in
+                its input pixels, with their [T, K, M, M] 'final_detection_masks'.
+            teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
+                saw, -1 for the others.
+            teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
+
+        Returns:
+            Tuple[Dict[str, Optional[List[torch.Tensor]]], torch.Tensor]: The ground truth arguments of the stages
+                of the instance segmenter, those of the detection trainer with the [G_i, H, W] uint8
+                'ground_truth_masks' of every image, and the scalar mean number of teacher boxes per image.
+        """
+        ground_truth, teacher_boxes_per_image = super().label_unlabelled_images(
+            batch=batch, teacher_outputs=teacher_outputs, teacher_positions=teacher_positions,
+            teacher_scale=teacher_scale)
+        instance_masks = list(batch["instance_masks"])
+        if "labelled_mask" not in batch:
+            return {**ground_truth, "ground_truth_masks": instance_masks}, teacher_boxes_per_image
+
+        # Masks of the confident teacher detections of every image without labels, pasted inside the boxes it was
+        # given, in the input pixels of the run
+        _, _, confident_boxes = self.select_teacher_detections(teacher_outputs=teacher_outputs,
+                                                               teacher_scale=teacher_scale)
+        image_height, image_width = batch["images"].shape[-2:]
+        unlabelled_images = torch.where(~batch["labelled_mask"])[0]
+        unlabelled_positions = teacher_positions[unlabelled_images]
+        for image_index, teacher_index in zip(unlabelled_images.tolist(), unlabelled_positions.tolist()):
+            pasted_masks = paste_instance_masks(
+                masks=teacher_outputs["final_detection_masks"][teacher_index, confident_boxes[teacher_index]],
+                boxes=ground_truth["ground_truth_bounding_boxes"][image_index], image_height=image_height,
+                image_width=image_width)
+            instance_masks[image_index] = (pasted_masks >= self.teacher_model.mask_threshold).to(dtype=torch.uint8)
+        return {**ground_truth, "ground_truth_masks": instance_masks}, teacher_boxes_per_image
+
+    def compute_distillation_outputs(self, batch: Dict[str, Any], detection_stages: Dict[str, Any],
+                                     teacher_stages: Dict[str, Any], distilled_mask: Optional[torch.Tensor],
+                                     teacher_positions: torch.Tensor, teacher_scale: float) -> Dict[str, torch.Tensor]:
+        """
+        Compares the instance segmenter with its teacher like the detection trainer
+        (DetectionTrainer.compute_distillation_outputs), then, with 'Distillation.mask_weight' above 0, on the masks
+        of the positive sampled proposals of the images the teacher saw: the teacher predicts the masks of these
+        proposals on its own feature maps (InstanceSegmenter.predict_proposal_masks), and the mask distillation loss
+        compares, pixel by pixel, the softened probabilities of the two segmenters for the class of every proposal
+        (compute_distillation_loss, every pixel being one binary decision). The masks of a teacher of another mask
+        resolution are resized to the one of the run.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            detection_stages (Dict[str, Any]): The stages of the instance segmenter on every image of the batch
+                (InstanceSegmenter.forward_instance_segmentation_stages).
+            teacher_stages (Dict[str, Any]): The stages of the teacher on the images it saw.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher saw, or None for
+                every image (select_distilled_images).
+            teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
+                saw, -1 for the others.
+            teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
+
+        Returns:
+            Dict[str, torch.Tensor]: The distillation outputs of the detection trainer, with the
+                'distillation_mask_loss' when its weight is above 0.
+        """
+        distillation_outputs = super().compute_distillation_outputs(
+            batch=batch, detection_stages=detection_stages, teacher_stages=teacher_stages,
+            distilled_mask=distilled_mask, teacher_positions=teacher_positions, teacher_scale=teacher_scale)
+        if self.distillation_configuration["mask_weight"] == 0:
+            return distillation_outputs
+
+        # Positive proposals of the images the teacher saw, placed among its images and in its input pixels
+        training_targets = detection_stages["training_targets"]
+        mask_proposals = training_targets["mask_proposals"].detach()
+        proposal_positions = teacher_positions[mask_proposals[:, 0].to(dtype=torch.int64)]
+        distilled_rows = torch.where(proposal_positions >= 0)[0]
+        mask_labels = training_targets["mask_labels"][distilled_rows]
+        student_masks = training_targets["mask_logits"][distilled_rows, mask_labels]
+
+        # Mask logits of the teacher for the class of every proposal, at the mask resolution of the run
+        with torch.no_grad():
+            teacher_proposals = torch.cat(tensors=[
+                proposal_positions[distilled_rows].to(dtype=mask_proposals.dtype).unsqueeze(dim=1),
+                mask_proposals[distilled_rows, 1:] * teacher_scale], dim=1)
+            teacher_mask_logits = self.teacher_model.predict_proposal_masks(
+                feature_maps=teacher_stages["backbone_output_tensor_dictionary"],
+                skip_feature_maps=teacher_stages["backbone_skip_dictionary"], proposals=teacher_proposals)
+            teacher_masks = teacher_mask_logits[torch.arange(end=distilled_rows.shape[0], device=self.device),
+                                                mask_labels]
+            if teacher_masks.shape[-2:] != student_masks.shape[-2:]:
+                teacher_masks = torch.nn.functional.interpolate(
+                    input=teacher_masks.unsqueeze(dim=1).to(dtype=torch.float32), size=student_masks.shape[-2:],
+                    mode="bilinear", align_corners=False,
+                    antialias=teacher_masks.shape[-1] > student_masks.shape[-1]).squeeze(dim=1)
+        distillation_outputs["distillation_mask_loss"] = compute_distillation_loss(
+            student_logits=student_masks.flatten(start_dim=1), teacher_logits=teacher_masks.flatten(start_dim=1),
+            temperature=self.distillation_configuration["temperature"], output_mode="multi_label")
+        return distillation_outputs
 
     def compute_training_targets(self, batch: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """

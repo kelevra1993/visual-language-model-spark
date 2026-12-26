@@ -1,8 +1,8 @@
 """
-Smoke tests of the knowledge distillation of the classification, object detection, sequence classification, sequence
-labelling and semantic segmentation trainers ('Distillation' section) on synthetic datasets: a tiny teacher run is
-trained, then a
-student at another image size learns from it with a folder of images, or of sequences, without labels. The student
+Smoke tests of the knowledge distillation of the classification, object detection, instance segmentation, sequence
+classification, sequence labelling and semantic segmentation trainers ('Distillation' section) on synthetic datasets:
+a tiny teacher run is trained, then a student at another image size learns from it with a folder of images, or of
+sequences, without labels. The student
 run gets the 'KD' run name section, the teacher is loaded frozen in evaluation mode at its own input size, sees the
 augmented images of the student resized to it, and keeps its weights; the unlabelled samples join every training
 batch, and the distillation loss is finite on every batch. The classifier learns the softened probabilities of every
@@ -12,10 +12,12 @@ their real frames, the segmenter those of every pixel of its images, the logits 
 to its size, and the detector those of its sampled proposals, the teacher boxes of the unlabelled images
 becoming their ground truth and its uncertain detections their ignored boxes, with the box, feature and region
 proposal distillation losses, the teacher kept on the images without labels, the tracked agreement and teacher boxes
-per image, and a detector holding the weights of its teacher matching it. A teacher of another task, other classes or
-another way of resizing the images, a folder without run, a run written before the 'Distillation' section, a
-transformer teacher that learnt the positions of fewer frames than the sequences of the student hold and a
-segmentation teacher cutting other tiles than its student are refused.
+per image, and a detector holding the weights of its teacher matching it. The instance segmenter learns like the
+detector, the masks of the teacher detections becoming those of its unlabelled images and the masks of its positive
+proposals being compared with those of its teacher, which match them when it holds its weights. A teacher of another
+task, other classes or another way of resizing the images, a folder without run, a run written before the
+'Distillation' section, a transformer teacher that learnt the positions of fewer frames than the sequences of the
+student hold and a segmentation teacher cutting other tiles than its student are refused.
 """
 
 import pytest
@@ -34,10 +36,12 @@ from vision_training.data.data_record import DATA_RECORD_FILE_NAME
 from vision_training.data.synthetic.create_synthetic_dataset import SHAPE_CATEGORIES, create_synthetic_dataset
 from vision_training.evaluation.sequence.sequence_metrics import compute_frame_accuracy
 from vision_training.losses import distillation_losses
+from vision_training.models.instance_segmentation.mask_operations import paste_instance_masks
 from vision_training.models.model_loading import RUN_CONFIGURATION_FILE_NAME, load_distillation_teacher
-from vision_training.trainers import base_trainer, detection_trainer
+from vision_training.trainers import base_trainer, detection_trainer, instance_segmentation_trainer
 from vision_training.trainers.detection_trainer import DetectionTrainer
-from tests.trainers import (test_classification_trainer, test_detection_trainer, test_segmentation_trainer,
+from tests.trainers import (test_classification_trainer, test_detection_trainer,
+                            test_instance_segmentation_trainer, test_segmentation_trainer,
                             test_sequence_classification_trainer, test_sequence_labelling_trainer)
 
 # Image size of the classification teacher, twice the one of the smoke student, of the detection teacher, twice
@@ -51,6 +55,15 @@ SEQUENCE_TEACHER_IMAGE_SIZE = 2 * test_sequence_classification_trainer.SMOKE_IMA
 # to the teacher input and the pixel logits of the teacher back to the size of the student
 SEGMENTATION_TEACHER_IMAGE_SIZE = 2 * test_segmentation_trainer.SMOKE_IMAGE_SIZE
 
+# Image size of the instance segmentation teacher, twice the one of its smoke student, and its mask resolution,
+# twice the one of the student too, so that the masks of the teacher are resized to those of the student
+INSTANCE_SEGMENTATION_TEACHER_IMAGE_SIZE = 2 * test_instance_segmentation_trainer.SMOKE_IMAGE_SIZE
+INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION = 28
+
+# Largest share of the pixels of the masks given to the images without labels allowed to differ from the masks of
+# the teacher pasted again by a test, on the CPU, where a probability at the mask threshold may round the other way
+MAXIMUM_PASTED_MASK_DIFFERENCE = 0.005
+
 # Images without labels added to every training batch of the students, and sequences without labels added to those
 # of the sequence students, another number than their batch of 2 labelled sequences
 UNLABELLED_BATCH_SIZE = 2
@@ -58,16 +71,20 @@ UNLABELLED_SEQUENCE_BATCH_SIZE = 3
 
 
 def update_configuration(configuration_path: Path, image_size: int, distillation_settings: Dict[str, Any],
-                         temporal_settings: Optional[Dict[str, Any]] = None) -> Path:
+                         temporal_settings: Optional[Dict[str, Any]] = None,
+                         mask_resolution: Optional[int] = None) -> Path:
     """
-    Changes the image size and the 'Distillation' settings of a smoke test configuration file, in place, and the
-    temporal module of a sequence run whose teacher and student differ by it.
+    Changes the image size and the 'Distillation' settings of a smoke test configuration file, in place, the
+    temporal module of a sequence run whose teacher and student differ by it, and the mask resolution of an instance
+    segmentation run whose teacher and student differ by it.
 
     Args:
         configuration_path (Path): The configuration file written by a smoke test helper.
         image_size (int): The 'Data.image_settings.size' of the run.
         distillation_settings (Dict[str, Any]): The 'Distillation' settings replaced.
         temporal_settings (Optional[Dict[str, Any]]): The 'TemporalModel' settings replaced, None to keep them.
+        mask_resolution (Optional[int]): The 'MaskHead.mask_resolution' of an instance segmentation run, the mask
+            head of every level pooling half of it, None to keep the mask heads.
 
     Returns:
         Path: The configuration file.
@@ -77,6 +94,10 @@ def update_configuration(configuration_path: Path, image_size: int, distillation
     configuration["Distillation"].update(distillation_settings)
     if temporal_settings is not None:
         configuration["TemporalModel"].update(temporal_settings)
+    if mask_resolution is not None:
+        configuration["MaskHead"]["mask_resolution"] = mask_resolution
+        for level_configuration in configuration["DetectionLevels"].values():
+            level_configuration["mask_head"]["roi_align_pool_size"] = mask_resolution // 2
     configuration_path.write_text(data=yaml.safe_dump(data=configuration))
     return configuration_path
 
@@ -123,11 +144,12 @@ def record_teacher_input(input_tensor: torch.Tensor, teacher_forward: Callable[.
 
 
 def record_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch.Tensor, temperature: float,
-                             output_mode: str, records: List[Tuple[int, float]]) -> torch.Tensor:
+                             output_mode: str, records: List[Tuple[int, float]],
+                             logit_records: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = None) -> torch.Tensor:
     """
     Stands for the distillation loss of the trainers: computes it, checks that the teacher predicts the classes of the
-    student, and records the number of compared samples (images, sequences, frames or sampled proposals) with the
-    loss.
+    student, and records the number of compared samples (images, sequences, frames, sampled proposals or masks of
+    positive proposals) with the loss, and the compared logits when asked.
 
     Args:
         student_logits (torch.Tensor): The logits of the student.
@@ -135,6 +157,8 @@ def record_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch
         temperature (float): The temperature.
         output_mode (str): The output mode.
         records (List[Tuple[int, float]]): The recorded sample counts and losses, appended to.
+        logit_records (Optional[List[Tuple[torch.Tensor, torch.Tensor]]]): The recorded logits of the student and
+            of the teacher, appended to, or None to record none.
 
     Returns:
         torch.Tensor: The loss.
@@ -143,67 +167,111 @@ def record_distillation_loss(student_logits: torch.Tensor, teacher_logits: torch
     loss = distillation_losses.compute_distillation_loss(student_logits=student_logits, teacher_logits=teacher_logits,
                                                          temperature=temperature, output_mode=output_mode)
     records.append((student_logits.shape[0], float(loss.detach())))
+    if logit_records is not None:
+        logit_records.append((student_logits.detach().float().cpu(), teacher_logits.detach().float().cpu()))
     return loss
+
+
+def find_ground_truth_copies(proposals: torch.Tensor, ground_truth_bounding_boxes: List[torch.Tensor]
+                             ) -> torch.Tensor:
+    """
+    Tells which proposals sampled by a student are ground truth boxes of their image, added to its proposals, which
+    the student and its teacher both read at the level of their best anchor.
+
+    Args:
+        proposals (torch.Tensor): The [K, 5] proposals (image index, then the corners).
+        ground_truth_bounding_boxes (List[torch.Tensor]): The boxes of every image.
+
+    Returns:
+        torch.Tensor: The [K] boolean mask of the proposals equal to a box of their image, on the CPU.
+    """
+    if proposals.shape[0] == 0:
+        return torch.zeros(size=(0,), dtype=torch.bool)
+    return torch.stack(tensors=[
+        (ground_truth_bounding_boxes[int(proposal[0])].to(dtype=proposal.dtype) == proposal[1:]).all(dim=-1).any()
+        for proposal in proposals]).cpu()
 
 
 def record_student_ground_truth(input_tensor: torch.Tensor, stages_function: Callable[..., Dict[str, Any]],
                                 records: List[Dict[str, Any]], image_windows: Optional[torch.Tensor] = None,
                                 ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
                                 ground_truth_labels: Optional[List[torch.Tensor]] = None,
-                                ignored_bounding_boxes: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
+                                ignored_bounding_boxes: Optional[List[torch.Tensor]] = None,
+                                ground_truth_masks: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
     """
-    Stands for the detection stages of the detection student: runs its stages, and records the number of images, the
-    boxes and the ignored boxes it is trained on, with the image of every proposal it sampled.
+    Stands for the stages of the detection or instance segmentation student: runs its stages, and records the number
+    of images, the boxes and the ignored boxes it is trained on, with the image of every proposal it sampled, and,
+    for the instance segmentation, its masks and the positive proposals whose masks it predicts.
 
     Args:
         input_tensor (torch.Tensor): The images of the batch.
-        stages_function (Callable[..., Dict[str, Any]]): The detection stages of the student.
+        stages_function (Callable[..., Dict[str, Any]]): The stages of the student.
         records (List[Dict[str, Any]]): The records of the passes with targets, appended to: the 'image_count', the
             'boxes' and 'ignored_boxes' of every image (the latter None when the student is given none), the
             'proposal_images' (image index of every sampled proposal, in the order of the head outputs the
             distillation reads, level after level) and the 'ground_truth_copies' (whether every sampled proposal
-            is a ground truth box of its image, added to the proposals).
+            is a ground truth box of its image, added to the proposals); with masks, the 'masks' of every image,
+            the 'mask_proposals' (the [P, 5] positive proposals, image index then corners, in the order of their
+            mask logits) and the 'mask_ground_truth_copies' (whether each is a ground truth box of its image).
         image_windows (Optional[torch.Tensor]): The windows of the images.
         ground_truth_bounding_boxes (Optional[List[torch.Tensor]]): The boxes of every image, None without targets.
         ground_truth_labels (Optional[List[torch.Tensor]]): The labels of every image, None without targets.
         ignored_bounding_boxes (Optional[List[torch.Tensor]]): The ignored boxes of every image, None without any.
+        ground_truth_masks (Optional[List[torch.Tensor]]): The masks of every image given to an instance segmenter,
+            None for a detector.
 
     Returns:
-        Dict[str, Any]: The detection stages of the student.
+        Dict[str, Any]: The stages of the student.
     """
+    mask_arguments = {} if ground_truth_masks is None else {"ground_truth_masks": ground_truth_masks}
     stages = stages_function(input_tensor=input_tensor, image_windows=image_windows,
                              ground_truth_bounding_boxes=ground_truth_bounding_boxes,
-                             ground_truth_labels=ground_truth_labels, ignored_bounding_boxes=ignored_bounding_boxes)
+                             ground_truth_labels=ground_truth_labels, ignored_bounding_boxes=ignored_bounding_boxes,
+                             **mask_arguments)
     if ground_truth_bounding_boxes is not None:
         sampled_proposals = stages["aggregated_detections_dictionary"]["sliced_proposals"].detach()
-        proposal_images = sampled_proposals[:, 0].long()
-        ground_truth_copies = torch.stack(tensors=[
-            (ground_truth_bounding_boxes[int(image_index)].to(dtype=proposal.dtype) == proposal[1:]).all(dim=-1).any()
-            for image_index, proposal in zip(proposal_images, sampled_proposals)])
-        records.append({"image_count": input_tensor.shape[0], "proposal_images": proposal_images.cpu(),
-                        "ground_truth_copies": ground_truth_copies.cpu(),
-                        "boxes": [boxes.detach().cpu() for boxes in ground_truth_bounding_boxes],
-                        "ignored_boxes": None if ignored_bounding_boxes is None else [
-                            boxes.detach().cpu() for boxes in ignored_bounding_boxes]})
+        record = {"image_count": input_tensor.shape[0], "proposal_images": sampled_proposals[:, 0].long().cpu(),
+                  "ground_truth_copies": find_ground_truth_copies(
+                      proposals=sampled_proposals, ground_truth_bounding_boxes=ground_truth_bounding_boxes),
+                  "boxes": [boxes.detach().cpu() for boxes in ground_truth_bounding_boxes],
+                  "ignored_boxes": None if ignored_bounding_boxes is None else [
+                      boxes.detach().cpu() for boxes in ignored_bounding_boxes]}
+
+        # Masks of an instance segmenter and the positive proposals whose masks it predicts
+        if ground_truth_masks is not None:
+            mask_proposals = stages["training_targets"]["mask_proposals"].detach()
+            record.update({"masks": [masks.detach().cpu() for masks in ground_truth_masks],
+                           "mask_proposals": mask_proposals.float().cpu(),
+                           "mask_ground_truth_copies": find_ground_truth_copies(
+                               proposals=mask_proposals, ground_truth_bounding_boxes=ground_truth_bounding_boxes)})
+        records.append(record)
     return stages
 
 
 def record_teacher_detections(input_tensor: torch.Tensor, stages_function: Callable[..., Dict[str, Any]],
                               records: List[Dict[str, Any]], image_windows: Optional[torch.Tensor] = None,
-                              alternating_scores: Optional[Tuple[float, float]] = None) -> Dict[str, Any]:
+                              alternating_scores: Optional[Tuple[float, float]] = None,
+                              striped_masks: bool = False) -> Dict[str, Any]:
     """
-    Stands for the detection stages of the detection teacher: runs them, then records the shape of the images it is
-    given and its final detections. With alternating scores, the detections of the image of index i take the first
+    Stands for the stages of the detection or instance segmentation teacher: runs them, then records the shape of
+    the images it is given and its final detections, with their masks for an instance segmenter. With alternating
+    scores, the detections of the image of index i take the first
     score at the ranks divisible by i + 2 and the second at the others, so that a barely trained teacher gives
-    detections on both sides of the score of the teacher boxes, in other numbers from an image to the next.
+    detections on both sides of the score of the teacher boxes, in other numbers from an image to the next. With
+    striped masks, the M x M mask of the detection of rank r of the image of index i is full on its 1 + (r + 3 i) % M
+    first columns and empty on the others, so that a barely trained teacher gives masks that are neither empty nor
+    full and differ from a detection and from an image to the next.
 
     Args:
         input_tensor (torch.Tensor): The images given to the teacher.
-        stages_function (Callable[..., Dict[str, Any]]): The detection stages of the teacher.
-        records (List[Dict[str, Any]]): The records, appended to: the 'input_shape' and the final 'detections'.
+        stages_function (Callable[..., Dict[str, Any]]): The stages of the teacher.
+        records (List[Dict[str, Any]]): The records, appended to: the 'input_shape' and the final 'detections'
+            (boxes, scores, number per image, and the masks of an instance segmenter).
         image_windows (Optional[torch.Tensor]): The windows of the images.
         alternating_scores (Optional[Tuple[float, float]]): The two scores given to the detections, None to keep
             those of the teacher.
+        striped_masks (bool): Whether the masks of the detections of an instance segmentation teacher are replaced
+            by striped ones. Defaults to False, the masks of the teacher.
 
     Returns:
         Dict[str, Any]: The detection stages of the teacher.
@@ -218,9 +286,21 @@ def record_teacher_detections(input_tensor: torch.Tensor, stages_function: Calla
             dtype=detections["final_detection_scores"].dtype)
         detections["final_detection_scores"] = rank_scores * (
             ranks < detections["number_detections"].unsqueeze(dim=1))
+
+    # Masks full on their first columns, in a number following the rank of the detection and its image
+    if striped_masks:
+        masks = detections["final_detection_masks"]
+        number_images, number_detections, mask_size = masks.shape[:3]
+        full_columns = 1 + (torch.arange(end=number_detections, device=masks.device).unsqueeze(dim=0) +
+                            3 * torch.arange(end=number_images, device=masks.device).unsqueeze(dim=1)) % mask_size
+        is_full = torch.arange(end=mask_size, device=masks.device).reshape(1, 1, 1, -1) < full_columns.reshape(
+            number_images, number_detections, 1, 1)
+        detections["final_detection_masks"] = torch.where(is_full, 0.9, 0.1).to(dtype=masks.dtype).expand(
+            number_images, number_detections, mask_size, mask_size).contiguous()
     records.append({"input_shape": tuple(input_tensor.shape),
                     "detections": {key: detections[key].detach().float().cpu() for key in [
-                        "final_detection_boxes", "final_detection_scores", "number_detections"]}})
+                        "final_detection_boxes", "final_detection_scores", "number_detections",
+                        "final_detection_masks"] if key in detections}})
     return stages
 
 
@@ -274,32 +354,70 @@ def record_model_iteration(batch: Dict[str, Any], apply_augmentation: bool,
     return total_loss, model_outputs, metric_dictionary
 
 
-def train_detection_teacher(temporary_directory: Path, dataset_folder: Path, image_size: int) -> Path:
+def build_detection_run(run_folder: Path, dataset_folder: Path, number_iterations: int, image_size: int,
+                        distillation_settings: Dict[str, Any], task: str,
+                        mask_resolution: Optional[int] = None) -> DetectionTrainer:
     """
-    Trains the teacher run of a detection distillation test for one iteration on the synthetic shapes.
+    Builds the trainer of a run of a detection or instance segmentation distillation test on the synthetic shapes,
+    from the smoke configuration of the trainer tests of its task.
+
+    Args:
+        run_folder (Path): The folder receiving the configuration and the experiments of the run, created here.
+        dataset_folder (Path): The root folder of the generated synthetic dataset.
+        number_iterations (int): The number of training iterations of the run.
+        image_size (int): The 'Data.image_settings.size' of the run.
+        distillation_settings (Dict[str, Any]): The 'Distillation' settings of the run.
+        task (str): "object_detection" or "instance_segmentation".
+        mask_resolution (Optional[int]): The 'MaskHead.mask_resolution' of an instance segmentation run, None to
+            keep the one of its smoke configuration.
+
+    Returns:
+        DetectionTrainer: The trainer of the run, an InstanceSegmentationTrainer for the instance segmentation.
+    """
+    run_folder.mkdir()
+    if task == "instance_segmentation":
+        configuration_path = test_instance_segmentation_trainer.write_smoke_configuration(
+            temporary_directory=run_folder, dataset_folder=dataset_folder, number_iterations=number_iterations,
+            original_resolution=False)
+        trainer_tests = test_instance_segmentation_trainer
+    else:
+        configuration_path = test_detection_trainer.write_smoke_configuration(
+            temporary_directory=run_folder, dataset_folder=dataset_folder, number_iterations=number_iterations)
+        trainer_tests = test_detection_trainer
+    return trainer_tests.build_trainer(configuration_path=update_configuration(
+        configuration_path=configuration_path, image_size=image_size, distillation_settings=distillation_settings,
+        mask_resolution=mask_resolution))
+
+
+def train_detection_teacher(temporary_directory: Path, dataset_folder: Path, image_size: int,
+                            task: str = "object_detection", mask_resolution: Optional[int] = None) -> Path:
+    """
+    Trains the teacher run of a detection or instance segmentation distillation test for one iteration on the
+    synthetic shapes.
 
     Args:
         temporary_directory (Path): The pytest temporary directory, the run going to its 'teacher' folder.
         dataset_folder (Path): The root folder of the generated synthetic dataset.
         image_size (int): The 'Data.image_settings.size' of the teacher.
+        task (str): "object_detection" or "instance_segmentation". Defaults to "object_detection".
+        mask_resolution (Optional[int]): The 'MaskHead.mask_resolution' of an instance segmentation teacher, None to
+            keep the one of its smoke configuration.
 
     Returns:
         Path: The experiment folder of the teacher run.
     """
-    (temporary_directory / "teacher").mkdir()
-    teacher_configuration_path = update_configuration(
-        configuration_path=test_detection_trainer.write_smoke_configuration(
-            temporary_directory=temporary_directory / "teacher", dataset_folder=dataset_folder, number_iterations=1),
-        image_size=image_size, distillation_settings={})
-    teacher_trainer = test_detection_trainer.build_trainer(configuration_path=teacher_configuration_path)
+    teacher_trainer = build_detection_run(
+        run_folder=temporary_directory / "teacher", dataset_folder=dataset_folder, number_iterations=1,
+        image_size=image_size, distillation_settings={}, task=task, mask_resolution=mask_resolution)
     teacher_trainer.run_training_loop()
     return teacher_trainer.experiment_folder
 
 
 def build_detection_student(temporary_directory: Path, dataset_folder: Path, number_iterations: int, image_size: int,
-                            distillation_settings: Dict[str, Any]) -> DetectionTrainer:
+                            distillation_settings: Dict[str, Any], task: str = "object_detection") -> DetectionTrainer:
     """
-    Builds the trainer of the student run of a detection distillation test on the synthetic shapes.
+    Builds the trainer of the student run of a detection or instance segmentation distillation test on the synthetic
+    shapes.
 
     Args:
         temporary_directory (Path): The pytest temporary directory, the run going to its 'student' folder.
@@ -307,17 +425,15 @@ def build_detection_student(temporary_directory: Path, dataset_folder: Path, num
         number_iterations (int): The number of training iterations of the student.
         image_size (int): The 'Data.image_settings.size' of the student.
         distillation_settings (Dict[str, Any]): The 'Distillation' settings of the student.
+        task (str): "object_detection" or "instance_segmentation". Defaults to "object_detection".
 
     Returns:
-        DetectionTrainer: The trainer of the student.
+        DetectionTrainer: The trainer of the student, an InstanceSegmentationTrainer for the instance segmentation.
     """
-    (temporary_directory / "student").mkdir()
-    student_configuration_path = update_configuration(
-        configuration_path=test_detection_trainer.write_smoke_configuration(
-            temporary_directory=temporary_directory / "student", dataset_folder=dataset_folder,
-            number_iterations=number_iterations),
-        image_size=image_size, distillation_settings=distillation_settings)
-    return test_detection_trainer.build_trainer(configuration_path=student_configuration_path)
+    return build_detection_run(
+        run_folder=temporary_directory / "student", dataset_folder=dataset_folder,
+        number_iterations=number_iterations, image_size=image_size, distillation_settings=distillation_settings,
+        task=task)
 
 
 def check_teacher_refusals(teacher_folder: Path, task: str, class_names: List[str],
@@ -615,7 +731,7 @@ def test_detection_student_learns_from_its_teacher(tmp_path: Path) -> None:
     validation_records = [record for record in iteration_records if not record["training"]]
     assert len(training_records) == 3 and validation_records
     for record in iteration_records:
-        assert not any(loss_key in record["outputs"] for loss_key in detection_trainer.OPTIONAL_DISTILLATION_LOSSES)
+        assert not any(loss_key in record["outputs"] for loss_key in DetectionTrainer.OPTIONAL_DISTILLATION_LOSSES)
         assert 0.0 <= record["metrics"]["teacher_agreement"] <= 1.0
         assert record["total_loss"] == pytest.approx(expected=sum(
             loss_weights[loss_key] * float(loss_value) for loss_key, loss_value in record["outputs"].items()
@@ -703,7 +819,7 @@ def test_detection_student_learns_boxes_features_and_proposals_from_its_teacher(
     number_boxes, number_ignored_boxes = 0, 0
     for student_record, teacher_record, iteration_record in zip(student_records, teacher_records, iteration_records):
         outputs, metrics = iteration_record["outputs"], iteration_record["metrics"]
-        for loss_key in detection_trainer.OPTIONAL_DISTILLATION_LOSSES:
+        for loss_key in DetectionTrainer.OPTIONAL_DISTILLATION_LOSSES:
             assert bool(torch.isfinite(input=outputs[loss_key])) and float(outputs[loss_key]) >= 0.0
             assert metrics[loss_key] == pytest.approx(expected=float(outputs[loss_key]))
         assert 0.0 < float(outputs["distillation_feature_loss"]) <= 2.0
@@ -872,6 +988,216 @@ def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) 
     assert torch.allclose(input=outputs["distilled_class_logits"][ground_truth_copies],
                           other=outputs["teacher_class_logits"][ground_truth_copies], atol=1e-3)
     assert metrics["teacher_agreement"] > 0.5
+
+
+@pytest.mark.parametrize(argnames="unlabelled_images_only", argvalues=[False, True])
+def test_instance_segmentation_student_learns_from_its_teacher(tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                               unlabelled_images_only: bool) -> None:
+    """
+    Verifies the distillation of an instance segmenter: a teacher trained at twice the image size and mask resolution
+    of the student teaches it like a detector, with the validation images as images without labels, on every image
+    of the training batches or on these images only ('Distillation.unlabelled_images_only'). The run name ends with
+    the 'KD' or 'KD-U' section, the confident detections of the teacher give the images without labels their boxes
+    and their masks (striped ones here, the barely trained teacher giving empty ones), pasted inside these boxes in
+    the input pixels of the student and cut at the mask threshold of the teacher, every image keeping one mask per
+    box, and the mask distillation loss ('Distillation.mask_weight')
+    compares the masks of the positive proposals of the images the teacher saw, which the teacher predicts at their
+    place among its images and in its input pixels, its masks being resized to the mask resolution of the student:
+    the loss is tracked, finite and weighted in the total loss, and the teacher keeps its weights.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+        capsys (pytest.CaptureFixture): The pytest fixture capturing the console output.
+        unlabelled_images_only (bool): The 'Distillation.unlabelled_images_only' of the student.
+    """
+    image_size = test_instance_segmentation_trainer.SMOKE_IMAGE_SIZE
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=image_size,
+                             split_sizes={"train": 4, "validation": 4, "test": 2}, maximum_objects=3,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="instance_segmentation")
+    teacher_folder = train_detection_teacher(
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, task="instance_segmentation",
+        image_size=INSTANCE_SEGMENTATION_TEACHER_IMAGE_SIZE,
+        mask_resolution=INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION)
+    teacher_scale = INSTANCE_SEGMENTATION_TEACHER_IMAGE_SIZE / image_size
+    capsys.readouterr()
+
+    # Student at the smoke image size and mask resolution, with a low pseudo-label score so that the barely
+    # trained teacher gives boxes and masks
+    trainer = build_detection_student(
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=2, image_size=image_size,
+        task="instance_segmentation",
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25, "mask_weight": 0.5,
+                               "unlabelled_data_folder": str(dataset_folder / "validation"),
+                               "unlabelled_batch_size": UNLABELLED_BATCH_SIZE,
+                               "unlabelled_images_only": unlabelled_images_only,
+                               "pseudo_label_score_threshold": 0.01})
+    assert "mask distillation 0.5" in capsys.readouterr().out
+    assert trainer.run_name.endswith("_KD-U" if unlabelled_images_only else "_KD")
+    assert trainer.teacher_model.mask_size == INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION
+    assert trainer.model.mask_size != trainer.teacher_model.mask_size
+    loss_weights = trainer.get_loss_weights()
+    assert loss_weights["distillation_mask_loss"] == 0.5
+    assert loss_weights["mask_loss"] == trainer.optimization_configuration["loss_weights"]["mask_loss"]
+    assert list(trainer.get_tracked_metrics())[5:] == ["mask_loss", "distillation_loss", "distillation_mask_loss",
+                                                       "teacher_agreement", "teacher_boxes_per_image"]
+    teacher_state = read_state_dictionary(model=trainer.teacher_model)
+
+    # Training with the ground truth given to the student, the detections of the teacher, every mask distillation
+    # loss and every batch recorded
+    student_records, teacher_records, mask_records, iteration_records = [], [], [], []
+    with patch.object(target=trainer.model, attribute="forward_instance_segmentation_stages",
+                      side_effect=partial(record_student_ground_truth,
+                                          stages_function=trainer.model.forward_instance_segmentation_stages,
+                                          records=student_records)), \
+            patch.object(target=trainer.teacher_model, attribute="forward_instance_segmentation_stages",
+                         side_effect=partial(
+                             record_teacher_detections, records=teacher_records, striped_masks=True,
+                             stages_function=trainer.teacher_model.forward_instance_segmentation_stages)), \
+            patch.object(target=instance_segmentation_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=mask_records)), \
+            patch.object(target=trainer.teacher_model, attribute="predict_proposal_masks",
+                         wraps=trainer.teacher_model.predict_proposal_masks) as teacher_mask_predictions, \
+            patch.object(target=trainer, attribute="run_model_iteration",
+                         side_effect=partial(record_model_iteration, iteration_function=trainer.run_model_iteration,
+                                             records=iteration_records)):
+        trainer.run_training_loop()
+    teacher_proposal_records = [call.kwargs["proposals"].detach().float().cpu()
+                                for call in teacher_mask_predictions.call_args_list]
+    assert len(student_records) == len(teacher_records) == len(mask_records) == len(iteration_records)
+    assert len(teacher_proposal_records) == len(iteration_records)
+    assert sum(record["training"] for record in iteration_records) == 2
+    assert not all(record["training"] for record in iteration_records)
+
+    batch_size = trainer.experiment_configuration["batch_size"]
+    number_teacher_images = UNLABELLED_BATCH_SIZE if unlabelled_images_only else batch_size + UNLABELLED_BATCH_SIZE
+    number_teacher_masks, number_mask_pixels, number_different_pixels, number_distilled_masks = 0, 0, 0, 0
+    for student_record, teacher_record, (number_compared_masks, mask_loss), teacher_proposals, iteration_record in zip(
+            student_records, teacher_records, mask_records, teacher_proposal_records, iteration_records):
+        # Mask distillation loss of the batch, tracked and weighted in the total loss
+        outputs = iteration_record["outputs"]
+        assert float(outputs["distillation_mask_loss"]) == pytest.approx(expected=mask_loss, abs=1e-6)
+        assert bool(torch.isfinite(input=outputs["distillation_mask_loss"])) and mask_loss >= 0.0
+        assert iteration_record["total_loss"] == pytest.approx(expected=sum(
+            loss_weights[loss_key] * float(loss_value) for loss_key, loss_value in outputs.items()
+            if loss_key.endswith("_loss")), rel=1e-4)
+        number_distilled_masks += number_compared_masks
+
+        # One mask per box of every image, at the input size of the student
+        assert [tuple(masks.shape) for masks in student_record["masks"]] == [
+            (boxes.shape[0], image_size, image_size) for boxes in student_record["boxes"]]
+        assert all(masks.dtype == torch.uint8 for masks in student_record["masks"])
+        mask_proposals = student_record["mask_proposals"]
+
+        # Validation batch: the teacher sees every image, and predicts the masks of every positive proposal at the
+        # place of its image, in its own input pixels
+        if not iteration_record["training"]:
+            assert teacher_record["input_shape"][0] == student_record["image_count"] == batch_size
+            assert number_compared_masks == mask_proposals.shape[0]
+            assert torch.allclose(input=teacher_proposals[:, 0], other=mask_proposals[:, 0])
+            assert torch.allclose(input=teacher_proposals[:, 1:], other=mask_proposals[:, 1:] * teacher_scale,
+                                  atol=1e-2)
+            continue
+
+        # Training batch: the images without labels, the last of the batch, take the confident detections of their
+        # place among the images of the teacher, their boxes and their masks pasted inside these boxes
+        assert student_record["image_count"] == batch_size + UNLABELLED_BATCH_SIZE
+        assert teacher_record["input_shape"] == (number_teacher_images, 3, INSTANCE_SEGMENTATION_TEACHER_IMAGE_SIZE,
+                                                 INSTANCE_SEGMENTATION_TEACHER_IMAGE_SIZE)
+        teacher_boxes, confident_boxes, _ = select_teacher_boxes(
+            detections=teacher_record["detections"], teacher_scale=teacher_scale, pseudo_label_score=0.01)
+        teacher_masks = teacher_record["detections"]["final_detection_masks"]
+        assert teacher_masks.shape[-2:] == (INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION,
+                                            INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION)
+        for unlabelled_index in range(UNLABELLED_BATCH_SIZE):
+            image_index = batch_size + unlabelled_index
+            teacher_index = number_teacher_images - UNLABELLED_BATCH_SIZE + unlabelled_index
+            image_boxes = student_record["boxes"][image_index].float()
+            assert torch.allclose(input=image_boxes, other=teacher_boxes[teacher_index][confident_boxes[teacher_index]])
+            expected_masks = paste_instance_masks(
+                masks=teacher_masks[teacher_index][confident_boxes[teacher_index]], boxes=image_boxes,
+                image_height=image_size, image_width=image_size) >= trainer.teacher_model.mask_threshold
+            image_masks = student_record["masks"][image_index].bool()
+            number_teacher_masks += image_masks.shape[0]
+            number_mask_pixels += int(image_masks.sum())
+            number_different_pixels += int((image_masks != expected_masks).sum())
+
+        # Masks compared with the teacher: those of the positive proposals of the images it saw, each predicted at
+        # the place of its image among those of the teacher, in the input pixels of the teacher
+        first_seen_image = batch_size if unlabelled_images_only else 0
+        seen_proposals = mask_proposals[mask_proposals[:, 0] >= first_seen_image]
+        assert number_compared_masks == seen_proposals.shape[0]
+        assert torch.allclose(input=teacher_proposals[:, 0], other=seen_proposals[:, 0] - first_seen_image)
+        assert torch.allclose(input=teacher_proposals[:, 1:], other=seen_proposals[:, 1:] * teacher_scale, atol=1e-2)
+
+    # Teacher masks given, neither empty nor full, the same as those pasted again from the recorded detections
+    assert number_teacher_masks > 0 and number_distilled_masks > 0
+    assert 0 < number_mask_pixels < number_teacher_masks * image_size * image_size
+    assert number_different_pixels <= MAXIMUM_PASTED_MASK_DIFFERENCE * number_mask_pixels
+
+    # The teacher keeps its weights
+    assert all(torch.equal(teacher_state[key], value.cpu())
+               for key, value in trainer.teacher_model.state_dict().items())
+
+
+def test_segmenter_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) -> None:
+    """
+    Verifies the mask comparison of an instance segmenter with its teacher on a segmenter that is its teacher: with
+    the weights of the teacher, its input size and the evaluation mode of a validation batch, the teacher gives the
+    ground truth boxes added to the positive proposals, which both segmenters read at the level of their best
+    anchor, the mask logits of the student for the class of the proposal, so that the proposals, the images, the
+    levels and the classes are paired as they should. With 'Distillation.mask_weight' at 0, its default, no mask is
+    compared and the loss is neither computed nor tracked.
+
+    Args:
+        tmp_path (Path): The pytest temporary directory.
+    """
+    image_size = test_instance_segmentation_trainer.SMOKE_IMAGE_SIZE
+    dataset_folder = tmp_path / "synthetic_shapes"
+    create_synthetic_dataset(output_folder=str(dataset_folder), image_size=image_size,
+                             split_sizes={"train": 4, "validation": 4, "test": 2}, maximum_objects=3,
+                             minimum_frames=1, maximum_frames=1, number_workers=2, task="instance_segmentation")
+    teacher_folder = train_detection_teacher(temporary_directory=tmp_path, dataset_folder=dataset_folder,
+                                             image_size=image_size, task="instance_segmentation")
+    trainer = build_detection_student(
+        temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=1, image_size=image_size,
+        task="instance_segmentation",
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25, "mask_weight": 1.0})
+    trainer.model.load_state_dict(state_dict=trainer.teacher_model.state_dict())
+    trainer.model.eval()
+
+    # One validation batch, without augmentation, the student in evaluation mode like its teacher
+    student_records, mask_records, mask_logits, iteration_records = [], [], [], []
+    with torch.no_grad(), \
+            patch.object(target=trainer.model, attribute="forward_instance_segmentation_stages",
+                         side_effect=partial(record_student_ground_truth,
+                                             stages_function=trainer.model.forward_instance_segmentation_stages,
+                                             records=student_records)), \
+            patch.object(target=instance_segmentation_trainer, attribute="compute_distillation_loss",
+                         side_effect=partial(record_distillation_loss, records=mask_records,
+                                             logit_records=mask_logits)):
+        record_model_iteration(batch=next(iter(trainer.validation_dataloader)), apply_augmentation=False,
+                               iteration_function=trainer.run_model_iteration, records=iteration_records)
+    assert bool(torch.isfinite(input=iteration_records[0]["outputs"]["distillation_mask_loss"]))
+
+    # Ground truth copies among the positive proposals: the same mask logits from both segmenters
+    student_masks, teacher_masks = mask_logits[0]
+    ground_truth_copies = student_records[0]["mask_ground_truth_copies"]
+    assert int(ground_truth_copies.sum()) > 0
+    assert student_masks.shape == (ground_truth_copies.shape[0], trainer.model.mask_size ** 2)
+    assert torch.allclose(input=student_masks[ground_truth_copies], other=teacher_masks[ground_truth_copies],
+                          atol=1e-3)
+    assert float(student_masks[ground_truth_copies].abs().max()) > 1e-2
+
+    # Mask distillation off, the default: no mask compared, no loss in the outputs nor among the tracked metrics
+    trainer.distillation_configuration["mask_weight"] = 0.0
+    with torch.no_grad(), patch.object(target=instance_segmentation_trainer, attribute="compute_distillation_loss",
+                                       side_effect=AssertionError("masks compared with a weight of 0")):
+        record_model_iteration(batch=next(iter(trainer.validation_dataloader)), apply_augmentation=False,
+                               iteration_function=trainer.run_model_iteration, records=iteration_records)
+    assert "distillation_mask_loss" not in iteration_records[1]["outputs"]
+    assert "distillation_loss" in iteration_records[1]["outputs"]
+    assert "distillation_mask_loss" not in trainer.get_tracked_metrics()
 
 
 def test_sequence_classification_student_learns_from_its_teacher(tmp_path: Path,

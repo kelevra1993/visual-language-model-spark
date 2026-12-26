@@ -161,7 +161,7 @@ Suppose a detection run behaves unexpectedly: these behaviours are the first to 
 - The mAP matches detections with the PASCAL VOC rule at every IoU, so `mAP@[0.5:0.95]` is not that of pycocotools (`match_detections_to_ground_truth()`): a detection whose best ground truth box is already taken is a false positive, where pycocotools gives it the best free box still reaching the threshold.
 - A head or block whose first convolution changes the channel count adds no residual shortcut with 2 layers (`ConvolutionBlock.count_residual_additions()`): the heads of blocks 6 and 7 of Stage 1 (128 to 64 channels, no neck). The feature pyramid of `configuration_example.yaml` gives them 64 channels, so they add it. Only a backbone block can get a projection shortcut instead (`Backbone.modules.residual_projections`, off in the shipped files).
 - Every DET file must hold the `Distillation` section. A file or run folder written before it is refused until `scripts/configuration_processing/convert_fixed_settings.py` adds it without teacher, a teacher run included.
-- The teacher is loaded at every training launch, a resumed run included, so its run folder must stay. It must have the same task, the same class names in the same order and the same `Data.image_settings.keep_ratio` (`load_distillation_teacher()`). Instance segmentation has no `Distillation` section.
+- The teacher is loaded at every training launch, a resumed run included, so its run folder must stay. It must have the same task, the same class names in the same order and the same `Data.image_settings.keep_ratio` (`load_distillation_teacher()`). An INS run is taught the same way, with the masks of its teacher (`instance_segmentation_workflow.md`, Step 3.9).
 - By default only the class probabilities are distilled: `box_weight`, `feature_weight` and `proposal_weight` are 0, and the teacher boxes reach the student only through the unlabelled images. With `weight: 1.0`, the detection classification loss weighs 0, the unlabelled images included.
 - `box_weight` above 0 is refused with `unlabelled_images_only: True`: the box distillation needs the ground truth boxes of the labelled images, which the teacher then does not see.
 
@@ -306,7 +306,7 @@ Should a run learn from a teacher, `check_distillation_configuration()` checks t
 - `box_weight`, `feature_weight` and `proposal_weight` are at or above 0, and `box_weight` is 0 with `unlabelled_images_only: True`;
 - a teacher without `unlabelled_data_folder` needs one of the four weights above 0, or it would teach nothing.
 
-The last three rules are those of the object detection only (`check_detection_distillation_settings()`).
+The last three rules are those of the object detection and of the instance segmentation, which adds its `mask_weight` to the weights (`check_detection_distillation_settings()`).
 
 A file without the section stops at `Missing configuration key 'Distillation.teacher_experiment_folder'.`. The teacher run itself is read only when the training starts (Step 2.12). `vision_training/check_configuration.py --check_paths` also checks the teacher folder, its `training_configuration.yaml`, the checkpoint of `teacher_iteration` and the unlabelled folder (`find_missing_distillation_paths()`).
 
@@ -656,7 +656,7 @@ total_loss                            4.4665
 
 Say a teacher run is set: `forward_pass()` runs `forward_distillation_pass()` instead, on training and validation batches. It runs these parts in turn:
 - the teacher runs `forward_detection_stages()` without gradient on the same augmented images, resized bilinearly to its input size (`resize_teacher_images()`), the windows scaled by the ratio of the two sizes. With `unlabelled_images_only: True`, it runs on the images outside `labelled_mask` only (`select_distilled_images()`); a validation batch is always seen whole;
-- `label_unlabelled_images()`: for every image outside `labelled_mask`, the teacher detections at or above `pseudo_label_score_threshold`, scaled back to the student input, become the boxes and labels. Boxes narrower or lower than `MINIMUM_BOX_SIDE` (1 pixel) are dropped;
+- `label_unlabelled_images()`: for every image outside `labelled_mask`, the teacher detections at or above `pseudo_label_score_threshold`, scaled back to the student input, become the boxes and labels (`select_teacher_detections()`). Boxes narrower or lower than `MINIMUM_BOX_SIDE` (1 pixel) are dropped;
 - with `pseudo_label_ignore_score_threshold`, the detections between the two scores become the ignored boxes of the image;
 - the student runs `forward_detection_stages()` with these boxes, so its four losses train on the unlabelled images too;
 - `compute_distillation_outputs()`: the teacher predicts the proposals sampled by the student in the images it saw (`sliced_proposals`, scaled to its input) with `TwoStageDetector.predict_proposals()`. Every proposal is pooled at the level of its best teacher anchor, since the levels of the two detectors may differ;

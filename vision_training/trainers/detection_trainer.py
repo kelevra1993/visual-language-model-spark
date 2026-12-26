@@ -15,8 +15,8 @@ teacher classifies the proposals sampled by the detector, whose softened probabi
 become the boxes of the images without labels, the uncertain ones being ignored when a lower score is set; the box
 offsets, the feature maps and the objectness of the region proposals of the teacher are distilled too when their
 weight is above 0, and the agreement with the teacher and its number of boxes per image are tracked. Registered for
-the object detection task in the task registry, and extended by the instance segmentation trainer, which has no
-distillation.
+the object detection task in the task registry, and extended by the instance segmentation trainer, whose teacher also
+gives the masks of the images without labels and teaches the masks of the positive proposals.
 """
 
 import csv
@@ -164,10 +164,12 @@ def select_evenly_spread(indices: torch.Tensor, count: int) -> torch.Tensor:
 
 
 # Distillation losses a teacher run adds to the one of the sampled proposals when their weight is above 0: the output
-# key of every loss, with the setting of the 'Distillation' section holding its weight and its display name
-OPTIONAL_DISTILLATION_LOSSES = {"distillation_box_loss": ("box_weight", "Distillation Box Loss"),
-                                "distillation_feature_loss": ("feature_weight", "Distillation Feature Loss"),
-                                "distillation_proposal_loss": ("proposal_weight", "Distillation Proposal Loss")}
+# key of every loss, with the setting of the 'Distillation' section holding its weight, its display name and its name
+# in the experiment information
+DETECTION_DISTILLATION_LOSSES = {
+    "distillation_box_loss": ("box_weight", "Distillation Box Loss", "box distillation"),
+    "distillation_feature_loss": ("feature_weight", "Distillation Feature Loss", "feature distillation"),
+    "distillation_proposal_loss": ("proposal_weight", "Distillation Proposal Loss", "region proposal distillation")}
 
 
 class DetectionTrainer(CocoSplitTrainer):
@@ -181,6 +183,11 @@ class DetectionTrainer(CocoSplitTrainer):
 
     # Whether the loaders give the binary mask of every object, for the instance segmentation subclass
     LOAD_INSTANCE_MASKS = False
+
+    # Method of the model running its stages, which the distillation runs on the student and on its teacher, and the
+    # distillation losses added when their weight is above 0, the instance segmentation subclass adding its masks
+    STAGES_METHOD_NAME = "forward_detection_stages"
+    OPTIONAL_DISTILLATION_LOSSES = DETECTION_DISTILLATION_LOSSES
 
     # Whether the task reads 'evaluation.save_predictions' and writes the predictions file of its evaluations: the
     # object detection only, the instance segmentation subclass having no such setting
@@ -614,9 +621,10 @@ class DetectionTrainer(CocoSplitTrainer):
                            "detection_regression_loss": "Detection Regression Loss"}
         if self.distills:
             tracked_metrics["distillation_loss"] = "Distillation Loss"
-            tracked_metrics.update({loss_key: display_name
-                                    for loss_key, (weight_key, display_name) in OPTIONAL_DISTILLATION_LOSSES.items()
-                                    if self.distillation_configuration[weight_key] > 0})
+            tracked_metrics.update({
+                loss_key: display_name
+                for loss_key, (weight_key, display_name, _) in self.OPTIONAL_DISTILLATION_LOSSES.items()
+                if self.distillation_configuration[weight_key] > 0})
             tracked_metrics["teacher_agreement"] = "Teacher Agreement"
             tracked_metrics["teacher_boxes_per_image"] = "Teacher Boxes Per Image"
         return tracked_metrics
@@ -649,7 +657,7 @@ class DetectionTrainer(CocoSplitTrainer):
             loss_weights["detection_classification_loss"] *= 1.0 - weight
             loss_weights["distillation_loss"] = weight
             loss_weights.update({loss_key: self.distillation_configuration[weight_key]
-                                 for loss_key, (weight_key, _) in OPTIONAL_DISTILLATION_LOSSES.items()})
+                                 for loss_key, (weight_key, _, _) in self.OPTIONAL_DISTILLATION_LOSSES.items()})
         return loss_weights
 
     def load_teacher_model(self) -> None:
@@ -669,8 +677,9 @@ class DetectionTrainer(CocoSplitTrainer):
         """
         Prints the distillation settings of the run in its experiment information
         (BaseTrainer.print_distillation_settings), then those of the detection alone: the weights of the distillation
-        losses of the boxes, feature maps and region proposals when one is above 0, and, with a folder of images
-        without labels, the teacher scores from which a detection becomes one of their boxes or an ignored box.
+        losses of the boxes, feature maps and region proposals (and of the masks of the instance segmentation) when
+        one is above 0, and, with a folder of images without labels, the teacher scores from which a detection
+        becomes one of their boxes or an ignored box.
         """
         super().print_distillation_settings()
         if not self.distills:
@@ -678,11 +687,12 @@ class DetectionTrainer(CocoSplitTrainer):
         distillation_configuration = self.distillation_configuration
 
         # Weights of the distillation losses added to the one of the sampled proposals
-        if any(distillation_configuration[weight_key] > 0 for weight_key, _ in OPTIONAL_DISTILLATION_LOSSES.values()):
-            print_color(color="blue", output=(
-                f"- {'Other Loss Weights':<24}: box distillation {distillation_configuration['box_weight']:g}, "
-                f"feature distillation {distillation_configuration['feature_weight']:g}, region proposal "
-                f"distillation {distillation_configuration['proposal_weight']:g}"))
+        loss_weights = {console_name: distillation_configuration[weight_key]
+                        for weight_key, _, console_name in self.OPTIONAL_DISTILLATION_LOSSES.values()}
+        if any(loss_weight > 0 for loss_weight in loss_weights.values()):
+            weight_texts = ", ".join(f"{console_name} {loss_weight:g}"
+                                     for console_name, loss_weight in loss_weights.items())
+            print_color(color="blue", output=f"- {'Other Loss Weights':<24}: {weight_texts}")
 
         # Teacher scores of the boxes of the images without labels
         if self.unlabelled_dataloader is not None:
@@ -787,7 +797,8 @@ class DetectionTrainer(CocoSplitTrainer):
         only ('Distillation.unlabelled_images_only', select_distilled_images); its detections become the boxes of the
         images without labels (label_unlabelled_images); the detector then samples its training targets from the
         ground truth and these boxes, and the distillation losses compare the two detectors on the images the teacher
-        saw (compute_distillation_outputs).
+        saw (compute_distillation_outputs). Both models run the stages of their task (STAGES_METHOD_NAME), those of
+        the instance segmentation adding the masks.
 
         Args:
             batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
@@ -813,21 +824,20 @@ class DetectionTrainer(CocoSplitTrainer):
 
         # Teacher detections and feature maps of these augmented images, without gradient
         with torch.no_grad():
-            teacher_stages = self.teacher_model.forward_detection_stages(
+            teacher_stages = getattr(self.teacher_model, self.STAGES_METHOD_NAME)(
                 input_tensor=self.resize_teacher_images(images=teacher_images),
                 image_windows=teacher_windows * teacher_scale)
 
         # Ground truth of the labelled images, and the teacher detections of the others, in the input pixels of the run
-        bounding_boxes, labels, ignored_bounding_boxes, teacher_boxes_per_image = self.label_unlabelled_images(
+        ground_truth, teacher_boxes_per_image = self.label_unlabelled_images(
             batch=batch, teacher_outputs=teacher_stages["model_output_dictionary"],
             teacher_positions=teacher_positions, teacher_scale=teacher_scale)
 
         # Detector trained on these boxes, keeping the proposals it sampled and their class logits, called through
         # the training model so that a distributed training averages the gradients of this method too
         detection_stages = self.training_model(
-            method_name="forward_detection_stages", input_tensor=batch["images"],
-            image_windows=batch["image_windows"], ground_truth_bounding_boxes=bounding_boxes,
-            ground_truth_labels=labels, ignored_bounding_boxes=ignored_bounding_boxes)
+            method_name=self.STAGES_METHOD_NAME, input_tensor=batch["images"],
+            image_windows=batch["image_windows"], **ground_truth)
         model_outputs = detection_stages["model_output_dictionary"]
         model_outputs.update(self.compute_distillation_outputs(
             batch=batch, detection_stages=detection_stages, teacher_stages=teacher_stages,
@@ -835,39 +845,25 @@ class DetectionTrainer(CocoSplitTrainer):
         model_outputs["teacher_boxes_per_image"] = teacher_boxes_per_image
         return model_outputs
 
-    def label_unlabelled_images(self, batch: Dict[str, Any], teacher_outputs: Dict[str, torch.Tensor],
-                                teacher_positions: torch.Tensor, teacher_scale: float
-                                ) -> Tuple[List[torch.Tensor], List[torch.Tensor], Optional[List[torch.Tensor]],
-                                           torch.Tensor]:
+    def select_teacher_detections(self, teacher_outputs: Dict[str, torch.Tensor], teacher_scale: float
+                                  ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Gives the boxes and labels the detector trains on in a distillation batch (forward_distillation_pass): the
-        ground truth of the labelled images and, for every image without labels, the detections of the teacher scaled
-        back to the input pixels of the run, those below MINIMUM_BOX_SIDE pixels left out as the augmentation leaves
-        them out. The detections at or above 'Distillation.pseudo_label_score_threshold' become the boxes of the
-        image. With 'Distillation.pseudo_label_ignore_score_threshold', the teacher also returns its detections from
-        that lower score (load_teacher_model): the teacher is unsure of them, so they become ignored boxes, inside
-        which the detector trains no background anchor or proposal (ignore_background_targets), instead of being
-        trained as background. The number of teacher boxes per image is counted for the tracked metrics.
+        Sorts the final detections of the teacher of a distillation batch for the images without labels
+        (label_unlabelled_images): scaled back to the input pixels of the run, those below MINIMUM_BOX_SIDE pixels
+        are left out as the augmentation leaves them out, and those at or above
+        'Distillation.pseudo_label_score_threshold' are the confident ones, the boxes of these images (and, for the
+        instance segmentation, the detections whose masks become theirs).
 
         Args:
-            batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
-                without labels.
-            teacher_outputs (Dict[str, torch.Tensor]): The final detections of the teacher on the images it saw, in
-                its input pixels.
-            teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
-                saw, -1 for the others.
+            teacher_outputs (Dict[str, torch.Tensor]): The final detections of the teacher on the T images it saw,
+                in its input pixels, K per image with their padding rows.
             teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
 
         Returns:
-            Tuple[List[torch.Tensor], List[torch.Tensor], Optional[List[torch.Tensor]], torch.Tensor]: The [G_i, 4]
-                boxes and [G_i] labels of every image, its [I_i, 4] ignored boxes, None for a batch without images
-                without labels or a run without ignore score, and the scalar mean number of teacher boxes per image:
-                over the images without labels of a batch holding some, whose boxes they are, and over every image of
-                the other batches, which train on their ground truth alone.
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: The [T, K, 4] boxes of the teacher in the input pixels
+                of the run, the [T, K] mask of its detections large enough to be kept, and the [T, K] mask of the
+                confident ones among them.
         """
-        bounding_boxes = list(batch["bounding_boxes"])
-        labels = list(batch["labels"])
-
         # Detections of the teacher on the images it saw, in the input pixels of the run, the padding rows of the
         # images with fewer detections and the boxes below the minimum side being left out
         teacher_boxes = teacher_outputs["final_detection_boxes"].to(dtype=self.dtype) / teacher_scale
@@ -880,8 +876,44 @@ class DetectionTrainer(CocoSplitTrainer):
         # Confident detections, the boxes of the images without labels, the others being their ignored boxes
         confident_boxes = kept_boxes & (
             teacher_scores >= self.distillation_configuration["pseudo_label_score_threshold"])
+        return teacher_boxes, kept_boxes, confident_boxes
+
+    def label_unlabelled_images(self, batch: Dict[str, Any], teacher_outputs: Dict[str, torch.Tensor],
+                                teacher_positions: torch.Tensor, teacher_scale: float
+                                ) -> Tuple[Dict[str, Optional[List[torch.Tensor]]], torch.Tensor]:
+        """
+        Gives the boxes and labels the detector trains on in a distillation batch (forward_distillation_pass): the
+        ground truth of the labelled images and, for every image without labels, the confident detections of the
+        teacher (select_teacher_detections). With 'Distillation.pseudo_label_ignore_score_threshold', the teacher
+        also returns its detections from that lower score (load_teacher_model): the teacher is unsure of them, so
+        they become ignored boxes, inside which the detector trains no background anchor or proposal
+        (ignore_background_targets), instead of being trained as background. The number of teacher boxes per image
+        is counted for the tracked metrics.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding images
+                without labels.
+            teacher_outputs (Dict[str, torch.Tensor]): The final detections of the teacher on the images it saw, in
+                its input pixels.
+            teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
+                saw, -1 for the others.
+            teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
+
+        Returns:
+            Tuple[Dict[str, Optional[List[torch.Tensor]]], torch.Tensor]: The ground truth arguments of the stages
+                of the model: the [G_i, 4] 'ground_truth_bounding_boxes' and [G_i] 'ground_truth_labels' of every
+                image and its [I_i, 4] 'ignored_bounding_boxes', None for a batch without images without labels or a
+                run without ignore score. Then the scalar mean number of teacher boxes per image: over the images
+                without labels of a batch holding some, whose boxes they are, and over every image of the other
+                batches, which train on their ground truth alone.
+        """
+        bounding_boxes = list(batch["bounding_boxes"])
+        labels = list(batch["labels"])
+        teacher_boxes, kept_boxes, confident_boxes = self.select_teacher_detections(
+            teacher_outputs=teacher_outputs, teacher_scale=teacher_scale)
         if "labelled_mask" not in batch:
-            return bounding_boxes, labels, None, confident_boxes.sum(dim=1).to(dtype=torch.float32).mean()
+            return ({"ground_truth_bounding_boxes": bounding_boxes, "ground_truth_labels": labels,
+                     "ignored_bounding_boxes": None}, confident_boxes.sum(dim=1).to(dtype=torch.float32).mean())
         ignored_bounding_boxes = None
         if self.distillation_configuration["pseudo_label_ignore_score_threshold"] is not None:
             ignored_bounding_boxes = [image_boxes[:0] for image_boxes in bounding_boxes]
@@ -898,7 +930,8 @@ class DetectionTrainer(CocoSplitTrainer):
                 ignored_bounding_boxes[image_index] = teacher_boxes[
                     teacher_index, kept_boxes[teacher_index] & ~image_confident_boxes]
         teacher_boxes_per_image = confident_boxes[unlabelled_positions].sum(dim=1).to(dtype=torch.float32).mean()
-        return bounding_boxes, labels, ignored_bounding_boxes, teacher_boxes_per_image
+        return ({"ground_truth_bounding_boxes": bounding_boxes, "ground_truth_labels": labels,
+                 "ignored_bounding_boxes": ignored_bounding_boxes}, teacher_boxes_per_image)
 
     def compute_distillation_outputs(self, batch: Dict[str, Any], detection_stages: Dict[str, Any],
                                      teacher_stages: Dict[str, Any], distilled_mask: Optional[torch.Tensor],

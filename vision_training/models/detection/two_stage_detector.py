@@ -5,8 +5,9 @@ losses and detections. Its region proposal heads and detection heads are one per
 level ('RegionProposal.shared', 'Detector.shared', as the region proposal network and box head of Mask R-CNN).
 Registered in model_registry.py for the "object_detection" task and wrapped by inference_detector.py for the exports.
 As the teacher of a knowledge distillation, it predicts the classes and box offsets of the proposals sampled by its
-student (predict_proposals); as the student, it leaves the background anchors and proposals inside the uncertain
-detections of its teacher out of its training samples ('ignored_bounding_boxes' of forward_detection_stages).
+student (predict_proposals), each read at the level of its best anchor (find_proposal_levels); as the student, it
+leaves the background anchors and proposals inside the uncertain detections of its teacher out of its training samples
+('ignored_bounding_boxes' of forward_detection_stages).
 """
 
 import torch
@@ -822,16 +823,41 @@ class TwoStageDetector(TaskModel):
                              split_outputs[2][level_position])
                 for level_position, level_name in enumerate(level_proposals)}
 
+    def find_proposal_levels(self, proposals: torch.Tensor) -> torch.Tensor:
+        """
+        Gives the detection level of boxes given by another detector, for the knowledge distillation whose teacher
+        predicts the proposals sampled by its student (predict_proposals, and the masks of
+        InstanceSegmenter.predict_proposal_masks): the level of the best anchor of every box among the levels of this
+        detector, the level a ground truth box added to the proposals takes (add_ground_truth_proposals), since the
+        levels of the two detectors may differ.
+
+        Args:
+            proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners in the input pixels of this
+                detector).
+
+        Returns:
+            torch.Tensor: The [K] int64 level number of every box.
+        """
+        if proposals.shape[0] == 0:
+            return torch.zeros(size=(0,), dtype=torch.int64, device=proposals.device)
+
+        # Best anchor overlap of every box in every level, the boxes forming a single padded image of K objects
+        level_anchors = self.get_level_anchors()
+        levels = sorted(level_anchors)
+        boxes = proposals[:, 1:].unsqueeze(dim=0)
+        best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
+            padded_boxes=boxes, anchors=level_anchors[level].to(dtype=boxes.dtype)) for level in levels], dim=-1)[0]
+        level_numbers = torch.tensor(data=levels, dtype=torch.int64, device=proposals.device)
+        return level_numbers[best_level_overlaps.argmax(dim=-1)]
+
     def predict_proposals(self, feature_maps: Dict[str, torch.Tensor], proposals: torch.Tensor
                           ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Predicts the classes and box offsets of boxes given by another detector with the detection heads of this one,
         for the knowledge distillation of the object detection, whose teacher predicts the proposals sampled by its
         student (DetectionTrainer.compute_distillation_outputs): every box is pooled from the feature map of the level
-        of its best anchor among the levels of this detector, the level a ground truth box added to the proposals
-        takes (add_ground_truth_proposals), since the levels of the two detectors may differ. The heads of every
-        level, or the head shared by the levels, are run as for the proposals of this detector
-        (predict_level_detections).
+        of its best anchor among the levels of this detector (find_proposal_levels). The heads of every level, or the
+        head shared by the levels, are run as for the proposals of this detector (predict_level_detections).
 
         Args:
             feature_maps (Dict[str, torch.Tensor]): The feature maps of the levels of this detector after its neck, the
@@ -843,20 +869,9 @@ class TwoStageDetector(TaskModel):
             Tuple[torch.Tensor, torch.Tensor]: The [K, number_classes] class logits and the [K, number_classes, 4]
                 box offsets [dx, dy, dw, dh] of the boxes, in their order.
         """
-        # Level of the best anchor of every box, the boxes forming a single padded image of K objects (none without box,
-        # every head then running on no box)
-        level_anchors = self.get_level_anchors()
-        levels = sorted(level_anchors)
-        level_numbers = torch.tensor(data=levels, dtype=torch.int64, device=proposals.device)
-        proposal_levels = torch.zeros(size=(0,), dtype=torch.int64, device=proposals.device)
-        if proposals.shape[0] > 0:
-            boxes = proposals[:, 1:].unsqueeze(dim=0)
-            best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
-                padded_boxes=boxes, anchors=level_anchors[level].to(dtype=boxes.dtype)) for level in levels],
-                dim=-1)[0]
-            proposal_levels = level_numbers[best_level_overlaps.argmax(dim=-1)]
-
-        # Boxes of every level, in the order of the feature maps, predicted by the heads of their level
+        # Boxes of every level, in the order of the feature maps, predicted by the heads of their level (every head
+        # running on no box without any)
+        proposal_levels = self.find_proposal_levels(proposals=proposals)
         level_masks = {level_name: proposal_levels == int(level_name) for level_name in feature_maps}
         level_head_outputs = self.predict_level_detections(
             feature_maps=feature_maps,

@@ -10,7 +10,8 @@ the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the se
 trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification, the
-object detection, the sequence classification, the sequence labelling and the semantic segmentation, without teacher;
+object detection, the instance segmentation, the sequence classification, the sequence labelling and the semantic
+segmentation, without teacher;
 ADDED_SETTINGS: the 'box_loss' of
 their 'Detector' section, the smooth L1, the 'nms_criterion' and 'nms_distance_exponent' of their 'Detector' section,
 the greedy NMS, the 'proposal_selection' of their 'RegionProposal' section, over all the levels at once, the
@@ -281,6 +282,16 @@ DISTILLATION_DETECTION_IGNORE_SCORE_LINES = [
     '# background, above 0 and below that score, null to ignore none.',
     'pseudo_label_ignore_score_threshold: null']
 
+# Lines of the 'Distillation' section of the instance segmentation, those of the object detection with its own
+# description and the weight of its mask distillation, placed after the weights of the other distillation losses
+DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES = [
+    '# Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened',
+    '# probabilities it learns, and gives the boxes and masks of the unlabelled images when a folder is given.']
+DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES = [
+    '# Weight of the mask distillation, 0 or more (0: none): the mask of every positive proposal learns the mask',
+    '# probabilities of the teacher for its class, softened by the temperature.',
+    'mask_weight: 0.0']
+
 # Lines of the 'Distillation' section of the sequence classification, as those of the classification, its samples
 # being sequences: its description, its distillation loss weight, its sequences without labels and their number per
 # batch, and its teacher on every sequence
@@ -332,8 +343,9 @@ DISTILLATION_SEGMENTATION_UNLABELLED_IMAGES_ONLY_LINES = [
 
 # Text of the 'Distillation' section of every task holding it, added to the runs written before the knowledge
 # distillation: the classifier learns the softened teacher probabilities of its unlabelled images, the detector those
-# of its sampled proposals and the teacher boxes of its unlabelled images, the sequence classifier those of its
-# sequences, the sequence labeller those of their frames, the segmenter those of the pixels of its images
+# of its sampled proposals and the teacher boxes of its unlabelled images, the instance segmenter the same with the
+# teacher masks of these images, the sequence classifier those of its sequences, the sequence labeller those of their
+# frames, the segmenter those of the pixels of its images
 DISTILLATION_SECTION_TEXTS = {
     "classification": "\n".join(
         DISTILLATION_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
@@ -347,6 +359,14 @@ DISTILLATION_SECTION_TEXTS = {
             DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES + DISTILLATION_UNLABELLED_LINES +
             ['unlabelled_batch_size: 4'] + DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES +
             DISTILLATION_DETECTION_SCORE_LINES + DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
+    "instance_segmentation": "\n".join(
+        DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
+            DISTILLATION_DETECTION_BOX_WEIGHT_LINES + DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES +
+            DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES + DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES +
+            DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 4'] +
+            DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES + DISTILLATION_DETECTION_SCORE_LINES +
+            DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
     "sequence_classification": "\n".join(
         DISTILLATION_SEQUENCE_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_SEQUENCE_CLASSIFICATION_WEIGHT_LINES +
