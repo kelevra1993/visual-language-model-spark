@@ -316,7 +316,7 @@ uv run python -m scripts.models.download_pretrained_models
 ```
 
 ### Knowledge Distillation
-Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS), object detection (DET), sequence classification (M2O), sequence labelling (M2M) or semantic segmentation (SEG) training, on its images and on images without labels. A CLS, M2O, M2M or SEG teacher classifies every training image or sequence (every frame for M2M, every pixel for SEG), or the ones without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS), object detection (DET), instance segmentation (INS), sequence classification (M2O), sequence labelling (M2M) or semantic segmentation (SEG) training, on its images and on images without labels. A CLS, M2O, M2M or SEG teacher classifies every training image or sequence (every frame for M2M, every pixel for SEG), or the ones without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
 
 ```yaml
 Distillation:
@@ -711,8 +711,3 @@ In case you want to follow what comes next: LeJEPA is implemented next to DINO a
 3. Compare the linear probe, the transfer to the other tasks and the training time.
 4. Write the LeJEPA chapter of the tutorials from its first run of a real size, and build the videos of the self-supervised series.
 5. Add I-JEPA only if LeJEPA is weak on the dense tasks.
-
-### Knowledge Distillation For More Tasks
-In case you follow the extension of the knowledge distillation beyond CLS and DET: it is added task by task, each step merged once its tests pass.
-
-1. Instance segmentation (INS): the DET distillation, with the teacher masks of the unlabelled images and the mask logits distilled (done for the sequence classification, M2O, the sequence labelling, M2M, the semantic segmentation, SEG, and the object detection, DET, whose measured students are in the training reference).

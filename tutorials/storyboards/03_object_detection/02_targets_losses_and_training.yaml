@@ -25,6 +25,7 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.load_teacher_model"
   - "vision_training/trainers/detection_trainer.py · DetectionTrainer.forward_distillation_pass"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.select_teacher_detections"
   - "vision_training/trainers/detection_trainer.py · DetectionTrainer.label_unlabelled_images"
   - "vision_training/trainers/detection_trainer.py · DetectionTrainer.compute_distillation_outputs"
   - "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.predict_proposals"
@@ -341,10 +342,10 @@ scenes:
 
   - kind: code
     title: "Teacher boxes for unlabelled images"
-    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.label_unlabelled_images"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.select_teacher_detections"
     source:
       file: vision_training/trainers/detection_trainer.py
-      function: DetectionTrainer.label_unlabelled_images
+      function: DetectionTrainer.select_teacher_detections
       start: "teacher_boxes = teacher_outputs\\["
       end: "teacher_scores >= self\\.distillation_configuration"
     highlights:
