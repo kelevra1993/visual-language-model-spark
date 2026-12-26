@@ -11,7 +11,6 @@ from typing import Any, Callable, Dict, List
 
 from vision_training.configuration_processing.common_checks import (CLASS_LAYER_OPTION_SECTIONS,
                                                                    PRETRAINED_CLASS_LAYER_KEYS)
-from vision_training.configuration_processing.distillation_checks import UNLABELLED_ONLY_TASKS
 from vision_training.models.backbones.backbone import INCEPTION_STARTING_BLOCK
 
 # Run name code of every feature map normalization strategy, also giving the HBN and HLN tokens of the normalized
@@ -815,7 +814,7 @@ def build_run_name(experiment_configuration: Dict[str, Any], model_configuration
     if "Distillation" in model_configuration and \
             model_configuration["Distillation"]["teacher_experiment_folder"] is not None:
         distillation_tokens = [DISTILLATION_TOKEN]
-        if task in UNLABELLED_ONLY_TASKS and model_configuration["Distillation"]["unlabelled_images_only"]:
+        if model_configuration["Distillation"]["unlabelled_images_only"]:
             distillation_tokens.append(UNLABELLED_IMAGES_ONLY_TOKEN)
         sections.append(distillation_tokens)
 

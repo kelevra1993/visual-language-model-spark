@@ -3397,8 +3397,8 @@ class BaseTrainer(ABC):
         without labels only with 'Distillation.unlabelled_images_only' (the labelled ones then learning from their
         labels alone), and every sample of a validation batch, which holds none without labels, so that the
         distillation loss and the agreement stay measured on held-out samples (without gradient, the validation never
-        training the student). The samples are the images of the classification and of the semantic segmentation, and
-        the sequences of the sequence tasks.
+        training the student). The samples are the images of the classification, of the semantic segmentation and of
+        the object detection, whose teacher then runs on these images only, and the sequences of the sequence tasks.
 
         Args:
             batch (Dict[str, Any]): The prepared batch, with the 'labelled_mask' of a training batch holding samples
@@ -3486,19 +3486,24 @@ class BaseTrainer(ABC):
     def compute_teacher_agreement(self, model_outputs: Dict[str, Any]) -> torch.Tensor:
         """
         Measures how often the student of a distillation decides like its teacher on the samples the teacher
-        classified (add_distillation_outputs): the share of them whose most probable class is the one of the teacher,
-        or in multi-label mode the share of their class decisions equal to those of the teacher, a logit of 0 being a
-        probability of 0.5. Tracked on every training and validation batch as 'Teacher Agreement'.
+        classified (add_distillation_outputs, and for the detection the sampled proposals of
+        DetectionTrainer.compute_distillation_outputs): the share of them whose most probable class is the one of the
+        teacher, or in multi-label mode the share of their class decisions equal to those of the teacher, a logit of
+        0 being a probability of 0.5. Tracked on every training and validation batch as 'Teacher Agreement'.
 
         Args:
             model_outputs (Dict[str, Any]): The outputs of a batch with a teacher, holding the [N, K]
                 'distilled_class_logits' of the student and 'teacher_class_logits' of the teacher.
 
         Returns:
-            torch.Tensor: The scalar agreement, within [0, 1].
+            torch.Tensor: The scalar agreement, within [0, 1], 0 without any sample, like the distillation loss.
         """
         student_logits = model_outputs["distilled_class_logits"]
         teacher_logits = model_outputs["teacher_class_logits"]
+
+        # No compared sample (a detection batch whose sampled proposals were all ignored) gives 0 instead of a NaN
+        if student_logits.shape[0] == 0:
+            return torch.zeros(size=(), dtype=torch.float32, device=student_logits.device)
         if self.output_mode == "multi_class":
             agreements = student_logits.argmax(dim=-1) == teacher_logits.argmax(dim=-1)
         else:

@@ -1,10 +1,11 @@
 """
 Training target assignment of the object detector: matching of the ground truth boxes to the anchors (region
 proposal stage) and to the proposals (detection stage) by intersection over union, regression targets, and the
-sampling of positive and negative examples. Every function handles all the images of a training batch at once, the
-ground truths of the images being padded to the same number, so that a batch costs the same few GPU operations
-whatever its size and the GPU never waits for the host. Used by the TwoStageDetector and
-vision_training/losses/detection_losses.py.
+sampling of positive and negative examples, the background anchors and proposals lying inside an ignored box being
+left out of it (ignore_background_targets, for the uncertain teacher detections of a knowledge distillation). Every
+function handles all the images of a training batch at once, the ground truths of the images being padded to the same
+number, so that a batch costs the same few GPU operations whatever its size and the GPU never waits for the host. Used
+by the TwoStageDetector and vision_training/losses/detection_losses.py.
 """
 
 import functools
@@ -23,6 +24,11 @@ MAXIMUM_ANCHOR_OVERLAPS = 2 ** 26
 # fused multiply-add, divisions rounded to nearest, subnormal numbers kept, so that the overlaps match bit for bit
 EAGER_ROUNDING_OPTIONS = {"emulate_precision_casts": True, "eager_numerics.division_rounding": True,
                           "eager_numerics.disable_ftz": True}
+
+# Share of the area of a background anchor or proposal lying inside an ignored box above which it is left out of the
+# training samples (ignore_background_targets), and the label it then gets, the one of the ignored anchors
+IGNORED_BOX_AREA_SHARE = 0.5
+IGNORED_TARGET_LABEL = -1
 
 
 def count_objects_per_chunk(batch_size: int, number_anchors: int) -> int:
@@ -478,6 +484,62 @@ def sample_positive_and_negative_training_targets(labels: torch.Tensor, desired_
     sampled_positive_mask, sampled_negative_mask = sampled_masks
 
     return sampled_positive_mask, sampled_negative_mask
+
+
+def ignore_background_targets(labels: torch.Tensor, boxes: torch.Tensor,
+                              batched_ignored_boxes: List[torch.Tensor]) -> torch.Tensor:
+    """
+    Leaves the background anchors or proposals lying inside an ignored box out of the training samples, for the
+    images whose labels are the detections of a teacher (DetectionTrainer.forward_distillation_pass): a detection the
+    teacher is unsure of is neither an object nor background, so the boxes inside it train nothing instead of being
+    trained as background. A background anchor or proposal (label 0) with more than IGNORED_BOX_AREA_SHARE of its own
+    area inside an ignored box of its image gets IGNORED_TARGET_LABEL, which the sampling never draws
+    (sample_positive_and_negative_training_targets); the foreground ones keep their object. The overlap is measured
+    over the area of the anchor or proposal and not over the union, as the assigners of MMDetection do for their
+    ignored boxes (MaxIoUAssigner, 'ignore_iof_thr'), so that a small box inside a large ignored box is left out.
+    The share is the product of the shares of the width and of the height lying inside the ignored box; a side of
+    length 0 (a proposal regressed out of the image and clamped to its border has no area) counts as inside when it
+    lies within the ignored box, so that an empty proposal inside an ignored box is left out too. The ignored boxes
+    are compared in chunks (count_objects_per_chunk), like the objects of the anchor assignment.
+
+    Args:
+        labels (torch.Tensor): The [B, N] labels of the anchors (float32: 1 foreground, 0 background, -1 ignored) or
+            of the proposals (int64 class indices, 0 for the background).
+        boxes (torch.Tensor): The [B, N, 4] anchors or proposals [x_min, y_min, x_max, y_max].
+        batched_ignored_boxes (List[torch.Tensor]): The [I_i, 4] ignored boxes of every image, possibly none.
+
+    Returns:
+        torch.Tensor: The [B, N] labels, the same tensor when no image has an ignored box.
+    """
+    # Number of ignored boxes, known on the host from the tensor shapes without waiting for the GPU
+    if sum(int(ignored_boxes.shape[0]) for ignored_boxes in batched_ignored_boxes) == 0:
+        return labels
+    padded_boxes, _, valid_ignored_boxes = pad_ground_truths(batched_ground_truth_boxes=batched_ignored_boxes)
+    padded_boxes = padded_boxes.to(dtype=boxes.dtype)
+    boxes_per_chunk = count_objects_per_chunk(batch_size=boxes.shape[0], number_anchors=boxes.shape[1])
+
+    # Width and height of every anchor or proposal, of shape [B, 1, N, 2], those of an empty one being 0
+    target_boxes = boxes.unsqueeze(dim=1)
+    side_lengths = target_boxes[..., 2:] - target_boxes[..., :2]
+    lies_inside_ignored_box = torch.zeros_like(input=labels, dtype=torch.bool)
+    for chunk_start in range(0, padded_boxes.shape[1], boxes_per_chunk):
+        chunk_boxes = padded_boxes[:, chunk_start:chunk_start + boxes_per_chunk].unsqueeze(dim=2)
+        chunk_valid_boxes = valid_ignored_boxes[:, chunk_start:chunk_start + boxes_per_chunk].unsqueeze(dim=-1)
+
+        # Width and height of every anchor or proposal inside every ignored box of the chunk, of shape
+        # [B, chunk, N, 2], and whether its top left corner lies within the box along each axis
+        inside_lengths = (torch.minimum(input=chunk_boxes[..., 2:], other=target_boxes[..., 2:]) -
+                          torch.maximum(input=chunk_boxes[..., :2], other=target_boxes[..., :2])).clamp(min=0)
+        holds_corner = (chunk_boxes[..., :2] <= target_boxes[..., :2]) & (target_boxes[..., :2] <= chunk_boxes[..., 2:])
+
+        # Share of each side inside the box, a side of length 0 being inside when its corner is, then the share of
+        # the area, the padding rows of the images with fewer ignored boxes covering nothing
+        side_shares = torch.where(condition=side_lengths > 0,
+                                  input=inside_lengths / side_lengths.clamp(min=torch.finfo(boxes.dtype).tiny),
+                                  other=holds_corner.to(dtype=boxes.dtype))
+        is_covered = (side_shares[..., 0] * side_shares[..., 1] > IGNORED_BOX_AREA_SHARE) & chunk_valid_boxes
+        lies_inside_ignored_box |= is_covered.any(dim=1)
+    return labels.masked_fill(mask=lies_inside_ignored_box & (labels == 0), value=IGNORED_TARGET_LABEL)
 
 
 def batch_assign_targets_to_proposals(batched_ground_truth_boxes: List[torch.Tensor],

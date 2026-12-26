@@ -4,14 +4,16 @@ proposals of every image after the suppression and pads the images left short wi
 the per-image suppression of the training keeping the same proposals as the single call of the deployment, and the
 selection level by level ('RegionProposal.proposal_selection' "per_level"), which ranks and suppresses the proposals
 of every level on its own and leaves out the proposals clamped to an empty box, an image losing all of them keeping
-no valid proposal without failing.
+no valid proposal without failing. The objectness map of a level, compared between a student and its teacher by the
+knowledge distillation of the detection, holds the highest objectness logit of the anchors of every position.
 """
 
 import pytest
 import torch
 
-from vision_training.models.detection.region_proposer import (RegionProposalFilter, select_best_proposals,
-                                                               suppress_overlapping_proposals)
+from tests.testing_utilities import build_test_model
+from vision_training.models.detection.region_proposer import (RegionProposalFilter, get_objectness_maps,
+                                                               select_best_proposals, suppress_overlapping_proposals)
 
 
 def test_proposal_filter_keeps_the_best_survivors_of_every_image() -> None:
@@ -246,3 +248,30 @@ def test_unknown_selection_and_proposals_of_other_levels_are_refused() -> None:
         "proposal_selection": "per_level"}, level_sizes=[1, 2]).eval()
     with pytest.raises(expected_exception=ValueError, match=r"received 2 proposals per image, expected the 3 anchors"):
         proposal_filter(proposal_boxes=boxes, proposal_scores=logits, proposal_origins=levels, input_image_size=100)
+
+
+def test_objectness_map_holds_the_highest_logit_of_the_anchors_of_every_position() -> None:
+    """
+    Verifies that the objectness logits of the anchors of a level, in the order of the positions then of the anchors
+    of a position, become a map of one logit per position, the highest of its anchors, and that the anchors of the
+    test detector follow that order: the anchors of a position share their centre, the centres moving along a row
+    then down the rows.
+    """
+    # 2 images, a map of 3 rows and 4 columns, 5 anchors per position
+    generator = torch.Generator().manual_seed(0)
+    position_scores = torch.randn(size=(2, 3, 4, 5), generator=generator)
+    objectness_maps = get_objectness_maps(proposal_scores=position_scores.reshape(2, -1), feature_map_height=3,
+                                          feature_map_width=4)
+    assert objectness_maps.shape == (2, 3, 4)
+    assert torch.equal(input=objectness_maps, other=position_scores.amax(dim=-1))
+
+    # Anchors of a level of the test detector, regrouped by position like the scores
+    model = build_test_model(dtype=torch.float32)
+    level_name, anchor_generator = next(iter(model.level_anchor_generators.items()))
+    map_size = anchor_generator.feature_map_size
+    anchors = anchor_generator.anchors.unflatten(dim=0, sizes=(map_size, map_size, -1))
+    centres = (anchors[..., :2] + anchors[..., 2:]) / 2
+    assert anchors.shape[2] == anchor_generator.number_anchors_per_location > 1
+    assert torch.allclose(input=centres, other=centres[:, :, :1].expand_as(other=centres), atol=1e-4)
+    assert bool((centres[0, 1:, 0, 0] > centres[0, :-1, 0, 0]).all())
+    assert bool((centres[1:, 0, 0, 1] > centres[:-1, 0, 0, 1]).all())
