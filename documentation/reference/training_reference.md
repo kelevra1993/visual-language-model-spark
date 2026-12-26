@@ -22,6 +22,8 @@ To find your way in this reference, the sections are:
   - [Adding Classes](#adding-classes)
 - [Knowledge Distillation](#knowledge-distillation)
   - [Teacher On Every Image](#teacher-on-every-image)
+  - [Detection Losses And Ignored Boxes](#detection-losses-and-ignored-boxes)
+  - [Detection Students With And Without Teacher](#detection-students-with-and-without-teacher)
 
 ## Launching A Run
 Before anything starts, the launch checks the configuration and applies fixed loader and memory settings.
@@ -466,7 +468,7 @@ The five runs train the same small student (SE-ResNet, 14 MB exported) for 20,00
 - Each setting was run once (December 2026). The gaps between the two `KD` runs, and between `KD-U` with 320 + 32 and no teacher, are too small to rank them.
 
 ### Detection Losses And Ignored Boxes
-Should the class probabilities not be enough for a DET student, three more losses compare it with its teacher. Each is off at a weight of 0:
+Should the class probabilities not be enough for a DET student, three more losses compare it with its teacher. Each is off at a weight of 0, and none has shown a gain yet ([Detection Students With And Without Teacher](#detection-students-with-and-without-teacher)):
 - `box_weight`: the bounded regression loss of Chen et al., 2017 ([Learning Efficient Object Detection Models with Knowledge Distillation](https://proceedings.neurips.cc/paper/2017/file/e1e32e235eee1f970470a3a6658dfdd5-Paper.pdf)). On every foreground sampled proposal of a labelled image, the student pays its squared box offset error only when it exceeds the one of the teacher. A student better than its teacher is never pulled back.
 - `box_weight` reads ground truth boxes, so it is refused with `unlabelled_images_only` True.
 - `feature_weight`: the attention transfer of Zagoruyko and Komodakis, 2017 ([Paying More Attention to Attention](https://arxiv.org/abs/1612.03928)). The attention map of a level is its mean squared activation over the channels, scaled to a unit norm. The loss is the squared distance between the maps of the two detectors, within [0, 2]. It needs no adapter layer between detectors of other channel counts.
@@ -482,3 +484,28 @@ To judge the teacher during a run, two metrics are tracked on every batch:
 - `Teacher Agreement`: the share of the compared proposals, background included, whose most probable class is the one of the teacher.
 - `Teacher Boxes Per Image`: the teacher boxes given to the unlabelled images of a training batch, per image. On a validation batch, it counts the teacher detections of every image at or above the score.
 - Near 0 boxes per unlabelled image, the score is too high for this teacher and the images are trained as empty.
+
+### Detection Students With And Without Teacher
+Before setting the distillation of a DET run, **keep `box_weight`, `feature_weight` and `proposal_weight` at 0 and give the teacher a folder of images without labels**. On a short run, the class probabilities alone gained about 12 points of mAP@0.5, the teacher boxes of unlabelled images about 18, and the three other losses together lost the whole gain.
+
+The runs train the same small student (660,967 parameters, 256 pixel images) for 2,000 iterations on batches of 32 synthetic shape images of 35 classes. The teacher is a larger detector at 512 pixels (77.78 % mAP@0.5 in its own run), with T = 2, `weight` 0.5 and a teacher score of 0.7. Results on 5,000 test images holding 27,448 objects:
+
+| Student | mAP@0.5 | mAP@0.75 | mAP@[0.5:0.95] |
+|---|---|---|---|
+| No teacher, run 1 | 22.99 % | 12.77 % | 12.82 % |
+| No teacher, run 2 | 25.06 % | 14.31 % | 14.08 % |
+| Class probabilities | 35.84 % | 17.49 % | 19.03 % |
+| Class probabilities, `box_weight` 0.5 | 34.14 % | 17.89 % | 18.56 % |
+| Class probabilities, `feature_weight` 1.0 | 31.18 % | 16.41 % | 16.91 % |
+| Class probabilities, `box_weight` 0.5, `feature_weight` 1.0, `proposal_weight` 1.0 | 25.63 % | 13.93 % | 14.10 % |
+| **Class probabilities, 8 unlabelled images per batch** | **42.23 %** | **20.59 %** | **22.37 %** |
+| Same, `pseudo_label_ignore_score_threshold` 0.3 | 42.74 % | 21.70 % | 23.13 % |
+
+- The two runs without teacher differ by 2 points of mAP@0.5, so a smaller gap ranks nothing: the ignored boxes (+0.5 points) and `box_weight` (−1.7 points) are within this noise.
+- `feature_weight` alone lost about 5 points, and the three losses together about 10, back to the level of a run without teacher.
+- **To be tested**: `proposal_weight` alone, lower weights of the three losses, and a longer training. Until then, which loss or which weight cancels the gain is not known.
+- Not measured either: a DET teacher on the images without labels only (`unlabelled_images_only` True).
+- The unlabelled images are 20,000 other images of the same data, read without their labels.
+- The teacher about halves the training speed: 60 to 71 images per second, against 123 to 128 without it, on a GPU shared with another training.
+- `Teacher Agreement` ended between 82 % and 85 %, with about 2.1 teacher boxes per unlabelled image.
+- Each setting was run once (December 2026), for 2,000 iterations only. A gain measured this early may shrink on a longer training.

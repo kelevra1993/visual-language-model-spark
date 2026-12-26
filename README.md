@@ -715,5 +715,4 @@ In case you want to follow what comes next: LeJEPA is implemented next to DINO a
 ### Knowledge Distillation For More Tasks
 In case you follow the extension of the knowledge distillation beyond CLS and DET: it is added task by task, each step merged once its tests pass.
 
-1. Object detection (DET): the measured student with and without teacher, its runs training, their table going to the training reference (done for the sequence classification, M2O, the sequence labelling, M2M, the semantic segmentation, SEG, and the other missing parts of the DET distillation).
-2. Instance segmentation (INS): the DET distillation, with the teacher masks of the unlabelled images and the mask logits distilled.
+1. Instance segmentation (INS): the DET distillation, with the teacher masks of the unlabelled images and the mask logits distilled (done for the sequence classification, M2O, the sequence labelling, M2M, the semantic segmentation, SEG, and the object detection, DET, whose measured students are in the training reference).
