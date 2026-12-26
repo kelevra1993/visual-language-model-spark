@@ -233,7 +233,7 @@ main()                                         entry point of every task: --conf
         │   │   │   ├── global_pooling + ClassificationHead.forward()
         │   │   │   ├── convert_logits_to_probabilities()   softmax, or sigmoids for multi_label
         │   │   │   ├── compute_classification_loss()       (binary) cross entropy, labelled images only
-        │   │   │   └── select_distilled_images(), teacher on resize_teacher_images() + compute_distillation_loss()   with a teacher only
+        │   │   │   └── add_distillation_outputs(): select_distilled_images(), select_distilled_logits(), predict_teacher_logits() on resize_teacher_images(), compute_distillation_loss()   with a teacher only
         │   │   └── compute_batch_metrics()    accuracy from the logits, teacher agreement on the images the teacher classified
         │   ├── training_loss.backward()
         │   ├── track_iteration_metrics()  metrics read once, NaN loss check -> MetricTracker.accumulate() + log_to_tensorboard()
@@ -705,7 +705,7 @@ It prints the launch panel so the settings can be checked before anything long s
 - Run name and clickable folders (with a diagnosis mode, `- Run Folder Not Created  : The Diagnosis Mode Exits Without Training` in yellow); for a resume, the changed settings and data.
 - One block per transferred component (`print_pretrained_components()`), one line per split (Step 2.23), iterations per epoch (`ceil`, or `floor` when the last batch is dropped), checkpoint frequencies, optimization settings, MLflow backend. Split sizes and iterations per epoch are kept for MLflow.
 - The split lines are the last reader of the manifests. Right after the panel, `release_shared_manifests()` (`manifest_cache.py`) frees those shared by `read_manifests_once()` and gives their heap memory back (`release_freed_heap_memory()`), before the checkpoint is loaded and the diagnosis modes measure the free memory: 2.6 GB for the 1.76 GB manifest of the COCO 2017 training split.
-- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`ClassificationTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
+- With a teacher, `print_distillation_settings()` adds, in blue after the split lines, the teacher folder, its checkpoint and weights, its input size, the temperature and the loss weights, then the unlabelled folder when one is given and the images the teacher classifies (`BaseTrainer.print_distillation_settings()`). The lines have this form (no run shown here had a teacher):
 
 ```text
 - Distillation Teacher    : <teacher run folder>
@@ -972,7 +972,7 @@ n01440764_10029  original (375, 500, 3) -> (256, 256, 3)   image rows 32 to 223
 
 ### Step 3.11 — `run_model_iteration()`
 One function runs a training or validation batch; only `apply_augmentation` differs.
-- For a training batch of a distillation with an unlabelled folder, `add_unlabelled_images()` first takes the next unlabelled batch (`get_next_batch()`, split `Unlabelled`). `ClassificationTrainer.merge_unlabelled_batch()` appends its images after the labelled ones, with a boolean `labelled_mask`; the labels stay those of the labelled images.
+- For a training batch of a distillation with an unlabelled folder, `add_unlabelled_images()` first takes the next unlabelled batch (`get_next_batch()`, split `Unlabelled`). `BaseTrainer.merge_unlabelled_batch()` appends its images after the labelled ones, with a boolean `labelled_mask`; the labels stay those of the labelled images.
 - Prepare (3.12), augment for training (3.13), forward in `bfloat16` autocast (3.14–3.18).
 - Every output whose key ends with `_loss` is summed into the total loss (classification, plus decorrelation when on). With a teacher, `get_loss_weights()` weighs them: classification 1 − `weight`, distillation `weight`, decorrelation 1. TensorBoard gets the losses unweighted and the total weighted.
 - Batch metrics (3.19) are added to the losses. Nothing is read from the device, so a training step queues its backward pass before the metrics are read.
@@ -1010,7 +1010,7 @@ changed per image: [False, False, True, True, True, True, False, False]      pix
 ### Step 3.14 — `forward_pass()` → `ImageClassifier.forward()`
 It calls the model with images and labels, so the loss is returned too. Steps 3.15 to 3.18 happen inside the model. A test batch uses `predict_batch()` without labels (4.4).
 
-Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then, without gradient, the teacher classifies every augmented image of the batch, or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images (Step 3.18).
+Should the run have a teacher, `ClassificationTrainer.forward_pass()` also passes `labelled_mask` to `ImageClassifier.forward()`, so the classification loss reads the labelled logits only. Then `add_distillation_outputs()` runs: without gradient, the teacher classifies every augmented image of the batch (`predict_teacher_logits()`), or with `Distillation.unlabelled_images_only` the images without labels only (`select_distilled_images()`: the `False` entries of `labelled_mask`; every image of a validation batch, which holds none), resized bilinearly to its input size when it differs (`resize_teacher_images()`, anti-aliased when shrinking). Its logits are kept as `teacher_class_logits`, and `compute_distillation_loss()` gives `distillation_loss` on those images, against the student logits of the same images (`select_distilled_logits()`), kept as `distilled_class_logits` (Step 3.18).
 
 The dictionary below was recorded before the forward pass always ran in bfloat16 autocast; logits now come out as `torch.bfloat16` (probabilities too on the CPU), the loss as `torch.float32`.
 ```text
@@ -1060,7 +1060,7 @@ classification_loss = 2.2124        (ln 9 = 2.1972)
 ### Step 3.19 — `compute_batch_metrics()`
 Accuracy from the logits already computed, without a second forward pass or gradients: the share of images whose highest logit is the true class (`multi_label`: the share of right class decisions at 0.5). Monitoring only; the loss is optimized. With the decorrelation on it passes on `hidden_feature_correlation`.
 
-In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` is the share of the images the teacher classified (`select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
+In case the run has a teacher, the accuracy counts the labelled images only (`labelled_mask`). `teacher_agreement` (`compute_teacher_agreement()`) is the share of the images the teacher classified (`select_distilled_images()`) whose most probable class is the teacher's (`multi_label`: the share of class decisions, logit at or above 0, equal to the teacher's).
 
 The batch of Step 3.8 gives:
 ```text

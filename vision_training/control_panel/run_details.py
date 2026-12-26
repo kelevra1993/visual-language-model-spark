@@ -26,6 +26,7 @@ from vision_training.control_panel.tensorboard_scalars import (SCALAR_FOLDER_NAM
                                                                read_scalar_tags)
 from vision_training.evaluation.evaluation_curves import EVALUATION_SUMMARY_FILE_NAME, read_evaluation_summary
 from vision_training.trainers.checkpointing import get_checkpoint_file, get_checkpoint_iterations
+from vision_training.utilities.os_utilities import natural_sort_key
 
 # Image files shown by the run pages, and the folders of a run never searched for images
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -295,19 +296,6 @@ def find_image_groups(run_folder: Path) -> List[Dict[str, Any]]:
             groups[group] = {"group": group, "count": len(image_names),
                              "first_image": str(Path(current_folder) / image_names[0])}
     return [groups[group] for group in sorted(groups, key=natural_sort_key)]
-
-
-def natural_sort_key(text: str) -> List[Any]:
-    """
-    Sorts texts holding numbers by the value of the numbers ('Iteration_500' before 'Iteration_1000').
-
-    Args:
-        text (str): The text.
-
-    Returns:
-        List[Any]: Its parts, the numbers as integers.
-    """
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(pattern=r"(\d+)", string=text)]
 
 
 def check_run_subfolder(run_folder: Path, relative_path: str) -> Path:

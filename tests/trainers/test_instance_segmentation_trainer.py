@@ -6,6 +6,7 @@ report, and resumes. The weights of the losses in the
 total loss (Optimization.loss_weights) are checked on a training batch, the detections and objects of a test image
 at the original resolution of the image (evaluation.original_resolution), and the instance index maps of the loaders
 (Data.instance_index_maps) expanded into the masks by prepare_batch, by augment_batch and by the input viewer. The
+images without labels of a knowledge distillation join a training batch without masks. The
 training target viewer draws the mask targets of the loosest positive region of every object under the targets of the
 detector, and the detections of the sample images are captioned with their box and mask overlaps with their object.
 """
@@ -403,6 +404,53 @@ def pass_batch_through(images: torch.Tensor, bounding_boxes: List[torch.Tensor],
             empty report per image.
     """
     return images, bounding_boxes, labels, None, instance_masks, None, [{} for _ in range(images.shape[0])]
+
+
+def test_images_without_labels_join_the_batch_without_masks() -> None:
+    """
+    Verifies that the images without labels of a knowledge distillation join a training batch of the instance
+    segmentation with no mask each, the teacher giving them theirs in the forward pass: a batch of instance masks
+    gets one [0, S, S] mask tensor per image without labels, a batch of instance index maps one map without any
+    object, which prepare_batch expands into no mask, and the masks and maps of the labelled images are kept.
+    """
+    index_maps = torch.zeros(size=(2, 6, 6), dtype=torch.uint8)
+    index_maps[0, 1:3, 1:3] = 1
+    index_maps[0, 4:6, 0:6] = 2
+    labelled_masks = [torch.stack(tensors=[index_maps[0] == 1, index_maps[0] == 2]).to(dtype=torch.uint8),
+                      torch.zeros(size=(0, 6, 6), dtype=torch.uint8)]
+    batch = {"images": torch.zeros(size=(2, 3, 6, 6), dtype=torch.uint8),
+             "bounding_boxes": [torch.tensor(data=[[1.0, 1.0, 3.0, 3.0], [0.0, 4.0, 6.0, 6.0]]),
+                                torch.zeros(size=(0, 4))],
+             "labels": [torch.tensor(data=[3, 1]), torch.zeros(size=(0,), dtype=torch.int64)],
+             "sample_identifiers": torch.tensor(data=[7, 8]),
+             "image_windows": torch.tensor(data=[[0.0, 0.0, 6.0, 6.0]] * 2)}
+    unlabelled_batch = {"images": torch.ones(size=(3, 3, 6, 6), dtype=torch.uint8),
+                        "sample_identifiers": torch.tensor(data=[20, 21, 22]),
+                        "image_windows": torch.tensor(data=[[0.0, 0.0, 6.0, 6.0]] * 3)}
+    trainer = InstanceSegmentationTrainer.__new__(InstanceSegmentationTrainer)
+    trainer.device, trainer.dtype = torch.device("cpu"), torch.float32
+
+    # Instance masks of the loader: no mask per image without labels, after those of the labelled images
+    merged_batch = trainer.merge_unlabelled_batch(batch={**batch, "instance_masks": labelled_masks},
+                                                  unlabelled_batch=unlabelled_batch)
+    assert merged_batch["labelled_mask"].tolist() == [True, True, False, False, False]
+    assert merged_batch["images"].shape[0] == len(merged_batch["instance_masks"]) == 5
+    assert all(torch.equal(merged_masks, masks)
+               for merged_masks, masks in zip(merged_batch["instance_masks"][:2], labelled_masks))
+    assert all(masks.shape == (0, 6, 6) and masks.dtype == torch.uint8 for masks in merged_batch["instance_masks"][2:])
+    assert "instance_index_maps" not in merged_batch
+
+    # Instance index maps of the loader: one map without object per image without labels, expanded into no mask
+    merged_batch = trainer.merge_unlabelled_batch(batch={**batch, "instance_index_maps": index_maps},
+                                                  unlabelled_batch=unlabelled_batch)
+    assert merged_batch["instance_index_maps"].shape == (5, 6, 6)
+    assert merged_batch["instance_index_maps"].dtype == index_maps.dtype
+    assert torch.equal(merged_batch["instance_index_maps"][:2], index_maps)
+    assert int(merged_batch["instance_index_maps"][2:].sum()) == 0 and "instance_masks" not in merged_batch
+    prepared_batch = trainer.prepare_batch(batch=merged_batch)
+    assert [tuple(masks.shape) for masks in prepared_batch["instance_masks"]] == [(2, 6, 6)] + [(0, 6, 6)] * 4
+    assert torch.equal(prepared_batch["instance_masks"][0], labelled_masks[0])
+    assert prepared_batch["labelled_mask"].tolist() == [True, True, False, False, False]
 
 
 def test_instance_index_maps_are_expanded_into_the_masks() -> None:

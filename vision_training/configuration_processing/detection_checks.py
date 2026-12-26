@@ -2,7 +2,7 @@
 Checks of the configuration sections specific to the object detection task: the detection levels (anchors, region
 proposal and detection heads of every level), the neck, the region proposal network, the detector heads, the proposal
 and anchor sampling, the box loss of the detector, the final non-maximum suppression, the weights of the losses, the
-evaluation settings and the knowledge distillation of the object detection (distillation_checks.py). Run by
+evaluation settings and the knowledge distillation of both tasks running these checks (distillation_checks.py). Run by
 configuration_checker.py for the object_detection task, and by instance_segmentation_checks.py for the instance
 segmentation task, which adds its mask heads to the detector.
 """
@@ -660,8 +660,7 @@ def check_detection_configuration(experiment_configuration: Dict[str, Any],
     Runs every check specific to the object detection task: its evaluation settings, its label mapping, its data
     settings without the sequence settings nor the augmentation types moving the image only, its detection levels
     (anchors and heads of every level), neck, region proposal and detector sections, the weights of its losses,
-    with the mask loss for the instance segmentation, which runs these checks too, and the knowledge distillation of
-    the object detection only.
+    with the mask loss for the instance segmentation, which runs these checks too, and their knowledge distillation.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -687,7 +686,7 @@ def check_detection_configuration(experiment_configuration: Dict[str, Any],
     loss_names = DETECTION_LOSS_NAMES + ([MASK_LOSS_NAME] if "MaskHead" in model_configuration else [])
     errors += check_loss_weights_configuration(model_configuration=model_configuration, loss_names=loss_names)
 
-    # Knowledge distillation from a teacher run, a section of the object detection only
+    # Knowledge distillation from a teacher run, a section of both tasks running these checks
     if experiment_configuration["task"] in DISTILLATION_TASKS:
         errors += check_distillation_configuration(model_configuration=model_configuration,
                                                    task=experiment_configuration["task"])

@@ -7,7 +7,9 @@ resolution (pixel confusion matrix, boundary counts, global and per-class metric
 and precision-recall curves of the pixels of every class, sample grids of fixed test images and the predicted masks).
 Every rate read by a person (the report, the console summary, the images and their captions) is written as a
 percentage ("94.03 %"), while class_metrics.csv, TensorBoard and the checkpoint selection keep it between 0 and 1.
-Registered for the semantic_segmentation task.
+With a teacher run ('Distillation' section), the student also learns the softened class probabilities the teacher
+gives to every pixel of its training images, and of the images without labels added to its batches. Registered for
+the semantic_segmentation task.
 """
 
 import json
@@ -68,10 +70,15 @@ class SegmentationTrainer(BaseTrainer):
     frequency-weighted IoU, mean Dice, mean boundary IoU and boundary F1, the IoU, Dice, boundary IoU, boundary F1,
     precision and recall of every class, the pixel confusion matrix, the sample grids of a few fixed test images and,
     when asked, the predicted mask of every test image. With 'Data.tiling', the run trains on tiles of the scaled
-    images and segments the whole test images tile by tile.
+    images and segments the whole test images tile by tile. With a teacher run ('Distillation'), the distillation
+    loss compares the softened class probabilities of the student and of the teacher on every pixel of the images the
+    teacher segments, its logits being brought back to the size of the student.
     """
 
     TASK_NAME = "semantic_segmentation"
+
+    # Ground truth loss the distillation loss shares the total loss with: the cross entropy of the pixels
+    DISTILLATION_GROUND_TRUTH_LOSS_NAME = "cross entropy"
 
     def __init__(self, experiment_configuration: Dict[str, Any], model_configuration: Dict[str, Any],
                  configuration_path: str | Path) -> None:
@@ -209,7 +216,8 @@ class SegmentationTrainer(BaseTrainer):
         """
         Lists the losses returned by the segmenter (the cross entropy, Dice, Lovász and boundary losses whose weight is
         not 0, and the loss of the deep supervision heads), the total loss, and the pixel accuracy and mean IoU tracked
-        on every training and validation batch.
+        on every training and validation batch, with a teacher run the distillation loss and the agreement of the
+        student with its teacher.
 
         Returns:
             Dict[str, str]: The display name of every tracked metric.
@@ -223,18 +231,38 @@ class SegmentationTrainer(BaseTrainer):
                 tracked_metrics[loss_key] = display_name
         if self.deep_supervision_weights:
             tracked_metrics["deep_supervision_loss"] = "Deep Supervision Loss"
+        if self.distills:
+            tracked_metrics["distillation_loss"] = "Distillation Loss"
         tracked_metrics.update({"pixel_accuracy": "Pixel Accuracy", "mean_iou": "Mean IoU"})
+        if self.distills:
+            tracked_metrics["teacher_agreement"] = "Teacher Agreement"
         return tracked_metrics
+
+    def get_loss_weights(self) -> Optional[Dict[str, float]]:
+        """
+        Gives the weight of every loss of the segmenter in the total loss: every loss counts once without teacher;
+        with a teacher run, the distillation loss weighs 'Distillation.weight' (a) and the cross entropy of the final
+        logits 1 - a, the Dice, Lovász, boundary and deep supervision losses keeping their weight.
+
+        Returns:
+            Optional[Dict[str, float]]: The weight of every loss output, or None when every loss counts once.
+        """
+        if not self.distills:
+            return None
+        weight = self.distillation_configuration["weight"]
+        return {"segmentation_loss": 1.0 - weight, "distillation_loss": weight, "dice_loss": 1.0, "lovasz_loss": 1.0,
+                "boundary_loss": 1.0, "deep_supervision_loss": 1.0}
 
     def get_percent_tracked_metrics(self) -> List[str]:
         """
         Lists the tracked batch metrics written as percentages in the console summary ("94.03 %", changes "+0.52 %"):
-        the pixel accuracy and the mean IoU of the training and validation batches, the losses staying with 4 decimals.
+        the pixel accuracy and the mean IoU of the training and validation batches, and the agreement with the teacher
+        of a distillation, the losses staying with 4 decimals.
 
         Returns:
             List[str]: The tracked keys written as percentages.
         """
-        return ["pixel_accuracy", "mean_iou"]
+        return ["pixel_accuracy", "mean_iou", "teacher_agreement"] if self.distills else ["pixel_accuracy", "mean_iou"]
 
     def describe_split(self, split_data_folder: Path) -> Tuple[int, str]:
         """
@@ -263,6 +291,27 @@ class SegmentationTrainer(BaseTrainer):
         return {**batch, "images": batch["images"].to(device=self.device, dtype=self.dtype),
                 "masks": batch["masks"].to(device=self.device, dtype=torch.int64)}
 
+    def merge_unlabelled_batch(self, batch: Dict[str, Any], unlabelled_batch: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Appends the images without labels of a distillation to a training batch (BaseTrainer.add_unlabelled_images),
+        each with a mask whose every pixel is ignored: the losses and the batch metrics of the segmenter count the
+        labelled pixels only, so they stay those of the labelled images placed first, while the teacher segments the
+        images without labels like the others.
+
+        Args:
+            batch (Dict[str, Any]): The training batch as the segmentation loader gives it.
+            unlabelled_batch (Dict[str, Any]): The batch of the unlabelled loader, its images of the size of those of
+                the training batch.
+
+        Returns:
+            Dict[str, Any]: The merged batch, with one mask per image.
+        """
+        merged_batch = super().merge_unlabelled_batch(batch=batch, unlabelled_batch=unlabelled_batch)
+        ignored_masks = torch.full(size=(unlabelled_batch["images"].shape[0], *batch["masks"].shape[1:]),
+                                   fill_value=IGNORED_LABEL_INDEX, dtype=batch["masks"].dtype)
+        merged_batch["masks"] = torch.cat(tensors=[batch["masks"], ignored_masks], dim=0)
+        return merged_batch
+
     def augment_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
         Randomly augments the images of a training batch together with their masks, which follow every geometric
@@ -283,15 +332,67 @@ class SegmentationTrainer(BaseTrainer):
 
     def forward_pass(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Runs the segmenter with the masks of the batch, so that it returns its losses.
+        Runs the segmenter with the masks of the batch, so that it returns its losses. With a teacher run, the
+        teacher segments every image of the training batch, or its images without labels only with
+        'Distillation.unlabelled_images_only', and the distillation loss is added
+        (BaseTrainer.add_distillation_outputs).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The segmenter outputs, with its losses.
+            Dict[str, Any]: The segmenter outputs, with its losses, and with a teacher its 'distillation_loss' and the
+                logits of the teacher and of the student on the pixels of the images the teacher segmented.
         """
-        return self.training_model(input_tensor=batch["images"], masks=batch["masks"])
+        model_outputs = self.training_model(input_tensor=batch["images"], masks=batch["masks"])
+        if self.teacher_model is None:
+            return model_outputs
+        return self.add_distillation_outputs(batch=batch, model_outputs=model_outputs)
+
+    def select_distilled_logits(self, batch: Dict[str, Any], class_logits: torch.Tensor,
+                                distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Keeps, among the class logits of the student on every pixel of a batch, those the distillation loss compares
+        with the teacher (BaseTrainer.add_distillation_outputs): the logits of every pixel of the images the teacher
+        segments, one row per pixel, the ignored pixels included, the teacher giving them a class like the pixels of
+        the images without labels.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            class_logits (torch.Tensor): The [B, K, H, W] class logits of the student on every pixel of the batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher segments, or None
+                for every image (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [N x H x W, K] class logits of the student on the pixels of those N images.
+        """
+        if distilled_mask is not None:
+            class_logits = class_logits[distilled_mask]
+        return class_logits.permute(dims=(0, 2, 3, 1)).flatten(start_dim=0, end_dim=2)
+
+    def predict_teacher_logits(self, batch: Dict[str, Any], distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Segments with the teacher of a distillation the images of a batch it teaches, resized to its input size
+        (BaseTrainer.predict_teacher_logits), and brings its pixel logits back to the size of the student, bilinearly
+        and anti-aliased when it shrinks them, so that every pixel of the student is compared with the teacher at the
+        same place, in the order of select_distilled_logits. A run trained on tiles gives the teacher its very tiles.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher segments, or None
+                for every image (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [N x H x W, K] class logits of the teacher on the pixels of those N images, at the size
+                of the student.
+        """
+        teacher_class_logits = super().predict_teacher_logits(batch=batch, distilled_mask=distilled_mask)
+        student_size = batch["images"].shape[-2:]
+        if teacher_class_logits.shape[-2:] != student_size:
+            teacher_class_logits = torch.nn.functional.interpolate(
+                input=teacher_class_logits.to(dtype=torch.float32), size=tuple(student_size), mode="bilinear",
+                align_corners=False, antialias=teacher_class_logits.shape[-1] > student_size[-1])
+        return teacher_class_logits.permute(dims=(0, 2, 3, 1)).flatten(start_dim=0, end_dim=2)
 
     def predict_batch(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -329,22 +430,30 @@ class SegmentationTrainer(BaseTrainer):
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """
         Computes the pixel accuracy and the mean IoU of a training or validation batch from the logits of its forward
-        pass, without any extra forward pass, on its labelled pixels.
+        pass, without any extra forward pass, on its labelled pixels (the images without labels of a distillation
+        hold none), and with a teacher run the agreement of the student with its teacher on the pixels of the images
+        the teacher segmented (BaseTrainer.compute_teacher_agreement).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
             model_outputs (Dict[str, Any]): The segmenter outputs.
 
         Returns:
-            Dict[str, torch.Tensor]: The 'pixel_accuracy' and 'mean_iou' of the batch.
+            Dict[str, torch.Tensor]: The 'pixel_accuracy' and 'mean_iou' of the batch, and its 'teacher_agreement'
+                with a teacher.
         """
         with torch.no_grad():
             confusion_matrix = compute_pixel_confusion_matrix(class_maps=model_outputs["class_logits"].argmax(dim=1),
                                                               masks=batch["masks"],
                                                               number_classes=len(self.class_names))
             metrics = compute_segmentation_metrics(confusion_matrix=confusion_matrix)
-        return {"pixel_accuracy": torch.tensor(data=metrics["pixel_accuracy"]),
-                "mean_iou": torch.tensor(data=metrics["mean_iou"])}
+            batch_metrics = {"pixel_accuracy": torch.tensor(data=metrics["pixel_accuracy"]),
+                             "mean_iou": torch.tensor(data=metrics["mean_iou"])}
+
+            # Pixels on which the student decides like its teacher, among those of the images the teacher segmented
+            if "teacher_class_logits" in model_outputs:
+                batch_metrics["teacher_agreement"] = self.compute_teacher_agreement(model_outputs=model_outputs)
+        return batch_metrics
 
     def create_evaluation_accumulator(self, iteration: int) -> Dict[str, Any]:
         """

@@ -2,7 +2,8 @@
 Trainer of the sequence labelling task (M2M): one class per frame of the sequences, the accuracy and the evaluation of
 the checkpoints counting only the labelled frames (frame metrics, error frames, predictions file and the share of fully
 correct sequences), plus the segment metrics of the test sequences (edit score and segment F1), with the sample images
-captioned frame by frame, the loaders being those of the sequence classification trainer. Registered in the task
+captioned frame by frame, the loaders and the knowledge distillation of a teacher run ('Distillation') being those of
+the sequence classification trainer, the teacher classifying every real frame of its sequences. Registered in the task
 registry.
 """
 
@@ -30,7 +31,9 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
     padding frames nor the frames of unmapped categories), and every evaluated checkpoint is scored on the labelled
     frames of the test sequences with the classification metrics (frame accuracy, per-class precision, recall and F1,
     confusion matrix, class thresholds), plus the share of sequences whose every labelled frame is right, and with the
-    segment metrics (edit score, segment F1 at 10, 25 and 50 % overlap).
+    segment metrics (edit score, segment F1 at 10, 25 and 50 % overlap). With a teacher run ('Distillation'), the
+    student learns the softened probabilities of the teacher on every real frame of the sequences it classifies, the
+    frames without class included.
     """
 
     TASK_NAME = "sequence_labelling"
@@ -46,21 +49,72 @@ class SequenceLabellingTrainer(SequenceClassificationTrainer):
     # sequences, the frames of a sequence being correlated (compute_recall_intervals)
     RECALL_INTERVAL_DESCRIPTION = describe_bootstrap_interval(group_name="test sequences")
 
+    def select_distilled_logits(self, batch: Dict[str, Any], class_logits: torch.Tensor,
+                                distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Keeps, among the class logits of the student on every frame of a batch, those the distillation loss compares
+        with the teacher (BaseTrainer.add_distillation_outputs): the logits of the real frames of the
+        sequences the teacher classifies, the padding frames being left out and the frames without class kept, the
+        teacher classifying them like the frames of the sequences without labels.
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch, with its [B, T] sequence mask.
+            class_logits (torch.Tensor): The [B, T, K] class logits of the student on every frame of the batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the sequences the teacher classifies, or
+                None for every sequence (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [F, K] class logits of the student on the F real frames of those sequences.
+        """
+        sequence_mask = batch["sequence_mask"]
+        if distilled_mask is not None:
+            class_logits, sequence_mask = class_logits[distilled_mask], sequence_mask[distilled_mask]
+        return class_logits[sequence_mask]
+
+    def predict_teacher_logits(self, batch: Dict[str, Any], distilled_mask: Optional[torch.Tensor]) -> torch.Tensor:
+        """
+        Classifies with the teacher of a distillation every frame of the sequences of a batch it teaches
+        (SequenceClassificationTrainer.predict_teacher_logits), and keeps its logits on their real frames, in the
+        order of those of the student (select_distilled_logits).
+
+        Args:
+            batch (Dict[str, Any]): The prepared batch.
+            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the sequences the teacher classifies, or
+                None for every sequence (select_distilled_images).
+
+        Returns:
+            torch.Tensor: The [F, K] class logits of the teacher on the F real frames of those sequences.
+        """
+        teacher_class_logits = super().predict_teacher_logits(batch=batch, distilled_mask=distilled_mask)
+        sequence_mask = batch["sequence_mask"] if distilled_mask is None else batch["sequence_mask"][distilled_mask]
+        return teacher_class_logits[sequence_mask]
+
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """
         Computes the accuracy of a training or validation batch over its labelled frames, from the logits of its
-        forward pass.
+        forward pass, the sequences without labels of a distillation coming after the labelled ones, and with a
+        teacher run the agreement of the student with its teacher on the frames the teacher classified
+        (BaseTrainer.compute_teacher_agreement).
 
         Args:
             batch (Dict[str, Any]): The prepared batch.
             model_outputs (Dict[str, Any]): The sequence labeller outputs.
 
         Returns:
-            Dict[str, torch.Tensor]: The 'accuracy' of the batch.
+            Dict[str, torch.Tensor]: The 'accuracy' of the batch, and its 'teacher_agreement' with a teacher.
         """
         with torch.no_grad():
-            return {"accuracy": compute_frame_accuracy(predicted_labels=model_outputs["class_logits"].argmax(dim=-1),
-                                                       labels=batch["labels"])}
+            # Predictions of the labelled sequences, the only ones holding frame classes
+            class_logits = model_outputs["class_logits"]
+            if "labelled_mask" in batch:
+                class_logits = class_logits[batch["labelled_mask"]]
+            batch_metrics = {"accuracy": compute_frame_accuracy(predicted_labels=class_logits.argmax(dim=-1),
+                                                                labels=batch["labels"])}
+
+            # Decisions of the student equal to those of its teacher, on the frames the teacher classified
+            if "teacher_class_logits" in model_outputs:
+                batch_metrics["teacher_agreement"] = self.compute_teacher_agreement(model_outputs=model_outputs)
+        return batch_metrics
 
     def create_evaluation_accumulator(self, iteration: int) -> Dict[str, Any]:
         """

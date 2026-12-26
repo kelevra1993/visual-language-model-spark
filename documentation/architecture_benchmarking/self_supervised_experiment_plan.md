@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-26):** the first launch of stage 0, `run_1` (DINO), is finished with a linear probe of 30.28 % ([Results](#results)), and `run_2` (LeJEPA) is running. The other launches wait for the user's word
+- **Status (2026-12-27):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches, `run_3` and `run_4`, wait for the user's word
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -173,7 +173,7 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 | Launch | Stage | Configuration | Started | Notes |
 |---|---|---|---|---|
 | `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Finished in 16 h 30, sharing the GPU with another training for its first minutes |
-| `run_2` | 0, LeJEPA A | `run-2.yaml` | 2026-12-26 08:32 | Running |
+| `run_2` | 0, LeJEPA A | `run-2.yaml` | 2026-12-26 08:32 | Finished in 14 h 30, sharing the GPU with other trainings for part of it |
 | `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
 | `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
 
@@ -185,9 +185,12 @@ To judge a launch, compare it with the same backbone untrained: its k-NN accurac
 |---|---|---|---|---|---|
 | Untrained | 6.64 % | 6.22 % | 11 | not measured | not measured |
 | `run_1` (DINO) | 17.12 % | 17.32 % | 212 | **30.28 %** | 30.12 % |
+| `run_2` (LeJEPA) | 30.52 % | 30.30 % | 85 | **43.18 %** | 42.78 % |
 
-- **No collapse:** the effective rank grows from 137 at iteration 1,000 to 212 of 256 values at iteration 10,000.
-- **Not converged:** the k-NN accuracy of the averaged weights rises at each of the 10 evaluations, the last one included. The 20 passes of a stage 0 launch are short.
+- **LeJEPA is ahead by 12.90 points on the linear probe**, with one launch of each method. The gap between two launches of the same settings is not measured yet: `run_3` and `run_4` give it.
+- **LeJEPA is ahead at every evaluation:** the k-NN accuracy of its averaged weights passes the final score of DINO (17.12 %) by iteration 3,000 (19.20 %).
+- **No collapse:** between iterations 1,000 and 10,000 the effective rank grows from 137 to 212 of 256 values for DINO, and from 49 to 85 for LeJEPA.
+- **End of the launches:** the k-NN accuracy of DINO still rises at the last evaluation. That of LeJEPA levels off (30.66 % at iteration 9,000, 30.52 % at 10,000), where the learning rate is almost at its lowest value. The 20 passes of a stage 0 launch are short.
 
 ## Not Planned
 

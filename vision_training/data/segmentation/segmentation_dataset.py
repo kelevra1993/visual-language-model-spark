@@ -1,10 +1,12 @@
 """
 SegmentationDataset, the Native (OpenCV, CPU) dataset of the semantic segmentation task, reading the images and their
 class-index masks of a split from its 'labels.json' manifest, with the label dictionary of the configuration, either
-resized to the network input or, with 'Data.tiling', scaled and cut into tiles of the network size. Instantiated by
-get_segmentation_dataloaders of data/loaders.py, and read again by the segmentation trainer for the original masks of
-the evaluation at the original resolution. The samples are packed into SerializedRecords (data/serialized_records.py),
-which the forked loader workers read without copying the Python objects of the main process.
+resized to the network input or, with 'Data.tiling', scaled and cut into tiles of the network size (scale_tiled_image
+and cut_image_tile, which also cut the tiles of the images without labels of a distillation,
+data/unlabelled_dataset.py). Instantiated by get_segmentation_dataloaders of data/loaders.py, and read again by the
+segmentation trainer for the original masks of the evaluation at the original resolution. The samples are packed into
+SerializedRecords (data/serialized_records.py), which the forked loader workers read without copying the Python
+objects of the main process.
 """
 
 import os
@@ -15,7 +17,7 @@ import torch
 
 from pathlib import PurePosixPath
 from torch.utils.data import Dataset
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.core.contracts import IGNORED_LABEL_INDEX
 from vision_training.data.label_mapping import get_class_names
@@ -58,6 +60,74 @@ def build_class_lookup_table(label_mode: str, label_dictionary: Dict[Any, int]) 
     lookup_table[0] = 0
     lookup_table[IGNORED_MASK_VALUE] = IGNORED_LABEL_INDEX
     return lookup_table
+
+
+def scale_tiled_image(image: np.ndarray, mask: Optional[np.ndarray],
+                      tiling_scale: float) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Scales an image, and its mask when it has one, before the tiles of the semantic segmentation are cut
+    ('Data.tiling.scale'): the image by area averaging when shrinking, the mask with the nearest interpolation on the
+    pixel centres, so that it stays aligned with the image. The test split keeps this whole scaled image, which the
+    trainer segments tile by tile, and the exported model receives photos scaled the same way.
+
+    Args:
+        image (np.ndarray): The [H, W, 3] uint8 BGR image.
+        mask (Optional[np.ndarray]): The [H, W] uint8 category identifier of every pixel, or None for an image
+            without labels.
+        tiling_scale (float): The scale of the image before the tiles are cut, 1 keeping the full resolution.
+
+    Returns:
+        Tuple[np.ndarray, Optional[np.ndarray]]: The scaled image and mask, the mask being None for an image without
+            labels.
+    """
+    if tiling_scale == 1.0:
+        return image, mask
+    scaled_size = (max(1, int(round(image.shape[1] * tiling_scale))),
+                   max(1, int(round(image.shape[0] * tiling_scale))))
+    image = cv2.resize(src=image, dsize=scaled_size,
+                       interpolation=cv2.INTER_AREA if tiling_scale < 1.0 else cv2.INTER_LINEAR)
+    if mask is not None:
+        mask = cv2.resize(src=mask, dsize=scaled_size, interpolation=cv2.INTER_NEAREST_EXACT)
+    return image, mask
+
+
+def cut_image_tile(image: np.ndarray, mask: Optional[np.ndarray], tile_size: int, tile_sampling: str,
+                   sample_identifier: int) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Cuts a square tile of the network size out of a scaled image (scale_tiled_image), and out of its mask when it has
+    one, for the training on tiles of the semantic segmentation ('Data.tiling'): the image is padded to at least a
+    tile on its bottom and right sides, then the tile is cut at a random place (training split, images without labels
+    of a distillation) or at a place drawn from the identifier of the image (validation split).
+
+    Args:
+        image (np.ndarray): The [H, W, 3] uint8 BGR scaled image.
+        mask (Optional[np.ndarray]): The [H, W] uint8 category identifier of every pixel, or None for an image
+            without labels.
+        tile_size (int): The side of a tile in pixels, 'Data.image_settings.size'.
+        tile_sampling (str): "random" (a random tile at every read) or "fixed" (a tile fixed per image).
+        sample_identifier (int): The identifier of the sample, seeding the place of its fixed tile.
+
+    Returns:
+        Tuple[np.ndarray, Optional[np.ndarray]]: The [S, S, 3] image tile and [S, S] mask tile, the mask being None
+            for an image without labels.
+    """
+    # Bottom and right padding of the sides shorter than a tile, the padded mask pixels being ignored
+    padding_height = max(0, tile_size - image.shape[0])
+    padding_width = max(0, tile_size - image.shape[1])
+    image = np.pad(array=image, pad_width=((0, padding_height), (0, padding_width), (0, 0)), mode="constant",
+                   constant_values=0)
+    if mask is not None:
+        mask = np.pad(array=mask, pad_width=((0, padding_height), (0, padding_width)), mode="constant",
+                      constant_values=IGNORED_MASK_VALUE)
+
+    # Place of the tile, random at every read, or fixed for the image so that the validation passes are comparable
+    position_generator = random.Random(sample_identifier) if tile_sampling == "fixed" else random
+    tile_top = position_generator.randint(0, image.shape[0] - tile_size)
+    tile_left = position_generator.randint(0, image.shape[1] - tile_size)
+    image_tile = image[tile_top:tile_top + tile_size, tile_left:tile_left + tile_size]
+    if mask is None:
+        return image_tile, None
+    return image_tile, mask[tile_top:tile_top + tile_size, tile_left:tile_left + tile_size]
 
 
 class SegmentationDataset(Dataset):
@@ -169,11 +239,11 @@ class SegmentationDataset(Dataset):
 
     def cut_tile(self, image: np.ndarray, mask: np.ndarray, sample_identifier: int) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Prepares an image and its mask for the training on tiles ('Data.tiling'): both are scaled by the tiling scale
-        (the image by area averaging when shrinking, the mask with the nearest interpolation on the pixel centres, so
-        that it stays aligned with the image), then the test split keeps the whole scaled image, and the other splits
-        pad it to at least a tile on its bottom and right sides and cut a tile of the network size, at a random place
-        for the training split and at a place drawn from the identifier of the image for the validation split.
+        Prepares an image and its mask for the training on tiles ('Data.tiling') with the settings of the split: both
+        are scaled by the tiling scale (scale_tiled_image), then the test split keeps the whole scaled image, and the
+        other splits pad it to at least a tile on its bottom and right sides and cut a tile of the network size
+        (cut_image_tile), at a random place for the training split and at a place drawn from the identifier of the
+        image for the validation split.
 
         Args:
             image (np.ndarray): The [H, W, 3] uint8 BGR image.
@@ -184,30 +254,12 @@ class SegmentationDataset(Dataset):
             Tuple[np.ndarray, np.ndarray]: The [S, S, 3] image tile and [S, S] mask tile, or the whole scaled image and
                 mask for the test split.
         """
-        # Scale of the tiles, 1 keeping the full resolution
-        if self.tiling_scale != 1.0:
-            scaled_size = (max(1, int(round(image.shape[1] * self.tiling_scale))),
-                           max(1, int(round(image.shape[0] * self.tiling_scale))))
-            image = cv2.resize(src=image, dsize=scaled_size,
-                               interpolation=cv2.INTER_AREA if self.tiling_scale < 1.0 else cv2.INTER_LINEAR)
-            mask = cv2.resize(src=mask, dsize=scaled_size, interpolation=cv2.INTER_NEAREST_EXACT)
+        # Scale of the tiles, the test split keeping the whole scaled image
+        image, mask = scale_tiled_image(image=image, mask=mask, tiling_scale=self.tiling_scale)
         if self.tile_sampling == "whole":
             return image, mask
-
-        # Bottom and right padding of the sides shorter than a tile, the padded mask pixels being ignored
-        padding_height = max(0, self.image_size - image.shape[0])
-        padding_width = max(0, self.image_size - image.shape[1])
-        image = np.pad(array=image, pad_width=((0, padding_height), (0, padding_width), (0, 0)), mode="constant",
-                       constant_values=0)
-        mask = np.pad(array=mask, pad_width=((0, padding_height), (0, padding_width)), mode="constant",
-                      constant_values=IGNORED_MASK_VALUE)
-
-        # Place of the tile, random at every read, or fixed for the image so that the validation passes are comparable
-        position_generator = random.Random(sample_identifier) if self.tile_sampling == "fixed" else random
-        tile_top = position_generator.randint(0, image.shape[0] - self.image_size)
-        tile_left = position_generator.randint(0, image.shape[1] - self.image_size)
-        return (image[tile_top:tile_top + self.image_size, tile_left:tile_left + self.image_size],
-                mask[tile_top:tile_top + self.image_size, tile_left:tile_left + self.image_size])
+        return cut_image_tile(image=image, mask=mask, tile_size=self.image_size, tile_sampling=self.tile_sampling,
+                              sample_identifier=sample_identifier)
 
     def __getitem__(self, sample_index: int) -> Dict[str, Any]:
         """

@@ -4,7 +4,10 @@ region proposal heads and filter, the target assignment, the detection heads and
 losses and detections. Its region proposal heads and detection heads are one per level, or one head read by every
 level ('RegionProposal.shared', 'Detector.shared', as the region proposal network and box head of Mask R-CNN).
 Registered in model_registry.py for the "object_detection" task and wrapped by inference_detector.py for the exports.
-As the teacher of a knowledge distillation, it classifies the proposals sampled by its student (classify_proposals).
+As the teacher of a knowledge distillation, it predicts the classes and box offsets of the proposals sampled by its
+student (predict_proposals), each read at the level of its best anchor (find_proposal_levels); as the student, it
+leaves the background anchors and proposals inside the uncertain detections of its teacher out of its training samples
+('ignored_bounding_boxes' of forward_detection_stages).
 """
 
 import torch
@@ -18,6 +21,7 @@ from vision_training.models.detection.feature_neck import FeatureNeck
 from vision_training.models.detection.region_proposer import RegionProposal, RegionProposalFilter
 from vision_training.models.detection.detection_head import DetectionHead
 from vision_training.models.detection.target_assignment import (turn_boxes_to_transformation_targets,
+                                                                ignore_background_targets,
                                                                 sample_positive_and_negative_training_targets,
                                                                 batch_assign_targets_to_proposals,
                                                                 add_ground_truth_proposals,
@@ -549,7 +553,8 @@ class TwoStageDetector(TaskModel):
     def _prepare_detector_inputs(self, filtered_boxes: torch.Tensor, filtered_origins: torch.Tensor,
                                  valid_proposal_mask: torch.Tensor,
                                  ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
-                                 ground_truth_labels: Optional[List[torch.Tensor]] = None
+                                 ground_truth_labels: Optional[List[torch.Tensor]] = None,
+                                 ignored_bounding_boxes: Optional[List[torch.Tensor]] = None
                                  ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor],
                                             torch.Tensor, Optional[torch.Tensor], torch.Tensor, Optional[torch.Tensor]]:
         """
@@ -557,7 +562,9 @@ class TwoStageDetector(TaskModel):
 
         With ground truth (training and validation loss), it writes the ground truth boxes into the last slots of
         the filtered proposals of their image (add_ground_truth_proposals), assigns ground truth targets to the
-        proposals, computes regression targets, and samples a balanced set of positive and negative proposals.
+        proposals, computes regression targets, and samples a balanced set of positive and negative proposals, the
+        background proposals inside an ignored box being left out of it (ignore_background_targets), so that an image
+        may give fewer samples than the others.
         During inference, it simply flattens the filtered proposals and prepends batch indices, with the mask of the
         valid proposals, so that the padding copies of the region proposal filter never become detections.
 
@@ -569,6 +576,8 @@ class TwoStageDetector(TaskModel):
                 padding copies of random survivors, of shape [Batch, Num_Proposals].
             ground_truth_bounding_boxes (Optional[List[torch.Tensor]]): List of ground truth bounding boxes.
             ground_truth_labels (Optional[List[torch.Tensor]]): List of ground truth class labels.
+            ignored_bounding_boxes (Optional[List[torch.Tensor]]): The [I_i, 4] ignored boxes of every image, or
+                None for none, read with the ground truth only.
 
         Returns:
             Tuple containing:
@@ -605,6 +614,12 @@ class TwoStageDetector(TaskModel):
                 batched_ground_truth_boxes=ground_truth_bounding_boxes, batched_proposals=filtered_boxes,
                 batched_ground_truth_labels=ground_truth_labels,
                 foreground_iou_threshold=self.detector_configuration["foreground_iou_threshold"])
+
+            # Background proposals inside an ignored box are left out of the sampled proposals
+            if ignored_bounding_boxes is not None:
+                detector_proposal_labels = ignore_background_targets(
+                    labels=detector_proposal_labels, boxes=filtered_boxes,
+                    batched_ignored_boxes=ignored_bounding_boxes)
 
             # Compute detection head regression targets
             detection_regression_targets = turn_boxes_to_transformation_targets(
@@ -808,14 +823,41 @@ class TwoStageDetector(TaskModel):
                              split_outputs[2][level_position])
                 for level_position, level_name in enumerate(level_proposals)}
 
-    def classify_proposals(self, feature_maps: Dict[str, torch.Tensor], proposals: torch.Tensor) -> torch.Tensor:
+    def find_proposal_levels(self, proposals: torch.Tensor) -> torch.Tensor:
         """
-        Classifies boxes given by another detector with the detection heads of this one, for the knowledge distillation
-        of the object detection, whose teacher classifies the proposals sampled by its student
-        (DetectionTrainer.forward_pass): every box is pooled from the feature map of the level of its best anchor among
-        the levels of this detector, the level a ground truth box added to the proposals takes
-        (add_ground_truth_proposals), since the levels of the two detectors may differ. The heads of every level, or
-        the head shared by the levels, are run as for the proposals of this detector (predict_level_detections).
+        Gives the detection level of boxes given by another detector, for the knowledge distillation whose teacher
+        predicts the proposals sampled by its student (predict_proposals, and the masks of
+        InstanceSegmenter.predict_proposal_masks): the level of the best anchor of every box among the levels of this
+        detector, the level a ground truth box added to the proposals takes (add_ground_truth_proposals), since the
+        levels of the two detectors may differ.
+
+        Args:
+            proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners in the input pixels of this
+                detector).
+
+        Returns:
+            torch.Tensor: The [K] int64 level number of every box.
+        """
+        if proposals.shape[0] == 0:
+            return torch.zeros(size=(0,), dtype=torch.int64, device=proposals.device)
+
+        # Best anchor overlap of every box in every level, the boxes forming a single padded image of K objects
+        level_anchors = self.get_level_anchors()
+        levels = sorted(level_anchors)
+        boxes = proposals[:, 1:].unsqueeze(dim=0)
+        best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
+            padded_boxes=boxes, anchors=level_anchors[level].to(dtype=boxes.dtype)) for level in levels], dim=-1)[0]
+        level_numbers = torch.tensor(data=levels, dtype=torch.int64, device=proposals.device)
+        return level_numbers[best_level_overlaps.argmax(dim=-1)]
+
+    def predict_proposals(self, feature_maps: Dict[str, torch.Tensor], proposals: torch.Tensor
+                          ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Predicts the classes and box offsets of boxes given by another detector with the detection heads of this one,
+        for the knowledge distillation of the object detection, whose teacher predicts the proposals sampled by its
+        student (DetectionTrainer.compute_distillation_outputs): every box is pooled from the feature map of the level
+        of its best anchor among the levels of this detector (find_proposal_levels). The heads of every level, or the
+        head shared by the levels, are run as for the proposals of this detector (predict_level_detections).
 
         Args:
             feature_maps (Dict[str, torch.Tensor]): The feature maps of the levels of this detector after its neck, the
@@ -824,35 +866,27 @@ class TwoStageDetector(TaskModel):
                 detector).
 
         Returns:
-            torch.Tensor: The [K, number_classes] class logits of the boxes, in their order.
+            Tuple[torch.Tensor, torch.Tensor]: The [K, number_classes] class logits and the [K, number_classes, 4]
+                box offsets [dx, dy, dw, dh] of the boxes, in their order.
         """
-        # Level of the best anchor of every box, the boxes forming a single padded image of K objects (none without box,
-        # every head then running on no box)
-        level_anchors = self.get_level_anchors()
-        levels = sorted(level_anchors)
-        level_numbers = torch.tensor(data=levels, dtype=torch.int64, device=proposals.device)
-        proposal_levels = torch.zeros(size=(0,), dtype=torch.int64, device=proposals.device)
-        if proposals.shape[0] > 0:
-            boxes = proposals[:, 1:].unsqueeze(dim=0)
-            best_level_overlaps = torch.stack(tensors=[compute_best_anchor_overlaps(
-                padded_boxes=boxes, anchors=level_anchors[level].to(dtype=boxes.dtype)) for level in levels],
-                dim=-1)[0]
-            proposal_levels = level_numbers[best_level_overlaps.argmax(dim=-1)]
-
-        # Boxes of every level, in the order of the feature maps, classified by the heads of their level
+        # Boxes of every level, in the order of the feature maps, predicted by the heads of their level (every head
+        # running on no box without any)
+        proposal_levels = self.find_proposal_levels(proposals=proposals)
         level_masks = {level_name: proposal_levels == int(level_name) for level_name in feature_maps}
         level_head_outputs = self.predict_level_detections(
             feature_maps=feature_maps,
             level_proposals={level_name: proposals[level_mask] for level_name, level_mask in level_masks.items()})
 
-        # Logits put back in the order of the boxes, in the type of the heads (bfloat16 under autocast)
-        class_logits = None
+        # Logits and offsets put back in the order of the boxes, in the type of the heads (bfloat16 under autocast)
+        class_logits, box_regressions = None, None
         for level_name, level_mask in level_masks.items():
-            level_logits = level_head_outputs[level_name][0]
+            level_logits, level_regressions, _ = level_head_outputs[level_name]
             if class_logits is None:
                 class_logits = level_logits.new_zeros(size=(proposals.shape[0], level_logits.shape[-1]))
+                box_regressions = level_regressions.new_zeros(size=(proposals.shape[0], level_logits.shape[-1], 4))
             class_logits[level_mask] = level_logits.to(dtype=class_logits.dtype)
-        return class_logits
+            box_regressions[level_mask] = level_regressions.to(dtype=box_regressions.dtype)
+        return class_logits, box_regressions
 
     def forward(self, input_tensor: torch.Tensor, image_windows: Optional[torch.Tensor] = None,
                 ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
@@ -893,13 +927,15 @@ class TwoStageDetector(TaskModel):
 
     def forward_detection_stages(self, input_tensor: torch.Tensor, image_windows: Optional[torch.Tensor] = None,
                                  ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
-                                 ground_truth_labels: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
+                                 ground_truth_labels: Optional[List[torch.Tensor]] = None,
+                                 ignored_bounding_boxes: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
         """
         Runs every stage of the two-stage detector (backbone, neck, region proposals, proposal filter, target
         assignment, detection heads, postprocessing and losses) and returns its output dictionary with the
         intermediate results that the instance segmenter extends with its masks: the feature maps of the levels after
         the neck that the mask heads pool from, the skip outputs of the backbone, and the aggregated detections holding
-        the level and matched ground truth of every sampled proposal.
+        the level and matched ground truth of every sampled proposal. The outputs of the region proposal heads of
+        every level are returned too, for the knowledge distillation comparing the objectness of two detectors.
 
         Args:
             input_tensor (torch.Tensor): The raw input image tensor of shape [Batch, Channels, Height, Width].
@@ -910,11 +946,16 @@ class TwoStageDetector(TaskModel):
                 each of shape [Num_GT, 4].
             ground_truth_labels (Optional[List[torch.Tensor]]): List containing ground truth labels per image, each
                 of shape [Num_GT].
+            ignored_bounding_boxes (Optional[List[torch.Tensor]]): The [I_i, 4] ignored boxes of every image, the
+                uncertain teacher detections of a knowledge distillation, or None for none: the background anchors
+                and proposals inside them are left out of the training samples (ignore_background_targets).
 
         Returns:
             Dict[str, Any]: The 'backbone_output_tensor_dictionary' (feature maps keyed by detection level, after the
                 neck, the backbone blocks themselves without neck), the 'backbone_skip_dictionary' (the skip outputs
                 of the backbone keyed 'skip_<block>', empty for the detector), the
+                'region_proposal_output_tensor_dictionary' (the outputs of the region proposal head of every level,
+                see _forward_region_proposals), the
                 'aggregated_detections_dictionary' (see aggregate_detection_outputs), the 'training_targets'
                 (described below) and the 'model_output_dictionary', a unified dictionary containing, in evaluation
                 mode without ground truth only (the training and validation passes reading the losses alone):
@@ -944,12 +985,17 @@ class TwoStageDetector(TaskModel):
                 'sampled_levels'.
 
         Raises:
-            ValueError: If the image windows are missing in evaluation mode.
+            ValueError: If the image windows are missing in evaluation mode, or if ignored boxes are given without
+                ground truth.
         """
         # The final detections of the evaluation mode are clipped to the windows, which must then be given
         if not self.training and image_windows is None:
             raise ValueError("The detector needs the image_windows of its images in evaluation mode, the [B, 4] window "
                              "of every image in the network input (compute_image_window), to clip its detections.")
+
+        # The ignored boxes only change the training samples, drawn with the ground truth
+        if ignored_bounding_boxes is not None and ground_truth_bounding_boxes is None:
+            raise ValueError("The ignored_bounding_boxes are read with the ground truth boxes only, which are missing.")
 
         # Pass the raw image through the backbone to extract the multiscale feature maps, the skip outputs of the mask
         # heads kept apart from the detection levels
@@ -986,7 +1032,8 @@ class TwoStageDetector(TaskModel):
          detection_matched_ground_truth_indices, detection_valid_mask,
          detection_ground_truth_copies) = self._prepare_detector_inputs(
             filtered_boxes=filtered_boxes, filtered_origins=filtered_origins, valid_proposal_mask=valid_proposal_mask,
-            ground_truth_bounding_boxes=ground_truth_bounding_boxes, ground_truth_labels=ground_truth_labels)
+            ground_truth_bounding_boxes=ground_truth_bounding_boxes, ground_truth_labels=ground_truth_labels,
+            ignored_bounding_boxes=ignored_bounding_boxes)
 
         # Route the formatted proposals to their appropriate detection heads to compute final box scores and regressions
         detection_output_tensor_dictionary = self._forward_detections(
@@ -1041,7 +1088,8 @@ class TwoStageDetector(TaskModel):
             region_proposal_targets = assign_region_proposal_targets(
                 ground_truth_bounding_boxes=ground_truth_bounding_boxes,
                 anchors=aggregated_proposals_dictionary["anchors"],
-                region_proposal_configuration=self.region_proposal_configuration)
+                region_proposal_configuration=self.region_proposal_configuration,
+                ignored_bounding_boxes=ignored_bounding_boxes)
             region_proposal_classification_loss, region_proposal_localisation_loss = compute_region_proposal_losses(
                 aggregated_proposals_dictionary=aggregated_proposals_dictionary,
                 region_proposal_targets=region_proposal_targets)
@@ -1076,6 +1124,7 @@ class TwoStageDetector(TaskModel):
 
         return {"backbone_output_tensor_dictionary": backbone_output_tensor_dictionary,
                 "backbone_skip_dictionary": backbone_skip_dictionary,
+                "region_proposal_output_tensor_dictionary": region_proposal_output_tensor_dictionary,
                 "aggregated_detections_dictionary": aggregated_detections_dictionary,
                 "model_output_dictionary": model_output_dictionary, "training_targets": training_targets}
 

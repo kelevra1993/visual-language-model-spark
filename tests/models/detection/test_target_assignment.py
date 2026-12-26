@@ -4,8 +4,9 @@ foreground, background and ignored anchors of every image (an image without obje
 every object made foreground with both fallback rules, the proposal targets of images with different object counts,
 the number, kind and uniformity of the sampled targets, those of the smallest keys of one draw found without a full
 sort, the ground truth boxes added to the proposals of the detection heads giving a positive proposal per object,
-and the anchor matching of a crowded batch in chunks of objects giving the targets of a single pass, compiled on the
-GPU as eager on the CPU.
+the anchor matching of a crowded batch in chunks of objects giving the targets of a single pass, compiled on the
+GPU as eager on the CPU, and the background anchors and proposals lying inside an ignored box left out of the
+sampled targets.
 """
 
 import functools
@@ -17,9 +18,11 @@ from typing import List, Tuple
 import vision_training.models.detection.target_assignment as target_assignment
 
 from vision_training.models.detection.box_operations import get_intersection_over_union
-from vision_training.models.detection.target_assignment import (add_ground_truth_proposals,
+from vision_training.models.detection.target_assignment import (IGNORED_BOX_AREA_SHARE, IGNORED_TARGET_LABEL,
+                                                                add_ground_truth_proposals,
                                                                 batch_assign_targets_to_anchors,
                                                                 batch_assign_targets_to_proposals,
+                                                                ignore_background_targets,
                                                                 sample_positive_and_negative_training_targets,
                                                                 turn_boxes_to_transformation_targets)
 
@@ -383,3 +386,56 @@ def test_fused_gpu_overlaps_are_the_eager_ones_bit_for_bit() -> None:
     assert all(torch.equal(input=fused_output, other=eager_output)
                for fused_output, eager_output in zip(fused_matching, eager_matching))
     assert torch.equal(input=fused_overlaps, other=eager_overlaps)
+
+
+@pytest.mark.parametrize(argnames="label_dtype", argvalues=[torch.float32, torch.int64])
+def test_background_targets_inside_an_ignored_box_are_left_out(label_dtype: torch.dtype,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verifies that the background anchors (float labels) or proposals (integer labels) with more than
+    IGNORED_BOX_AREA_SHARE of their own area inside an ignored box of their image get IGNORED_TARGET_LABEL and are
+    never sampled, while a foreground one keeps its label, a background one covered for exactly that share or less
+    stays background, an empty one (a proposal clamped to a border of the image) is left out inside an ignored box
+    and kept outside, the ignored boxes of an image leave the other images alone, the labels without any ignored box
+    are returned as they are, and the ignored boxes compared one chunk at a time give the same labels.
+
+    Args:
+        label_dtype (torch.dtype): The type of the labels, float32 for the anchors and int64 for the proposals.
+        monkeypatch (pytest.MonkeyPatch): The pytest fixture restoring the patched chunk size.
+    """
+    assert IGNORED_BOX_AREA_SHARE == 0.5 and IGNORED_TARGET_LABEL == -1
+
+    # Targets of the first image: inside the ignored box, three quarters inside, half inside, a quarter inside,
+    # outside, a small one inside the second ignored box, a foreground one inside the first box, then two empty
+    # ones flat on the top border, inside the first ignored box and outside both
+    boxes = torch.tensor(data=[[10.0, 10.0, 30.0, 30.0], [35.0, 10.0, 55.0, 30.0], [40.0, 10.0, 60.0, 30.0],
+                               [45.0, 10.0, 65.0, 30.0], [70.0, 70.0, 90.0, 90.0], [82.0, 2.0, 86.0, 6.0],
+                               [20.0, 20.0, 40.0, 40.0], [5.0, 0.0, 25.0, 0.0],
+                               [55.0, 0.0, 75.0, 0.0]]).unsqueeze(dim=0).repeat(2, 1, 1)
+    original_labels = [[0, 0, 0, 0, 0, 0, 3, 0, 0], [0, 0, 0, 0, 0, 0, 3, 0, 0]]
+    labels = torch.tensor(data=original_labels, dtype=label_dtype)
+    ignored_boxes = [torch.tensor(data=[[0.0, 0.0, 50.0, 50.0], [80.0, 0.0, 100.0, 10.0]]), torch.zeros(size=(0, 4))]
+    expected_labels = torch.tensor(data=[[-1, -1, 0, 0, 0, -1, 3, -1, 0], original_labels[1]], dtype=label_dtype)
+
+    ignored_labels = ignore_background_targets(labels=labels, boxes=boxes, batched_ignored_boxes=ignored_boxes)
+    assert ignored_labels.dtype == label_dtype and torch.equal(ignored_labels, expected_labels)
+    assert torch.equal(labels, torch.tensor(data=original_labels, dtype=label_dtype))
+
+    # Without any ignored box the labels are returned as they are
+    assert ignore_background_targets(labels=labels, boxes=boxes,
+                                     batched_ignored_boxes=[ignored_boxes[1], ignored_boxes[1]]) is labels
+
+    # One ignored box per chunk gives the same labels
+    monkeypatch.setattr(target=target_assignment, name="MAXIMUM_ANCHOR_OVERLAPS", value=boxes.shape[0] * boxes.shape[1])
+    assert target_assignment.count_objects_per_chunk(batch_size=boxes.shape[0], number_anchors=boxes.shape[1]) == 1
+    assert torch.equal(ignore_background_targets(labels=labels, boxes=boxes, batched_ignored_boxes=ignored_boxes),
+                       expected_labels)
+
+    # The sampling never draws an ignored target: the first image gives its positive and its 4 background targets
+    torch.manual_seed(seed=0)
+    for _ in range(20):
+        sampled_positives, sampled_negatives = sample_positive_and_negative_training_targets(
+            labels=ignored_labels, desired_positives=2, desired_total=6)
+        assert sampled_positives.tolist() == [[False] * 6 + [True, False, False]] * 2
+        assert sampled_negatives[0].tolist() == [False, False, True, True, True, False, False, False, True]
+        assert int(sampled_negatives[1].sum()) == 5

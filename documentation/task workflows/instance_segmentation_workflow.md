@@ -70,6 +70,7 @@ To find your way in the code, the table below maps each role to its file and mai
 | Mask head | `vision_training/models/instance_segmentation/mask_head.py` | `MaskHead`, `count_mask_upsamplings` |
 | Mask targets, pasting and IoU | `vision_training/models/instance_segmentation/mask_operations.py` | `build_mask_targets`, `paste_instance_masks`, `compute_mask_intersection_over_union` |
 | Mask loss | `vision_training/losses/instance_segmentation_losses.py` | `compute_mask_loss` (the four detection losses come from `detection_losses.py`) |
+| Knowledge distillation | `vision_training/trainers/instance_segmentation_trainer.py`, `detection_trainer.py`, `vision_training/models/instance_segmentation/instance_segmenter.py` | `merge_unlabelled_batch`, `label_unlabelled_images`, `compute_distillation_outputs`, `InstanceSegmenter.predict_proposal_masks`; the rest is the DET distillation (`object_detection_workflow.md`, Step 3.9) |
 | Detector | see `object_detection_workflow.md` | anchors, proposals, detection heads, post-processing |
 | Metrics | `vision_training/evaluation/detection/average_precision_report.py`, `mean_average_precision.py` | `summarise_average_precisions` (`overlap_type="masks"` then `"boxes"`), `evaluate_detections`, `gather_class_detections`, `compute_clopper_pearson_intervals` and `build_recall_interval_table` of `vision_training/evaluation/recall_intervals.py` |
 | Configuration checks and run name | `vision_training/configuration_processing/instance_segmentation_checks.py`, `run_name.py` | `check_instance_segmentation_configuration`, `check_mask_head_configuration`, `build_instance_segmentation_sections` (`MRES-MBN-MUTC-M14.3x32-MR28`) |
@@ -108,6 +109,7 @@ Before changing the synthetic configuration, look at the keys below: they change
 | `MaskHead.modules`, `normalization` | residual only; batch | the mask head blocks (`MRES-MBN`) |
 | `MaskHead.inference.mask_threshold` | 0.5 | pasted mask pixels kept for mask IoU, confusion matrix and images; not applied by the export |
 | `Optimization.loss_weights.mask_loss` | 1.0 (1.0 for the four others) | weight in the total loss; losses are tracked unweighted |
+| `Distillation.teacher_experiment_folder`, `mask_weight` | `null`, 0.0 | a trained INS run teaches this one like a DET teacher (`KD`, the `Distillation` keys of `object_detection_workflow.md`); its masks become those of the unlabelled images, and `mask_weight` above 0 distils the masks of the positive proposals (Step 3.9) |
 | `ExperimentConfiguration.evaluation.original_resolution` | False | True scores boxes and masks on the original test images |
 | `Neck`, `RegionProposal`, `Detector`, `DetectionLevels.<level>.anchors` ... | `"none"`, `"joint"`, background min 0.0, `"iou"`, learning rate 2e-4 (DET: `"feature_pyramid"`, `"per_level"`, 0.1, `"distance_iou"` 0.6, 1e-3) | the detector (`object_detection_workflow.md`) |
 | `Detector.inference.score_threshold`, `maximum_detections` | 0.5, 100 | the deployed detections, each with its mask, at this threshold for the classes without a class threshold |
@@ -141,6 +143,7 @@ The tutorial run is the synthetic configuration plus the benchmark detection set
 - **The export returns box-frame probabilities.** `detection_masks` are 28 x 28 inside each box. The client pastes them with `paste_instance_masks()` and applies `MaskHead.inference.mask_threshold` itself. The boxes are already clipped to the window of the image sent with it, and the mask predicted in the clipped box, so the client restores them with `restore_boxes_to_original_image()` and pastes the masks there (Export section of `documentation/reference/tools_reference.md`). Letterbox by the input contract (`preprocessing.json`): BGR, `keep_ratio` to 512, bilinear, padding 0 centred, NCHW, values 0 to 255, and the window of `compute_image_window()`.
 - **Each level trains its own head.** A head learns only from its level's positives; the export runs every head on all detections. `MaskHead.shared: True` gives one head (same `mask_head` and level channels), as `RegionProposal.shared` and `Detector.shared` do for the other heads. In the tutorial run, 238.4 of 250 proposals per image come from block 4 (`proposal_recall.csv`).
 - **Vanished masks drop their object.** An object whose mask vanishes at the network resolution leaves the targets and the evaluation, but stays with `evaluation.original_resolution: True`.
+- **An INS file without the `Distillation` section** stops at the checks with `Missing configuration key 'Distillation.teacher_experiment_folder'.` Files and runs written before 2026-12-26 are converted with `scripts/configuration_processing/convert_fixed_settings.py` ([Fixed Settings](../reference/configuration_reference.md#fixed-settings)).
 - **Instance index maps need non-overlapping RLE.** A polygon, a shared pixel or more than 255 objects stop the loading with a message naming the setting (COCO keeps it off).
 
 ## Table of Contents
@@ -186,6 +189,8 @@ main()                                                     give an instance_segm
     │   └── forward_pass() -> InstanceSegmenter.forward() -> forward_instance_segmentation_stages()
     │       ├── forward_detection_stages()                 the 4 detection losses
     │       └── compute_proposal_mask_loss()               build_mask_targets() + compute_mask_loss()
+    │       with a teacher, instead: forward_distillation_pass() -> label_unlabelled_images() (teacher boxes and
+    │       masks) and compute_distillation_outputs() -> predict_proposal_masks() of the teacher with mask_weight
     ├── backward() / step_optimizer() / save_model() / summaries
     └── run_test_evaluation()                              [STAGE 4]
         ├── predict_batch() -> postprocess_detections() + predict_detection_masks()
@@ -253,6 +258,7 @@ The common checks run first, then `check_instance_segmentation_configuration()`.
 - `check_mask_head_fine_inputs()`: image branch and fusion `[layers, channels]` both positive or `[0, 0]`; skip blocks distinct, from 0 (the normalized image) to the last block; no image branch with mask heads from another run (the branch is not transferred).
 - `check_skip_block_strides()`: the U-Net layout (block b before its pooling at stride 2 ** (b - 1)). Every skip is finer than the finest level (block 5 at most here), mask resolution skips finer than pool size skips, no block in both lists.
 - The booleans `Data.instance_index_maps` and `evaluation.original_resolution`.
+- `check_distillation_configuration()`, last: the rules of DET (`object_detection_workflow.md`, Step 1.5), with `mask_weight` at or above 0.
 
 **Example: output with `MaskHead.upsampling: nearest` and `DetectionLevels.5.mask_head.roi_align_pool_size: 32`**
 ```text
@@ -450,7 +456,7 @@ mask head 7: pool 14, upsamplings 1, upsampled 28, mask 28, spatial scale 0.0156
 ```
 
 ### Step 2.14 — `initialise_pretrained_components()` + `build_optimizer()` + `get_tracked_metrics()`
-Four components can come from another run: `Backbone`, `RegionProposal`, `Detector` and `MaskHead`. Source mask heads must match in every `MaskHead` setting and per-level `mask_head` (`compare_detection_heads()`). With `MaskHead.pretrained.class_layers: False` (default, `MRCL` in the run name) the predictor keeps random weights; with `True` it takes each source class row by order or name (`compare_class_names()`, `object_detection_workflow.md`, Step 2.17). The image branch is not transferred. `get_tracked_metrics()` adds `mask_loss` to the five metrics of DET. The current code also transfers the `Neck`, so the dictionary below ends with `'Neck': None`; the heads need the same neck type and channels in both runs (`object_detection_workflow.md`, Step 2.17).
+Four components can come from another run: `Backbone`, `RegionProposal`, `Detector` and `MaskHead`. Source mask heads must match in every `MaskHead` setting and per-level `mask_head` (`compare_detection_heads()`). With `MaskHead.pretrained.class_layers: False` (default, `MRCL` in the run name) the predictor keeps random weights; with `True` it takes each source class row by order or name (`compare_class_names()`, `object_detection_workflow.md`, Step 2.17). The image branch is not transferred. `get_tracked_metrics()` adds `mask_loss` to the five metrics of DET. A teacher run adds the distillation metrics of DET after it, with `distillation_mask_loss` when `mask_weight` is above 0. The current code also transfers the `Neck`, so the dictionary below ends with `'Neck': None`; the heads need the same neck type and channels in both runs (`object_detection_workflow.md`, Step 2.17).
 
 **Example output**
 ```text
@@ -605,6 +611,12 @@ detection_classification_loss         2.9878      (RPN 0.6610 and 0.7074, regres
 mask_loss                             0.7130
 total                                 5.5602
 ```
+
+Say a teacher run is set (`Distillation.teacher_experiment_folder`): `forward_pass()` runs `forward_distillation_pass()` on `forward_instance_segmentation_stages()` of both models (`object_detection_workflow.md`, Step 3.9). The parts below are those of INS:
+- `merge_unlabelled_batch()`: the images without labels join the training batch without mask, or with an instance index map holding no object.
+- `label_unlabelled_images()`: the confident teacher detections give these images their boxes and their masks. Each mask is pasted inside its box in the input pixels of the run (`paste_instance_masks()`) and cut at the `MaskHead.inference.mask_threshold` of the teacher run. A detection whose mask ends empty keeps its box.
+- `compute_distillation_outputs()`, with `mask_weight` above 0: the teacher predicts the masks of the positive sampled proposals of the images it saw (`InstanceSegmenter.predict_proposal_masks()`), each at the level of its best teacher anchor, resized to the mask resolution of the run.
+- `distillation_mask_loss` then compares, pixel by pixel, the softened probabilities of both models for the class of every proposal (`compute_distillation_loss(output_mode="multi_label")`, a choice of this repository). It weighs `mask_weight` in the total loss, and `mask_loss` keeps its weight.
 
 ### Step 3.10 — `forward_detection_stages()`
 The unchanged detector (`two_stage_detector.py`; `object_detection_workflow.md`, Steps 3.10 to 3.18): backbone, proposals per level, joint proposal selection, target assignment, 128 sampled proposals per image, detection heads and four losses. It also returns what the mask branch needs: the feature maps and the sampled proposals with labels, levels and matched ground truths.

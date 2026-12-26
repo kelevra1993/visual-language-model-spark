@@ -316,7 +316,7 @@ uv run python -m scripts.models.download_pretrained_models
 ```
 
 ### Knowledge Distillation
-Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS) or object detection (DET) training, on its images and on images without labels. A CLS teacher classifies every training image, or the images without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
+Suppose a small model must work nearly as well as a large trained one. The large run, the teacher, can teach it in a classification (CLS), object detection (DET), instance segmentation (INS), sequence classification (M2O), sequence labelling (M2M) or semantic segmentation (SEG) training, on its images and on images without labels. A CLS, M2O, M2M or SEG teacher classifies every training image or sequence (every frame for M2M, every pixel for SEG), or the ones without labels only with `unlabelled_images_only` ([how it learns and the rules](documentation/reference/training_reference.md#knowledge-distillation)):
 
 ```yaml
 Distillation:
@@ -704,9 +704,9 @@ The table gives the headline metric of each task and what it evaluates:
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
 
 ## Implementation Plan
-In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and its comparison with DINO on ImageNet-100 is planned in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised_experiment_plan.md). Its first launch, with DINO, started on 2026-12-25.
+In case you want to follow what comes next: LeJEPA is implemented next to DINO and checked on small CPU runs, and its comparison with DINO on ImageNet-100 is planned in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised_experiment_plan.md). The first launch of each method is scored.
 
-1. Finish stage 0 of the comparison: the first DINO launch is scored and the first LeJEPA launch is running, then come the second launches of both.
+1. Finish stage 0 of the comparison with the second launch of each method.
 2. Tune each method (stage 1), then train the long runs (stage 2).
 3. Compare the linear probe, the transfer to the other tasks and the training time.
 4. Write the LeJEPA chapter of the tutorials from its first run of a real size, and build the videos of the self-supervised series.

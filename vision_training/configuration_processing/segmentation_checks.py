@@ -15,6 +15,7 @@ from vision_training.configuration_processing.configuration_values import (VALID
                                                                            VALID_UPSAMPLINGS,
                                                                            check_boolean_flags, check_positive_integers,
                                                                            get_configuration_value, is_number)
+from vision_training.configuration_processing.distillation_checks import check_distillation_configuration
 from vision_training.data.segmentation.segmentation_dataset import IGNORED_MASK_VALUE
 from vision_training.models.segmentation.segmentation_decoder import compute_skip_block_numbers
 
@@ -223,7 +224,8 @@ def check_segmentation_configuration(experiment_configuration: Dict[str, Any],
                                      model_configuration: Dict[str, Any]) -> List[str]:
     """
     Runs every check specific to the semantic segmentation task: its data settings, without the sequence settings nor
-    the augmentation types moving the image only, its decoder, its losses and its evaluation settings.
+    the augmentation types moving the image only, its decoder, its losses, its evaluation settings and its knowledge
+    distillation.
 
     Args:
         experiment_configuration (Dict[str, Any]): The processed experiment configuration.
@@ -239,4 +241,5 @@ def check_segmentation_configuration(experiment_configuration: Dict[str, Any],
     errors += check_segmentation_decoder_configuration(model_configuration=model_configuration)
     errors += check_segmentation_loss_configuration(model_configuration=model_configuration)
     errors += check_segmentation_evaluation_configuration(experiment_configuration=experiment_configuration)
+    errors += check_distillation_configuration(model_configuration=model_configuration, task="semantic_segmentation")
     return errors
