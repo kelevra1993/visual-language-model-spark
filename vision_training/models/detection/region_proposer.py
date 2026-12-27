@@ -6,9 +6,7 @@ best proposals with non-maximum suppression and pads them to a fixed number, wit
 inference. Both are built by the TwoStageDetector. The
 selection of the best proposals of every image (select_best_proposals), over all the levels at once or level by level
 ('RegionProposal.proposal_selection'), handles the whole batch at once and is shared with the deployed
-InferenceDetector, so that training and deployment filter the proposals identically. The objectness scores of a level
-are also read as a map of one logit per position (get_objectness_maps), which the knowledge distillation of the
-detection trainer compares between a student and its teacher.
+InferenceDetector, so that training and deployment filter the proposals identically.
 """
 
 import torch
@@ -173,26 +171,6 @@ def select_best_proposals(proposal_scores: torch.Tensor, proposal_boxes: torch.T
     selected_boxes = torch.gather(input=top_boxes, dim=1, index=selected_indices.unsqueeze(dim=-1).expand(-1, -1, 4))
     selected_levels = torch.gather(input=top_levels, dim=1, index=selected_indices)
     return selected_boxes, selected_scores, selected_levels, selected_scores >= 0.0
-
-
-def get_objectness_maps(proposal_scores: torch.Tensor, feature_map_height: int,
-                        feature_map_width: int) -> torch.Tensor:
-    """
-    Turns the objectness logits of the anchors of one detection level into a map of one logit per position, its
-    highest over the anchors of the position: whether the region proposal head sees an object there, whatever the
-    anchor. The knowledge distillation of the detection trainer compares these maps between a student and its teacher
-    (compute_objectness_distillation_loss), whose anchors may differ in number and in shape.
-
-    Args:
-        proposal_scores (torch.Tensor): The [B, H*W*A] objectness logits of a level, in the order of the positions
-            then of the anchors of a position (RegionProposal.forward).
-        feature_map_height (int): The height H of the feature map of the level.
-        feature_map_width (int): The width W of the feature map of the level.
-
-    Returns:
-        torch.Tensor: The [B, H, W] objectness logits of the positions.
-    """
-    return proposal_scores.unflatten(dim=1, sizes=(feature_map_height, feature_map_width, -1)).amax(dim=-1)
 
 
 class RegionProposal(nn.Module):

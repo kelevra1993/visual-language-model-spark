@@ -359,7 +359,7 @@ class InstanceSegmenter(TwoStageDetector):
         the knowledge distillation of the instance segmentation, whose teacher predicts the masks of the positive
         proposals sampled by its student (InstanceSegmentationTrainer.compute_distillation_outputs): every box is
         pooled from the feature map of the level of its best anchor among the levels of this segmenter
-        (find_proposal_levels), as the detection heads read it (predict_proposals), and the mask heads are run as
+        (find_proposal_levels), as the detection heads read it (classify_proposals), and the mask heads are run as
         for the proposals of this segmenter (predict_box_mask_logits).
 
         Args:

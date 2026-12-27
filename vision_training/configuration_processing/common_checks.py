@@ -61,11 +61,15 @@ FIXED_MOMENTUM_COMPONENTS = {"Backbone.normalization.batch_normalization_momentu
 # files written before their removal, with their display name
 REMOVED_SELF_SUPERVISED_METHODS = {"simclr": "SimCLR", "barlow_twins": "Barlow Twins"}
 
+# Weights of the box, feature map and region proposal distillation losses of the 'Distillation' section of the object
+# detection and of the instance segmentation, removed with their losses
+REMOVED_DISTILLATION_WEIGHTS = ["box_weight", "feature_weight", "proposal_weight"]
+
 # Settings and sections removed from the configuration files, refused with what replaced them so that the settings of
 # a file written before are never silently ignored, as (replacement, tasks still holding the setting): the random views
 # of the self-supervised task, now drawn by the types of 'Data.data_augmentation', its SimCLR and Barlow Twins methods,
 # its grouped batches, the view losses of the image classifier, the settings that always took the same value, now fixed
-# in the code, and the renamed settings
+# in the code, the distillation losses of the detection tasks that improved no student, and the renamed settings
 REMOVED_SETTINGS = {
     "Data.view_augmentation": ("the self-supervised task draws its views with the types of "
                                "'Data.data_augmentation', whose strengths are hard-coded "
@@ -126,6 +130,12 @@ REMOVED_SETTINGS = {
     "MaskHead.mask_scoring": ("the masks are ranked by the class scores of their detections, the mask IoU heads of "
                               "Mask Scoring R-CNN having been removed with stage 8 of the instance segmentation "
                               "benchmark, dropped before its launch", []),
+    **{f"Distillation.{weight_name}": ("the box, feature map and region proposal distillation losses of the object "
+                                       "detection and of the instance segmentation were removed, none having improved "
+                                       "a student and the last one slowing its training (documentation/reference/"
+                                       "training_reference.md), the teacher keeping the class probabilities of the "
+                                       "sampled proposals and its boxes on the unlabelled images", [])
+       for weight_name in REMOVED_DISTILLATION_WEIGHTS},
     "Data.data_augmentation.independent_frames": ("only the sequence tasks draw the photometric augmentation types "
                                                   "frame by frame, the other tasks having no frames", SEQUENCE_TASKS),
     "Data.data_augmentation.shuffle_frames": ("only the sequence tasks shuffle the frames of their samples, the other "
