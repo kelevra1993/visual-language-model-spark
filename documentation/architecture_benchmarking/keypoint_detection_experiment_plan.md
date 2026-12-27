@@ -17,6 +17,7 @@
   - [Stage 0b: Grouping Thresholds (evaluation only)](#stage-0b-grouping-thresholds-evaluation-only)
   - [Stage 1: Learning Rate](#stage-1-learning-rate)
   - [Stage 2: Heatmap Sigma](#stage-2-heatmap-sigma)
+  - [Stage 3: Tag Loss Weights](#stage-3-tag-loss-weights)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -175,6 +176,34 @@ The other Test_EMA scores of the pairs at 10,000 show where the sigma acts, on t
 
 ![Keypoint detection, stage 2: Heatmap Sigma](figures/keypoint_detection/stage_2_heatmap_sigma.png)
 
+### Stage 3: Tag Loss Weights
+
+Since the large objects score the lowest and depend most on the tags to be grouped, both tag loss weights were raised from 0.1 to 0.5. The reference pair is that of the 1.5 cells kept by stage 2. The stage ended on 2026-12-27 at 11:46:
+
+| `tag_pull_weight`, `tag_push_weight` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 0.1 | Trained weights |
+|---|---|---|---|---|---|
+| 0.1 | `run_7`, `run_8` | 92.19 %, 92.23 % | 92.21 % | | 91.10 % |
+| **0.5** (kept) | `run_11`, `run_12` | 95.20 %, 94.98 % | **95.09 %** | +2.88 points | 93.65 % |
+
+The other Test_EMA scores of the pairs at 10,000 show that the gain grows with the size of the objects:
+
+| Test_EMA score | 0.1 | 0.5 | Gap |
+|---|---|---|---|
+| mAP@0.75 | 91.91 % | 95.68 % | +3.77 points |
+| mAP@0.95 | 80.59 % | 84.79 % | +4.20 points |
+| mAP@[0.5:0.95], objects under 1/16 of the image side | 92.12 % | 92.82 % | +0.70 points |
+| mAP@[0.5:0.95], objects from 1/16 to 1/8 | 96.47 % | 98.09 % | +1.62 points |
+| mAP@[0.5:0.95], objects from 1/8 to 1/4 | 94.12 % | 96.64 % | +2.52 points |
+| mAP@[0.5:0.95], objects from 1/4 to 1/2 | 89.14 % | 93.01 % | +3.87 points |
+| mAP@[0.5:0.95], objects of half the image side and above | 77.28 % | 84.27 % | +6.99 points |
+| Mean keypoint error | 2.65 pixels | 1.37 pixels | -1.28 pixels |
+
+- **0.5 wins:** its gap is 13 times the 0.22 points between its two launches, and its pair is ahead at every evaluation.
+- **The heatmaps do not suffer:** over the last 500 iterations the heatmap training loss is almost the same for both pairs (0.350 and 0.351), while the push loss before its weight falls by about half (0.093 to 0.048): the tags of different objects are better separated.
+- **Not tested:** a weight above 0.5. The best value is the highest one tried, so 1.0 may still gain.
+
+![Keypoint detection, stage 3: Tag Loss Weights](figures/keypoint_detection/stage_3_tag_loss_weights.png)
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -191,8 +220,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_8` | 2, sigma 1.5 B | `run-8.yaml` | 2026-12-24 14:09 | Finished at 21:34 |
 | `run_9` | 2, sigma 3 A | `run-9.yaml` | 2026-12-24 21:35 | Finished on 2026-12-25 at 05:00 |
 | `run_10` | 2, sigma 3 B | `run-10.yaml` | 2026-12-25 05:00 | Finished at 11:36 |
-| `run_11` | 3, tag weights 0.5 A | `run-11.yaml` (the settings of `run-7.yaml` with both tag weights at 0.5) | 2026-12-27 00:08 | Trained at the same time as `run_12`, by the user's choice, one other training sharing the GPU; 68 GiB of memory available beside it |
-| `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; 46 GiB available with both training |
+| `run_11` | 3, tag weights 0.5 A | `run-11.yaml` (the settings of `run-7.yaml` with both tag weights at 0.5) | 2026-12-27 00:08 | Trained at the same time as `run_12`, by the user's choice, one other training sharing the GPU; 68 GiB of memory available beside it; finished at 11:30, after 11 h 22 min |
+| `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; at least 28.5 GiB stayed available through their first evaluations; finished at 11:46 |
 
 ## Not Planned
 
