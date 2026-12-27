@@ -31,7 +31,7 @@ from vision_training.models.detection.box_operations import get_intersection_ove
 from vision_training.models.instance_segmentation.instance_segmenter import InstanceSegmenter
 from vision_training.models.instance_segmentation.mask_operations import (compute_mask_intersection_over_union,
                                                                           paste_instance_masks)
-from vision_training.trainers.detection_trainer import DETECTION_DISTILLATION_LOSSES, DetectionTrainer
+from vision_training.trainers.detection_trainer import DetectionTrainer
 from vision_training.utilities.visualization import (build_mask_target_strip, convert_image_to_array,
                                                      overlay_instance_masks)
 
@@ -61,10 +61,9 @@ class InstanceSegmentationTrainer(DetectionTrainer):
     LOAD_INSTANCE_MASKS = True
 
     # The distillation runs the stages of the instance segmenter on the student and on its teacher, and adds the
-    # distillation of the masks of the positive proposals to the optional losses of the detection
+    # distillation of the masks of the positive proposals when its weight is above 0
     STAGES_METHOD_NAME = "forward_instance_segmentation_stages"
     OPTIONAL_DISTILLATION_LOSSES = {
-        **DETECTION_DISTILLATION_LOSSES,
         "distillation_mask_loss": ("mask_weight", "Distillation Mask Loss", "mask distillation")}
 
     # The class thresholds, the confusion matrix and the error images match the detections to the objects by their
@@ -273,8 +272,7 @@ class InstanceSegmentationTrainer(DetectionTrainer):
             instance_masks[image_index] = (pasted_masks >= self.teacher_model.mask_threshold).to(dtype=torch.uint8)
         return {**ground_truth, "ground_truth_masks": instance_masks}, teacher_boxes_per_image
 
-    def compute_distillation_outputs(self, batch: Dict[str, Any], detection_stages: Dict[str, Any],
-                                     teacher_stages: Dict[str, Any], distilled_mask: Optional[torch.Tensor],
+    def compute_distillation_outputs(self, detection_stages: Dict[str, Any], teacher_stages: Dict[str, Any],
                                      teacher_positions: torch.Tensor, teacher_scale: float) -> Dict[str, torch.Tensor]:
         """
         Compares the instance segmenter with its teacher like the detection trainer
@@ -286,12 +284,9 @@ class InstanceSegmentationTrainer(DetectionTrainer):
         resolution are resized to the one of the run.
 
         Args:
-            batch (Dict[str, Any]): The prepared batch.
             detection_stages (Dict[str, Any]): The stages of the instance segmenter on every image of the batch
                 (InstanceSegmenter.forward_instance_segmentation_stages).
             teacher_stages (Dict[str, Any]): The stages of the teacher on the images it saw.
-            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher saw, or None for
-                every image (select_distilled_images).
             teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
                 saw, -1 for the others.
             teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
@@ -301,8 +296,8 @@ class InstanceSegmentationTrainer(DetectionTrainer):
                 'distillation_mask_loss' when its weight is above 0.
         """
         distillation_outputs = super().compute_distillation_outputs(
-            batch=batch, detection_stages=detection_stages, teacher_stages=teacher_stages,
-            distilled_mask=distilled_mask, teacher_positions=teacher_positions, teacher_scale=teacher_scale)
+            detection_stages=detection_stages, teacher_stages=teacher_stages, teacher_positions=teacher_positions,
+            teacher_scale=teacher_scale)
         if self.distillation_configuration["mask_weight"] == 0:
             return distillation_outputs
 

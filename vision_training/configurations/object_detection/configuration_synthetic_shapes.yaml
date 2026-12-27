@@ -141,15 +141,6 @@ Distillation:
   # Weight a of the distillation loss of the sampled proposals, within [0, 1], the detection classification
   # loss weighing 1 - a (0: the unlabelled images only, with the teacher boxes).
   weight: 0.5
-  # Weight of the box distillation, 0 or more (0: none; needs unlabelled_images_only False): a foreground proposal
-  # of a labelled image also pays its squared offset error when the teacher regresses it better.
-  box_weight: 0.0
-  # Weight of the feature distillation, 0 or more (0: none): the feature maps of every level learn where those of
-  # the teacher are active (attention transfer), whatever their channels.
-  feature_weight: 0.0
-  # Weight of the region proposal distillation, 0 or more (0: none): the objectness of every position learns the
-  # one of the teacher, softened by the temperature.
-  proposal_weight: 0.0
   # Folder of images without labels (subfolders searched, other files ignored), added to every training batch and
   # labelled by the teacher, null for none.
   unlabelled_data_folder: null

@@ -12,11 +12,10 @@ its original image in predictions.jsonl, so that other metrics can be computed l
 'view_training_targets' diagnosis mode shows the anchors, proposals and sampled regions
 of interest the losses are computed on for every training image, then exits. With a teacher run ('Distillation'), the
 teacher classifies the proposals sampled by the detector, whose softened probabilities it learns, and its detections
-become the boxes of the images without labels, the uncertain ones being ignored when a lower score is set; the box
-offsets, the feature maps and the objectness of the region proposals of the teacher are distilled too when their
-weight is above 0, and the agreement with the teacher and its number of boxes per image are tracked. Registered for
-the object detection task in the task registry, and extended by the instance segmentation trainer, whose teacher also
-gives the masks of the images without labels and teaches the masks of the positive proposals.
+become the boxes of the images without labels, the uncertain ones being ignored when a lower score is set; the
+agreement with the teacher and its number of boxes per image are tracked. Registered for the object detection task in
+the task registry, and extended by the instance segmentation trainer, whose teacher also gives the masks of the images
+without labels and teaches the masks of the positive proposals.
 """
 
 import csv
@@ -59,11 +58,8 @@ from vision_training.evaluation.detection.region_recall import (
 from vision_training.evaluation.evaluation_report import write_class_metrics_file
 from vision_training.evaluation.report_formatting import (CONFUSION_MATRIX_NOTE_TITLE, build_table_renderables,
                                                          format_report_value, print_report)
-from vision_training.losses.distillation_losses import (compute_attention_transfer_loss,
-                                                        compute_bounded_regression_loss, compute_distillation_loss,
-                                                        compute_objectness_distillation_loss)
+from vision_training.losses.distillation_losses import compute_distillation_loss
 from vision_training.models.detection.box_operations import get_intersection_over_union
-from vision_training.models.detection.region_proposer import get_objectness_maps
 from vision_training.models.detection.two_stage_detector import TwoStageDetector
 from vision_training.trainers.coco_split_trainer import CocoSplitTrainer
 from vision_training.trainers.metric_tracking import MetricTracker
@@ -163,15 +159,6 @@ def select_evenly_spread(indices: torch.Tensor, count: int) -> torch.Tensor:
     return indices[torch.linspace(start=0, end=indices.shape[0] - 1, steps=count).round().long()]
 
 
-# Distillation losses a teacher run adds to the one of the sampled proposals when their weight is above 0: the output
-# key of every loss, with the setting of the 'Distillation' section holding its weight, its display name and its name
-# in the experiment information
-DETECTION_DISTILLATION_LOSSES = {
-    "distillation_box_loss": ("box_weight", "Distillation Box Loss", "box distillation"),
-    "distillation_feature_loss": ("feature_weight", "Distillation Feature Loss", "feature distillation"),
-    "distillation_proposal_loss": ("proposal_weight", "Distillation Proposal Loss", "region proposal distillation")}
-
-
 class DetectionTrainer(CocoSplitTrainer):
     """
     Trainer of the object detection task: the two-stage detector trained on COCO-format datasets, with its four
@@ -184,10 +171,13 @@ class DetectionTrainer(CocoSplitTrainer):
     # Whether the loaders give the binary mask of every object, for the instance segmentation subclass
     LOAD_INSTANCE_MASKS = False
 
-    # Method of the model running its stages, which the distillation runs on the student and on its teacher, and the
-    # distillation losses added when their weight is above 0, the instance segmentation subclass adding its masks
+    # Method of the model running its stages, which the distillation runs on the student and on its teacher
     STAGES_METHOD_NAME = "forward_detection_stages"
-    OPTIONAL_DISTILLATION_LOSSES = DETECTION_DISTILLATION_LOSSES
+
+    # Distillation losses a subclass adds to the one of the sampled proposals when their weight is above 0 (the masks
+    # of the instance segmentation): the output key of every loss, with the setting of the 'Distillation' section
+    # holding its weight, its display name and its name in the experiment information
+    OPTIONAL_DISTILLATION_LOSSES: Dict[str, Tuple[str, str, str]] = {}
 
     # Whether the task reads 'evaluation.save_predictions' and writes the predictions file of its evaluations: the
     # object detection only, the instance segmentation subclass having no such setting
@@ -606,10 +596,9 @@ class DetectionTrainer(CocoSplitTrainer):
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
         Lists the total loss and the four losses of the detector, tracked on every training and validation batch. With
-        a teacher run, it adds the distillation loss of the sampled proposals, the distillation losses of the boxes,
-        of the feature maps and of the region proposals whose weight is above 0 (OPTIONAL_DISTILLATION_LOSSES), the
-        agreement of the detector with its teacher on the class of the sampled proposals, and the number of teacher
-        boxes per image.
+        a teacher run, it adds the distillation loss of the sampled proposals, the distillation losses of a subclass
+        whose weight is above 0 (OPTIONAL_DISTILLATION_LOSSES), the agreement of the detector with its teacher on the
+        class of the sampled proposals, and the number of teacher boxes per image.
 
         Returns:
             Dict[str, str]: The display name of every tracked loss and batch metric.
@@ -645,8 +634,7 @@ class DetectionTrainer(CocoSplitTrainer):
         of the region proposal and detection heads, and the mask loss of the instance segmentation, which inherits it.
         With a teacher run, the distillation loss of the sampled proposals weighs 'Distillation.weight' (a) and the
         detection classification loss its own weight times 1 - a, the other losses keeping theirs, and the
-        distillation losses of the boxes, feature maps and region proposals weigh their own setting
-        (OPTIONAL_DISTILLATION_LOSSES).
+        distillation losses of a subclass weigh their own setting (OPTIONAL_DISTILLATION_LOSSES).
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output of the model.
@@ -677,9 +665,8 @@ class DetectionTrainer(CocoSplitTrainer):
         """
         Prints the distillation settings of the run in its experiment information
         (BaseTrainer.print_distillation_settings), then those of the detection alone: the weights of the distillation
-        losses of the boxes, feature maps and region proposals (and of the masks of the instance segmentation) when
-        one is above 0, and, with a folder of images without labels, the teacher scores from which a detection
-        becomes one of their boxes or an ignored box.
+        losses of a subclass (the masks of the instance segmentation) when one is above 0, and, with a folder of
+        images without labels, the teacher scores from which a detection becomes one of their boxes or an ignored box.
         """
         super().print_distillation_settings()
         if not self.distills:
@@ -840,8 +827,8 @@ class DetectionTrainer(CocoSplitTrainer):
             image_windows=batch["image_windows"], **ground_truth)
         model_outputs = detection_stages["model_output_dictionary"]
         model_outputs.update(self.compute_distillation_outputs(
-            batch=batch, detection_stages=detection_stages, teacher_stages=teacher_stages,
-            distilled_mask=distilled_mask, teacher_positions=teacher_positions, teacher_scale=teacher_scale))
+            detection_stages=detection_stages, teacher_stages=teacher_stages, teacher_positions=teacher_positions,
+            teacher_scale=teacher_scale))
         model_outputs["teacher_boxes_per_image"] = teacher_boxes_per_image
         return model_outputs
 
@@ -933,38 +920,27 @@ class DetectionTrainer(CocoSplitTrainer):
         return ({"ground_truth_bounding_boxes": bounding_boxes, "ground_truth_labels": labels,
                  "ignored_bounding_boxes": ignored_bounding_boxes}, teacher_boxes_per_image)
 
-    def compute_distillation_outputs(self, batch: Dict[str, Any], detection_stages: Dict[str, Any],
-                                     teacher_stages: Dict[str, Any], distilled_mask: Optional[torch.Tensor],
+    def compute_distillation_outputs(self, detection_stages: Dict[str, Any], teacher_stages: Dict[str, Any],
                                      teacher_positions: torch.Tensor, teacher_scale: float) -> Dict[str, torch.Tensor]:
         """
         Compares the detector with its teacher on the images the teacher saw, once the detector has sampled its
-        proposals (forward_distillation_pass). The teacher predicts the sampled proposals of these images on its own
-        feature maps (TwoStageDetector.predict_proposals), and the distillation loss compares the softened class
-        probabilities of the two detectors on every one of them, background included. Three more losses are added
-        when their weight is above 0: the bounded regression of the foreground proposals of the labelled images,
-        whose boxes are ground truth ('Distillation.box_weight', compute_bounded_regression_loss), the attention
-        transfer between the feature maps of the two detectors ('feature_weight', compute_attention_transfer_loss)
-        and the distillation of the objectness maps of their region proposal networks ('proposal_weight',
-        compute_objectness_distillation_loss).
+        proposals (forward_distillation_pass). The teacher classifies the sampled proposals of these images on its own
+        feature maps (TwoStageDetector.classify_proposals), and the distillation loss compares the softened class
+        probabilities of the two detectors on every one of them, background included.
 
         Args:
-            batch (Dict[str, Any]): The prepared batch.
             detection_stages (Dict[str, Any]): The stages of the detector on every image of the batch
                 (TwoStageDetector.forward_detection_stages).
             teacher_stages (Dict[str, Any]): The stages of the teacher on the images it saw.
-            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher saw, or None for
-                every image (select_distilled_images).
             teacher_positions (torch.Tensor): The [B] place of every image of the batch among the images the teacher
                 saw, -1 for the others.
             teacher_scale (float): The ratio of the input size of the teacher to the one of the run.
 
         Returns:
-            Dict[str, torch.Tensor]: The 'distillation_loss', the 'distillation_box_loss',
-                'distillation_feature_loss' and 'distillation_proposal_loss' whose weight is above 0, the [N, K]
-                'teacher_class_logits' and 'distilled_class_logits' of the two detectors on the N compared proposals
+            Dict[str, torch.Tensor]: The 'distillation_loss' and the [N, K] 'teacher_class_logits' and
+                'distilled_class_logits' of the two detectors on the N compared proposals
                 (compute_teacher_agreement).
         """
-        distillation_configuration = self.distillation_configuration
         sampled_detections = detection_stages["aggregated_detections_dictionary"]
 
         # Sampled proposals of the images the teacher saw, placed among its images and in its input pixels
@@ -976,85 +952,13 @@ class DetectionTrainer(CocoSplitTrainer):
             teacher_proposals = torch.cat(tensors=[
                 proposal_positions[distilled_proposals].to(dtype=sampled_proposals.dtype).unsqueeze(dim=1),
                 sampled_proposals[distilled_proposals, 1:] * teacher_scale], dim=1)
-            teacher_class_logits, teacher_box_regressions = self.teacher_model.predict_proposals(
+            teacher_class_logits = self.teacher_model.classify_proposals(
                 feature_maps=teacher_stages["backbone_output_tensor_dictionary"], proposals=teacher_proposals)
         distilled_class_logits = sampled_detections["classification_scores"][distilled_proposals]
-        distillation_outputs = {
-            "teacher_class_logits": teacher_class_logits, "distilled_class_logits": distilled_class_logits,
-            "distillation_loss": compute_distillation_loss(
-                student_logits=distilled_class_logits, teacher_logits=teacher_class_logits,
-                temperature=distillation_configuration["temperature"], output_mode="multi_class")}
-
-        # Box distillation on the foreground proposals of the labelled images, whose boxes are ground truth: the
-        # offsets of both detectors for the class of the box, the teacher rows being those of the proposals it saw
-        if distillation_configuration["box_weight"] > 0:
-            sampled_labels = sampled_detections["sliced_labels"]
-            is_foreground = (sampled_labels > 0) & distilled_proposals
-            if "labelled_mask" in batch:
-                is_foreground = is_foreground & batch["labelled_mask"][proposal_images]
-            foreground_rows = torch.where(is_foreground)[0]
-            foreground_classes = sampled_labels[foreground_rows]
-            teacher_rows = (torch.cumsum(input=distilled_proposals.to(dtype=torch.int64), dim=0) - 1)[foreground_rows]
-            distillation_outputs["distillation_box_loss"] = compute_bounded_regression_loss(
-                student_offsets=sampled_detections["box_regressions"][foreground_rows, foreground_classes],
-                teacher_offsets=teacher_box_regressions[teacher_rows, foreground_classes],
-                target_offsets=sampled_detections["sliced_regression_targets"][foreground_rows])
-
-        # Feature distillation between the feature maps of the two detectors on the images the teacher saw
-        if distillation_configuration["feature_weight"] > 0:
-            distillation_outputs["distillation_feature_loss"] = compute_attention_transfer_loss(
-                student_feature_maps=self.select_distilled_maps(
-                    level_maps=detection_stages["backbone_output_tensor_dictionary"], distilled_mask=distilled_mask),
-                teacher_feature_maps=teacher_stages["backbone_output_tensor_dictionary"])
-
-        # Region proposal distillation between the objectness maps of the two detectors on the same images
-        if distillation_configuration["proposal_weight"] > 0:
-            distillation_outputs["distillation_proposal_loss"] = compute_objectness_distillation_loss(
-                student_objectness_maps=self.select_distilled_maps(
-                    level_maps=self.gather_objectness_maps(detection_stages=detection_stages),
-                    distilled_mask=distilled_mask),
-                teacher_objectness_maps=self.gather_objectness_maps(detection_stages=teacher_stages),
-                temperature=distillation_configuration["temperature"])
-        return distillation_outputs
-
-    @staticmethod
-    def select_distilled_maps(level_maps: Dict[str, torch.Tensor],
-                              distilled_mask: Optional[torch.Tensor]) -> Dict[str, torch.Tensor]:
-        """
-        Keeps, in the maps of every level of the detector, those of the images its teacher saw, for the distillation
-        losses comparing the maps of the two detectors (compute_distillation_outputs).
-
-        Args:
-            level_maps (Dict[str, torch.Tensor]): The [B, ...] maps of every image of the batch, keyed by level.
-            distilled_mask (Optional[torch.Tensor]): The [B] boolean mask of the images the teacher saw, or None for
-                every image.
-
-        Returns:
-            Dict[str, torch.Tensor]: The maps of these images, the same tensors for every image.
-        """
-        if distilled_mask is None:
-            return level_maps
-        return {level_name: level_map[distilled_mask] for level_name, level_map in level_maps.items()}
-
-    @staticmethod
-    def gather_objectness_maps(detection_stages: Dict[str, Any]) -> Dict[str, torch.Tensor]:
-        """
-        Gives the objectness map of every level of a detector from the outputs of its region proposal heads, for the
-        region proposal distillation (compute_distillation_outputs): one logit per position of the feature map of
-        the level, the highest of its anchors (get_objectness_maps).
-
-        Args:
-            detection_stages (Dict[str, Any]): The stages of the detector or of its teacher
-                (TwoStageDetector.forward_detection_stages).
-
-        Returns:
-            Dict[str, torch.Tensor]: The [B, H, W] objectness logits of every level, keyed by level.
-        """
-        feature_maps = detection_stages["backbone_output_tensor_dictionary"]
-        return {level_name: get_objectness_maps(proposal_scores=level_outputs["classification_scores"],
-                                                feature_map_height=feature_maps[level_name].shape[-2],
-                                                feature_map_width=feature_maps[level_name].shape[-1])
-                for level_name, level_outputs in detection_stages["region_proposal_output_tensor_dictionary"].items()}
+        return {"teacher_class_logits": teacher_class_logits, "distilled_class_logits": distilled_class_logits,
+                "distillation_loss": compute_distillation_loss(
+                    student_logits=distilled_class_logits, teacher_logits=teacher_class_logits,
+                    temperature=self.distillation_configuration["temperature"], output_mode="multi_class")}
 
     def compute_batch_metrics(self, batch: Dict[str, Any], model_outputs: Dict[str, Any]) -> Dict[str, torch.Tensor]:
         """

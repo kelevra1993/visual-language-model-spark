@@ -7,7 +7,9 @@ of the region proposal network of the detection tasks, then the gradient clippin
 detection tasks, then the 'mask_scoring' section of the mask heads of the instance segmentation, off, then the
 'convnext' and 'drop_path_rate' settings of the 'modules' of the 'Backbone' section, without ConvNeXt blocks, then
 the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the self-supervised task, methods no longer
-trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random), and adds the
+trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random, then the
+'box_weight', 'feature_weight' and 'proposal_weight' settings of the 'Distillation' section of the object detection
+and of the instance segmentation, 0, their distillation losses no longer being trained), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification, the
 object detection, the instance segmentation, the sequence classification, the sequence labelling and the semantic
@@ -28,9 +30,8 @@ the 'pretrained' block of the 'Neck' section of the detection tasks, a neck star
 'save_predictions' setting of the 'evaluation' of the object detection, off; the 'size_report' setting of the
 'evaluation' of the detection tasks and of the keypoint detection, off, a setting of the report only; the
 'unlabelled_images_only' setting of the 'Distillation' section of the classification and of the object detection,
-False, the teacher on every image; the 'box_weight', 'feature_weight' and 'proposal_weight' of the 'Distillation'
-section of the object detection, 0, without these distillation losses, and its
-'pseudo_label_ignore_score_threshold', null, no teacher detection ignored; the 'residual_projections' setting of the
+False, the teacher on every image; the 'pseudo_label_ignore_score_threshold' of the 'Distillation' section of the
+object detection, null, no teacher detection ignored; the 'residual_projections' setting of the
 'modules' of the 'Backbone' section of every task, False, the shortcuts without projection; the
 'weight_initialization' setting of the 'Optimization' section of every task, "pytorch", the
 PyTorch default starting weights; the 'attention_starting_block' setting of the 'modules' of the 'Backbone' section of
@@ -48,7 +49,8 @@ conversion changing anything else than the removed, added and renamed settings a
 script. A file holding another value than the fixed one is listed with the values its runs change to, except for the
 settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of the region
 proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt blocks,
-grouped batches) and for the values of REMOVED_VALUES, values of a kept setting the code no longer trains (the
+grouped batches, a box, feature or region proposal distillation loss) and for the values of REMOVED_VALUES, values of
+a kept setting the code no longer trains (the
 SimCLR and Barlow Twins methods of 'ProjectionHead.method'): such a file is reported and left as it is, its runs
 staying as records. A file whose backbone would change (inception modules starting at another block) is refused, the
 code no longer building its layers. Run as a script with the run roots and the configuration folders searched given as
@@ -66,6 +68,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from vision_training.configuration_processing.common_checks import (FIXED_MOMENTUM_COMPONENTS,
+                                                                    REMOVED_DISTILLATION_WEIGHTS,
                                                                     REMOVED_SELF_SUPERVISED_METHODS, REMOVED_SETTINGS)
 from vision_training.configuration_processing.configuration_checker import TASK_CONFIGURATION_CHECKS
 from vision_training.configuration_processing.configuration_keys import CLASSIFICATION_LIKE_TASKS
@@ -91,7 +94,8 @@ FIXED_SETTINGS = ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfigu
                   "RegionProposal.anchor_centres", "MaskHead.mask_scoring", "Backbone.modules.convnext",
                   "Backbone.modules.drop_path_rate",
                   *(f"ProjectionHead.{method_name}" for method_name in REMOVED_SELF_SUPERVISED_METHODS),
-                  "Data.grouped_batches"]
+                  "Data.grouped_batches",
+                  *(f"Distillation.{weight_name}" for weight_name in REMOVED_DISTILLATION_WEIGHTS)]
 
 # Value the code always uses for every fixed setting, by the path of the setting in a file: a file holding another
 # value changes the behaviour of its runs once converted. The localisation loss beta is compared as the files write it,
@@ -109,7 +113,8 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
                 "Detector.localisation_loss_beta": "1/9", "RegionProposal.box_loss": "smooth_l1",
                 "Optimization.gradient_clipping_norm": None, "RegionProposal.anchor_centres": "cell_corners",
                 "MaskHead.mask_scoring.activated": False, "Backbone.modules.convnext": False,
-                "Backbone.modules.drop_path_rate": 0.0, "Data.grouped_batches.activated": False}
+                "Backbone.modules.drop_path_rate": 0.0, "Data.grouped_batches.activated": False,
+                **{f"Distillation.{weight_name}": 0.0 for weight_name in REMOVED_DISTILLATION_WEIGHTS}}
 
 # Fixed settings whose other values trained otherwise than the code now can, with the reason: a file holding another
 # value than the one of FIXED_VALUES is not converted, its runs staying as records (their numbers kept in the results
@@ -125,7 +130,11 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                         "Backbone.modules.convnext": "the ConvNeXt blocks of the backbone were removed, its layers "
                                                      "no longer being built",
                         "Data.grouped_batches.activated": "the grouped batches of the self-supervised task were "
-                                                          "removed, its batches always being random"}
+                                                          "removed, its batches always being random",
+                        **{f"Distillation.{weight_name}": "the box, feature map and region proposal distillation "
+                                                          "losses were removed, a teacher teaching its class "
+                                                          "probabilities and its boxes on the unlabelled images only"
+                           for weight_name in REMOVED_DISTILLATION_WEIGHTS}}
 
 # Values of settings the files keep that the code no longer trains, as (values, reason): a file holding one of them
 # is not converted either, its runs staying as records
@@ -251,10 +260,9 @@ PROJECTION_HEAD_LEJEPA_LINES = [
     '  number_local_views: {number_local_views}',
     '  local_view_size: {local_view_size}']
 
-# Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight, the
-# weights of its box, feature and region proposal distillation, added on 2026-12-26 and off in the runs written before
-# them, and the teacher scores of the boxes of its unlabelled images, the lower score of the ignored detections being
-# added on 2026-12-26 too, none being ignored before it
+# Lines of the 'Distillation' section of the object detection, its description, then its distillation loss weight and
+# the teacher scores of the boxes of its unlabelled images, the lower score of the ignored detections being added on
+# 2026-12-26, none being ignored before it
 DISTILLATION_DETECTION_DESCRIPTION_LINES = [
     '# Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened',
     '# probabilities it learns, and labels the boxes of the unlabelled images when a folder of them is given.']
@@ -262,18 +270,6 @@ DISTILLATION_DETECTION_WEIGHT_LINES = [
     '# Weight a of the distillation loss of the sampled proposals, within [0, 1], the detection classification',
     '# loss weighing 1 - a (0: the unlabelled images only, with the teacher boxes).',
     'weight: 0.5']
-DISTILLATION_DETECTION_BOX_WEIGHT_LINES = [
-    '# Weight of the box distillation, 0 or more (0: none; needs unlabelled_images_only False): a foreground proposal',
-    '# of a labelled image also pays its squared offset error when the teacher regresses it better.',
-    'box_weight: 0.0']
-DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES = [
-    '# Weight of the feature distillation, 0 or more (0: none): the feature maps of every level learn where those of',
-    '# the teacher are active (attention transfer), whatever their channels.',
-    'feature_weight: 0.0']
-DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES = [
-    '# Weight of the region proposal distillation, 0 or more (0: none): the objectness of every position learns the',
-    '# one of the teacher, softened by the temperature.',
-    'proposal_weight: 0.0']
 DISTILLATION_DETECTION_SCORE_LINES = [
     '# Teacher score from which a detection of an unlabelled image becomes one of its boxes, within (0, 1].',
     'pseudo_label_score_threshold: 0.7']
@@ -283,7 +279,7 @@ DISTILLATION_DETECTION_IGNORE_SCORE_LINES = [
     'pseudo_label_ignore_score_threshold: null']
 
 # Lines of the 'Distillation' section of the instance segmentation, those of the object detection with its own
-# description and the weight of its mask distillation, placed after the weights of the other distillation losses
+# description and the weight of its mask distillation, placed after the weight of the distillation loss
 DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES = [
     '# Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened',
     '# probabilities it learns, and gives the boxes and masks of the unlabelled images when a folder is given.']
@@ -355,18 +351,15 @@ DISTILLATION_SECTION_TEXTS = {
     "object_detection": "\n".join(
         DISTILLATION_DETECTION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
-            DISTILLATION_DETECTION_BOX_WEIGHT_LINES + DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES +
-            DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES + DISTILLATION_UNLABELLED_LINES +
-            ['unlabelled_batch_size: 4'] + DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES +
-            DISTILLATION_DETECTION_SCORE_LINES + DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
-    "instance_segmentation": "\n".join(
-        DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES + ['Distillation:'] + [
-            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
-            DISTILLATION_DETECTION_BOX_WEIGHT_LINES + DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES +
-            DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES + DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES +
             DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 4'] +
             DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES + DISTILLATION_DETECTION_SCORE_LINES +
             DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
+    "instance_segmentation": "\n".join(
+        DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES + ['Distillation:'] + [
+            f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
+            DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES + DISTILLATION_UNLABELLED_LINES +
+            ['unlabelled_batch_size: 4'] + DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES +
+            DISTILLATION_DETECTION_SCORE_LINES + DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
     "sequence_classification": "\n".join(
         DISTILLATION_SEQUENCE_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_SEQUENCE_CLASSIFICATION_WEIGHT_LINES +
@@ -582,13 +575,6 @@ ADDED_SETTINGS = {"Detector.box_loss": {"tasks": ["object_detection", "instance_
                   "Distillation.unlabelled_images_only": {
                       "tasks": ["classification", "object_detection"], "after": "Distillation.unlabelled_batch_size",
                       "lines": DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES},
-                  "Distillation.box_weight": {"tasks": ["object_detection"], "after": "Distillation.weight",
-                                              "lines": DISTILLATION_DETECTION_BOX_WEIGHT_LINES},
-                  "Distillation.feature_weight": {"tasks": ["object_detection"], "after": "Distillation.box_weight",
-                                                  "lines": DISTILLATION_DETECTION_FEATURE_WEIGHT_LINES},
-                  "Distillation.proposal_weight": {"tasks": ["object_detection"],
-                                                   "after": "Distillation.feature_weight",
-                                                   "lines": DISTILLATION_DETECTION_PROPOSAL_WEIGHT_LINES},
                   "Distillation.pseudo_label_ignore_score_threshold": {
                       "tasks": ["object_detection"], "after": "Distillation.pseudo_label_score_threshold",
                       "lines": DISTILLATION_DETECTION_IGNORE_SCORE_LINES},
@@ -662,8 +648,10 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # '_before_distillation_of_more_tasks' for the 'Distillation' section of the sequence classification, of the
 # sequence labelling and of the semantic segmentation added on 2026-12-26, and for the settings added the same day to
 # the one of the object detection (its box, feature and region proposal distillation weights, its ignored teacher
-# detections and its teacher on the unlabelled images only)
-DEFAULT_BACKUP_SUFFIX = "_before_distillation_of_more_tasks"
+# detections and its teacher on the unlabelled images only), then '_before_distillation_losses_removal' for the
+# removal of the box, feature and region proposal distillation weights of the object detection and of the instance
+# segmentation on 2026-12-27
+DEFAULT_BACKUP_SUFFIX = "_before_distillation_losses_removal"
 
 
 def get_indentation(line: str) -> int:

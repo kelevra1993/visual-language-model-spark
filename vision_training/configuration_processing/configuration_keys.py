@@ -13,8 +13,7 @@ import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.configuration_processing.common_checks import PRETRAINED_CLASS_LAYER_KEYS, SEQUENCE_TASKS
-from vision_training.configuration_processing.distillation_checks import (DETECTION_DISTILLATION_WEIGHT_KEYS,
-                                                                          DISTILLATION_TASKS,
+from vision_training.configuration_processing.distillation_checks import (DISTILLATION_TASKS,
                                                                           MASK_DISTILLATION_TASKS,
                                                                           MASK_DISTILLATION_WEIGHT_KEY,
                                                                           PSEUDO_LABEL_TASKS)
@@ -118,13 +117,13 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
         "activated", "weight", "hidden_layer"]},
 
     # Knowledge distillation from a teacher run of the tasks holding the section, the scores of the boxes of the
-    # unlabelled images and the weights of the box, feature and region proposal distillation being settings of the
-    # object detection and of the instance segmentation, the weight of the mask distillation of the latter only
+    # unlabelled images being settings of the object detection and of the instance segmentation, the weight of the
+    # mask distillation of the latter only
     **{f"Distillation.{key_name}": DISTILLATION_TASKS for key_name in [
         "teacher_experiment_folder", "teacher_iteration", "teacher_averaged_weights", "temperature", "weight",
         "unlabelled_data_folder", "unlabelled_batch_size", "unlabelled_images_only"]},
     **{f"Distillation.{key_name}": PSEUDO_LABEL_TASKS for key_name in [
-        "pseudo_label_score_threshold", "pseudo_label_ignore_score_threshold", *DETECTION_DISTILLATION_WEIGHT_KEYS]},
+        "pseudo_label_score_threshold", "pseudo_label_ignore_score_threshold"]},
     f"Distillation.{MASK_DISTILLATION_WEIGHT_KEY}": MASK_DISTILLATION_TASKS,
 
     # Detection levels keyed by their backbone block numbers, the neck, the region proposal and detection heads

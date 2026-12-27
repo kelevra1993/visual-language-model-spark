@@ -10,9 +10,9 @@ image of its training batches, or of its unlabelled images only with 'Distillati
 sequence classifier those of its sequences, of other lengths than the labelled ones, the sequence labeller those of
 their real frames, the segmenter those of every pixel of its images, the logits of the teacher being brought back
 to its size, and the detector those of its sampled proposals, the teacher boxes of the unlabelled images
-becoming their ground truth and its uncertain detections their ignored boxes, with the box, feature and region
-proposal distillation losses, the teacher kept on the images without labels, the tracked agreement and teacher boxes
-per image, and a detector holding the weights of its teacher matching it. The instance segmenter learns like the
+becoming their ground truth and its uncertain detections their ignored boxes, with the teacher kept on the images
+without labels, the tracked agreement and teacher boxes per image, and a detector holding the weights of its teacher
+matching it. The instance segmenter learns like the
 detector, the masks of the teacher detections becoming those of its unlabelled images and the masks of its positive
 proposals being compared with those of its teacher, which match them when it holds its weights. A teacher of another
 task, other classes or another way of resizing the images, a folder without run, a run written before the
@@ -731,7 +731,7 @@ def test_detection_student_learns_from_its_teacher(tmp_path: Path) -> None:
     validation_records = [record for record in iteration_records if not record["training"]]
     assert len(training_records) == 3 and validation_records
     for record in iteration_records:
-        assert not any(loss_key in record["outputs"] for loss_key in DetectionTrainer.OPTIONAL_DISTILLATION_LOSSES)
+        assert [key for key in record["outputs"] if key.startswith("distillation_")] == ["distillation_loss"]
         assert 0.0 <= record["metrics"]["teacher_agreement"] <= 1.0
         assert record["total_loss"] == pytest.approx(expected=sum(
             loss_weights[loss_key] * float(loss_value) for loss_key, loss_value in record["outputs"].items()
@@ -746,17 +746,14 @@ def test_detection_student_learns_from_its_teacher(tmp_path: Path) -> None:
                for key, value in trainer.teacher_model.state_dict().items())
 
 
-def test_detection_student_learns_boxes_features_and_proposals_from_its_teacher(tmp_path: Path,
-                                                                                capsys: pytest.CaptureFixture) -> None:
+def test_detection_teacher_ignores_its_uncertain_detections(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """
-    Verifies the other distillation settings of a detector, all turned on with a teacher at twice its image size: the
-    box, feature and region proposal distillation losses are tracked, weighted by 'Distillation.box_weight',
-    'feature_weight' and 'proposal_weight' in the total loss and finite on every training and validation batch, the
-    feature loss staying within its bounds. With 'Distillation.pseudo_label_ignore_score_threshold', the teacher
-    returns its detections from that score: those at or above the pseudo-label score become the boxes of the images
-    without labels, the others their ignored boxes, the labelled images getting none, and the tracked number of
-    teacher boxes per image is the number of boxes given. The experiment information gives the weights and the two
-    scores, and the teacher keeps its weights.
+    Verifies 'Distillation.pseudo_label_ignore_score_threshold' of a detector, with a teacher at twice its image size:
+    the teacher returns its detections from that score, those at or above the pseudo-label score become the boxes of
+    the images without labels, the others their ignored boxes, the labelled images getting none, and the tracked
+    number of teacher boxes per image is the number of boxes given. The distillation loss of the sampled proposals is
+    the only loss the teacher adds, weighted in the total loss on every training and validation batch, the experiment
+    information gives the two scores, and the teacher keeps its weights.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -770,28 +767,24 @@ def test_detection_student_learns_boxes_features_and_proposals_from_its_teacher(
                                              image_size=DETECTION_TEACHER_IMAGE_SIZE)
     teacher_scale = DETECTION_TEACHER_IMAGE_SIZE / test_detection_trainer.SMOKE_IMAGE_SIZE
 
-    # Student with every distillation loss, and a low ignore score so that the barely trained teacher gives boxes
+    # Student with a low ignore score, so that the barely trained teacher gives boxes
     capsys.readouterr()
     trainer = build_detection_student(
         temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=3,
         image_size=test_detection_trainer.SMOKE_IMAGE_SIZE,
-        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25, "box_weight": 0.5,
-                               "feature_weight": 2.0, "proposal_weight": 0.75,
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25,
                                "unlabelled_data_folder": str(dataset_folder / "validation"),
                                "unlabelled_batch_size": UNLABELLED_BATCH_SIZE, "pseudo_label_score_threshold": 0.7,
                                "pseudo_label_ignore_score_threshold": 0.01})
     console_output = capsys.readouterr().out
-    assert "Other Loss Weights      : box distillation 0.5, feature distillation 2, region proposal distillation 0.75" \
-        in console_output
+    assert "Other Loss Weights" not in console_output
     assert "Teacher Box Scores      : boxes from 0.7, ignored from 0.01" in console_output
     assert "Distilled Images        : every image" in console_output
     assert trainer.run_name.endswith("_KD") and trainer.teacher_model.detection_score_threshold == 0.01
     loss_weights = trainer.get_loss_weights()
-    assert (loss_weights["distillation_box_loss"], loss_weights["distillation_feature_loss"],
-            loss_weights["distillation_proposal_loss"]) == (0.5, 2.0, 0.75)
+    assert loss_weights["distillation_loss"] == 0.25 and DetectionTrainer.OPTIONAL_DISTILLATION_LOSSES == {}
     tracked_metrics = trainer.get_tracked_metrics()
-    assert list(tracked_metrics)[5:] == ["distillation_loss", "distillation_box_loss", "distillation_feature_loss",
-                                         "distillation_proposal_loss", "teacher_agreement", "teacher_boxes_per_image"]
+    assert list(tracked_metrics)[5:] == ["distillation_loss", "teacher_agreement", "teacher_boxes_per_image"]
     assert all(display_name.endswith(" Loss") for loss_key, display_name in tracked_metrics.items()
                if loss_key.endswith("_loss"))
     teacher_state = read_state_dictionary(model=trainer.teacher_model)
@@ -814,16 +807,14 @@ def test_detection_student_learns_boxes_features_and_proposals_from_its_teacher(
     assert sum(record["training"] for record in iteration_records) == 3
     assert not all(record["training"] for record in iteration_records)
 
-    # Every batch: the three losses in the total loss, finite, the attention distance within its bounds
+    # Every batch: the distillation loss in the total loss, finite, the only loss the teacher adds
     batch_size = trainer.experiment_configuration["batch_size"]
     number_boxes, number_ignored_boxes = 0, 0
     for student_record, teacher_record, iteration_record in zip(student_records, teacher_records, iteration_records):
         outputs, metrics = iteration_record["outputs"], iteration_record["metrics"]
-        for loss_key in DetectionTrainer.OPTIONAL_DISTILLATION_LOSSES:
-            assert bool(torch.isfinite(input=outputs[loss_key])) and float(outputs[loss_key]) >= 0.0
-            assert metrics[loss_key] == pytest.approx(expected=float(outputs[loss_key]))
-        assert 0.0 < float(outputs["distillation_feature_loss"]) <= 2.0
-        assert float(outputs["distillation_proposal_loss"]) > 0.0
+        assert [loss_key for loss_key in outputs if loss_key.startswith("distillation_")] == ["distillation_loss"]
+        assert bool(torch.isfinite(input=outputs["distillation_loss"]))
+        assert metrics["distillation_loss"] == pytest.approx(expected=float(outputs["distillation_loss"]))
         assert iteration_record["total_loss"] == pytest.approx(expected=sum(
             loss_weights[loss_key] * float(loss_value) for loss_key, loss_value in outputs.items()
             if loss_key.endswith("_loss")), rel=1e-4)
@@ -867,8 +858,8 @@ def test_detection_teacher_sees_the_images_without_labels_only(tmp_path: Path, c
     Verifies 'Distillation.unlabelled_images_only' of a detector: its run name ends with the 'KD-U' section, the
     teacher runs on the images without labels of every training batch only, at its own size, and gives them their
     boxes, the distillation loss compares the two detectors on the proposals sampled in these images only, the
-    labelled images learning from their ground truth alone, and the feature and region proposal losses are computed
-    on the same images. The teacher sees every image of the validation batches, which hold none without labels.
+    labelled images learning from their ground truth alone. The teacher sees every image of the validation batches,
+    which hold none without labels.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -886,13 +877,11 @@ def test_detection_teacher_sees_the_images_without_labels_only(tmp_path: Path, c
         temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=2,
         image_size=test_detection_trainer.SMOKE_IMAGE_SIZE,
         distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25,
-                               "feature_weight": 1.0, "proposal_weight": 0.5,
                                "unlabelled_data_folder": str(dataset_folder / "validation"),
                                "unlabelled_batch_size": UNLABELLED_BATCH_SIZE, "unlabelled_images_only": True,
                                "pseudo_label_score_threshold": 0.01})
     assert "Distilled Images        : images without labels only" in capsys.readouterr().out
     assert trainer.run_name.endswith("_KD-U")
-    assert "distillation_box_loss" not in trainer.get_tracked_metrics()
 
     student_records, teacher_records, iteration_records = [], [], []
     with patch.object(target=trainer.model, attribute="forward_detection_stages",
@@ -914,9 +903,7 @@ def test_detection_teacher_sees_the_images_without_labels_only(tmp_path: Path, c
     batch_size = trainer.experiment_configuration["batch_size"]
     for student_record, teacher_record, iteration_record in zip(student_records, teacher_records, iteration_records):
         outputs = iteration_record["outputs"]
-        assert "distillation_box_loss" not in outputs
-        assert all(bool(torch.isfinite(input=outputs[loss_key])) for loss_key in [
-            "distillation_loss", "distillation_feature_loss", "distillation_proposal_loss"])
+        assert bool(torch.isfinite(input=outputs["distillation_loss"]))
         proposal_images = student_record["proposal_images"]
         teacher_boxes, confident_boxes, _ = select_teacher_boxes(
             detections=teacher_record["detections"], teacher_scale=teacher_scale, pseudo_label_score=0.01)
@@ -947,9 +934,9 @@ def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) 
     """
     Verifies the comparison of a detector with its teacher on a detector that is its teacher: with the weights of the
     teacher, its input size and the evaluation mode of a validation batch, the two detectors compute the same feature
-    maps and objectness maps, so that the feature and region proposal distillation losses are 0, and the teacher gives
-    the ground truth boxes added to the sampled proposals, which both detectors read at the level of their best
-    anchor, the class logits of the student: the proposals, the images and the levels are paired as they should.
+    maps, and the teacher gives the ground truth boxes added to the sampled proposals, which both detectors read at
+    the level of their best anchor, the class logits of the student: the proposals, the images and the levels are
+    paired as they should.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -963,8 +950,7 @@ def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) 
     trainer = build_detection_student(
         temporary_directory=tmp_path, dataset_folder=dataset_folder, number_iterations=1,
         image_size=test_detection_trainer.SMOKE_IMAGE_SIZE,
-        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25, "box_weight": 0.5,
-                               "feature_weight": 1.0, "proposal_weight": 0.5})
+        distillation_settings={"teacher_experiment_folder": str(teacher_folder), "weight": 0.25})
     trainer.model.load_state_dict(state_dict=trainer.teacher_model.state_dict())
     trainer.model.eval()
 
@@ -978,8 +964,6 @@ def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) 
         record_model_iteration(batch=next(iter(trainer.validation_dataloader)), apply_augmentation=False,
                                iteration_function=trainer.run_model_iteration, records=iteration_records)
     outputs, metrics = iteration_records[0]["outputs"], iteration_records[0]["metrics"]
-    assert float(outputs["distillation_feature_loss"]) == pytest.approx(expected=0.0, abs=1e-6)
-    assert float(outputs["distillation_proposal_loss"]) == pytest.approx(expected=0.0, abs=1e-6)
 
     # Ground truth copies among the sampled proposals: same logits from both detectors, so the same classes
     ground_truth_copies = student_records[0]["ground_truth_copies"]

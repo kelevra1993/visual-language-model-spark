@@ -706,16 +706,16 @@ def test_teacher_run_adds_the_distillation_section() -> None:
                           model_configuration=model_configuration) == \
         f"{CLASSIFICATION_REFERENCE_RUN_NAME}_ADAMW-WD1e-4_{DISTILLATION_TOKEN}_v1"
 
-    # The object detection, the scores of its teacher boxes and its other distillation weights giving no token
-    # either, then with its teacher on the images without labels only
+    # The object detection, the scores of its teacher boxes giving no token either, then with its teacher on the
+    # images without labels only
     experiment_configuration, model_configuration = get_reference_configurations()
     model_configuration["Distillation"] = {
         **distillation_settings, "teacher_experiment_folder": "/runs/teacher", "unlabelled_batch_size": 4,
         "unlabelled_images_only": False, "pseudo_label_score_threshold": 0.9,
-        "pseudo_label_ignore_score_threshold": 0.3, "box_weight": 0.5, "feature_weight": 1.0, "proposal_weight": 0.5}
+        "pseudo_label_ignore_score_threshold": 0.3}
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == f"{REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
-    model_configuration["Distillation"].update({"unlabelled_data_folder": "/data/parcels", "box_weight": 0.0,
+    model_configuration["Distillation"].update({"unlabelled_data_folder": "/data/parcels",
                                                 "unlabelled_images_only": True})
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == \
@@ -726,8 +726,7 @@ def test_teacher_run_adds_the_distillation_section() -> None:
     experiment_configuration, model_configuration = get_instance_segmentation_reference_configurations()
     model_configuration["Distillation"] = {
         **distillation_settings, "unlabelled_batch_size": 4, "unlabelled_images_only": False,
-        "pseudo_label_score_threshold": 0.7, "pseudo_label_ignore_score_threshold": None, "box_weight": 0.0,
-        "feature_weight": 0.0, "proposal_weight": 0.0, "mask_weight": 0.0}
+        "pseudo_label_score_threshold": 0.7, "pseudo_label_ignore_score_threshold": None, "mask_weight": 0.0}
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME
     model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "mask_weight": 1.0})
