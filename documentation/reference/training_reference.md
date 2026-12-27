@@ -24,6 +24,7 @@ To find your way in this reference, the sections are:
   - [Teacher On Every Image](#teacher-on-every-image)
   - [Mask Distillation And Ignored Boxes](#mask-distillation-and-ignored-boxes)
   - [Detection Students With And Without Teacher](#detection-students-with-and-without-teacher)
+  - [Instance Segmentation Students With And Without Teacher](#instance-segmentation-students-with-and-without-teacher)
 
 ## Launching A Run
 Before anything starts, the launch checks the configuration and applies fixed loader and memory settings.
@@ -472,7 +473,7 @@ The five runs train the same small student (SE-ResNet, 14 MB exported) for 20,00
 ### Mask Distillation And Ignored Boxes
 Should the class probabilities not be enough for an INS student, `mask_weight` adds a loss on its masks, off at 0:
 - The teacher predicts the masks of the positive sampled proposals of the student. For the class of every proposal, the student learns the softened mask probabilities of the teacher pixel by pixel, the teacher masks being resized to its mask resolution.
-- This comparison is a choice of this repository, and no run has measured it yet.
+- This comparison is a choice of this repository. On the measured runs it gained nothing ([Instance Segmentation Students With And Without Teacher](#instance-segmentation-students-with-and-without-teacher)).
 
 In case the teacher is unsure of an object of an unlabelled image, `pseudo_label_ignore_score_threshold` keeps it from being trained as background:
 - The teacher detections from this score up to `pseudo_label_score_threshold` become ignored boxes.
@@ -512,3 +513,24 @@ In case you think of adding another distillation loss to a detector, three were 
 - The two together: 54.66 %, and 57.15 % with the unlabelled images.
 - The distillation of the objectness of the region proposals, a choice of this repository, slowed the student in proportion to its weight: 41.61 % at 3,000 iterations with a weight of 1.0 and 45.13 % with 0.1, against 48.50 % to 50.65 % without it. At 4,000 iterations it gained nothing (52.83 % and 51.98 %).
 - The three together ended at 49.38 %, the level of the run without teacher.
+
+### Instance Segmentation Students With And Without Teacher
+Suppose an INS student is to be distilled: **leave `mask_weight` at 0**. The class probabilities of the teacher gained 8 to 13 points of mask mAP@0.5 over a run without teacher, and the mask loss added nothing to them.
+
+The runs train the student of the section above with a mask head (756,727 parameters, 256 pixel images) for 4,000 iterations on batches of 32 synthetic shape images of 35 classes, tested every 1,000 iterations. The teacher is a larger instance segmenter at 512 pixels (88.09 % mask mAP@0.5 on the same test images), with T = 2 and `weight` 0.5. Results on 5,000 test images holding 27,448 objects:
+
+| Student | Mask mAP@0.5 at 2,000 | Mask mAP@0.5 at 3,000 | Mask mAP@0.5 at 4,000 | Mask mAP@[0.5:0.95] at 4,000 | Box mAP@0.5 at 4,000 |
+|---|---|---|---|---|---|
+| No teacher | 23.30 % | 36.83 % | 46.05 % | 25.54 % | 48.30 % |
+| **Class probabilities, run 1** | 33.03 % | 49.76 % | **58.62 %** | 34.22 % | 61.12 % |
+| **Class probabilities, run 2** | 29.10 % | 41.44 % | **53.93 %** | 30.50 % | 56.37 % |
+| Class probabilities and masks, `mask_weight` 1.0, run 1 | 29.13 % | 44.98 % | 50.66 % | 29.63 % | 52.60 % |
+| Class probabilities and masks, `mask_weight` 1.0, run 2 | 31.30 % | 43.59 % | 54.15 % | 30.98 % | 56.48 % |
+| Class probabilities and masks, `mask_weight` 0.25 | 29.97 % | 48.44 % | 56.66 % | 33.00 % | 59.08 % |
+
+- Two runs of one setting differ by 4.7 points of mask mAP@0.5 at 4,000 iterations, and 3.5 points with the mask loss. A smaller gap ranks nothing.
+- With `mask_weight` 1.0 the students end 3.9 points under the class probabilities alone, on the means of the two runs (52.40 % against 56.28 %). That is inside the gap between two runs. With 0.25 the run ends between the two class runs.
+- The masks follow the boxes: the mask mAP@0.5 is 95 % to 96 % of the box mAP@0.5 in every run, with or without the mask loss.
+- The mask loss costs no speed: 48.2 images per second against 48.3 for two runs trained side by side.
+- The students were still improving at 4,000 iterations. Not measured: the mask loss on a full training, or with images without labels.
+- Each setting was run once or twice (December 2026).
