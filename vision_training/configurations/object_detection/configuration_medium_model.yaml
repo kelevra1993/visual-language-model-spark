@@ -21,11 +21,11 @@ ExperimentConfiguration:
   # Images per forward/backward pass, the same for Small, Medium and Large.
   batch_size: 16
   # Metric logging interval, in iterations.
-  information_dump: 1000
+  information_dump: 2500
   # Checkpoint and test evaluation interval, in iterations.
-  weight_saving_iterations: 5000
+  weight_saving_iterations: 100000
   # Interval (iterations) of extra checkpoints without test evaluation, below weight_saving_iterations, 0 for none.
-  intermediate_weight_saving_iterations: 0
+  intermediate_weight_saving_iterations: 5000
   # Total training iterations: 1e10 trains under the constant learning rate until the run is stopped.
   number_iterations: 1e10
   # Validation interval in iterations: 0 never, 1 every iteration, N every Nth.

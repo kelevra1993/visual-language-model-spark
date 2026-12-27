@@ -106,4 +106,4 @@ To find problems on cheap runs first, S goes through every stage before M and L 
 3. Final table per size: accuracy, box and mask mAP, speed per export format, memory and parameters.
 
 ### Open Questions
-In case you pick up the plan, one choice is still open: the number of iterations of each stage and size. The classification and Open Images detection files train with a constant learning rate until stopped (`number_iterations: 1e10`).
+In case you pick up the plan, one choice is still open: the number of iterations of each stage and size. The classification files and the M and L files of the Open Images detection train with a constant learning rate until stopped (`number_iterations: 1e10`). The S file of the detection stops at 200,000 iterations.
