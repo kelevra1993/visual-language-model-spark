@@ -32,7 +32,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
-| `Distillation` | CLS, DET, INS, M2O, M2M, SEG (`pseudo_label_score_threshold`, `pseudo_label_ignore_score_threshold`: DET and INS; `mask_weight`: INS) |
+| `Distillation` | CLS, DET, INS, M2O, M2M, SEG (`pseudo_label_score_threshold`, `pseudo_label_ignore_score_threshold`: DET and INS) |
 | `TemporalModel`, `Data.sequence_settings`, `Data.data_augmentation.independent_frames` and `shuffle_frames` | M2O, M2M, CMP, SEL |
 | `Fusion` | CMP |
 | `SegmentationDecoder`, `SegmentationLoss`, `Data.tiling`, `evaluation.save_predicted_masks`, `evaluation.boundary_tolerance` | SEG |
@@ -99,8 +99,7 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS, M2O, M2M and SEG with a teacher.
 - `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
 - `unlabelled_images_only`: True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images, or these sequences for M2O and M2M. Keep False: the teacher on every image gave the best results for CLS ([measured](training_reference.md#teacher-on-every-image)).
-- `mask_weight` (INS): a number at or above 0.
-- DET and INS with a teacher and no `unlabelled_data_folder`: `weight` or, for INS, `mask_weight` must be above 0.
+- DET and INS with a teacher and no `unlabelled_data_folder`: `weight` must be above 0.
 - `pseudo_label_score_threshold` (DET, INS): within ]0, 1]. `pseudo_label_ignore_score_threshold` (DET, INS): null, or above 0 and below `pseudo_label_score_threshold`.
 
 **KPT**
@@ -128,7 +127,7 @@ Should a file still hold one of these removed settings, it is refused before any
 | `MaskHead.mask_scoring` | Masks are ranked by the class scores of their detections. |
 | `Data.data_augmentation.independent_frames`, `shuffle_frames` | Kept in M2O, M2M, CMP and SEL only. |
 
-`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SimCLR and Barlow Twins are removed, and `ProjectionHead.method` takes `dino` or `lejepa` only. `Data.grouped_batches` went with SimCLR: SSL batches are always random. `Distillation.box_weight`, `feature_weight` and `proposal_weight` of DET and INS are refused too: none of the three losses improved a student ([training reference](training_reference.md#detection-students-with-and-without-teacher)), and the converter leaves a file holding one of them above 0 as it is.
+`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SimCLR and Barlow Twins are removed, and `ProjectionHead.method` takes `dino` or `lejepa` only. `Data.grouped_batches` went with SimCLR: SSL batches are always random. `Distillation.box_weight`, `feature_weight` and `proposal_weight` of DET and INS, and `mask_weight` of INS, are refused too: none of the four losses improved a student ([DET runs](training_reference.md#detection-students-with-and-without-teacher), [INS runs](training_reference.md#instance-segmentation-students-with-and-without-teacher)), and the converter leaves a file holding one of them above 0 as it is.
 
 If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS, DET, INS, M2O, M2M and SEG files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.

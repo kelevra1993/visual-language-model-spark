@@ -5,9 +5,7 @@ only the one-hot labels (Hinton et al., 2015, "Distilling the Knowledge in a Neu
 The classification trainer compares the logits of the images, the sequence classification trainer those of the
 sequences, the sequence labelling trainer those of their real frames, the segmentation trainer those of the pixels,
 the detection trainer the logits of the proposals sampled by the student, which the teacher classifies on its own
-feature maps (TwoStageDetector.classify_proposals).
-The instance segmentation trainer adds the distillation of the masks of the positive proposals
-('Distillation.mask_weight'), every pixel of a mask being one decision of compute_distillation_loss.
+feature maps (TwoStageDetector.classify_proposals), as the instance segmentation trainer does.
 """
 
 import torch
@@ -24,8 +22,7 @@ def compute_distillation_loss(student_logits: torch.Tensor, teacher_logits: torc
     truth loss whatever the temperature. A softmax over the classes for one class per sample ("multi_class", the
     images or the sequences of the classifiers and the proposals of the detector with their background class), an
     independent sigmoid per class for several classes per sample ("multi_label", the divergence of every class
-    averaged, the classes being the pixels of a mask for the mask distillation of the instance segmentation).
-    Computed in float32, the forward passes running in bfloat16, and 0 when the student gives the teacher
+    averaged). Computed in float32, the forward passes running in bfloat16, and 0 when the student gives the teacher
     probabilities.
 
     Args:

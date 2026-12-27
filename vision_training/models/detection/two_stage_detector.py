@@ -826,10 +826,9 @@ class TwoStageDetector(TaskModel):
     def find_proposal_levels(self, proposals: torch.Tensor) -> torch.Tensor:
         """
         Gives the detection level of boxes given by another detector, for the knowledge distillation whose teacher
-        classifies the proposals sampled by its student (classify_proposals, and predicts their masks,
-        InstanceSegmenter.predict_proposal_masks): the level of the best anchor of every box among the levels of this
-        detector, the level a ground truth box added to the proposals takes (add_ground_truth_proposals), since the
-        levels of the two detectors may differ.
+        classifies the proposals sampled by its student (classify_proposals): the level of the best anchor of every
+        box among the levels of this detector, the level a ground truth box added to the proposals takes
+        (add_ground_truth_proposals), since the levels of the two detectors may differ.
 
         Args:
             proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners in the input pixels of this

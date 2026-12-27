@@ -721,15 +721,14 @@ def test_teacher_run_adds_the_distillation_section() -> None:
                           model_configuration=model_configuration) == \
         f"{REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
 
-    # The instance segmentation, without teacher, with one, its mask distillation weight giving no token either,
-    # then with its teacher on the images without labels only
+    # The instance segmentation, without teacher, with one, then with its teacher on the images without labels only
     experiment_configuration, model_configuration = get_instance_segmentation_reference_configurations()
     model_configuration["Distillation"] = {
         **distillation_settings, "unlabelled_batch_size": 4, "unlabelled_images_only": False,
-        "pseudo_label_score_threshold": 0.7, "pseudo_label_ignore_score_threshold": None, "mask_weight": 0.0}
+        "pseudo_label_score_threshold": 0.7, "pseudo_label_ignore_score_threshold": None}
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME
-    model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "mask_weight": 1.0})
+    model_configuration["Distillation"]["teacher_experiment_folder"] = "/runs/teacher"
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == \
         f"{INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"

@@ -4,8 +4,9 @@ before the fixed settings and the added sections and settings: the values change
 added to the detection files, the 'Distillation' section without teacher added to the classification, object
 detection, instance segmentation, sequence classification, sequence labelling and semantic segmentation files, with the
 'unlabelled_images_only' setting of the classification and of the object detection and the ignore score of the object
-detection, the box, feature and region proposal distillation weights of the detection tasks removed (a file distilling
-with one of them left as it is), the box loss added to their detector
+detection, the box, feature and region proposal distillation weights of the detection tasks and the mask distillation
+weight of the instance segmentation removed (a file distilling with one of them left as it is), the box loss added to
+their detector
 section, the box loss of their region proposal section removed (a CIoU one leaving the file as it is), the turned off
 gradient clipping norm removed (a clipping file left as it is), the final NMS settings added to their detector section,
 the proposal selection added to their region proposal section, the anchors centred on the cell corners removed (a file
@@ -51,6 +52,7 @@ from scripts.configuration_processing.convert_fixed_settings import (DEFAULT_BAC
                                                                       check_conversion, convert_fixed_settings,
                                                                       parse_conversion_arguments,
                                                                       remove_fixed_settings, rename_settings)
+from vision_training.configuration_processing.common_checks import REMOVED_DISTILLATION_WEIGHTS
 from vision_training.data.loaders import NUMBER_LOADER_WORKERS
 from vision_training.evaluation.classification.classification_metrics import TOP_K_ACCURACY_CLASSES
 
@@ -496,10 +498,10 @@ def write_task_text(configuration_text: str, task: str) -> str:
 def test_conversion_adds_the_distillation_section_to_the_instance_segmentation_files(tmp_path: Path) -> None:
     """
     Verifies that the conversion writes the 'Distillation' section without teacher of the instance segmentation, the
-    one of the object detection with its own description and the weight of its mask distillation after its
-    distillation weight, before the data section of a file written before it, that the added section changes
-    no value of the file, that a file holding it is left as it is, and that the check refuses a converted file
-    lacking the section or distilling its masks, which would change its runs.
+    one of the object detection with its own description and without the removed mask distillation weight, before
+    the data section of a file written before it, that the added section changes no value of the file, that a file
+    holding it is left as it is, and that the check refuses a converted file lacking the section or holding another
+    distillation weight, which would change its runs.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -515,21 +517,24 @@ def test_conversion_adds_the_distillation_section_to_the_instance_segmentation_f
                                            configuration_path=configuration_path)
     assert converted_text == expected_text
     section = yaml.safe_load(stream=converted_text)["Distillation"]
-    assert section == {**yaml.safe_load(stream=DETECTION_DISTILLATION_TEXT)["Distillation"], "mask_weight": 0.0}
-    assert list(section)[list(section).index("weight") + 1] == "mask_weight"
+    assert section == yaml.safe_load(stream=DETECTION_DISTILLATION_TEXT)["Distillation"]
+    assert not any(weight_name in section for weight_name in REMOVED_DISTILLATION_WEIGHTS)
     assert "gives the boxes and masks of the unlabelled images" in INSTANCE_SEGMENTATION_DISTILLATION_TEXT
     assert check_conversion(original_text=original_text, converted_text=converted_text, task="instance_segmentation",
                             configuration_path=configuration_path) == []
     assert add_required_sections(configuration_text=converted_text, task="instance_segmentation",
                                  configuration_path=configuration_path) == converted_text
 
-    # Conversions without the section, or with a mask distillation, are refused
-    with pytest.raises(expected_exception=ValueError, match=r"Distillation\.mask_weight"):
+    # Conversions without the section, or with another distillation weight, are refused
+    with pytest.raises(expected_exception=ValueError, match=r"Distillation\.weight"):
         check_conversion(original_text=original_text, converted_text=original_text, task="instance_segmentation",
                          configuration_path=configuration_path)
-    with pytest.raises(expected_exception=ValueError, match=r"than the fixed ones: Distillation\.mask_weight\.$"):
+    other_weight_text = INSTANCE_SEGMENTATION_DISTILLATION_TEXT.replace("  weight: 0.5\n", "  weight: 0.25\n")
+    assert other_weight_text != INSTANCE_SEGMENTATION_DISTILLATION_TEXT
+    with pytest.raises(expected_exception=ValueError, match=r"than the fixed ones: Distillation\.weight\.$"):
         check_conversion(original_text=original_text, task="instance_segmentation",
-                         converted_text=converted_text.replace("mask_weight: 0.0", "mask_weight: 0.5"),
+                         converted_text=converted_text.replace(INSTANCE_SEGMENTATION_DISTILLATION_TEXT,
+                                                               other_weight_text),
                          configuration_path=configuration_path)
 
 
@@ -1147,44 +1152,57 @@ def test_conversion_removes_the_mask_scoring(tmp_path: Path, capsys: pytest.Capt
 
 
 # Box, feature and region proposal distillation weights with their comment lines, as the 'Distillation' section of the
-# detection tasks held them after its distillation weight between their addition and their removal
+# detection tasks held them after its distillation weight between their addition and their removal, and the mask
+# distillation weight the section of the instance segmentation held after them, removed after them
 REMOVED_DISTILLATION_WEIGHTS_TEXT = (
     "  # Weight of the box distillation, 0 or more (0: none).\n  box_weight: 0.0\n"
     "  # Weight of the feature distillation, 0 or more (0: none), the attention transfer of the feature maps of\n"
     "  # every level, whatever their channels.\n  feature_weight: 0.0\n"
     "  # Weight of the region proposal distillation, 0 or more (0: none).\n  proposal_weight: 0.0\n")
+REMOVED_MASK_DISTILLATION_WEIGHT_TEXT = (
+    "  # Weight of the mask distillation, 0 or more (0: none): the mask of every positive proposal learns the mask\n"
+    "  # probabilities of the teacher for its class, softened by the temperature.\n  mask_weight: 0.0\n")
 
 
-@pytest.mark.parametrize(argnames="task", argvalues=["object_detection", "instance_segmentation"])
-def test_conversion_removes_the_box_feature_and_proposal_distillation_weights(tmp_path: Path,
-                                                                              capsys: pytest.CaptureFixture,
-                                                                              task: str) -> None:
+@pytest.mark.parametrize(argnames=("task", "removed_weights_text", "distilling_weight"), argvalues=[
+    ("object_detection", REMOVED_DISTILLATION_WEIGHTS_TEXT, "feature_weight"),
+    ("instance_segmentation", f"{REMOVED_DISTILLATION_WEIGHTS_TEXT}{REMOVED_MASK_DISTILLATION_WEIGHT_TEXT}",
+     "feature_weight"),
+    ("instance_segmentation", REMOVED_MASK_DISTILLATION_WEIGHT_TEXT, "mask_weight")])
+def test_conversion_removes_the_removed_distillation_weights(tmp_path: Path, capsys: pytest.CaptureFixture, task: str,
+                                                             removed_weights_text: str,
+                                                             distilling_weight: str) -> None:
     """
-    Verifies that the conversion removes the box, feature and region proposal distillation weights, at 0, with their
-    comment lines, from the 'Distillation' section of the object detection and instance segmentation files written
-    between their addition and their removal, the other settings of the section keeping their values, and that
-    convert_fixed_settings converts such a launch file with its backup while it reports and leaves untouched a file
-    distilling with one of these losses, its runs staying as records, without stopping on it.
+    Verifies that the conversion removes the box, feature and region proposal distillation weights, and the mask one
+    of the instance segmentation, at 0, with their comment lines, from the 'Distillation' section of the object
+    detection and instance segmentation files written between their addition and their removal, the other settings
+    of the section keeping their values, and that convert_fixed_settings converts such a launch file with its backup
+    while it reports and leaves untouched a file distilling with one of these losses, its runs staying as records,
+    without stopping on it.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
         capsys (pytest.CaptureFixture): The pytest fixture capturing the printed messages.
         task (str): The task of the converted file.
+        removed_weights_text (str): The lines of the removed weights the file holds, at 0, with their comments.
+        distilling_weight (str): The removed weight the file left as a record holds above 0.
     """
     configuration_path = tmp_path / "configuration.yaml"
     expected_text = write_task_text(configuration_text=CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS, task=task)
     weight_text = "".join(f"  {line}\n" for line in DISTILLATION_DETECTION_WEIGHT_LINES)
-    assert expected_text.count(weight_text) == 1 and "box_weight" not in expected_text
-    original_text = expected_text.replace(weight_text, f"{weight_text}{REMOVED_DISTILLATION_WEIGHTS_TEXT}")
+    assert expected_text.count(weight_text) == 1
+    assert not any(f"{weight_name}:" in expected_text for weight_name in REMOVED_DISTILLATION_WEIGHTS)
+    original_text = expected_text.replace(weight_text, f"{weight_text}{removed_weights_text}")
     converted_text = remove_fixed_settings(configuration_text=original_text, task=task)
     assert converted_text == expected_text
     assert check_conversion(original_text=original_text, converted_text=converted_text, task=task,
                             configuration_path=configuration_path) == []
 
-    # A launch folder holding a file distilling the feature maps, listed first, and a file with the three weights at 0
+    # A launch folder holding a file distilling with a removed loss, listed first, and a file with every weight at 0
     configuration_folder = tmp_path / "launch_files"
     configuration_folder.mkdir()
-    distilling_text = original_text.replace("  feature_weight: 0.0\n", "  feature_weight: 1.0\n")
+    distilling_text = original_text.replace(f"  {distilling_weight}: 0.0\n", f"  {distilling_weight}: 1.0\n")
+    assert distilling_text != original_text
     (configuration_folder / "run-1.yaml").write_text(data=distilling_text, encoding="utf-8")
     (configuration_folder / "run-2.yaml").write_text(data=original_text, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
@@ -1199,7 +1217,7 @@ def test_conversion_removes_the_box_feature_and_proposal_distillation_weights(tm
     assert not (backup_folder / f"run-1{DEFAULT_BACKUP_SUFFIX}.yaml").exists()
     printed_output = capsys.readouterr().out
     assert "Not converted, its runs staying as records" in printed_output
-    assert "Distillation.feature_weight 1.0" in printed_output
+    assert f"Distillation.{distilling_weight} 1.0" in printed_output
 
 
 # Classification run written before the speed benchmark, its diagnosis modes indented deeper than their section as in
@@ -1691,9 +1709,9 @@ def test_conversion_adds_the_neck_transfer_to_the_detection_files(tmp_path: Path
     (configuration_folder / "run-1.yaml").write_text(data=DETECTION_TEXT_WITHOUT_NECK_TRANSFER, encoding="utf-8")
     converted_paths = convert_fixed_settings(run_roots=[], configuration_folders=[configuration_folder],
                                              write_files=True, backup_suffix=DEFAULT_BACKUP_SUFFIX)
-    # The default names the latest conversion, the removal of the box, feature and region proposal distillation
-    # weights of the detection tasks
-    assert DEFAULT_BACKUP_SUFFIX == "_before_distillation_losses_removal"
+    # The default names the latest conversion, the removal of the mask distillation weight of the instance
+    # segmentation
+    assert DEFAULT_BACKUP_SUFFIX == "_before_mask_distillation_removal"
     assert converted_paths == [configuration_folder / "run-1.yaml"]
     assert (configuration_folder / "run-1.yaml").read_text(encoding="utf-8") == \
         CONVERTED_DETECTION_TEXT_WITH_ADDED_SETTINGS
