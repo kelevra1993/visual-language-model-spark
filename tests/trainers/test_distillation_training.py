@@ -63,6 +63,11 @@ INSTANCE_SEGMENTATION_TEACHER_MASK_RESOLUTION = 28
 # the teacher pasted again by a test, on the CPU, where a probability at the mask threshold may round the other way
 MAXIMUM_PASTED_MASK_DIFFERENCE = 0.005
 
+# Largest difference allowed between the class logits a detector and a teacher holding its weights give a proposal
+# both read at the same level: their forward passes run in bfloat16, whose rounding moved a logit by 0.001 at most
+# over 30 measured runs, where a proposal read at another level moved one by 0.26 at least
+MAXIMUM_SAME_LEVEL_LOGIT_DIFFERENCE = 0.01
+
 # Images without labels added to every training batch of the students, and sequences without labels added to those
 # of the sequence students, another number than their batch of 2 labelled sequences
 UNLABELLED_BATCH_SIZE = 2
@@ -194,17 +199,18 @@ def record_student_ground_truth(input_tensor: torch.Tensor, stages_function: Cal
                                 ground_truth_masks: Optional[List[torch.Tensor]] = None) -> Dict[str, Any]:
     """
     Stands for the stages of the detection or instance segmentation student: runs its stages, and records the number
-    of images, the boxes and the ignored boxes it is trained on, with the image of every proposal it sampled, and,
-    for the instance segmentation, its masks.
+    of images, the boxes and the ignored boxes it is trained on, with every proposal it sampled, its image and its
+    level, and, for the instance segmentation, its masks.
 
     Args:
         input_tensor (torch.Tensor): The images of the batch.
         stages_function (Callable[..., Dict[str, Any]]): The stages of the student.
         records (List[Dict[str, Any]]): The records of the passes with targets, appended to: the 'image_count', the
             'boxes' and 'ignored_boxes' of every image (the latter None when the student is given none), the
-            'proposal_images' (image index of every sampled proposal, in the order of the head outputs the
-            distillation reads, level after level) and the 'ground_truth_copies' (whether every sampled proposal
-            is a ground truth box of its image, added to the proposals); with masks, the 'masks' of every image.
+            'proposals' (the [K, 5] sampled proposals, image index then corners, in the order of the head outputs
+            the distillation reads, level after level), their 'proposal_images' and 'proposal_levels' (image index
+            and detection level of each) and the 'ground_truth_copies' (whether every sampled proposal is a ground
+            truth box of its image, added to the proposals); with masks, the 'masks' of every image.
         image_windows (Optional[torch.Tensor]): The windows of the images.
         ground_truth_bounding_boxes (Optional[List[torch.Tensor]]): The boxes of every image, None without targets.
         ground_truth_labels (Optional[List[torch.Tensor]]): The labels of every image, None without targets.
@@ -221,8 +227,11 @@ def record_student_ground_truth(input_tensor: torch.Tensor, stages_function: Cal
                              ground_truth_labels=ground_truth_labels, ignored_bounding_boxes=ignored_bounding_boxes,
                              **mask_arguments)
     if ground_truth_bounding_boxes is not None:
-        sampled_proposals = stages["aggregated_detections_dictionary"]["sliced_proposals"].detach()
-        record = {"image_count": input_tensor.shape[0], "proposal_images": sampled_proposals[:, 0].long().cpu(),
+        sampled_detections = stages["aggregated_detections_dictionary"]
+        sampled_proposals = sampled_detections["sliced_proposals"].detach()
+        record = {"image_count": input_tensor.shape[0], "proposals": sampled_proposals.float().cpu(),
+                  "proposal_images": sampled_proposals[:, 0].long().cpu(),
+                  "proposal_levels": sampled_detections["sliced_origins"].long().cpu(),
                   "ground_truth_copies": find_ground_truth_copies(
                       proposals=sampled_proposals, ground_truth_bounding_boxes=ground_truth_bounding_boxes),
                   "boxes": [boxes.detach().cpu() for boxes in ground_truth_bounding_boxes],
@@ -290,6 +299,31 @@ def record_teacher_detections(input_tensor: torch.Tensor, stages_function: Calla
                         "final_detection_boxes", "final_detection_scores", "number_detections",
                         "final_detection_masks"] if key in detections}})
     return stages
+
+
+def record_classified_proposals(feature_maps: Dict[str, torch.Tensor], proposals: torch.Tensor,
+                                classification_function: Callable[..., torch.Tensor],
+                                records: List[Dict[str, torch.Tensor]]) -> torch.Tensor:
+    """
+    Stands for the classification of the sampled proposals of a student by its detection teacher
+    (TwoStageDetector.classify_proposals): runs it, and records the proposals the trainer gave it with the logits it
+    returned, so that a test reads which box of which image the teacher classified on every row.
+
+    Args:
+        feature_maps (Dict[str, torch.Tensor]): The feature maps of the teacher, keyed by detection level.
+        proposals (torch.Tensor): The [K, 5] proposals given to the teacher (image index among the images it saw, then
+            the corners in its input pixels).
+        classification_function (Callable[..., torch.Tensor]): The classification of the teacher.
+        records (List[Dict[str, torch.Tensor]]): The records of the calls, appended to: the 'proposals' and the
+            'class_logits' returned for them.
+
+    Returns:
+        torch.Tensor: The [K, number_classes] class logits of the proposals.
+    """
+    class_logits = classification_function(feature_maps=feature_maps, proposals=proposals)
+    records.append({"proposals": proposals.detach().float().cpu(),
+                    "class_logits": class_logits.detach().float().cpu()})
+    return class_logits
 
 
 def select_teacher_boxes(detections: Dict[str, torch.Tensor], teacher_scale: float, pseudo_label_score: float
@@ -921,10 +955,14 @@ def test_detection_teacher_sees_the_images_without_labels_only(tmp_path: Path, c
 def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) -> None:
     """
     Verifies the comparison of a detector with its teacher on a detector that is its teacher: with the weights of the
-    teacher, its input size and the evaluation mode of a validation batch, the two detectors compute the same feature
-    maps, and the teacher gives the ground truth boxes added to the sampled proposals, which both detectors read at
-    the level of their best anchor, the class logits of the student: the proposals, the images and the levels are
-    paired as they should.
+    teacher, its input size and the evaluation mode of a validation batch, the teacher is given the sampled proposals
+    of the student as they are, each box in its image, and the two detectors compute the same feature maps, so that
+    the teacher gives every sampled proposal it reads at the level the student read it the class logits of the
+    student, up to the rounding of bfloat16 (MAXIMUM_SAME_LEVEL_LOGIT_DIFFERENCE), the ground truth boxes added to the
+    proposals among them, which both detectors read at the level of their best anchor: the proposals, the images and
+    the levels are paired as they should. The tracked agreement is the share of the proposals both detectors give the
+    same class, whatever its value: a proposal the teacher reads at another level gets other logits, and their number
+    changes from one run to the next.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -943,23 +981,43 @@ def test_detector_holding_the_weights_of_its_teacher_matches_it(tmp_path: Path) 
     trainer.model.eval()
 
     # One validation batch, without augmentation, the student in evaluation mode like its teacher
-    student_records, iteration_records = [], []
+    student_records, teacher_records, iteration_records = [], [], []
     with torch.no_grad(), \
             patch.object(target=trainer.model, attribute="forward_detection_stages",
                          side_effect=partial(record_student_ground_truth,
                                              stages_function=trainer.model.forward_detection_stages,
-                                             records=student_records)):
+                                             records=student_records)), \
+            patch.object(target=trainer.teacher_model, attribute="classify_proposals",
+                         side_effect=partial(record_classified_proposals,
+                                             classification_function=trainer.teacher_model.classify_proposals,
+                                             records=teacher_records)):
         record_model_iteration(batch=next(iter(trainer.validation_dataloader)), apply_augmentation=False,
                                iteration_function=trainer.run_model_iteration, records=iteration_records)
     outputs, metrics = iteration_records[0]["outputs"], iteration_records[0]["metrics"]
+    student_logits = outputs["distilled_class_logits"].float().cpu()
+    teacher_logits = outputs["teacher_class_logits"].float().cpu()
 
-    # Ground truth copies among the sampled proposals: same logits from both detectors, so the same classes
+    # The teacher classified the sampled proposals of the student once, row for row: the same boxes in the same
+    # images, its input being the one of the student, and its logits are those compared with the student
+    assert len(student_records) == len(teacher_records) == 1
+    assert torch.equal(teacher_records[0]["proposals"], student_records[0]["proposals"])
+    assert len(set(student_records[0]["proposal_images"].tolist())) > 1
+    assert torch.equal(teacher_records[0]["class_logits"], teacher_logits)
+
+    # Proposals the teacher reads at the level the student read them, the ground truth copies among them: the same
+    # logits from both detectors
     ground_truth_copies = student_records[0]["ground_truth_copies"]
-    assert int(ground_truth_copies.sum()) > 0
-    assert outputs["distilled_class_logits"].shape[0] == ground_truth_copies.shape[0]
-    assert torch.allclose(input=outputs["distilled_class_logits"][ground_truth_copies],
-                          other=outputs["teacher_class_logits"][ground_truth_copies], atol=1e-3)
-    assert metrics["teacher_agreement"] > 0.5
+    teacher_levels = trainer.teacher_model.find_proposal_levels(
+        proposals=student_records[0]["proposals"].to(device=trainer.device)).cpu()
+    same_levels = teacher_levels == student_records[0]["proposal_levels"]
+    assert int(ground_truth_copies.sum()) > 0 and bool(same_levels[ground_truth_copies].all())
+    assert student_logits.shape[0] == ground_truth_copies.shape[0]
+    assert torch.allclose(input=student_logits[same_levels], other=teacher_logits[same_levels],
+                          atol=MAXIMUM_SAME_LEVEL_LOGIT_DIFFERENCE)
+
+    # Tracked agreement: the share of the sampled proposals both detectors give the same class
+    assert metrics["teacher_agreement"] == pytest.approx(expected=float(
+        (student_logits.argmax(dim=-1) == teacher_logits.argmax(dim=-1)).float().mean()))
 
 
 @pytest.mark.parametrize(argnames="unlabelled_images_only", argvalues=[False, True])
