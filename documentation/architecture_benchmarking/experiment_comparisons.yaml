@@ -680,7 +680,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "0"
     title: Reference
-    plan_lines: "99-119"
+    plan_lines: "100-120"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -693,7 +693,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "1"
     title: Learning Rate
-    plan_lines: "137-152"
+    plan_lines: "138-153"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -708,7 +708,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "2"
     title: Heatmap Sigma
-    plan_lines: "154-177"
+    plan_lines: "155-178"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -723,7 +723,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "3"
     title: Tag Loss Weights
-    plan_lines: "179-205"
+    plan_lines: "180-206"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -731,4 +731,4 @@ comparisons:
       - {label: "0.5", launches: [run_11, run_12], reference: false, trained_as_averaged: false}
     kept: "0.5"
     verdict: "0.5 kept: 95.09 % (95.20 %, 94.98 %) at 10,000 against 92.21 % for 0.1 (92.19 %, 92.23 %), a gain of 2.88 points, 6.99 points on the objects of half the image side and above."
-    notes: "run_7, run_8 (stage 2, sigma 1.5) are reused without training. Both tag weights (pull and push) change together. run_11 and run_12 trained at the same time. A weight above 0.5 is not tested."
+    notes: "run_7, run_8 (stage 2, sigma 1.5) are reused without training. Both tag weights (pull and push) change together. run_11 and run_12 trained at the same time. A weight above 0.5 is tested by stage 3b."

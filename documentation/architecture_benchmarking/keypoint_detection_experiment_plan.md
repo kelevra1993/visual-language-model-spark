@@ -91,6 +91,7 @@ So that the order and the reason of every stage are seen at once, the table list
 | 1 | Learning rate | 1e-3 against 1e-4, 5e-4, 2e-3 and 4e-3, every value in pairs (the user's choice of 2026-12-18), the nearest values 5e-4 and 2e-3 first, then 4e-3 and 1e-4. The first stage of every benchmark: with 10,000 iterations, a higher rate may converge sooner, while a lower one may train the tags more steadily; the 1e-3 of the tutorial run trained a batch of 16, and the batch of 64 may want 2e-3 (square root scaling) to 4e-3 (linear scaling), 4e-3 being tested without a warm-up to guard it, so that an early divergence would show at the first evaluation; 1e-4 covers the case where the batch of 64 trains better slowly. |
 | 2 | Heatmap sigma | 2 cells against 1.5 and 3. A narrower Gaussian marks the keypoint more sharply, which may lower the keypoint error (4.5 pixels in the tutorial run) and raise the mAP@0.95 (72.89 %); a wider one gives more positive cells per keypoint and an easier target, which may help the large objects. |
 | 3 | Tag loss weights | pull and push 0.1 against 0.5. The large objects score the lowest; their keypoints lie far apart, so their grouping relies most on the tags, which these weights train. A stronger tag loss may group them better, at the risk of a weaker heatmap loss. |
+| 3b | Tag loss weights, higher value | pull and push 0.5 against 1.0, added after stage 3 (2026-12-27): 0.5 won clearly and was the highest value tried, so the best value may lie above it. A tie keeps 0.5. |
 | 4 | Higher-resolution branch | on against off. The HigherHRNet branch helps the small objects in its paper, but they already score 88.86 % here; turning it off saves its upsampling and refining blocks. A tie keeps it off. |
 | 5 | Head hidden width | 128 against 64 channels before the 1 x 1 heatmap and tag convolution. 128 is the channel cap; 64 is cheaper and may suffice for 243 heatmaps and tags. A tie keeps 64. |
 
@@ -200,7 +201,7 @@ The other Test_EMA scores of the pairs at 10,000 show that the gain grows with t
 
 - **0.5 wins:** its gap is 13 times the 0.22 points between its two launches, and its pair is ahead at every evaluation.
 - **The heatmaps do not suffer:** over the last 500 iterations the heatmap training loss is almost the same for both pairs (0.350 and 0.351), while the push loss before its weight falls by about half (0.093 to 0.048): the tags of different objects are better separated.
-- **Not tested:** a weight above 0.5. The best value is the highest one tried, so 1.0 may still gain.
+- **Next:** 0.5 is the highest value tried, so stage 3b tests 1.0.
 
 ![Keypoint detection, stage 3: Tag Loss Weights](figures/keypoint_detection/stage_3_tag_loss_weights.png)
 
@@ -222,6 +223,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_10` | 2, sigma 3 B | `run-10.yaml` | 2026-12-25 05:00 | Finished at 11:36 |
 | `run_11` | 3, tag weights 0.5 A | `run-11.yaml` (the settings of `run-7.yaml` with both tag weights at 0.5) | 2026-12-27 00:08 | Trained at the same time as `run_12`, by the user's choice, one other training sharing the GPU; 68 GiB of memory available beside it; finished at 11:30, after 11 h 22 min |
 | `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; at least 28.5 GiB stayed available through their first evaluations; finished at 11:46 |
+| `run_13` | 3b, tag weights 1.0 A | `run-13.yaml` (the settings of `run-11.yaml` with both tag weights at 1.0) | 2026-12-27 22:08 | Trained without its pair, one other training sharing the GPU |
+| `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | not yet | Waits for the user, who needs the GPU after `run_13` |
 
 ## Not Planned
 
