@@ -489,26 +489,35 @@ To judge the teacher during a run, two metrics are tracked on every batch:
 - Near 0 boxes per unlabelled image, the score is too high for this teacher and the images are trained as empty.
 
 ### Detection Students With And Without Teacher
-Before setting the distillation of a DET run, **keep `box_weight`, `feature_weight` and `proposal_weight` at 0 and give the teacher a folder of images without labels**. On a short run, the class probabilities alone gained about 12 points of mAP@0.5, the teacher boxes of unlabelled images about 18, and the three other losses together lost the whole gain.
+Before setting the distillation of a DET run, **give the teacher a folder of images without labels and keep `box_weight`, `feature_weight` and `proposal_weight` at 0**. The class probabilities of the teacher with its boxes on unlabelled images gained about 9 points of mAP@0.5 over a run without teacher. None of the three other losses added to it, and `proposal_weight` slows the training.
 
-The runs train the same small student (660,967 parameters, 256 pixel images) for 2,000 iterations on batches of 32 synthetic shape images of 35 classes. The teacher is a larger detector at 512 pixels (77.78 % mAP@0.5 in its own run), with T = 2, `weight` 0.5 and a teacher score of 0.7. Results on 5,000 test images holding 27,448 objects:
+The runs train the same small student (660,967 parameters, 256 pixel images) for 4,000 iterations on batches of 32 synthetic shape images of 35 classes, tested every 1,000 iterations. The teacher is a larger detector at 512 pixels (77.78 % mAP@0.5 on the same test images), with T = 2, `weight` 0.5 and a teacher score of 0.7. Results on 5,000 test images holding 27,448 objects:
 
-| Student | mAP@0.5 | mAP@0.75 | mAP@[0.5:0.95] |
-|---|---|---|---|
-| No teacher, run 1 | 22.99 % | 12.77 % | 12.82 % |
-| No teacher, run 2 | 25.06 % | 14.31 % | 14.08 % |
-| Class probabilities | 35.84 % | 17.49 % | 19.03 % |
-| Class probabilities, `box_weight` 0.5 | 34.14 % | 17.89 % | 18.56 % |
-| Class probabilities, `feature_weight` 1.0 | 31.18 % | 16.41 % | 16.91 % |
-| Class probabilities, `box_weight` 0.5, `feature_weight` 1.0, `proposal_weight` 1.0 | 25.63 % | 13.93 % | 14.10 % |
-| **Class probabilities, 8 unlabelled images per batch** | **42.23 %** | **20.59 %** | **22.37 %** |
-| Same, `pseudo_label_ignore_score_threshold` 0.3 | 42.74 % | 21.70 % | 23.13 % |
+| Student | mAP@0.5 at 2,000 | mAP@0.5 at 3,000 | mAP@0.5 at 4,000 | mAP@[0.5:0.95] at 4,000 |
+|---|---|---|---|---|
+| No teacher | 25.36 % | 33.24 % | 49.51 % | 31.67 % |
+| Class probabilities, run 1 | 31.51 % | 48.50 % | 54.04 % | 32.56 % |
+| Class probabilities, run 2 | 38.96 % | 50.65 % | 52.45 % | 32.06 % |
+| Class probabilities, `box_weight` 0.5 | 29.61 % | 47.98 % | 53.85 % | 32.79 % |
+| Class probabilities, `feature_weight` 1.0, run 1 | 35.23 % | 50.70 % | 55.74 % | 34.63 % |
+| Class probabilities, `feature_weight` 1.0, run 2 | 29.83 % | 47.16 % | 53.05 % | 33.04 % |
+| Class probabilities, `box_weight` 0.5, `feature_weight` 1.0 | 33.06 % | 46.99 % | 54.66 % | 35.08 % |
+| Class probabilities, `proposal_weight` 1.0 | 25.42 % | 41.61 % | 52.83 % | 33.83 % |
+| Class probabilities, `proposal_weight` 0.1 | 27.54 % | 45.13 % | 51.98 % | 32.40 % |
+| Class probabilities, `box_weight` 0.5, `feature_weight` 1.0, `proposal_weight` 1.0 | 20.83 % | 34.93 % | 49.38 % | 31.20 % |
+| **Class probabilities, 8 unlabelled images per batch, run 1** | 36.05 % | 51.45 % | **56.95 %** | 35.71 % |
+| **Class probabilities, 8 unlabelled images per batch, run 2** | 45.52 % | 54.65 % | **60.46 %** | 39.04 % |
+| Unlabelled images, `feature_weight` 1.0 | 41.06 % | 50.57 % | 55.58 % | 33.81 % |
+| Unlabelled images, `box_weight` 0.5, `feature_weight` 1.0 | 39.65 % | 51.83 % | 57.15 % | 36.55 % |
 
-- The two runs without teacher differ by 2 points of mAP@0.5, so a smaller gap ranks nothing: the ignored boxes (+0.5 points) and `box_weight` (−1.7 points) are within this noise.
-- `feature_weight` alone lost about 5 points, and the three losses together about 10, back to the level of a run without teacher.
-- **To be tested**: `proposal_weight` alone, lower weights of the three losses, and a longer training. Until then, which loss or which weight cancels the gain is not known.
-- Not measured either: a DET teacher on the images without labels only (`unlabelled_images_only` True).
+- Two runs of one setting differ by 1.6 points of mAP@0.5 at 4,000 iterations, 3.5 points with the unlabelled images, and by 7 to 9 points at 2,000 iterations. A smaller gap ranks nothing.
+- At 4,000 iterations the class probabilities gain 3 to 4.5 points over the run without teacher. The unlabelled images add about 5 points, on the means of the two runs.
+- `proposal_weight` slows the student in proportion to its weight: 41.61 % at 3,000 iterations with 1.0, 45.13 % with 0.1, 48.50 % to 50.65 % without it. At 4,000 iterations the student has caught up, with no gain.
+- The three losses together end at the level of the run without teacher. Without `proposal_weight`, the two others are back at the level of the class probabilities.
+- `box_weight` and `feature_weight` stay within the gap between two runs: alone, together and with the unlabelled images.
+- The students were still improving at 4,000 iterations. What a loss does on a full training was not measured.
+- Not measured either: a DET teacher on the images without labels only (`unlabelled_images_only` True). The ignored boxes (`pseudo_label_ignore_score_threshold` 0.3) were only tried on one run of 2,000 iterations, where they changed less than the gap between two runs.
 - The unlabelled images are 20,000 other images of the same data, read without their labels.
-- The teacher about halves the training speed: 60 to 71 images per second, against 123 to 128 without it, on a GPU shared with another training.
-- `Teacher Agreement` ended between 82 % and 85 %, with about 2.1 teacher boxes per unlabelled image.
-- Each setting was run once (December 2026), for 2,000 iterations only. A gain measured this early may shrink on a longer training.
+- The teacher about halves the training speed: 62 to 67 images per second, and 52 with the unlabelled images, against 105 without it. Two runs trained at a time on a GPU shared with another training.
+- `Teacher Agreement` ended between 86 % and 91 %, with about 2.1 teacher boxes per image.
+- Each setting was run once or twice (December 2026).
