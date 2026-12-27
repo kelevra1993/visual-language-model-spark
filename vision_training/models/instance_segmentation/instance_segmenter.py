@@ -6,9 +6,8 @@ forward_detection_stages, trains its mask heads on the positive sampled proposal
 detection. Its mask heads can also read finer inputs than the levels (the image branch and the backbone skips of
 MaskFineInputs and MaskHead), whose backbone outputs it requests through list_backbone_skip_blocks. Registered in
 model_registry.py for the "instance_segmentation" task and wrapped by inference_instance_segmenter.py for the exports;
-its stages with the mask targets are read by the training target viewer ('view_training_targets'). As the teacher of a
-knowledge distillation, it predicts the masks of the positive proposals sampled by its student
-(predict_proposal_masks).
+its stages with the mask targets are read by the training target viewer ('view_training_targets') and by the
+knowledge distillation of the trainer, whose teacher gives its detections and their masks to the images without labels.
 """
 
 import torch
@@ -203,8 +202,8 @@ class InstanceSegmenter(TwoStageDetector):
         then the mask heads on the positive sampled proposals with ground truth and on the final detections in
         evaluation mode without ground truth. Called by forward, by the training target viewer
         ('view_training_targets'), which reads the mask targets and the predicted masks of the positive proposals added
-        to the training targets, and by the knowledge distillation of the trainer, which compares these masks with
-        those of a teacher.
+        to the training targets, and by the knowledge distillation of the trainer, which runs them on the student and
+        on its teacher.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] input images.
@@ -351,45 +350,6 @@ class InstanceSegmenter(TwoStageDetector):
                 fine_features=level_fine_features))
             first_row = last_row
         return torch.cat(tensors=mask_logits, dim=0)
-
-    def predict_proposal_masks(self, feature_maps: Dict[str, torch.Tensor], skip_feature_maps: Dict[str, torch.Tensor],
-                               proposals: torch.Tensor) -> torch.Tensor:
-        """
-        Predicts the mask logits of boxes given by another instance segmenter with the mask heads of this one, for
-        the knowledge distillation of the instance segmentation, whose teacher predicts the masks of the positive
-        proposals sampled by its student (InstanceSegmentationTrainer.compute_distillation_outputs): every box is
-        pooled from the feature map of the level of its best anchor among the levels of this segmenter
-        (find_proposal_levels), as the detection heads read it (classify_proposals), and the mask heads are run as
-        for the proposals of this segmenter (predict_box_mask_logits).
-
-        Args:
-            feature_maps (Dict[str, torch.Tensor]): The feature maps of the levels of this segmenter after its neck,
-                the 'backbone_output_tensor_dictionary' of forward_instance_segmentation_stages, keyed by level.
-            skip_feature_maps (Dict[str, torch.Tensor]): Its skip outputs of the backbone keyed 'skip_<block>', the
-                'backbone_skip_dictionary' of the same stages, empty without fine inputs.
-            proposals (torch.Tensor): The [K, 5] boxes (image index, then the corners in the input pixels of this
-                segmenter).
-
-        Returns:
-            torch.Tensor: The [K, number_classes, M, M] mask logits of the boxes, in their order.
-        """
-        # Boxes of every level, in the order of the feature maps, with their place among the given boxes
-        proposal_levels = self.find_proposal_levels(proposals=proposals)
-        level_indices = {level_name: torch.nonzero(input=proposal_levels == int(level_name)).flatten()
-                         for level_name in feature_maps}
-        ordered_indices = torch.cat(tensors=list(level_indices.values()), dim=0)
-
-        # Fine features of all the boxes at once, then their mask logits level after level
-        fine_features = self.mask_fine_inputs(proposal_boxes=proposals[ordered_indices],
-                                              skip_feature_maps=skip_feature_maps)
-        level_mask_logits = self.predict_box_mask_logits(
-            level_boxes={level_name: proposals[indices] for level_name, indices in level_indices.items()},
-            feature_maps=feature_maps, skip_feature_maps=skip_feature_maps, fine_features=fine_features)
-
-        # Logits put back in the order of the boxes
-        mask_logits = torch.zeros_like(input=level_mask_logits)
-        mask_logits[ordered_indices] = level_mask_logits
-        return mask_logits
 
     def predict_detection_masks(self, feature_maps: Dict[str, torch.Tensor], skip_feature_maps: Dict[str, torch.Tensor],
                                 model_output_dictionary: Dict[str, Any]) -> torch.Tensor:

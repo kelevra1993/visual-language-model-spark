@@ -9,7 +9,8 @@ detection tasks, then the 'mask_scoring' section of the mask heads of the instan
 the 'simclr' and 'barlow_twins' blocks of the 'ProjectionHead' section of the self-supervised task, methods no longer
 trained, then the 'grouped_batches' block of its 'Data' section, off, its batches always being random, then the
 'box_weight', 'feature_weight' and 'proposal_weight' settings of the 'Distillation' section of the object detection
-and of the instance segmentation, 0, their distillation losses no longer being trained), and adds the
+and of the instance segmentation, and the 'mask_weight' of the latter, 0, their distillation losses no longer being
+trained), and adds the
 sections and the settings a task now requires with the values reproducing the runs written before them
 (ADDED_SECTIONS: the 'Neck' of the detection tasks, without neck, and the 'Distillation' of the classification, the
 object detection, the instance segmentation, the sequence classification, the sequence labelling and the semantic
@@ -49,8 +50,8 @@ conversion changing anything else than the removed, added and renamed settings a
 script. A file holding another value than the fixed one is listed with the values its runs change to, except for the
 settings of RECORD_ONLY_SETTINGS, whose other values the code no longer trains (the CIoU box loss of the region
 proposal network, a gradient clipping norm, the anchors centred on the cell centres, scored masks, ConvNeXt blocks,
-grouped batches, a box, feature or region proposal distillation loss) and for the values of REMOVED_VALUES, values of
-a kept setting the code no longer trains (the
+grouped batches, a box, feature, region proposal or mask distillation loss) and for the values of REMOVED_VALUES,
+values of a kept setting the code no longer trains (the
 SimCLR and Barlow Twins methods of 'ProjectionHead.method'): such a file is reported and left as it is, its runs
 staying as records. A file whose backbone would change (inception modules starting at another block) is refused, the
 code no longer building its layers. Run as a script with the run roots and the configuration folders searched given as
@@ -131,9 +132,10 @@ RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the reg
                                                      "no longer being built",
                         "Data.grouped_batches.activated": "the grouped batches of the self-supervised task were "
                                                           "removed, its batches always being random",
-                        **{f"Distillation.{weight_name}": "the box, feature map and region proposal distillation "
-                                                          "losses were removed, a teacher teaching its class "
-                                                          "probabilities and its boxes on the unlabelled images only"
+                        **{f"Distillation.{weight_name}": "the box, feature map, region proposal and mask "
+                                                          "distillation losses were removed, a teacher teaching its "
+                                                          "class probabilities and its boxes and masks on the "
+                                                          "unlabelled images only"
                            for weight_name in REMOVED_DISTILLATION_WEIGHTS}}
 
 # Values of settings the files keep that the code no longer trains, as (values, reason): a file holding one of them
@@ -279,14 +281,10 @@ DISTILLATION_DETECTION_IGNORE_SCORE_LINES = [
     'pseudo_label_ignore_score_threshold: null']
 
 # Lines of the 'Distillation' section of the instance segmentation, those of the object detection with its own
-# description and the weight of its mask distillation, placed after the weight of the distillation loss
+# description
 DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES = [
     '# Knowledge distillation: the teacher classifies the proposals sampled by the student, whose softened',
     '# probabilities it learns, and gives the boxes and masks of the unlabelled images when a folder is given.']
-DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES = [
-    '# Weight of the mask distillation, 0 or more (0: none): the mask of every positive proposal learns the mask',
-    '# probabilities of the teacher for its class, softened by the temperature.',
-    'mask_weight: 0.0']
 
 # Lines of the 'Distillation' section of the sequence classification, as those of the classification, its samples
 # being sequences: its description, its distillation loss weight, its sequences without labels and their number per
@@ -357,9 +355,9 @@ DISTILLATION_SECTION_TEXTS = {
     "instance_segmentation": "\n".join(
         DISTILLATION_INSTANCE_SEGMENTATION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_DETECTION_WEIGHT_LINES +
-            DISTILLATION_INSTANCE_SEGMENTATION_MASK_WEIGHT_LINES + DISTILLATION_UNLABELLED_LINES +
-            ['unlabelled_batch_size: 4'] + DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES +
-            DISTILLATION_DETECTION_SCORE_LINES + DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
+            DISTILLATION_UNLABELLED_LINES + ['unlabelled_batch_size: 4'] +
+            DISTILLATION_CLASSIFICATION_UNLABELLED_IMAGES_ONLY_LINES + DISTILLATION_DETECTION_SCORE_LINES +
+            DISTILLATION_DETECTION_IGNORE_SCORE_LINES]) + "\n",
     "sequence_classification": "\n".join(
         DISTILLATION_SEQUENCE_CLASSIFICATION_DESCRIPTION_LINES + ['Distillation:'] + [
             f"  {line}" for line in DISTILLATION_TEACHER_LINES + DISTILLATION_SEQUENCE_CLASSIFICATION_WEIGHT_LINES +
@@ -650,8 +648,9 @@ KEY_LINE_PATTERN = re.compile(pattern=r"^(\s*)([A-Za-z0-9_]+):(.*)$")
 # the one of the object detection (its box, feature and region proposal distillation weights, its ignored teacher
 # detections and its teacher on the unlabelled images only), then '_before_distillation_losses_removal' for the
 # removal of the box, feature and region proposal distillation weights of the object detection and of the instance
-# segmentation on 2026-12-27
-DEFAULT_BACKUP_SUFFIX = "_before_distillation_losses_removal"
+# segmentation on 2026-12-27, then '_before_mask_distillation_removal' for the removal of the mask distillation weight
+# of the instance segmentation the same day
+DEFAULT_BACKUP_SUFFIX = "_before_mask_distillation_removal"
 
 
 def get_indentation(line: str) -> int:

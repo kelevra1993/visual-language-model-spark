@@ -142,9 +142,6 @@ Distillation:
   # Weight a of the distillation loss of the sampled proposals, within [0, 1], the detection classification
   # loss weighing 1 - a (0: the unlabelled images only, with the teacher boxes).
   weight: 0.5
-  # Weight of the mask distillation, 0 or more (0: none): the mask of every positive proposal learns the mask
-  # probabilities of the teacher for its class, softened by the temperature.
-  mask_weight: 0.0
   # Folder of images without labels (subfolders searched, other files ignored), added to every training batch and
   # labelled by the teacher, null for none.
   unlabelled_data_folder: null

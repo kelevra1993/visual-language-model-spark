@@ -62,8 +62,8 @@ FIXED_MOMENTUM_COMPONENTS = {"Backbone.normalization.batch_normalization_momentu
 REMOVED_SELF_SUPERVISED_METHODS = {"simclr": "SimCLR", "barlow_twins": "Barlow Twins"}
 
 # Weights of the box, feature map and region proposal distillation losses of the 'Distillation' section of the object
-# detection and of the instance segmentation, removed with their losses
-REMOVED_DISTILLATION_WEIGHTS = ["box_weight", "feature_weight", "proposal_weight"]
+# detection and of the instance segmentation, and of the mask distillation loss of the latter, removed with their losses
+REMOVED_DISTILLATION_WEIGHTS = ["box_weight", "feature_weight", "proposal_weight", "mask_weight"]
 
 # Settings and sections removed from the configuration files, refused with what replaced them so that the settings of
 # a file written before are never silently ignored, as (replacement, tasks still holding the setting): the random views
@@ -130,11 +130,12 @@ REMOVED_SETTINGS = {
     "MaskHead.mask_scoring": ("the masks are ranked by the class scores of their detections, the mask IoU heads of "
                               "Mask Scoring R-CNN having been removed with stage 8 of the instance segmentation "
                               "benchmark, dropped before its launch", []),
-    **{f"Distillation.{weight_name}": ("the box, feature map and region proposal distillation losses of the object "
-                                       "detection and of the instance segmentation were removed, none having improved "
-                                       "a student and the last one slowing its training (documentation/reference/"
-                                       "training_reference.md), the teacher keeping the class probabilities of the "
-                                       "sampled proposals and its boxes on the unlabelled images", [])
+    **{f"Distillation.{weight_name}": ("the box, feature map, region proposal and mask distillation losses of the "
+                                       "object detection and of the instance segmentation were removed, none having "
+                                       "improved a student and the region proposal one slowing its training "
+                                       "(documentation/reference/training_reference.md), the teacher keeping the class "
+                                       "probabilities of the sampled proposals and its boxes and masks on the "
+                                       "unlabelled images", [])
        for weight_name in REMOVED_DISTILLATION_WEIGHTS},
     "Data.data_augmentation.independent_frames": ("only the sequence tasks draw the photometric augmentation types "
                                                   "frame by frame, the other tasks having no frames", SEQUENCE_TASKS),

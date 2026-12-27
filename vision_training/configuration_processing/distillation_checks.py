@@ -4,11 +4,10 @@ distillation of that run into the trained student: the teacher run and its check
 of the distillation loss, the folder and batch size of the samples without labels (images, or sequences of frames for
 the sequence tasks), the flag keeping the teacher on the samples without labels only, and for the object detection
 and the instance segmentation (PSEUDO_LABEL_TASKS) the score from which a teacher detection becomes a box of an
-unlabelled image, the lower score from which it is ignored and, for the instance segmentation, the weight of the
-distillation of the masks (check_detection_distillation_settings). Run by the checks of every task holding the section
-(classification_checks.py, detection_checks.py, sequence_checks.py, segmentation_checks.py); the teacher run itself is
-only read when a training starts (load_distillation_teacher), so that a trained student can still be evaluated and
-exported once its teacher is gone.
+unlabelled image and the lower score from which it is ignored (check_detection_distillation_settings). Run by the
+checks of every task holding the section (classification_checks.py, detection_checks.py, sequence_checks.py,
+segmentation_checks.py); the teacher run itself is only read when a training starts (load_distillation_teacher), so
+that a trained student can still be evaluated and exported once its teacher is gone.
 """
 
 from typing import Any, Dict, List
@@ -27,11 +26,6 @@ DISTILLATION_TASKS = ("classification", "object_detection", "instance_segmentati
 # through them alone, with a distillation weight of 0; the teacher of the other tasks only classifies, and so teaches
 # nothing with a distillation weight of 0
 PSEUDO_LABEL_TASKS = ("object_detection", "instance_segmentation")
-
-# Tasks also distilling the masks of their positive proposals, with the weight of that loss, 0 or more, 0 for none
-# (InstanceSegmentationTrainer.compute_distillation_outputs)
-MASK_DISTILLATION_TASKS = ("instance_segmentation",)
-MASK_DISTILLATION_WEIGHT_KEY = "mask_weight"
 
 
 def check_distillation_configuration(model_configuration: Dict[str, Any], task: str) -> List[str]:
@@ -102,24 +96,22 @@ def check_distillation_configuration(model_configuration: Dict[str, Any], task: 
                       "'Distillation.unlabelled_images_only' is True: the teacher then only classifies the images "
                       "without labels.")
 
-    # Scores of the teacher boxes and weights of the other distillation losses, the tasks with boxes only
+    # Scores of the teacher boxes, the tasks with boxes only
     if task in PSEUDO_LABEL_TASKS:
-        errors += check_detection_distillation_settings(model_configuration=model_configuration, task=task)
+        errors += check_detection_distillation_settings(model_configuration=model_configuration)
     return errors
 
 
-def check_detection_distillation_settings(model_configuration: Dict[str, Any], task: str) -> List[str]:
+def check_detection_distillation_settings(model_configuration: Dict[str, Any]) -> List[str]:
     """
     Verifies the settings of the 'Distillation' section held by the object detection and the instance segmentation
     alone, after those shared by every task (check_distillation_configuration): the score within (0, 1] from which a
     teacher detection becomes a box of an unlabelled image, the lower score from which it is ignored instead of
-    trained as background, null or above 0 and below the first one, and the weight of the mask distillation of the
-    instance segmentation, 0 or more. A teacher without unlabelled images and with every weight at 0 is refused too,
-    since it would teach nothing.
+    trained as background, null or above 0 and below the first one. A teacher without unlabelled images and with a
+    distillation weight of 0 is refused too, since it would teach nothing.
 
     Args:
         model_configuration (Dict[str, Any]): The processed model sections, with the 'Distillation' section.
-        task (str): The task of the configuration, one of PSEUDO_LABEL_TASKS.
 
     Returns:
         List[str]: The description of every inconsistency found.
@@ -143,25 +135,11 @@ def check_detection_distillation_settings(model_configuration: Dict[str, Any], t
         errors.append(f"'Distillation.pseudo_label_ignore_score_threshold' must be null or a number above 0 and below "
                       f"'Distillation.pseudo_label_score_threshold', got {ignore_score_threshold!r}.")
 
-    # Weight of the distillation loss of the masks, for the instance segmentation
-    weight_keys = (MASK_DISTILLATION_WEIGHT_KEY,) if task in MASK_DISTILLATION_TASKS else ()
-    loss_weights = {weight_key: get_configuration_value(configuration=model_configuration,
-                                                        key_path=f"Distillation.{weight_key}")
-                    for weight_key in weight_keys}
-    weight_errors = [f"'Distillation.{weight_key}' must be a number at or above 0, got {weight_value!r}."
-                     for weight_key, weight_value in loss_weights.items()
-                     if not is_number(value=weight_value) or weight_value < 0]
-    errors += weight_errors
-    if weight_errors:
-        return errors
-
-    # A teacher without unlabelled images and without any distillation loss teaches nothing
+    # A teacher without unlabelled images and without distillation loss teaches nothing
     distillation_configuration = model_configuration["Distillation"]
     if distillation_configuration["teacher_experiment_folder"] is not None and \
             distillation_configuration["unlabelled_data_folder"] is None and \
-            distillation_configuration["weight"] == 0 and not any(loss_weights.values()):
-        weight_names = " and ".join(f"'Distillation.{weight_key}'" for weight_key in ("weight", *weight_keys))
-        errors.append(f"{'One of ' if weight_keys else ''}{weight_names} must be above 0 when "
-                      f"'Distillation.teacher_experiment_folder' is set without "
-                      f"'Distillation.unlabelled_data_folder': the teacher would teach nothing.")
+            distillation_configuration["weight"] == 0:
+        errors.append("'Distillation.weight' must be above 0 when 'Distillation.teacher_experiment_folder' is set "
+                      "without 'Distillation.unlabelled_data_folder': the teacher would teach nothing.")
     return errors

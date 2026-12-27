@@ -15,7 +15,7 @@ teacher classifies the proposals sampled by the detector, whose softened probabi
 become the boxes of the images without labels, the uncertain ones being ignored when a lower score is set; the
 agreement with the teacher and its number of boxes per image are tracked. Registered for the object detection task in
 the task registry, and extended by the instance segmentation trainer, whose teacher also gives the masks of the images
-without labels and teaches the masks of the positive proposals.
+without labels.
 """
 
 import csv
@@ -173,11 +173,6 @@ class DetectionTrainer(CocoSplitTrainer):
 
     # Method of the model running its stages, which the distillation runs on the student and on its teacher
     STAGES_METHOD_NAME = "forward_detection_stages"
-
-    # Distillation losses a subclass adds to the one of the sampled proposals when their weight is above 0 (the masks
-    # of the instance segmentation): the output key of every loss, with the setting of the 'Distillation' section
-    # holding its weight, its display name and its name in the experiment information
-    OPTIONAL_DISTILLATION_LOSSES: Dict[str, Tuple[str, str, str]] = {}
 
     # Whether the task reads 'evaluation.save_predictions' and writes the predictions file of its evaluations: the
     # object detection only, the instance segmentation subclass having no such setting
@@ -596,9 +591,8 @@ class DetectionTrainer(CocoSplitTrainer):
     def get_tracked_metrics(self) -> Dict[str, str]:
         """
         Lists the total loss and the four losses of the detector, tracked on every training and validation batch. With
-        a teacher run, it adds the distillation loss of the sampled proposals, the distillation losses of a subclass
-        whose weight is above 0 (OPTIONAL_DISTILLATION_LOSSES), the agreement of the detector with its teacher on the
-        class of the sampled proposals, and the number of teacher boxes per image.
+        a teacher run, it adds the distillation loss of the sampled proposals, the agreement of the detector with its
+        teacher on the class of the sampled proposals, and the number of teacher boxes per image.
 
         Returns:
             Dict[str, str]: The display name of every tracked loss and batch metric.
@@ -610,10 +604,6 @@ class DetectionTrainer(CocoSplitTrainer):
                            "detection_regression_loss": "Detection Regression Loss"}
         if self.distills:
             tracked_metrics["distillation_loss"] = "Distillation Loss"
-            tracked_metrics.update({
-                loss_key: display_name
-                for loss_key, (weight_key, display_name, _) in self.OPTIONAL_DISTILLATION_LOSSES.items()
-                if self.distillation_configuration[weight_key] > 0})
             tracked_metrics["teacher_agreement"] = "Teacher Agreement"
             tracked_metrics["teacher_boxes_per_image"] = "Teacher Boxes Per Image"
         return tracked_metrics
@@ -633,8 +623,7 @@ class DetectionTrainer(CocoSplitTrainer):
         Gives the weight of every loss of the detector in the total loss, 'Optimization.loss_weights': the four losses
         of the region proposal and detection heads, and the mask loss of the instance segmentation, which inherits it.
         With a teacher run, the distillation loss of the sampled proposals weighs 'Distillation.weight' (a) and the
-        detection classification loss its own weight times 1 - a, the other losses keeping theirs, and the
-        distillation losses of a subclass weigh their own setting (OPTIONAL_DISTILLATION_LOSSES).
+        detection classification loss its own weight times 1 - a, the other losses keeping theirs.
 
         Returns:
             Optional[Dict[str, float]]: The weight of every loss output of the model.
@@ -644,8 +633,6 @@ class DetectionTrainer(CocoSplitTrainer):
             weight = self.distillation_configuration["weight"]
             loss_weights["detection_classification_loss"] *= 1.0 - weight
             loss_weights["distillation_loss"] = weight
-            loss_weights.update({loss_key: self.distillation_configuration[weight_key]
-                                 for loss_key, (weight_key, _, _) in self.OPTIONAL_DISTILLATION_LOSSES.items()})
         return loss_weights
 
     def load_teacher_model(self) -> None:
@@ -664,22 +651,13 @@ class DetectionTrainer(CocoSplitTrainer):
     def print_distillation_settings(self) -> None:
         """
         Prints the distillation settings of the run in its experiment information
-        (BaseTrainer.print_distillation_settings), then those of the detection alone: the weights of the distillation
-        losses of a subclass (the masks of the instance segmentation) when one is above 0, and, with a folder of
-        images without labels, the teacher scores from which a detection becomes one of their boxes or an ignored box.
+        (BaseTrainer.print_distillation_settings), then, with a folder of images without labels, the teacher scores
+        from which a detection becomes one of their boxes or an ignored box.
         """
         super().print_distillation_settings()
         if not self.distills:
             return
         distillation_configuration = self.distillation_configuration
-
-        # Weights of the distillation losses added to the one of the sampled proposals
-        loss_weights = {console_name: distillation_configuration[weight_key]
-                        for weight_key, _, console_name in self.OPTIONAL_DISTILLATION_LOSSES.values()}
-        if any(loss_weight > 0 for loss_weight in loss_weights.values()):
-            weight_texts = ", ".join(f"{console_name} {loss_weight:g}"
-                                     for console_name, loss_weight in loss_weights.items())
-            print_color(color="blue", output=f"- {'Other Loss Weights':<24}: {weight_texts}")
 
         # Teacher scores of the boxes of the images without labels
         if self.unlabelled_dataloader is not None:
@@ -769,7 +747,7 @@ class DetectionTrainer(CocoSplitTrainer):
             batch (Dict[str, Any]): The prepared batch.
 
         Returns:
-            Dict[str, Any]: The detector outputs, with its four losses, and its distillation losses with a teacher.
+            Dict[str, Any]: The detector outputs, with its four losses, and its distillation loss with a teacher.
         """
         if self.teacher_model is not None:
             return self.forward_distillation_pass(batch=batch)
@@ -783,7 +761,7 @@ class DetectionTrainer(CocoSplitTrainer):
         augmented images (resized to its input size), on every image or on those without labels of a training batch
         only ('Distillation.unlabelled_images_only', select_distilled_images); its detections become the boxes of the
         images without labels (label_unlabelled_images); the detector then samples its training targets from the
-        ground truth and these boxes, and the distillation losses compare the two detectors on the images the teacher
+        ground truth and these boxes, and the distillation loss compares the two detectors on the images the teacher
         saw (compute_distillation_outputs). Both models run the stages of their task (STAGES_METHOD_NAME), those of
         the instance segmentation adding the masks.
 
@@ -792,8 +770,8 @@ class DetectionTrainer(CocoSplitTrainer):
                 without labels.
 
         Returns:
-            Dict[str, Any]: The detector outputs, with its four losses, its 'distillation_loss', the distillation
-                losses whose weight is above 0, and the logits and box count the teacher metrics are computed from.
+            Dict[str, Any]: The detector outputs, with its four losses, its 'distillation_loss', and the logits and
+                box count the teacher metrics are computed from.
         """
         # Ratio of the input size of the teacher to the one of the run, scaling the boxes between the two inputs
         teacher_scale = self.teacher_image_size / self.input_image_size
