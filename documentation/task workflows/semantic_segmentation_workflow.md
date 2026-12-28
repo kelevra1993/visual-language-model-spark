@@ -183,7 +183,7 @@ It splits the YAML into the two dictionaries, converts types, adds `label_mode` 
 
 **Example: the sections and the evaluation settings**
 ```text
-model_configuration keys: Optimization, Data, Backbone, SegmentationDecoder, SegmentationLoss
+model_configuration keys: Optimization, Distillation, Data, Backbone, SegmentationDecoder, SegmentationLoss
 evaluation:               {'per_class_report': True, 'number_sample_images': 8, 'save_predicted_masks': False,
                            'original_resolution': False, 'boundary_tolerance': 2}
 SegmentationDecoder:      {'upsampling': 'transposed', 'convolutions': {'5': [2, 64], ..., '1': [1, 16]},
