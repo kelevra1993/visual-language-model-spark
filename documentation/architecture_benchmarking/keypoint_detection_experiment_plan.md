@@ -251,6 +251,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; at least 28.5 GiB stayed available through their first evaluations; finished at 11:46 |
 | `run_13` | 3b, tag weights 1.0 A | `run-13.yaml` (the settings of `run-11.yaml` with both tag weights at 1.0) | 2026-12-27 22:08 | Trained at the same time as `run_14`; the other training of the GPU was stopped a few minutes after the start; finished on 2026-12-28 at 06:49, after 8 h 41 min |
 | `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13`; finished on 2026-12-28 at 07:00 |
+| `run_15` | 4, branch off A | `run-15.yaml` (the settings of `run-13.yaml` with `higher_resolution: False`) | 2026-12-28 11:29 | Trained at the same time as `run_16`, a model server using the GPU beside them |
+| `run_16` | 4, branch off B | `run-16.yaml` | 2026-12-28 11:30 | Trained at the same time as `run_15` |
 
 ## Not Planned
 
