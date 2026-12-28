@@ -157,12 +157,16 @@ scenes:
       - "They average one over the training pixels, so the loss keeps its scale; the same function weighs the images of the classifiers, its part left out serving those with several classes per image."
       - "The synthetic configuration sets the class weighting to {{config:vision_training/configurations/semantic_segmentation/configuration_synthetic_shapes.yaml#SegmentationLoss.class_weighting}}; with none, every weight stays at one and the Dice loss alone balances the classes."
 
+  # The agreement with a teacher left out at the end as "...": this chapter trains without one (distillation is told in
+  # the classification series)
   - kind: code
     title: "Metrics of every batch"
     code_reference: "vision_training/trainers/segmentation_trainer.py · SegmentationTrainer.compute_batch_metrics"
     source:
       file: vision_training/trainers/segmentation_trainer.py
       function: SegmentationTrainer.compute_batch_metrics
+      start: "with torch.no_grad"
+      end: '"mean_iou": torch.tensor'
     highlights:
       - {match: "confusion_matrix = ", sentences: [0]}
       - {match: "compute_segmentation_metrics", sentences: [1]}

@@ -238,7 +238,7 @@ MaskHead: {"mask_resolution": 28, "upsampling": "transposed",
            "inference": {"mask_threshold": 0.5},
            "pretrained": {"experiment_folder": null, "iteration": null, "freeze": false, "learning_rate_multiplier": 1.0}}
 ```
-The current file also has a `Neck` section (`type: "none"`), `original_resolution: False` in `evaluation` (Step 4.7), `mask_loss: 1.0` in the loss weights, the finer inputs off and `shared: False` in `MaskHead`, `class_layers: False` in the `pretrained` blocks of `Detector` and `MaskHead`, a `pretrained` block in `Neck`, and `instance_index_maps: True` in `Data` (Step 2.9). The loader adds the runtime key `standalone_evaluation_folder` (`None` in training, set by Stage 5).
+The current file also has a `Distillation` section (`teacher_experiment_folder: null`, no teacher, Step 3.9), a `Neck` section (`type: "none"`), `original_resolution: False` in `evaluation` (Step 4.7), `mask_loss: 1.0` in the loss weights, the finer inputs off and `shared: False` in `MaskHead`, `class_layers: False` in the `pretrained` blocks of `Detector` and `MaskHead`, a `pretrained` block in `Neck`, and `instance_index_maps: True` in `Data` (Step 2.9). The loader adds the runtime key `standalone_evaluation_folder` (`None` in training, set by Stage 5).
 
 ### Step 1.3 — `load_configuration()`
 It reads the YAML with the top-level keys of Step 1.2; values such as `number_iterations: '1e10'` are still strings here.
