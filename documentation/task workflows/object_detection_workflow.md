@@ -303,7 +303,7 @@ Should a run learn from a teacher, `check_distillation_configuration()` checks t
 - `pseudo_label_score_threshold` is within (0, 1], and `pseudo_label_ignore_score_threshold` is null or above 0 and below it;
 - a teacher without `unlabelled_data_folder` needs `weight` above 0, or it would teach nothing.
 
-The last three rules are those of the object detection and of the instance segmentation (`check_detection_distillation_settings()`).
+The last two rules are those of the object detection and of the instance segmentation (`check_detection_distillation_settings()`).
 
 A file without the section stops at `Missing configuration key 'Distillation.teacher_experiment_folder'.`. The teacher run itself is read only when the training starts (Step 2.12). `vision_training/check_configuration.py --check_paths` also checks the teacher folder, its `training_configuration.yaml`, the checkpoint of `teacher_iteration` and the unlabelled folder (`find_missing_distillation_paths()`).
 
