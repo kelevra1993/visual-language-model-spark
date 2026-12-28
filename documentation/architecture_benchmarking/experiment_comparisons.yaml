@@ -680,7 +680,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "0"
     title: Reference
-    plan_lines: "101-121"
+    plan_lines: "102-122"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -693,7 +693,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "1"
     title: Learning Rate
-    plan_lines: "139-154"
+    plan_lines: "140-155"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -708,7 +708,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "2"
     title: Heatmap Sigma
-    plan_lines: "156-179"
+    plan_lines: "157-180"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -723,7 +723,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "3"
     title: Tag Loss Weights
-    plan_lines: "181-207"
+    plan_lines: "182-208"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -737,7 +737,7 @@ comparisons:
     results_file: keypoint_detection_results.csv
     stage: "3b"
     title: Tag Loss Weights, Higher Value
-    plan_lines: "209-232"
+    plan_lines: "210-233"
     last_iteration: 10000
     compared_weights: ema
     arms:
@@ -746,3 +746,17 @@ comparisons:
     kept: "1.0"
     verdict: "1.0 kept: 95.54 % (95.44 %, 95.63 %) at 10,000 against 95.09 % for 0.5 (95.20 %, 94.98 %), a gain of 0.45 points, twice the largest launch gap; the lead was 1.76 points at 4,000."
     notes: "run_11, run_12 (stage 3) are reused without training. Both tag weights (pull and push) change together. run_13 and run_14 trained at the same time, and are the reference pair of the following stages."
+
+  - experiment: keypoint_detection
+    results_file: keypoint_detection_results.csv
+    stage: "4"
+    title: Higher-Resolution Branch
+    plan_lines: "235-261"
+    last_iteration: 10000
+    compared_weights: ema
+    arms:
+      - {label: "on", launches: [run_13, run_14], reference: true, trained_as_averaged: false}
+      - {label: "off", launches: [run_15, run_16], reference: false, trained_as_averaged: false}
+    kept: "on"
+    verdict: "Branch kept on: 95.54 % (95.44 %, 95.63 %) at 10,000 against 93.33 % without it (93.29 %, 93.37 %), a loss of 2.21 points, 9.95 points on the objects under 1/16 of the image side."
+    notes: "run_13, run_14 (stage 3b, tag weights 1.0) are reused without training. Without the branch a training takes 10.5 GiB on the GPU instead of 17.6 GiB, and objects above 1/8 of the image side score the same or better."

@@ -19,6 +19,7 @@
   - [Stage 2: Heatmap Sigma](#stage-2-heatmap-sigma)
   - [Stage 3: Tag Loss Weights](#stage-3-tag-loss-weights)
   - [Stage 3b: Tag Loss Weights, Higher Value](#stage-3b-tag-loss-weights-higher-value)
+  - [Stage 4: Higher-Resolution Branch](#stage-4-higher-resolution-branch)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -38,7 +39,7 @@ So that the stages read like those of the detection and instance segmentation be
 
 For every launch to see the same data and be judged the same way, these settings stay fixed (the user's choices of 2026-11-20, the image size, batch, iterations, learning rate schedule and evaluation interval changed on 2026-12-21 for the DGX Spark):
 
-- `number_iterations` 10,000 with `batch_size` 64 images of 384 pixels (`Data.image_settings.size`, the 512 pixel images resized when loaded; 640,000 images, 2.6 passes over the 250,000 training images), the batch and size chosen by the user on 2026-12-21; at 512 pixels the GPU memory, measured on the Spark with one training step (bfloat16 forward pass, backward pass, Adam step, moving average) and one float32 evaluation pass at batches of 2 to 32 test images, grows by 0.47 GiB per image (about 31 GiB for 64 images, 62 GiB for 128), and `run_1` at 384 pixels takes 18.0 GiB on the GPU (`nvidia-smi`);
+- `number_iterations` 10,000 with `batch_size` 64 images of 384 pixels (`Data.image_settings.size`, the 512 pixel images resized when loaded; 640,000 images, 2.6 passes over the 250,000 training images), the batch and size chosen by the user on 2026-12-21; at 512 pixels the GPU memory, measured on the Spark with one training step (bfloat16 forward pass, backward pass, Adam step, moving average) and one float32 evaluation pass at batches of 2 to 32 test images, grows by 0.47 GiB per image (about 31 GiB for 64 images, 62 GiB for 128), and `run_1` at 384 pixels takes 17.6 GiB on the GPU (18,041 MiB in `nvidia-smi`);
 - a constant learning rate from the first iteration (`learning_rate_schedule` "constant", `warmup_iterations` 0), as in the earlier benchmarks;
 - the channels capped by the user: at most 16 at the start, then 32 and 64, at most 128 anywhere and never 256, so `HRNet.base_width` 16 with four branches (16, 32, 64, 128 channels at strides 4, 8, 16, 32), not tested;
 - one evaluation every 500 iterations (`weight_saving_iterations` 500, `intermediate_weight_saving_iterations` 0), 20 per launch, on the test split as fixed below, and no validation evaluation (`validation_iteration_ratio` 0);
@@ -231,6 +232,34 @@ The other Test_EMA scores of the pairs at 10,000 show the same pattern as stage 
 
 ![Keypoint detection, stage 3b: Tag Loss Weights, Higher Value](figures/keypoint_detection/stage_3b_tag_loss_weights_higher_value.png)
 
+### Stage 4: Higher-Resolution Branch
+
+To know whether the model can do without its second, finer heatmaps, the pair of this stage trains without the higher-resolution branch, with the tag weights of 1.0. The stage ended on 2026-12-28 at 16:49:
+
+| `higher_resolution` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to the branch on | Trained weights |
+|---|---|---|---|---|---|
+| **True** (kept) | `run_13`, `run_14` | 95.44 %, 95.63 % | **95.54 %** | | 94.21 % |
+| False | `run_15`, `run_16` | 93.29 %, 93.37 % | 93.33 % | -2.21 points | 91.49 % |
+
+The other Test_EMA scores of the pairs at 10,000 show that the branch serves precision and small objects only:
+
+| Test_EMA score | Branch on | Branch off | Gap |
+|---|---|---|---|
+| mAP@0.75 | 96.30 % | 96.35 % | +0.05 points |
+| mAP@0.95 | 85.16 % | 71.05 % | -14.11 points |
+| mAP@[0.5:0.95], objects under 1/16 of the image side | 92.91 % | 82.96 % | -9.95 points |
+| mAP@[0.5:0.95], objects from 1/16 to 1/8 | 98.36 % | 96.16 % | -2.20 points |
+| mAP@[0.5:0.95], objects from 1/8 to 1/4 | 97.11 % | 97.11 % | +0.01 points |
+| mAP@[0.5:0.95], objects from 1/4 to 1/2 | 93.73 % | 93.79 % | +0.06 points |
+| mAP@[0.5:0.95], objects of half the image side and above | 85.01 % | 86.56 % | +1.55 points |
+| Mean keypoint error | 1.16 pixels | 1.35 pixels | +0.19 pixels |
+
+- **The branch stays on:** without it the pair loses 11 times the 0.20 points between the two launches of the reference, so this is not a tie.
+- **What it costs:** 17.6 GiB on the GPU for a training instead of 10.5 GiB, 8 h 41 min for a pair trained at the same time instead of 5 h 20 min, and 4.56 million parameters instead of 4.37.
+- **When to turn it off:** for objects above 1/8 of the image side the scores are the same or better without it, so a task without small objects can save this memory and time.
+
+![Keypoint detection, stage 4: Higher-Resolution Branch](figures/keypoint_detection/stage_4_higher_resolution_branch.png)
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -251,8 +280,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; at least 28.5 GiB stayed available through their first evaluations; finished at 11:46 |
 | `run_13` | 3b, tag weights 1.0 A | `run-13.yaml` (the settings of `run-11.yaml` with both tag weights at 1.0) | 2026-12-27 22:08 | Trained at the same time as `run_14`; the other training of the GPU was stopped a few minutes after the start; finished on 2026-12-28 at 06:49, after 8 h 41 min |
 | `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13`; finished on 2026-12-28 at 07:00 |
-| `run_15` | 4, branch off A | `run-15.yaml` (the settings of `run-13.yaml` with `higher_resolution: False`) | 2026-12-28 11:29 | Trained at the same time as `run_16`, a model server using the GPU beside them |
-| `run_16` | 4, branch off B | `run-16.yaml` | 2026-12-28 11:30 | Trained at the same time as `run_15` |
+| `run_15` | 4, branch off A | `run-15.yaml` (the settings of `run-13.yaml` with `higher_resolution: False`) | 2026-12-28 11:29 | Trained at the same time as `run_16`, a model server using the GPU beside them; finished at 16:47 |
+| `run_16` | 4, branch off B | `run-16.yaml` | 2026-12-28 11:30 | Trained at the same time as `run_15`; finished at 16:49 |
 
 ## Not Planned
 
