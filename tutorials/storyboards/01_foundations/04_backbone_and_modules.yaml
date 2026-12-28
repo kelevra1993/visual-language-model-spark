@@ -483,7 +483,7 @@ scenes:
       - "Each layer is a padded convolution, its normalization and a ReLU, then squeeze and excitation, whose gates rescale every channel from averages over the whole map."
       - "A shortcut adds the input of a pair of layers to their output, the pairs starting one layer later when the first layer changes the channels, unless residual projections bring the block input to the new channels."
       - "Inception replaces every convolution with four branches sharing its filters, so their number must be a multiple of eight, and only from block {{constant:vision_training/models/backbones/backbone.py#INCEPTION_STARTING_BLOCK:words}} on."
-      - "Attention starting block turns the blocks from k on into attention blocks, self-attention and an MLP over the tokens of the convolution blocks, which still load from a convolutional run; no benchmark has measured them yet."
+      - "Attention starting block turns the blocks from k on into attention blocks, self-attention and an MLP over the tokens of the convolution blocks, which still load from a convolutional run; no benchmark has compared attention with convolution blocks yet."
       - "{{foundations.listings.last_block_parameter_share:percent}} of the parameters of this backbone sit in its last block, and compute receptive field in the diagnosis modes prints what every block sees."
       - "The backbone of a trained run or of a model published by the repository can start a run of another image size or task, and a deeper backbone loads it into its first blocks, freeze and multiplier applying to those only."
       - "The next chapter covers the optimization: the optimizer, the learning rate and its schedule, mixed precision and the moving average of the weights."

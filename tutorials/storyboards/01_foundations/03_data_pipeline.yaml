@@ -255,7 +255,7 @@ scenes:
     narration:
       - "To check them, set view input images in the diagnosis modes and launch: a window shows every training image as the network receives it, with the types drawn and their values."
       - "This hollow kite drew no geometric type, and its brightness was raised by about sixteen levels, with a lower contrast and saturation."
-      - "The validation images are shown unchanged; space shows the next images, and enter stops without training and without creating the run folder, so set it back to false to train."
+      - "In the supervised tasks, the validation images are shown unchanged; space shows the next images, and enter stops without training and without creating the run folder, so set it back to false to train."
       - "Should a detector learn badly, view training targets in the same diagnosis modes shows the anchors, proposals and regions of interest its losses train on, then stops the same way."
 
   # The first training sample of the README classifier, written by its launch into Input_Samples/ of its run folder

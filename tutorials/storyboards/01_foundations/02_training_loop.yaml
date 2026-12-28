@@ -57,7 +57,7 @@ scenes:
       - {type: arrow, points: [[1630, 290], [145, 290], [145, 232]], colour: text, label: "next iteration", label_position: [892, 312], appear: 1}
       - {type: text, position: [20, 370], text: "every validation_iteration_ratio iterations", font: diagram_small, colour: dim, appear: 2}
       - {type: box, box: [20, 410, 270, 510], text: "validation batch", outline: blue, appear: 2, highlight: [2]}
-      - {type: arrow, points: [[275, 460], [615, 460]], appear: 2, label: "no augmentation", label_position: [445, 435]}
+      - {type: arrow, points: [[275, 460], [615, 460]], appear: 2, label: "supervised: not augmented", label_position: [445, 435]}
       - {type: box, box: [620, 410, 870, 510], text: "forward pass\nno update", outline: blue, appear: 2, highlight: [2]}
       - {type: arrow, points: [[875, 460], [915, 460]], appear: 2}
       - {type: box, box: [920, 410, 1170, 510], text: "losses and\nbatch metrics", outline: magenta, appear: 2, highlight: [2]}
@@ -70,7 +70,7 @@ scenes:
     narration:
       - "Every iteration takes one batch prefetched by the worker of the training loader, augments it on the GPU, and runs the forward pass in {{foundations.optimization.mixed_precision_dtype}}, the mixed precision of every run."
       - "The task trainer returns its losses and batch metrics, the backward pass follows, then one optimizer step: the learning rate of the schedule, and the moving average of the weights when it is on."
-      - "Every validation ratio iterations, one validation batch goes through the model without augmentation and without any update, for the validation curves; a ratio of zero builds no validation loader at all."
+      - "Every validation ratio iterations, one validation batch goes through the model without any update and, in the supervised tasks, without augmentation, for the validation curves; a ratio of zero builds no validation loader at all."
       - "Every value goes to the metric tracker, which writes it to TensorBoard at every iteration and averages it over the interval for the console."
       - "The values stay on the GPU until the backward pass is queued, then are read in one transfer, so that the GPU computes the backward pass while the host waits for them."
 
@@ -250,7 +250,7 @@ scenes:
       - {text: "torchrun: one process per GPU, batch_size per GPU", sentences: [6]}
     narration:
       - "To recap: every task trains in the loop of the base trainer: a prefetched batch, augmented on the GPU, a forward pass, the task losses, the backward pass and one optimizer step."
-      - "Every validation ratio iterations, one validation batch goes through the model without augmentation nor update, a noisy estimate whose smoothed trend is the one to read."
+      - "Every validation ratio iterations, one validation batch goes through the model without update, and without augmentation in the supervised tasks: a noisy estimate whose smoothed trend is the one to read."
       - "Console summaries, checkpoints and test evaluations are all scheduled in iterations, in a fixed order within one iteration, and a model is judged by its test evaluations."
       - "Before a long run, the benchmark speed diagnosis mode times the training step and every served format on the GPU, then exits, so that the shortest training time and the serving speed are known in advance."
       - "TensorBoard receives every value at every iteration, the losses in one section and the test curves last, and with tracking on, every run is also an MLflow run, logged from a background thread."
