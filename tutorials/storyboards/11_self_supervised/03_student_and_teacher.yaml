@@ -6,7 +6,7 @@
 # topic announced and closed. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at
 # its top left corner); the figures named figures:self_supervised/dino/... and the facts self_supervised.dino.* are
 # made by tutorials/figures/self_supervised/dino_figures.py from the code and the launch file of the task, without a
-# trained run: no run of a real size exists yet for the task.
+# trained run.
 series: self_supervised
 series_title: "Self-Supervised Learning (SSL)"
 chapter: 3
@@ -37,7 +37,7 @@ scenes:
     narration:
       - "DINO is the method of the self-supervised task this series follows: a student network learns to give the scores of a teacher, a slow copy of itself, on other views of the same image."
       - "It takes three chapters: this one covers the student and the teacher, the views, the prototype head and the targets of the DINO loss; the next one the hidden patches, and the last one the Gram anchoring."
-      - "No run of a real size exists yet for the task, so these chapters draw their figures from the code and from the launch file of the repository, not from a trained run."
+      - "These chapters draw their figures from the code and from the launch file of the repository, not from a trained run."
 
   - kind: html
     page: diagram
@@ -195,7 +195,7 @@ scenes:
     narration:
       - "Still on the views: draw views calls create views, the function of the first chapter, for the two global views."
       - "Both global views are joined into one batch, {{self_supervised.dino.global_views_per_batch}} views for the {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} images of a batch."
-      - "Create local views draws the local views with the same augmentation types, each resized to the local view size."
+      - "Create local views draws the local views with the same augmentation types, except those kept for the second global view, each resized to the local view size."
       - "Flattened, they make a second batch of {{self_supervised.dino.local_views_per_batch:,}} small images: the backbone runs once per size, its attention blocks and its pooling accepting any map."
       - "Set the number of local views to zero and the step trains on the global views alone."
       - "With them, the student reads {{self_supervised.dino.student_pixel_ratio:.2f}} times the pixels of two views and the teacher reads the global views again, without gradient. That closes the views."

@@ -28,6 +28,7 @@ references:
   - "vision_training/models/self_supervised/self_supervised_model.py · SelfSupervisedModel.compute_dino_losses"
   - "documentation/reference/metrics_reference.md"
   - "documentation/improving_grade.md"
+  - "documentation/architecture_benchmarking/self_supervised_experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Hidden patches and the training step"
@@ -298,15 +299,15 @@ scenes:
       - {type: box, box: [40, 60, 840, 250], text: "evaluation of chapter 2:\nk-NN accuracy and effective rank\non the backbone", font: diagram_small, outline: blue, highlight: [0, 1]}
       - {type: box, box: [900, 60, 1300, 250], text: "Test\nthe student", font: diagram_small, outline: blue, appear: 2, highlight: [2]}
       - {type: box, box: [1340, 60, 1740, 250], text: "Test_EMA\nthe teacher:\nthe curve to follow", font: diagram_small, outline: violet, appear: 2, highlight: [2]}
-      - {type: box, box: [40, 330, 840, 600], text: "measured so far: short CPU runs on small images\nlosses falling\nk-NN accuracy at the level of an untrained model:\nthe data set is too small to tell", font: diagram_small, outline: red, appear: 3, highlight: [3, 4]}
-      - {type: box, box: [900, 330, 1740, 600], text: "falling losses: the method trains\ngood features: only the evaluation\nof a run of a real size will tell", font: diagram_small, outline: yellow, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 330, 840, 600], text: "first checks: short CPU runs on small images\nlosses falling\nk-NN accuracy at the level of an untrained model:\nthe data set is too small to tell", font: diagram_small, outline: red, appear: 3, highlight: [3, 4]}
+      - {type: box, box: [900, 330, 1740, 600], text: "falling losses: the method trains\ngood features: only the evaluation\nof a run of a real size tells", font: diagram_small, outline: yellow, appear: 5, highlight: [5]}
     narration:
       - "Still on reading a run: the losses of a self-supervised run do not say whether the features are good."
       - "The evaluation does, and it is the one of chapter two: the nearest neighbour accuracy and the effective rank, on the backbone alone."
       - "It scores the student as Test and the teacher as Test EMA. The teacher is the model another task loads when it keeps a moving average too, so Test EMA is the curve to follow."
-      - "One caution on what has been measured so far: the method was verified on short CPU runs with small images."
+      - "One caution on what falling losses prove: the method was first verified on short CPU runs with small images."
       - "Their losses fell, but their nearest neighbour accuracy stayed at the level of an untrained model, the data set of these runs being too small to tell."
-      - "So falling losses tell you the method trains, nothing more: a run of a real size on the GPU has not been made yet, and its curves will join this series once it exists. That closes the last topic."
+      - "So falling losses tell you the method trains, nothing more. The first GPU run, on a subset of ImageNet, took that accuracy well above the untrained model, as the self-supervised experiment plan records. That closes the last topic."
 
   - kind: summary
     title: "Recap"

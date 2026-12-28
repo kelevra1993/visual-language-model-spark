@@ -1,14 +1,13 @@
 """
 Figures and facts of the self-supervised series of the tutorial videos, made by make_figures.py (python -m
-tutorials.figures.make_figures --series self_supervised) at every build without any trained run, no run of a real size
-existing yet for the task: from the launch file of the task named in tutorial_sources.yaml (repository file
-self_supervised_configuration), the code of the repository and the star committed in the dataset files of the run
-snapshots, the two global views of the star with the augmentations drawn for them, the listings of the configuration
-checks (the mistakes of chapter 1, the requirements of the DINO method of chapter 3), the facts of the launch file
-with the name its run gets, a made-up vote of the k-nearest neighbour evaluation of chapter 2, and the DINO figures of
-chapters 3 to 5 (dino_figures.py). Every figure family is a module of this folder, which writes its figures into a
-subfolder of the output folder and gives its facts, gathered here into the facts.json the storyboards quote as
-{{self_supervised.<name>}}.
+tutorials.figures.make_figures --series self_supervised) at every build without any trained run: from the launch file
+of the task named in tutorial_sources.yaml (repository file self_supervised_configuration), the code of the repository
+and the star committed in the dataset files of the run snapshots, the two global views of the star with the
+augmentations drawn for them, the listings of the configuration checks (the mistakes of chapter 1, the requirements of
+the DINO method of chapter 3), the facts of the launch file with the name its run gets, a made-up vote of the
+k-nearest neighbour evaluation of chapter 2, and the DINO figures of chapters 3 to 5 (dino_figures.py). Every figure
+family is a module of this folder, which writes its figures into a subfolder of the output folder and gives its facts,
+gathered here into the facts.json the storyboards quote as {{self_supervised.<name>}}.
 """
 
 from pathlib import Path
