@@ -13,7 +13,7 @@ import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
 from vision_training.configuration_processing.common_checks import PRETRAINED_CLASS_LAYER_KEYS, SEQUENCE_TASKS
-from vision_training.configuration_processing.distillation_checks import DISTILLATION_TASKS
+from vision_training.configuration_processing.distillation_checks import DISTILLATION_TASKS, PSEUDO_LABEL_TASKS
 from vision_training.data.augmentations import AUGMENTATION_TYPES
 
 # Groups of the tasks of 'ExperimentConfiguration.task' sharing sections: the two-stage detectors, the tasks with a
@@ -113,14 +113,13 @@ KNOWN_KEY_PATHS: Dict[str, Tuple[str, ...]] = {
     **{f"ClassificationHead.decorrelation.{key_name}": ("classification",) for key_name in [
         "activated", "weight", "hidden_layer"]},
 
-    # Knowledge distillation from a teacher run of the classification and object detection, the score of the boxes
-    # of the unlabelled images being a setting of the detection only, the teacher on the unlabelled images only one of
-    # the classification only
+    # Knowledge distillation from a teacher run of the tasks holding the section, the scores of the boxes of the
+    # unlabelled images being settings of the object detection and of the instance segmentation
     **{f"Distillation.{key_name}": DISTILLATION_TASKS for key_name in [
         "teacher_experiment_folder", "teacher_iteration", "teacher_averaged_weights", "temperature", "weight",
-        "unlabelled_data_folder", "unlabelled_batch_size"]},
-    "Distillation.pseudo_label_score_threshold": ("object_detection",),
-    "Distillation.unlabelled_images_only": ("classification",),
+        "unlabelled_data_folder", "unlabelled_batch_size", "unlabelled_images_only"]},
+    **{f"Distillation.{key_name}": PSEUDO_LABEL_TASKS for key_name in [
+        "pseudo_label_score_threshold", "pseudo_label_ignore_score_threshold"]},
 
     # Detection levels keyed by their backbone block numbers, the neck, the region proposal and detection heads
     **{f"DetectionLevels.{ANY_KEY}.{key_name}": DETECTION_TASKS for key_name in [

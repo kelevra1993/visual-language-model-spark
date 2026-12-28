@@ -53,13 +53,14 @@ To find your way in the code, the table below lists the file and main functions 
 
 | Role | File | Main functions or classes |
 |---|---|---|
-| Trainer | `vision_training/trainers/sequence_labelling_trainer.py`, on `sequence_classification_trainer.py` and `classification_trainer.py` | `SequenceLabellingTrainer`: `compute_batch_metrics`, `accumulate_evaluation_batch`, `dump_errors`, `build_sample_image`, `build_prediction_rows`, `compute_extra_headline_metrics`, `compute_segment_results`, `compute_recall_intervals` |
+| Trainer | `vision_training/trainers/sequence_labelling_trainer.py`, on `sequence_classification_trainer.py` and `classification_trainer.py` | `SequenceLabellingTrainer`: `compute_batch_metrics`, `select_distilled_logits`, `predict_teacher_logits`, `accumulate_evaluation_batch`, `dump_errors`, `build_sample_image`, `build_prediction_rows`, `compute_extra_headline_metrics`, `compute_segment_results`, `compute_recall_intervals` |
 | Dataset and loaders | `vision_training/data/sequence/sequence_dataset.py`, `vision_training/data/loaders.py` | `SequenceDataset` (`label_type="frame"`), `collate_padded_sequences`, `get_sequence_dataloaders` |
 | Model | `vision_training/models/sequence/sequence_labeller.py`, `sequence_model.py`, `frame_encoder.py`, `temporal_modules.py` | `SequenceLabeller`, `SequenceFrameModel`, `encode_frames`, `build_temporal_module`, `RecurrentTemporalModule` |
 | Head | `vision_training/models/classification/classification_head.py` | `ClassificationHead`, `build_global_pooling`, `compute_pooled_features` |
 | Loss | `vision_training/losses/sequence_losses.py`, `vision_training/losses/classification_losses.py` | `compute_sequence_labelling_loss`, `compute_balanced_class_weights` |
 | Metrics and evaluation | `vision_training/evaluation/sequence/sequence_metrics.py`, `segment_metrics.py`, `vision_training/evaluation/classification/`, `vision_training/evaluation/recall_intervals.py` | `compute_frame_accuracy`, `compute_sequence_exact_matches`, `group_sequence_predictions`, `compute_segment_metrics`, `compute_class_score_curves`, `find_class_thresholds`, `sum_counts_by_group`, `compute_bootstrap_recall_intervals` |
-| Configuration checks | `vision_training/configuration_processing/sequence_checks.py` | `check_sequence_labelling_configuration`, `check_sequence_settings`, `check_temporal_model_configuration` |
+| Configuration checks | `vision_training/configuration_processing/sequence_checks.py`, `distillation_checks.py` | `check_sequence_labelling_configuration`, `check_sequence_settings`, `check_temporal_model_configuration`, `check_distillation_configuration` |
+| Knowledge distillation | `vision_training/trainers/base_trainer.py`, `vision_training/data/unlabelled_dataset.py`, `vision_training/models/model_loading.py` | `add_distillation_outputs`, `compute_teacher_agreement`, `UnlabelledSequenceDataset`, `load_distillation_teacher` |
 | Run name | `vision_training/configuration_processing/run_name.py` | `build_sequence_sections`, `build_temporal_tokens` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `generate_shape_change_sequence`, `CHANGE_CATEGORIES` |
 | Export | `vision_training/deployment/export_specifications.py`, `vision_training/models/sequence/inference_sequence_model.py`, `vision_training/deployment/input_contract.py` | `InferenceSequenceModel`: `sequence_labeller_<format>`, `images` [B, T, 3, S, S] to `class_probabilities` [B, T, K], no sequence mask; `build_input_contract`: `preprocessing.json` (`BGR`, `keep_ratio`, `NTCHW`, `0-255`) |
@@ -98,6 +99,8 @@ Before editing a configuration, the table below gives the keys that change this 
 | `ClassificationHead.global_pooling` | `"average"` | 64 features per frame; `flatten` keeps the positions (65,536 features at 512 pixels) |
 | `ClassificationHead.class_weighting` | `"none"` | `"balanced"`: weight N / (K x n_c) over the labelled training frames (`CWB`) |
 | `ClassificationHead.label_smoothing` | `0.0` | smoothing of the per-frame cross entropy (`LS<rate>` token) |
+| `Distillation.teacher_experiment_folder` | `null` | a trained M2M run teaches this one on every real frame (`KD`): total loss = (1 − `weight`) × classification loss + `weight` × distillation loss at `temperature` (defaults 0.5 and 2.0) |
+| `Distillation.unlabelled_data_folder`, `unlabelled_images_only` | `null`, `False` | with a teacher: `unlabelled_batch_size` (4) sequences without labels, one per folder of frames, added to every training batch; `True` keeps the teacher on them only (`KD-U`) |
 | `ExperimentConfiguration.evaluation.per_class_report` | `True` | per-class tables and scalars, confusion matrix image, curves |
 | `ExperimentConfiguration.evaluation.save_predictions` | `True` | `predictions.csv`, one row per labelled frame |
 | `ExperimentConfiguration.evaluation.error_dumps` | `activated: False`, `maximum_per_class_pair: 20` | one image per wrong frame in `Errors/<TRUE>-TO-<PREDICTED>/` |
@@ -121,6 +124,8 @@ In case a run looks good or bad for the wrong reason, check these.
 - **Unmapped categories get the label -100.** They are left out of the loss and the metrics, and end a segment. A sequence without one category per frame is refused (Step 2.8). A batch without labelled frame gives a loss of 0; a test sequence without one is left out of `Sequence Exact Match` and of `<S> Test Sequences`.
 - **`class_weighting: "balanced"` weighs a `no_change` frame 0.030** against 1.82 to 1.89 for a change class on the October training split (819,173 of 1,749,690 frames). The loss divides by the weights of the batch, so the weights only act within a batch: a batch of `no_change` frames alone weighs as much as a batch of change frames. With `label_smoothing`, the weight of the true class multiplies the whole smoothed loss of a frame, so the smoothing does not pull frames towards the rare classes.
 - **`test_10000` copies the labels and links the frames** of `synthetic_changing_shapes/test`: generating the dataset again with another `--seed` makes its labels name other frames without error, and so does any new generation over a dataset older than the seed (2026-12-18), such as the October one. The full 50,000 test sequences took 26 minutes to evaluate at 256 pixels.
+- **An M2M file without the `Distillation` section** stops at the checks with `Missing configuration key 'Distillation.teacher_experiment_folder'.` Files and runs written before 2026-12-26 are converted with `scripts/configuration_processing/convert_fixed_settings.py` ([Fixed Settings](../reference/configuration_reference.md#fixed-settings)).
+- **A teacher also classifies the frames without class.** The distillation loss counts every real frame of the sequences the teacher classifies, the label -100 only leaving a frame out of the classification loss and of the accuracy ([Knowledge Distillation](../reference/training_reference.md#knowledge-distillation)).
 - **No windows.** A sequence over `maximum_sequence_length` is left out, never cut (Step 2.8). A step runs the backbone on up to `batch_size` x `maximum_sequence_length` frames.
 - **The TensorRT FP32 engine misses the tolerance of the export check.** TensorRT runs it with TF32, which moves the probabilities over 50 frames far beyond 1e-4. The check accepts it within 4 times the difference TF32 makes in the eager model ([TensorRT check](../reference/tools_reference.md#tensorrt-check)). The FP16 engine misses the tolerance against the eager FP16 copy too (2.58e-02 against 1e-02): FP16 moves the uncertain probabilities of this model by 1e-02 to 3e-02, in the eager model as in the engine. The check accepts it within 4 times the difference FP16 makes in the eager model.
 
@@ -142,7 +147,7 @@ So that the whole run fits on one page, the tree below lists the functions speci
 main()  --configuration_path to a sequence_labelling configuration
 ├── load_experiment_configuration()  [STAGE 1]
 │   ├── build_label_dictionary()                      {category id: class index}, one category per frame
-│   └── check_sequence_labelling_configuration()      check_sequence_settings(), check_temporal_model_configuration()
+│   └── check_sequence_labelling_configuration()      check_sequence_settings(), check_temporal_model_configuration(), check_distillation_configuration()
 ├── SequenceLabellingTrainer(...)  [STAGE 2]          LABEL_TYPE "frame", CLASS_SUPPORT_COLUMN "Frames"
 │   ├── get_sequence_dataloaders(label_type="frame") -> SequenceDataset   -100 for an unmapped category
 │   ├── get_test_sample_classes() + choose_sample_identifiers()          a sequence counts for its most frequent class
@@ -197,7 +202,7 @@ dict: {1: 0, 2: 1, 3: 2, 4: 3, ..., 70: 69, 71: 70}      71 entries, 71 distinct
 ```
 
 ### Step 1.5 — `check_configuration()`
-After the common checks, `check_sequence_labelling_configuration()` runs those of the sequence classification. The temporal module must keep one vector per frame, so the poolings are refused. A causal module classifies a frame as soon as it arrives; it is refused with `feature_map_normalization: "sequence"`, whose statistics see every frame.
+After the common checks, `check_sequence_labelling_configuration()` runs those of the sequence classification. The temporal module must keep one vector per frame, so the poolings are refused. A causal module classifies a frame as soon as it arrives; it is refused with `feature_map_normalization: "sequence"`, whose statistics see every frame. `check_distillation_configuration()` then checks the `Distillation` section as for the sequence classification: teacher, temperature, weight above 0 with a teacher, unlabelled folder and batch size, `unlabelled_images_only`.
 
 **Example: `TemporalModel.type: "mean_pooling"` and `maximum_sequence_length: 0`**
 ```text
@@ -402,6 +407,13 @@ The share of labelled frames whose argmax is right.
 ```text
 accuracy = 0.0          (0 of the 7 + 12 + 11 + 3 = 33 labelled frames right)
 ```
+
+Should the run have a teacher (`Distillation.teacher_experiment_folder`), the steps 3.9 to 3.11 change as follows:
+- The trainer passes the `labelled_mask`, so the classification loss and the accuracy read the labelled sequences only, the sequences without labels coming after them (`merge_unlabelled_batch()`, both batches padded to the longest sequence by `pad_batch_frames()`).
+- `add_distillation_outputs()` lets the teacher classify, without gradient, the frames resized to its input size with their mask (`predict_teacher_logits()`).
+- `select_distilled_logits()` keeps the logits of the real frames of these sequences, and the `distillation_loss` compares the two models on them.
+- `compute_batch_metrics()` adds the `Teacher Agreement`, the share of these frames on which the student decides like its teacher.
+- With shuffled frames, the frame classes follow the frame order of their own labelled sequence (`augment_batch()`).
 
 ### Step 3.12 — `track_iteration_metrics()` → `MetricTracker.accumulate()` + `log_to_tensorboard()`
 It runs once `training_loss.backward()` is queued (Step 3.13) and reads the metrics of the batch from the device in one transfer; a NaN or infinite total loss stops the step there, before the optimizer step. The accuracy rises as the network learns to predict `no_change`, the most frequent class.

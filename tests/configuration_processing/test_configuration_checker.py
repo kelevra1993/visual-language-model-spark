@@ -6,9 +6,11 @@ pretrained transfers with the initialisation of their new classes, optimization)
 errors naming their path, the run name suffix being accepted null or made of letters, digits, '-' and '.' only, the
 intermediate weight saving smaller than the evaluated weight saving, and the iteration counts converted by the loader
 taken as integers when written in an integral scientific notation but refused when not integral (instead of being
-truncated). The 'Distillation' section of the classification and object detection is checked (teacher, temperature,
-weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled images only, which
-needs their folder, or on every image, which does not, score of the teacher boxes) and refused for the other tasks. The
+truncated). The 'Distillation' section of the tasks holding it (the classification, the object detection, the
+instance segmentation, the sequence classification, the sequence labelling and the semantic segmentation) is checked
+(teacher, temperature, weight, unlabelled images and their batch size, teacher of the classifier on the unlabelled
+images only, which needs their folder, or on every image, which does not, score of the teacher boxes) and refused
+for the other tasks. The
 augmentation types moving the image only are refused for the tasks with boxes, masks or keypoints, the
 jigsaw refuses an image size that is not a multiple of its grid size, a setting removed from the repository is refused
 alone, before the other checks, and so are the keys no code of the task reads (misspelled keys, a reverted setting, the
@@ -438,6 +440,41 @@ def give_unlabelled_images_without_teacher(configuration: Dict[str, Any]) -> Non
     configuration["Distillation"].update({"teacher_experiment_folder": None, "unlabelled_data_folder": "/data/parcels"})
 
 
+def set_invalid_detection_distillation_settings(configuration: Dict[str, Any]) -> None:
+    """
+    Writes, in the settings of the 'Distillation' section held by the object detection alone, an ignore score above
+    the score of the teacher boxes, and the flag of the teacher on the unlabelled images as text.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"pseudo_label_score_threshold": 0.7,
+                                          "pseudo_label_ignore_score_threshold": 0.9,
+                                          "unlabelled_images_only": "yes"})
+
+
+def keep_teacher_on_missing_unlabelled_images(configuration: Dict[str, Any]) -> None:
+    """
+    Keeps the teacher on the images without labels of a run that gives no folder of them.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher",
+                                          "unlabelled_data_folder": None, "unlabelled_images_only": True})
+
+
+def set_teacher_teaching_nothing(configuration: Dict[str, Any]) -> None:
+    """
+    Sets a teacher without images to label and with a distillation weight of 0, which would teach nothing.
+
+    Args:
+        configuration (Dict[str, Any]): The raw configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0,
+                                          "unlabelled_data_folder": None})
+
+
 def remove_distillation_section(configuration: Dict[str, Any]) -> None:
     """
     Removes the 'Distillation' section, as in the files written before the knowledge distillation and not converted.
@@ -528,6 +565,16 @@ IMAGE_ONLY_TYPE_REFUSALS = [f"'Data.data_augmentation.types.{augmentation_type}.
     (give_unlabelled_images_without_teacher, ["'Distillation.unlabelled_data_folder' must be null when "
                                               "'Distillation.teacher_experiment_folder' is null: the teacher gives "
                                               "the unlabelled images their targets."]),
+    (set_invalid_detection_distillation_settings, [
+        "'Distillation.unlabelled_images_only' must be True or False, got 'yes'.",
+        "'Distillation.pseudo_label_ignore_score_threshold' must be null or a number above 0 and below "
+        "'Distillation.pseudo_label_score_threshold', got 0.9."]),
+    (keep_teacher_on_missing_unlabelled_images, [
+        "'Distillation.unlabelled_data_folder' must be set when 'Distillation.unlabelled_images_only' is True: the "
+        "teacher then only classifies the images without labels."]),
+    (set_teacher_teaching_nothing, [
+        "'Distillation.weight' must be above 0 when 'Distillation.teacher_experiment_folder' is set without "
+        "'Distillation.unlabelled_data_folder': the teacher would teach nothing."]),
     (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."])])
 def test_inconsistent_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                 modify_function: Callable[[Dict[str, Any]], None],
@@ -1113,6 +1160,20 @@ def keep_the_grouped_batches(configuration: Dict[str, Any]) -> None:
     configuration["Optimization"]["optimizer"] = "lion"
 
 
+def keep_the_removed_distillation_weights(configuration: Dict[str, Any]) -> None:
+    """
+    Gives the 'Distillation' section the weights of the box, feature map, region proposal and mask distillation
+    losses of a file written before their removal, at 0, and an unknown optimizer.
+
+    Args:
+        configuration (Dict[str, Any]): The raw object detection or instance segmentation configuration, modified in
+            place.
+    """
+    configuration["Distillation"].update({"box_weight": 0.0, "feature_weight": 0.0, "proposal_weight": 0.0,
+                                          "mask_weight": 0.0})
+    configuration["Optimization"]["optimizer"] = "lion"
+
+
 @pytest.mark.parametrize(argnames=("task_folder", "modify_function", "removed_settings", "hidden_message"), argvalues=[
     ("classification", keep_the_fixed_settings,
      ["ExperimentConfiguration.evaluation.top_k", "ExperimentConfiguration.tracking.log_artifacts",
@@ -1138,7 +1199,11 @@ def keep_the_grouped_batches(configuration: Dict[str, Any]) -> None:
     ("self_supervised", keep_the_removed_methods,
      ["ProjectionHead.simclr", "ProjectionHead.barlow_twins"], "'Optimization.optimizer' must be one of"),
     ("self_supervised", keep_the_grouped_batches, ["Data.grouped_batches"],
-     "'Optimization.optimizer' must be one of")])
+     "'Optimization.optimizer' must be one of"),
+    *[(task_folder, keep_the_removed_distillation_weights,
+       ["Distillation.box_weight", "Distillation.feature_weight", "Distillation.proposal_weight",
+        "Distillation.mask_weight"],
+       "'Optimization.optimizer' must be one of") for task_folder in ["object_detection", "instance_segmentation"]]])
 def test_removed_settings_are_refused_alone(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
                                             modify_function: Callable[[Dict[str, Any]], None],
                                             removed_settings: List[str], hidden_message: str) -> None:
@@ -1419,7 +1484,7 @@ def teach_every_image_without_unlabelled_images(configuration: Dict[str, Any]) -
                                         "'ClassificationHead.decorrelation.activated' is True: the correlations of the "
                                         "decorrelated features are measured over the images of a batch."]),
     (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
-                                         "'Distillation.teacher_experiment_folder' is set: the classifier learns from "
+                                         "'Distillation.teacher_experiment_folder' is set: the student learns from "
                                          "its teacher through the distillation loss only."]),
     (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
                                        "'Distillation.unlabelled_images_only' is True: the teacher then only "
@@ -1547,13 +1612,20 @@ def test_sequence_classification_configurations_are_consistent(tmp_path: Path, c
                                             "'Data.sequence_settings.maximum_sequence_length' must be an integer >= "
                                             "1",
                                             "'ClassificationHead.output_mode' must be 'multi_class' for the sequence "
-                                            "tasks"])])
+                                            "tasks"]),
+    (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
+                                         "'Distillation.teacher_experiment_folder' is set: the student learns from "
+                                         "its teacher through the distillation loss only."]),
+    (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
+                                       "'Distillation.unlabelled_images_only' is True: the teacher then only "
+                                       "classifies the images without labels."]),
+    (quote_unlabelled_images_only, ["'Distillation.unlabelled_images_only' must be True or False, got 'yes'."])])
 def test_inconsistent_sequence_classification_configuration_is_rejected(
         tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None],
         expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the sequence sections stops the loading with a short message naming the
-    faulty key.
+    Verifies that every inconsistency of the sequence sections, and of the 'Distillation' section of the sequence
+    classification, stops the loading with a short message naming the faulty key.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -1602,13 +1674,21 @@ def test_sequence_labelling_configurations_are_consistent(tmp_path: Path, config
 
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
     (use_pooling_for_labelling, ["'TemporalModel.type' must be one of ['gru', 'lstm', 'transformer', "
-                                 "'temporal_convolution'] for this task, got 'mean_pooling'."])])
+                                 "'temporal_convolution'] for this task, got 'mean_pooling'."]),
+    (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
+                                         "'Distillation.teacher_experiment_folder' is set: the student learns from "
+                                         "its teacher through the distillation loss only."]),
+    (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
+                                       "'Distillation.unlabelled_images_only' is True: the teacher then only "
+                                       "classifies the images without labels."]),
+    (quote_unlabelled_images_only, ["'Distillation.unlabelled_images_only' must be True or False, got 'yes'."])])
 def test_inconsistent_sequence_labelling_configuration_is_rejected(
         tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None],
         expected_messages: List[str]) -> None:
     """
     Verifies that the temporal modules unable to keep one vector per frame are rejected for the sequence labelling
-    task, without rejecting the causal flag itself.
+    task, without rejecting the causal flag itself, and that every inconsistency of its 'Distillation' section stops
+    the loading with a short message naming the faulty key.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -2118,13 +2198,22 @@ def remove_both_losses(configuration: Dict[str, Any]) -> None:
                           "'SegmentationLoss.boundary_distance' must be an integer >= 0, got -1.",
                           "'SegmentationLoss.focal_gamma' must be a number >= 0, got -1.0.",
                           "'SegmentationLoss.label_smoothing' must be a number within [0, 1), got 1.0.",
-                          "'SegmentationLoss.class_weighting' must be one of ['none', 'balanced'], got 'inverse'."])])
+                          "'SegmentationLoss.class_weighting' must be one of ['none', 'balanced'], got 'inverse'."]),
+    (teach_without_distillation_weight, ["'Distillation.weight' must be above 0 when "
+                                         "'Distillation.teacher_experiment_folder' is set: the student learns from "
+                                         "its teacher through the distillation loss only."]),
+    (teach_without_unlabelled_images, ["'Distillation.unlabelled_data_folder' must be set when "
+                                       "'Distillation.unlabelled_images_only' is True: the teacher then only "
+                                       "classifies the images without labels."]),
+    (quote_unlabelled_images_only, ["'Distillation.unlabelled_images_only' must be True or False, got 'yes'."]),
+    (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."])])
 def test_inconsistent_segmentation_configuration_is_rejected(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                              modify_function: Callable[[Dict[str, Any]], None],
                                                              expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the semantic segmentation sections stops the loading with a short message
-    naming the faulty key, the decoder levels being checked against the backbone blocks.
+    Verifies that every inconsistency of the semantic segmentation sections, its 'Distillation' section included,
+    stops the loading with a short message naming the faulty key, the decoder levels being checked against the
+    backbone blocks.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -2646,6 +2735,29 @@ def remove_shared_mask_head(configuration: Dict[str, Any]) -> None:
     del configuration["MaskHead"]["shared"]
 
 
+def set_invalid_segmenter_teacher_box_score(configuration: Dict[str, Any]) -> None:
+    """
+    Writes a score of the teacher boxes above 1 in the 'Distillation' section of the instance segmentation.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher",
+                                          "pseudo_label_score_threshold": 1.5})
+
+
+def set_segmenter_teacher_teaching_nothing(configuration: Dict[str, Any]) -> None:
+    """
+    Sets a teacher of the instance segmentation without images to label and with a distillation weight of 0, which
+    would teach nothing, neither class probabilities nor boxes and masks.
+
+    Args:
+        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+    """
+    configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher", "weight": 0,
+                                          "unlabelled_data_folder": None})
+
+
 @pytest.mark.parametrize(argnames=("modify_function", "expected_messages"), argvalues=[
     (remove_level_mask_head, ["'DetectionLevels.7' must hold exactly ['anchors', 'region_proposal', 'detector', "
                               "'mask_head'], got ['anchors', 'detector', 'region_proposal']."]),
@@ -2683,6 +2795,12 @@ def remove_shared_mask_head(configuration: Dict[str, Any]) -> None:
         "channels."]),
     (set_invalid_shared_mask_head, ["'MaskHead.shared' must be True or False, got 'yes'."]),
     (remove_shared_mask_head, ["Missing configuration key 'MaskHead.shared'."]),
+    (set_invalid_segmenter_teacher_box_score, [
+        "'Distillation.pseudo_label_score_threshold' must be a number within (0, 1], got 1.5."]),
+    (set_segmenter_teacher_teaching_nothing, [
+        "'Distillation.weight' must be above 0 when 'Distillation.teacher_experiment_folder' is set without "
+        "'Distillation.unlabelled_data_folder': the teacher would teach nothing."]),
+    (remove_distillation_section, ["Missing configuration key 'Distillation.teacher_experiment_folder'."]),
     (set_invalid_mask_head, ["'MaskHead.mask_resolution' must be an integer >= 1, got 0.",
                              "'MaskHead.upsampling' must be one of ['transposed', 'bilinear'], got 'nearest'.",
                              "'DetectionLevels.5.mask_head.roi_align_pool_size' must be an integer >= 1, got 0.",
@@ -2697,8 +2815,9 @@ def test_inconsistent_instance_segmentation_configuration_is_rejected(
         tmp_path: Path, capsys: pytest.CaptureFixture, modify_function: Callable[[Dict[str, Any]], None],
         expected_messages: List[str]) -> None:
     """
-    Verifies that every inconsistency of the mask head section and of the instance index maps stops the loading with
-    a short message naming the faulty key, the mask head of every detection level included.
+    Verifies that every inconsistency of the mask head section, of the instance index maps and of the 'Distillation'
+    section of the instance segmentation stops the loading with a short message naming the faulty key, the mask head
+    of every detection level included.
 
     Args:
         tmp_path (Path): The pytest temporary directory.
@@ -3261,33 +3380,23 @@ def test_keypoint_label_mapping_with_a_gap_is_rejected(tmp_path: Path, capsys: p
 
 def add_teacher_box_score(configuration: Dict[str, Any]) -> None:
     """
-    Adds the score of the teacher boxes of the object detection to the 'Distillation' section of a classifier, which
-    has no boxes.
+    Adds the score of the teacher boxes of the object detection to the 'Distillation' section of a classifier, of
+    images, of sequences, of their frames or of pixels, which has no boxes.
 
     Args:
-        configuration (Dict[str, Any]): The raw classification configuration, modified in place.
+        configuration (Dict[str, Any]): The raw configuration of the classification, of the sequence classification,
+            of the sequence labelling or of the semantic segmentation, modified in place.
     """
     configuration["Distillation"]["pseudo_label_score_threshold"] = 0.7
 
 
-def add_unlabelled_images_only(configuration: Dict[str, Any]) -> None:
-    """
-    Adds the flag of the classification teacher on the images without labels only to the 'Distillation' section of a
-    detector, whose teacher classifies the sampled proposals.
-
-    Args:
-        configuration (Dict[str, Any]): The raw object detection configuration, modified in place.
-    """
-    configuration["Distillation"]["unlabelled_images_only"] = True
-
-
 def add_distillation_section(configuration: Dict[str, Any]) -> None:
     """
-    Copies the 'Distillation' section of the object detection example into an instance segmentation configuration,
-    which has no knowledge distillation.
+    Copies the 'Distillation' section of the object detection example into a configuration of a task without
+    knowledge distillation: the sequence comparison or the frame selection.
 
     Args:
-        configuration (Dict[str, Any]): The raw instance segmentation configuration, modified in place.
+        configuration (Dict[str, Any]): The raw configuration of the task, modified in place.
     """
     configuration["Distillation"] = yaml.safe_load(stream=EXAMPLE_CONFIGURATION_PATH.read_text())["Distillation"]
 
@@ -3295,19 +3404,28 @@ def add_distillation_section(configuration: Dict[str, Any]) -> None:
 @pytest.mark.parametrize(argnames=("task_folder", "configuration_name", "modify_function", "key_path",
                                    "reading_tasks"), argvalues=[
     ("classification", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
-     "Distillation.pseudo_label_score_threshold", ["object_detection"]),
-    ("object_detection", "configuration_synthetic_shapes.yaml", add_unlabelled_images_only,
-     "Distillation.unlabelled_images_only", ["classification"]),
-    ("instance_segmentation", "configuration_synthetic_shapes.yaml", add_distillation_section, "Distillation",
-     ["classification", "object_detection"])])
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
+    ("sequence_classification", "configuration_synthetic_sequences.yaml", add_teacher_box_score,
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
+    ("sequence_labelling", "configuration_synthetic_sequences.yaml", add_teacher_box_score,
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
+    ("semantic_segmentation", "configuration_synthetic_shapes.yaml", add_teacher_box_score,
+     "Distillation.pseudo_label_score_threshold", ["instance_segmentation", "object_detection"]),
+    ("sequence_comparison", "configuration_synthetic_pairs.yaml", add_distillation_section, "Distillation",
+     ["classification", "instance_segmentation", "object_detection", "semantic_segmentation",
+      "sequence_classification", "sequence_labelling"]),
+    ("frame_selection", "configuration_synthetic_sequences.yaml", add_distillation_section, "Distillation",
+     ["classification", "instance_segmentation", "object_detection", "semantic_segmentation",
+      "sequence_classification", "sequence_labelling"])])
 def test_distillation_keys_of_other_tasks_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture, task_folder: str,
                                                       configuration_name: str,
                                                       modify_function: Callable[[Dict[str, Any]], None], key_path: str,
                                                       reading_tasks: List[str]) -> None:
     """
-    Verifies that the 'Distillation' section is read by the classification and the object detection only, the
-    instance segmentation refusing it, that the score of the teacher boxes is read by the object detection only, and
-    the flag of the teacher on the images without labels only by the classification only.
+    Verifies that the 'Distillation' section is read by the classification, the object detection, the instance
+    segmentation, the sequence classification, the sequence labelling and the semantic segmentation only, the
+    sequence comparison and the frame selection refusing it, and that the score of the teacher boxes is read by the
+    object detection and the instance segmentation only.
 
     Args:
         tmp_path (Path): The pytest temporary directory.

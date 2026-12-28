@@ -6,7 +6,8 @@ forward_detection_stages, trains its mask heads on the positive sampled proposal
 detection. Its mask heads can also read finer inputs than the levels (the image branch and the backbone skips of
 MaskFineInputs and MaskHead), whose backbone outputs it requests through list_backbone_skip_blocks. Registered in
 model_registry.py for the "instance_segmentation" task and wrapped by inference_instance_segmenter.py for the exports;
-its stages with the mask targets are read by the training target viewer ('view_training_targets').
+its stages with the mask targets are read by the training target viewer ('view_training_targets') and by the
+knowledge distillation of the trainer, whose teacher gives its detections and their masks to the images without labels.
 """
 
 import torch
@@ -193,14 +194,16 @@ class InstanceSegmenter(TwoStageDetector):
                                              image_windows: Optional[torch.Tensor] = None,
                                              ground_truth_bounding_boxes: Optional[List[torch.Tensor]] = None,
                                              ground_truth_labels: Optional[List[torch.Tensor]] = None,
-                                             ground_truth_masks: Optional[List[torch.Tensor]] = None
+                                             ground_truth_masks: Optional[List[torch.Tensor]] = None,
+                                             ignored_bounding_boxes: Optional[List[torch.Tensor]] = None
                                              ) -> Dict[str, Any]:
         """
         Runs every stage of the instance segmenter: the stages of the two-stage detector (forward_detection_stages),
         then the mask heads on the positive sampled proposals with ground truth and on the final detections in
-        evaluation mode without ground truth. Called by forward, and by the training target viewer
+        evaluation mode without ground truth. Called by forward, by the training target viewer
         ('view_training_targets'), which reads the mask targets and the predicted masks of the positive proposals added
-        to the training targets.
+        to the training targets, and by the knowledge distillation of the trainer, which runs them on the student and
+        on its teacher.
 
         Args:
             input_tensor (torch.Tensor): The [B, 3, H, W] input images.
@@ -210,6 +213,8 @@ class InstanceSegmenter(TwoStageDetector):
             ground_truth_labels (Optional[List[torch.Tensor]]): The [N_i] ground truth labels of every image.
             ground_truth_masks (Optional[List[torch.Tensor]]): The [N_i, H, W] binary ground truth masks of every image,
                 in the order of its boxes.
+            ignored_bounding_boxes (Optional[List[torch.Tensor]]): The [I_i, 4] ignored boxes of every image, the
+                uncertain teacher detections of a knowledge distillation, or None for none (forward_detection_stages).
 
         Returns:
             Dict[str, Any]: The stages of forward_detection_stages, whose 'model_output_dictionary' gains the
@@ -229,7 +234,8 @@ class InstanceSegmenter(TwoStageDetector):
         # sampled proposals
         detection_stages = self.forward_detection_stages(input_tensor=input_tensor, image_windows=image_windows,
                                                          ground_truth_bounding_boxes=ground_truth_bounding_boxes,
-                                                         ground_truth_labels=ground_truth_labels)
+                                                         ground_truth_labels=ground_truth_labels,
+                                                         ignored_bounding_boxes=ignored_bounding_boxes)
         feature_maps = detection_stages["backbone_output_tensor_dictionary"]
         skip_feature_maps = detection_stages["backbone_skip_dictionary"]
         model_output_dictionary = detection_stages["model_output_dictionary"]

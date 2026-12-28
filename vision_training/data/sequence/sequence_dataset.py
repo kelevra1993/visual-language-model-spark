@@ -3,8 +3,10 @@ SequenceDataset, the Native (OpenCV, CPU) dataset of the sequence classification
 tasks, giving every sequence of a 'labels.json' split whole with its sequence or frame labels (the frame labels being
 checked to give one category per frame, and the sequences of the frame selection to hold every wanted class), the
 sequences longer than 'Data.sequence_settings.maximum_sequence_length' being left out with a warning. Also holds the
-frame reading and the warnings shared with the sequence pair dataset, and the collate function padding the batches of
-both datasets to their longest sequence. The kept sequences are packed into SerializedRecords
+frame reading and the warnings shared with the sequence pair dataset and the dataset of the sequences without labels
+of a distillation (data/unlabelled_dataset.py), the collate function padding the batches of these datasets to their
+longest sequence, and the padding of a whole batch to more frames, by which the trainers merge a batch of sequences
+without labels into a training batch. The kept sequences are packed into SerializedRecords
 (data/serialized_records.py), which the forked loader workers read without copying the Python objects of the main
 process. Instantiated by get_sequence_dataloaders of data/loaders.py.
 """
@@ -29,8 +31,9 @@ from vision_training.utilities.os_utilities import format_path_link, print_color
 MAXIMUM_LISTED_INVALID_SEQUENCES = 20
 
 # Keys of a sample whose tensors have one entry per frame along their first axis, padded to the longest sequence of the
-# batch by collate_padded_sequences with these values (the labels only when they are given per frame): black frames,
-# padding frames out of the sequence mask, and labels ignored by the loss and the metrics
+# batch by collate_padded_sequences with these values (the labels only when they are given per frame, the sequences
+# without labels of a distillation having none): black frames, padding frames out of the sequence mask, and labels
+# ignored by the loss and the metrics
 FRAME_AXIS_PADDING_VALUES = {"images": 0, "sequence_mask": False, "labels": IGNORED_LABEL_INDEX}
 
 
@@ -75,7 +78,8 @@ def warn_long_sequence(sample_kind: str, sample_name: str, split_name: str, numb
     Args:
         sample_kind (str): "Sequence" or "Pair".
         sample_name (str): The name of the sequence or of the pair in the manifest.
-        split_name (str): "Training", "Validation" or "Test".
+        split_name (str): "Training", "Validation" or "Test", or "Unlabelled Data" for the sequences without labels
+            of a distillation.
         number_frames (int): The number of frames of the sequence, or of the longest member of the pair.
         maximum_sequence_length (int): The largest number of frames of a sequence or of a member.
     """
@@ -96,7 +100,7 @@ def warn_long_sequence_total(sample_kind: str, number_long_samples: int, split_n
     Args:
         sample_kind (str): "Sequence" or "Pair".
         number_long_samples (int): The number of left out sequences or pairs of the split.
-        split_name (str): "Training", "Validation" or "Test".
+        split_name (str): "Training", "Validation" or "Test", or "Unlabelled Data".
         maximum_sequence_length (int): The largest number of frames of a sequence or of a member.
     """
     if number_long_samples == 0:
@@ -117,7 +121,8 @@ def collate_padded_sequences(samples: List[Dict[str, Any]], members_per_sample: 
     same number of frames. Run by the worker processes of the loaders.
 
     Args:
-        samples (List[Dict[str, Any]]): The samples of the batch, as returned by SequenceDataset or SequencePairDataset.
+        samples (List[Dict[str, Any]]): The samples of the batch, as returned by SequenceDataset, SequencePairDataset
+            or UnlabelledSequenceDataset (whose samples hold no labels).
         members_per_sample (int): The number of sequences of a sample: 1 for the sequences, 2 for the pairs.
 
     Returns:
@@ -133,13 +138,49 @@ def collate_padded_sequences(samples: List[Dict[str, Any]], members_per_sample: 
     for sample, member_length in zip(samples, member_lengths):
         padded_sample = dict(sample)
         for key, padding_value in FRAME_AXIS_PADDING_VALUES.items():
-            if sample[key].dim() > 0:
+            if key in sample and sample[key].dim() > 0:
                 members = sample[key].unflatten(dim=0, sizes=(members_per_sample, member_length))
                 padding = members.new_full(size=(members_per_sample, longest_member - member_length,
                                                  *members.shape[2:]), fill_value=padding_value)
                 padded_sample[key] = torch.cat(tensors=[members, padding], dim=1).flatten(start_dim=0, end_dim=1)
         padded_samples.append(padded_sample)
     return default_collate(batch=padded_samples)
+
+
+def pad_batch_frames(batch: Dict[str, Any], number_frames: int) -> Dict[str, Any]:
+    """
+    Pads the sequences of a whole batch to more frames, at their end and with the values of the collate (black frames,
+    padding frames out of the sequence mask, ignored frame labels), so that a training batch and the batch of
+    sequences without labels a distillation adds to it (SequenceClassificationTrainer.merge_unlabelled_batch), each
+    padded to its own longest sequence, can be joined along their first axis. The labels of one class per sequence,
+    without frame axis, and the other keys of the batch are left as they are.
+
+    Args:
+        batch (Dict[str, Any]): The batch of one sequence per sample, as collate_padded_sequences gives it: [B, T,
+            ...] frames, the [B, T] sequence mask and, when its labels are given per frame, [B, T] labels.
+        number_frames (int): The number of frames of the padded batch, at least T.
+
+    Returns:
+        Dict[str, Any]: The batch with its frames, sequence mask and frame labels of 'number_frames' frames, the same
+            batch when it already holds as many.
+
+    Raises:
+        ValueError: If the batch holds more frames than 'number_frames'.
+    """
+    batch_frames = batch["sequence_mask"].shape[1]
+    if batch_frames > number_frames:
+        raise ValueError(f"A batch of {batch_frames} frames cannot be padded to {number_frames} frames.")
+    if batch_frames == number_frames:
+        return batch
+
+    # Every tensor with a frame axis behind its batch axis gets the missing frames at its end
+    padded_batch = dict(batch)
+    for key, padding_value in FRAME_AXIS_PADDING_VALUES.items():
+        if key in batch and batch[key].dim() > 1:
+            padding = batch[key].new_full(size=(batch[key].shape[0], number_frames - batch_frames,
+                                                *batch[key].shape[2:]), fill_value=padding_value)
+            padded_batch[key] = torch.cat(tensors=[batch[key], padding], dim=1)
+    return padded_batch
 
 
 def find_unselected_class_index(categories: List[Dict[str, Any]], label_dictionary: Dict[Any, int],

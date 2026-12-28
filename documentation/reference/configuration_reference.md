@@ -32,7 +32,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
-| `Distillation` | CLS, DET (`pseudo_label_score_threshold`: DET) |
+| `Distillation` | CLS, DET, INS, M2O, M2M, SEG (`pseudo_label_score_threshold`, `pseudo_label_ignore_score_threshold`: DET and INS) |
 | `TemporalModel`, `Data.sequence_settings`, `Data.data_augmentation.independent_frames` and `shuffle_frames` | M2O, M2M, CMP, SEL |
 | `Fusion` | CMP |
 | `SegmentationDecoder`, `SegmentationLoss`, `Data.tiling`, `evaluation.save_predicted_masks`, `evaluation.boundary_tolerance` | SEG |
@@ -93,13 +93,14 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - The keys of `deep_supervision_weights` are keys of `convolutions` other than the finest level.
 - The categories of a `multi_class` mapping are the mask values 1 to 254.
 
-**Distillation (CLS, DET)**
-- `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch.
+**Distillation (CLS, DET, INS, M2O, M2M, SEG)**
+- `teacher_experiment_folder`: null, or the folder of a trained run of the same task, classes and `keep_ratio`, checked at launch. For SEG, also the same `Data.tiling.activated` and, with tiles, the same tile scale and size.
 - `teacher_iteration`: null for the last checkpoint, or an integer of at least 1.
-- `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS with a teacher.
+- `temperature`: a number above 0. `weight`: within [0, 1], above 0 for CLS, M2O, M2M and SEG with a teacher.
 - `unlabelled_data_folder`: null without teacher. `unlabelled_batch_size`: an integer of at least 1.
-- `unlabelled_images_only` (CLS): True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images. Keep False: the teacher on every image gave the best results ([measured](training_reference.md#teacher-on-every-image)).
-- `pseudo_label_score_threshold` (DET): within ]0, 1].
+- `unlabelled_images_only`: True or False. True needs `unlabelled_data_folder` with a teacher, which then only classifies these images, or these sequences for M2O and M2M. Keep False: the teacher on every image gave the best results for CLS ([measured](training_reference.md#teacher-on-every-image)).
+- DET and INS with a teacher and no `unlabelled_data_folder`: `weight` must be above 0.
+- `pseudo_label_score_threshold` (DET, INS): within ]0, 1]. `pseudo_label_ignore_score_threshold` (DET, INS): null, or above 0 and below `pseudo_label_score_threshold`.
 
 **KPT**
 - The classes are indexed 0 (background) to K-1 without gaps.
@@ -126,9 +127,9 @@ Should a file still hold one of these removed settings, it is refused before any
 | `MaskHead.mask_scoring` | Masks are ranked by the class scores of their detections. |
 | `Data.data_augmentation.independent_frames`, `shuffle_frames` | Kept in M2O, M2M, CMP and SEL only. |
 
-`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SimCLR and Barlow Twins are removed, and `ProjectionHead.method` takes `dino` or `lejepa` only. `Data.grouped_batches` went with SimCLR: SSL batches are always random.
+`Data.view_augmentation`, `ClassificationHead.view_losses` and `SegmentationDecoder.pretrained.load_class_layers` (renamed `class_layers`) are refused the same way. So are `ProjectionHead.simclr` and `ProjectionHead.barlow_twins`: SimCLR and Barlow Twins are removed, and `ProjectionHead.method` takes `dino` or `lejepa` only. `Data.grouped_batches` went with SimCLR: SSL batches are always random. `Distillation.box_weight`, `feature_weight` and `proposal_weight` of DET and INS, and `mask_weight` of INS, are refused too: none of the four losses improved a student ([DET runs](training_reference.md#detection-students-with-and-without-teacher), [INS runs](training_reference.md#instance-segmentation-students-with-and-without-teacher)), and the converter leaves a file holding one of them above 0 as it is.
 
-If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS and DET files written before it.
+If one wishes to update older files, `scripts/configuration_processing/convert_fixed_settings.py` removes the fixed settings from the run folders under its `--run_roots` and the launch files under its `--configuration_folders`, at least one folder being needed. It adds the keys a task now requires, with the values its runs trained with (`ADDED_SECTIONS`, `ADDED_SETTINGS`, `RENAMED_SETTINGS`), e.g. the `Distillation` section without teacher of the CLS, DET, INS, M2O, M2M and SEG files written before it.
 - Each converted file is first copied to a backup named with `--backup_suffix`, the latest suffix by default.
 - A file with another value than the fixed one is listed with the values its runs change to.
 - A setting or a value the code no longer trains (`RECORD_ONLY_SETTINGS`, e.g. `Data.grouped_batches.activated: True`, and `REMOVED_VALUES`, e.g. `ProjectionHead.method: "simclr"`) is reported and the file left as it is.
@@ -239,7 +240,7 @@ So that the same settings resume in the same folder and changed settings start a
 - A setting identical on every detection level is written once; otherwise the levels are joined with `+`.
 - Class counts are the foreground classes, merged categories counting once.
 
-Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, the `Distillation` settings other than the teacher being set, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
+Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, the `Distillation` settings other than the teacher being set and `unlabelled_images_only`, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
 
 The table lists every token, the setting it comes from and its tasks.
 
@@ -287,8 +288,8 @@ The table lists every token, the setting it comes from and its tasks.
 | Keypoint head | `KHPT`, `KHRCL`, `KHFRZ` | pretrained, without keypoint channel layers, frozen | KPT |
 | Classes | `MC<classes>` | the foreground classes | KPT |
 | Optimizer | `ADAMW`, `SGD`, `WD<decay>` | optimizer other than adam, weight decay above 0 | all |
-| Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET |
-| Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS |
+| Distillation | `KD` | `Distillation.teacher_experiment_folder` set | CLS, DET, INS, M2O, M2M, SEG |
+| Distillation | `KD-U` | `Distillation.unlabelled_images_only` True, with a teacher | CLS, DET, INS, M2O, M2M, SEG |
 | Suffix | `<suffix>` | `ExperimentConfiguration.run_name_suffix` | all |
 
 The suffix starts a run of its own, and resuming it needs the same suffix. It holds letters, digits, `-` and `.` only. With `run_name_suffix: "v1"`, the synthetic SSL file trains in `SSL_IN-KAR-256_SE-RES-ATT4-BN-B1x16.2x32.2x32.2x64.2x64.2x128_PAVG.1024.1024.256_DINO-K4096-L8x96_ADAMW-WD4e-2_v1`.

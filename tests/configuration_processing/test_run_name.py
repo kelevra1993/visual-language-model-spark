@@ -672,10 +672,11 @@ def test_run_name_suffix_ends_the_run_name(run_name_suffix: str | None, expected
 def test_teacher_run_adds_the_distillation_section() -> None:
     """
     Verifies that a run taught by a teacher run gets the 'KD' section after the optimizer section and before the run
-    name suffix, of the classification and of the object detection, 'KD-U' for a classification teacher on the
-    images without labels only, while a run without teacher keeps its name and the other settings of the distillation
-    (temperature, weight, unlabelled images and their score) give no token, so that they can change between two
-    resumptions.
+    name suffix, of the classification, of the object detection, of the instance segmentation, of the sequence
+    classification, of the sequence labelling and of the semantic segmentation, 'KD-U' for a teacher on the samples
+    without labels only, while a run
+    without teacher keeps its name and the other settings of the distillation (temperature, weights, unlabelled
+    images and their scores) give no token, so that they can change between two resumptions.
     """
     distillation_settings = {"teacher_experiment_folder": None, "teacher_iteration": None,
                              "teacher_averaged_weights": False, "temperature": 2.0, "weight": 0.5,
@@ -705,12 +706,82 @@ def test_teacher_run_adds_the_distillation_section() -> None:
                           model_configuration=model_configuration) == \
         f"{CLASSIFICATION_REFERENCE_RUN_NAME}_ADAMW-WD1e-4_{DISTILLATION_TOKEN}_v1"
 
-    # The object detection, its teacher boxes score giving no token either
+    # The object detection, the scores of its teacher boxes giving no token either, then with its teacher on the
+    # images without labels only
     experiment_configuration, model_configuration = get_reference_configurations()
-    model_configuration["Distillation"] = {**distillation_settings, "teacher_experiment_folder": "/runs/teacher",
-                                           "unlabelled_batch_size": 4, "pseudo_label_score_threshold": 0.9}
+    model_configuration["Distillation"] = {
+        **distillation_settings, "teacher_experiment_folder": "/runs/teacher", "unlabelled_batch_size": 4,
+        "unlabelled_images_only": False, "pseudo_label_score_threshold": 0.9,
+        "pseudo_label_ignore_score_threshold": 0.3}
     assert build_run_name(experiment_configuration=experiment_configuration,
                           model_configuration=model_configuration) == f"{REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
+    model_configuration["Distillation"].update({"unlabelled_data_folder": "/data/parcels",
+                                                "unlabelled_images_only": True})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+
+    # The instance segmentation, without teacher, with one, then with its teacher on the images without labels only
+    experiment_configuration, model_configuration = get_instance_segmentation_reference_configurations()
+    model_configuration["Distillation"] = {
+        **distillation_settings, "unlabelled_batch_size": 4, "unlabelled_images_only": False,
+        "pseudo_label_score_threshold": 0.7, "pseudo_label_ignore_score_threshold": None}
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME
+    model_configuration["Distillation"]["teacher_experiment_folder"] = "/runs/teacher"
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
+    model_configuration["Distillation"].update({"unlabelled_data_folder": "/data/parcels",
+                                                "unlabelled_images_only": True})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{INSTANCE_SEGMENTATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+
+    # The sequence classification, without teacher, with one, then with one on the sequences without labels only
+    experiment_configuration, model_configuration = get_sequence_reference_configurations()
+    model_configuration["Distillation"] = {**distillation_settings, "unlabelled_batch_size": 4,
+                                           "unlabelled_images_only": False}
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == SEQUENCE_REFERENCE_RUN_NAME
+    model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher",
+                                                "unlabelled_data_folder": "/data/parcel_clips"})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{SEQUENCE_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
+    model_configuration["Distillation"]["unlabelled_images_only"] = True
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{SEQUENCE_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+
+    # The sequence labelling, with the same sections after its own task code
+    experiment_configuration["task"] = "sequence_labelling"
+    labelling_run_name = SEQUENCE_REFERENCE_RUN_NAME.replace("M2O_", "M2M_")
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{labelling_run_name}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+    model_configuration["Distillation"]["unlabelled_images_only"] = False
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == f"{labelling_run_name}_{DISTILLATION_TOKEN}"
+    model_configuration["Distillation"]["teacher_experiment_folder"] = None
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == labelling_run_name
+
+    # The semantic segmentation, without teacher, with one, then with one on the images without labels only
+    experiment_configuration, model_configuration = get_segmentation_reference_configurations()
+    model_configuration["Distillation"] = {**distillation_settings, "unlabelled_batch_size": 4,
+                                           "unlabelled_images_only": True}
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == SEGMENTATION_REFERENCE_RUN_NAME
+    model_configuration["Distillation"].update({"teacher_experiment_folder": "/runs/teacher",
+                                                "unlabelled_data_folder": "/data/parcels"})
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{SEGMENTATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}-{UNLABELLED_IMAGES_ONLY_TOKEN}"
+    model_configuration["Distillation"]["unlabelled_images_only"] = False
+    assert build_run_name(experiment_configuration=experiment_configuration,
+                          model_configuration=model_configuration) == \
+        f"{SEGMENTATION_REFERENCE_RUN_NAME}_{DISTILLATION_TOKEN}"
 
 
 SEGMENTATION_CONFIGURATION_PATH = (Path(__file__).parents[2] / "vision_training" / "configurations" /

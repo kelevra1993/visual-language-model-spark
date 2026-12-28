@@ -1,9 +1,9 @@
 """
-Tests of vision_training/losses/distillation_losses.py, the loss of the knowledge distillation of the classification
-and object detection trainers: the Kullback-Leibler divergence of the softened teacher and student probabilities times
-the square of the temperature, over the softmax of the classes or the sigmoid of every class, 0 when the student gives
-the teacher probabilities or without any sample, computed in float32 under the bfloat16 autocast, its gradient
-reaching the student only, and refused for logits of other shapes or an unknown output mode.
+Tests of vision_training/losses/distillation_losses.py, the loss of the knowledge distillation of the trainers taught
+by a teacher run: the Kullback-Leibler divergence of the softened teacher and student probabilities times the square
+of the temperature, over the softmax of the classes or the sigmoid of every class, 0 when the student gives the
+teacher probabilities or without any sample, computed in float32 under the bfloat16 autocast, its gradient reaching
+the student only, and refused for logits of other shapes or an unknown output mode.
 """
 
 import pytest

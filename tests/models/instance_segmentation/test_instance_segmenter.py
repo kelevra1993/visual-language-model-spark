@@ -6,7 +6,8 @@ bilinear upsamplings, without and with the finer inputs of the mask heads (image
 convolutions), whose layers and channels are checked against the configuration, and with one mask head shared by the
 levels ('MaskHead.shared'), trained on the positives of every level and refused for levels of different mask heads.
 The stages of the instance segmenter return the mask targets and masks the mask loss was computed on, and the passes
-with ground truth skip the final detections and their masks, at the losses recorded before.
+with ground truth skip the final detections and their masks, at the losses recorded before. Its stages pass the
+ignored boxes of a knowledge distillation to the detector.
 """
 
 import pytest
@@ -514,6 +515,30 @@ def test_instance_segmentation_stages_return_the_mask_targets_of_the_loss() -> N
             input_tensor=images, image_windows=build_whole_input_windows(images=images))
     assert evaluation_stages["training_targets"] is None
     assert "final_detection_masks" in evaluation_stages["model_output_dictionary"]
+
+
+def test_instance_segmentation_stages_pass_the_ignored_boxes_to_the_detector() -> None:
+    """
+    Verifies that the stages of the instance segmenter give the ignored boxes of a knowledge distillation to the
+    stages of the detector, with the ground truth, so that the background anchors and proposals inside the uncertain
+    detections of a teacher are left out of the samples of the instance segmenter as of the detector.
+    """
+    model = build_test_model(dtype=torch.float32, instance_segmentation=True,
+                             mask_head_settings=MIXED_MASK_HEAD_SETTINGS, neck_type="none").train()
+    images, boxes, labels = get_fixed_batch()
+    images, boxes = images.float(), [image_boxes.float() for image_boxes in boxes]
+    masks = build_box_masks(boxes=boxes, image_size=model.input_image_size)
+    ignored_boxes = [torch.tensor(data=[[0.0, 0.0, 64.0, 64.0]]), torch.zeros(size=(0, 4))]
+    with patch.object(target=model, attribute="forward_detection_stages",
+                      wraps=model.forward_detection_stages) as detection_stages, torch.no_grad():
+        model.forward_instance_segmentation_stages(
+            input_tensor=images, ground_truth_bounding_boxes=boxes, ground_truth_labels=labels,
+            ground_truth_masks=masks, ignored_bounding_boxes=ignored_boxes)
+        model.forward_instance_segmentation_stages(
+            input_tensor=images, ground_truth_bounding_boxes=boxes, ground_truth_labels=labels,
+            ground_truth_masks=masks)
+    assert detection_stages.call_args_list[0].kwargs["ignored_bounding_boxes"] is ignored_boxes
+    assert detection_stages.call_args_list[1].kwargs["ignored_bounding_boxes"] is None
 
 
 def test_passes_with_ground_truth_skip_the_masks_of_the_final_detections() -> None:

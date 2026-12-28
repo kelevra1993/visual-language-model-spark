@@ -24,7 +24,7 @@ references:
   - "vision_training/configuration_processing/distillation_checks.py · check_distillation_configuration"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.add_unlabelled_images"
   - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.forward_pass"
-  - "vision_training/trainers/classification_trainer.py · ClassificationTrainer.merge_unlabelled_batch"
+  - "vision_training/trainers/base_trainer.py · BaseTrainer.merge_unlabelled_batch"
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "documentation/task workflows/classification_workflow.md"
   - "documentation/architecture_benchmarking/experiment_plan.md"
@@ -342,7 +342,7 @@ scenes:
   - kind: html
     page: diagram
     title: "The total loss and images without labels"
-    code_reference: "vision_training/trainers/classification_trainer.py · ClassificationTrainer.select_distilled_images"
+    code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.select_distilled_images"
     # The one of the weight of the classification loss, one minus the distillation weight (get_loss_weights of
     # classification_trainer.py)
     literal_numbers: ["1"]

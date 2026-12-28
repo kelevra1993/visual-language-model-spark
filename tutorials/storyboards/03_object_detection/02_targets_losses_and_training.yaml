@@ -25,6 +25,9 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.load_teacher_model"
   - "vision_training/trainers/detection_trainer.py · DetectionTrainer.forward_distillation_pass"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.select_teacher_detections"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.label_unlabelled_images"
+  - "vision_training/trainers/detection_trainer.py · DetectionTrainer.compute_distillation_outputs"
   - "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.classify_proposals"
   - "vision_training/losses/distillation_losses.py · compute_distillation_loss"
 scenes:
@@ -323,48 +326,67 @@ scenes:
       - {key: Distillation.unlabelled_data_folder, sentences: [4]}
       - {key: Distillation.unlabelled_batch_size, sentences: [4]}
       - {key: Distillation.pseudo_label_score_threshold, sentences: [4]}
+      - {key: Distillation.pseudo_label_ignore_score_threshold, sentences: [5]}
+      - {key: Distillation.unlabelled_images_only, sentences: [5]}
     narration:
       - "Say you need a small detector that works nearly as well as a large trained one: the Distillation section lets the large run, the teacher, teach it."
       - "The teacher is a trained detection run with the same classes and the same kept aspect ratio, while its architecture and image size may differ."
       - "It is loaded frozen at every training launch, from its last checkpoint or a chosen one, and the run name of the student gets a KD section."
       - "The temperature softens the class probabilities, here {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.temperature}}, and the weight, here {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.weight}}, sets the share of the distillation loss."
       - "A folder of images without labels is optional: {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.unlabelled_batch_size:words}} of them join every training batch, boxed by the teacher detections scoring {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.pseudo_label_score_threshold}} or more."
+      - "The ignore score, off in this file, turns the less confident teacher detections into ignored boxes, and unlabelled images only keeps the teacher on the images without labels."
       - "No teacher is set in this file, so it trains without one; these values are usual starting points, not tuned on this repository."
 
   - kind: code
     title: "Teacher boxes for unlabelled images"
-    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.forward_distillation_pass"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.select_teacher_detections"
     source:
       file: vision_training/trainers/detection_trainer.py
-      function: DetectionTrainer.forward_distillation_pass
-      start: "with torch\\.no_grad\\(\\):"
-      end: "kept_boxes\\]\\.to\\(dtype=torch.int64\\)"
+      function: DetectionTrainer.select_teacher_detections
+      start: "teacher_boxes = teacher_outputs\\["
+      end: "teacher_scores >= self\\.distillation_configuration"
     highlights:
-      - {match: "resize_teacher_images|/ teacher_scale", sentences: [0]}
-      - {match: "final_detection_boxes|bounding_boxes\\[image_index\\] = ", sentences: [1]}
-      - {match: "MINIMUM_BOX_SIDE", sentences: [2]}
+      - {match: "final_detection_boxes|/ teacher_scale", sentences: [0]}
+      - {match: "MINIMUM_BOX_SIDE", sentences: [1]}
+      - {match: "confident_boxes = kept_boxes|pseudo_label_score_threshold", sentences: [2]}
     narration:
-      - "The teacher runs without gradient on the same augmented images, resized to its own input size, its boxes scaled back by the ratio of the sizes."
-      - "On the images without labels, its detections become the boxes, the threshold of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.pseudo_label_score_threshold}} applied by the teacher itself, and every loss of the detector trains on them."
+      - "The teacher runs without gradient on the same augmented images, resized to its own input size, and its detections are scaled back by the ratio of the sizes."
       - "Boxes narrower or lower than {{constant:vision_training/data/augmentations.py#MINIMUM_BOX_SIDE:words}} pixel are left out, as the augmentation leaves them out."
+      - "The detections scoring {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#Distillation.pseudo_label_score_threshold}} or more are the confident ones."
+
+  - kind: code
+    title: "Boxes and ignored boxes"
+    code_reference: "vision_training/trainers/detection_trainer.py · DetectionTrainer.label_unlabelled_images"
+    source:
+      file: vision_training/trainers/detection_trainer.py
+      function: DetectionTrainer.label_unlabelled_images
+      start: "unlabelled_images = torch\\.where"
+      end: "kept_boxes\\[teacher_index\\] & ~image_confident_boxes\\]"
+    highlights:
+      - {match: "bounding_boxes\\[image_index\\] = |labels\\[image_index\\] = ", sentences: [0]}
+      - {match: "ignored_bounding_boxes\\[image_index\\] = |kept_boxes\\[teacher_index\\] & ", sentences: [1, 2]}
+    narration:
+      - "Still on the teacher boxes: every image without labels takes its confident detections as boxes, and every loss of the detector trains on them."
+      - "Suppose the teacher half sees an object: below that score it gives no box, and the student would learn the object as background."
+      - "With an ignore score, these less confident detections become ignored boxes instead: no background anchor or proposal lying mostly inside one is sampled."
 
   - kind: code
     title: "The teacher classifies the student proposals"
     code_reference: "vision_training/models/detection/two_stage_detector.py · TwoStageDetector.classify_proposals"
     source:
       file: vision_training/trainers/detection_trainer.py
-      function: DetectionTrainer.forward_distillation_pass
-      start: "detection_stages = self\\.training_model\\("
-      end: "temperature=self.distillation_configuration"
+      function: DetectionTrainer.compute_distillation_outputs
+      start: "sampled_proposals = sampled_detections\\["
+      end: "output_mode=\"multi_class\"\\)\\}"
     highlights:
-      - {match: "method_name=\"forward_detection_stages\"|ground_truth_bounding_boxes=bounding_boxes", sentences: [0]}
+      - {match: "sliced_proposals", sentences: [0]}
       - {match: "classify_proposals|feature_maps=teacher_stages", sentences: [1, 2]}
       - {match: "compute_distillation_loss|student_logits=", sentences: [3]}
     narration:
       - "The student then samples its proposals as before, from the ground truth and the teacher boxes."
       - "The teacher classifies those same sampled proposals, background ones included, with its own detection heads and feature maps."
       - "Each proposal is pooled at the level of its best teacher anchor, since the levels of the teacher and the student may differ."
-      - "Only the class scores are distilled: the box regression of the student learns from its targets alone."
+      - "Only the class scores are distilled: the distillation loss compares the class logits of the student and of the teacher on these proposals."
 
   - kind: html
     page: diagram
@@ -409,7 +431,7 @@ scenes:
       - {text: "RoI head: ROI Align {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.roi_align_pool_size}} × {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.roi_align_pool_size}}, {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.convolutions[0]}} convolutions, FC {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.fully_connected[0]}} and {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#DetectionLevels.5.detector.fully_connected[1]}}, {{object_detection.inference.model.number_classes}} classes, 4 offsets per class", sentences: [4]}
       - {text: "Smooth L1, beta {{object_detection.losses.box_loss_beta_fraction}}, unscaled offsets, divided by the positives; Detector.box_loss: l1 opt-in", sentences: [5]}
       - {text: "Optimization.loss_weights: one weight per loss, losses tracked unweighted", monospace: false, sentences: [6]}
-      - {text: "Distillation: the teacher classifies the sampled proposals and boxes the unlabelled images", sentences: [7]}
+      - {text: "Distillation: class scores of the sampled proposals, teacher boxes for unlabelled images", sentences: [7]}
     narration:
       - "To recap: an anchor is foreground from an overlap of {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.foreground_iou_threshold.min}}, background between {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.min:.3g}} and {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.background_iou_threshold.max}}, ignored otherwise, and the best anchor of every object is foreground at any overlap."
       - "The region proposal losses sample {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.total_training_samples}} anchors per image with at most {{config:vision_training/configurations/object_detection/configuration_synthetic_shapes.yaml#RegionProposal.number_training_positives}} positives, so that the background does not swamp the objectness loss."
@@ -418,5 +440,5 @@ scenes:
       - "Each detection head pools its proposals with ROI Align, refines them with a convolution block and fully connected layers, and gives a logit and four offsets per class."
       - "Both box losses are here the smooth L1 with a beta of one over {{object_detection.losses.box_loss_beta_denominator:words}}, on unscaled offsets, summed and divided by the positives; the detection heads can take the plain L1 instead, with a lower regression weight."
       - "The total loss sums the four losses, each multiplied by its weight in Optimization loss weights, while TensorBoard and the console track every loss unweighted."
-      - "With a teacher in the Distillation section, the student learns the softened teacher probabilities of its sampled proposals, and the confident teacher detections box the images without labels."
+      - "With a teacher in the Distillation section, the student learns the softened teacher probabilities of its sampled proposals, and the confident teacher detections box the images without labels, which then train every loss."
       - "The next chapter evaluates the checkpoints: the post-processing, the mean average precision and its tables, the proposal recall, and the export."
