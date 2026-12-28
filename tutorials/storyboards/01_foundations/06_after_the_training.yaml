@@ -231,7 +231,7 @@ scenes:
     narration:
       - "To recap the foundations: one configuration file defines a run, the settings that shape the model name it, and its folder holds everything it writes."
       - "One training loop trains every task, its summaries, checkpoints and evaluations scheduled in iterations, and a relaunch always resumes the run."
-      - "One data pipeline loads, resizes and normalizes the images, and one augmentation code changes the training images only, its strengths fixed in the code."
+      - "One data pipeline loads, resizes and normalizes the images, and one augmentation code changes the training images, its strengths fixed in the code."
       - "The {{foundations.repository.task_count:words}} tasks build their feature extractor from the same backbone section and modules, so a backbone trained for one task can start another."
       - "One optimization step applies the learning rate and its schedule in mixed precision, with an optional moving average of the weights."
       - "After the training, the scripts evaluate checkpoints again, compare launches and runs, cluster image embeddings and export a model to Triton."

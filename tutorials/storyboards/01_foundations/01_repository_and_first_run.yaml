@@ -186,7 +186,7 @@ scenes:
     narration:
       - "A configuration has one section for the experiment, one for the optimization, one for the data, one for the backbone, and the sections of the task, here the classification head."
       - "Detection and instance segmentation also have a Neck section between the backbone and their heads, whose type picks a feature pyramid, a path aggregation, or no neck."
-      - "Classification and detection also have a Distillation section, whose teacher run, null here, can teach the model."
+      - "Every task but keypoint detection, sequence comparison, frame selection and the self-supervised one also has a Distillation section, whose teacher run, null here, can teach the model."
       - "There are no defaults, the file of a task holding every key the task reads: if, for instance, you forget a key, the launch stops on it with its path, while the checks gather every inconsistent value before stopping, so one launch lists them all."
       - "The training is counted in iterations, not epochs: checkpoints, evaluations and summaries are all set in iterations."
 
@@ -236,7 +236,7 @@ scenes:
     narration:
       - "A configuration written before a setting was removed is refused before any other check, the message naming the behaviour the code now fixes in its place."
       - "The convert fixed settings script removes such settings from the saved run configurations and launch files of the folders given as its arguments, and backs up every file it converts."
-      - "It also adds the sections and settings a task now requires, with the values its older runs trained with, such as a Distillation section without teacher for classification and detection."
+      - "It also adds the sections and settings a task now requires, with the values its older runs trained with, such as a Distillation section without teacher for the tasks that can learn from one."
       - "Without the write files flag, it only lists the files to convert, here that old configuration."
 
   - kind: html

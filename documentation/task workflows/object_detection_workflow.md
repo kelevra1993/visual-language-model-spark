@@ -271,7 +271,7 @@ DetectionLevels: {"5": {"anchors": {"scales": [32, 64, 128], "aspect_ratios": [0
 ### Step 1.3 — `load_configuration()`
 **Example output**
 ```text
-top-level keys:    ['ExperimentConfiguration', 'Optimization', 'Data', 'Backbone', 'DetectionLevels', 'RegionProposal', 'Detector']
+top-level keys:    ['ExperimentConfiguration', 'Optimization', 'Distillation', 'Data', 'Backbone', 'DetectionLevels', 'Neck', 'RegionProposal', 'Detector']
 number_iterations: '1e10'      <- still a string
 ```
 
