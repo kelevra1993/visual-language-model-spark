@@ -710,4 +710,4 @@ In case you want to follow what comes next: DINO and LeJEPA are implemented, and
 2. Tune each method (stage 1), then train the long runs (stage 2).
 3. Compare the linear probe, the transfer to the other tasks and the training time.
 4. Write the LeJEPA chapter of the tutorials from its first launch, now finished, and build the videos of the self-supervised series.
-5. Add I-JEPA only if LeJEPA is weak on the dense tasks.
+5. Add JEM, a method trained on the patches only, as the next method after LeJEPA, in place of I-JEPA.

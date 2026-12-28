@@ -51,7 +51,7 @@ In order to raise the repository from a single-workstation vision workbench to a
   - [JEPA Files And Changes](#jepa-files-and-changes)
   - [JEPA Verification](#jepa-verification)
   - [Comparing JEPA And DINO](#comparing-jepa-and-dino)
-  - [I-JEPA As A Second Step](#i-jepa-as-a-second-step)
+  - [JEM As A Second Step](#jem-as-a-second-step)
   - [Left Out Of The JEPA Plan](#left-out-of-the-jepa-plan)
 - [Recommended Implementation Order](#recommended-implementation-order)
 
@@ -726,7 +726,7 @@ So that nothing DINOv3 changed is forgotten, these parts are not implemented. Th
 
 Suppose you want a second self-supervised method next to DINO, and to know which of the two gives the better backbone on the same images.
 
-**Status (2026-12-27): LeJEPA implemented, first comparison with DINO on ImageNet-100 finished.** With one launch of each method, the linear probe gives 43.18 % for LeJEPA and 30.28 % for DINO ([results](architecture_benchmarking/self_supervised_experiment_plan.md#results)); the second launches are still to run. On 2026-12-23 the user asked for a plan of the JEPA methods, and on 2026-12-24 for LeJEPA to be implemented and compared with DINO on ImageNet-100. `ProjectionHead.method: "lejepa"` trains it; the checks made on the CPU are in [JEPA Verification](#jepa-verification). I-JEPA is not started. The official code and the passages of the papers quoted below were read for this section, not the whole papers. File paths are those of `facebookresearch/ijepa` (commit 52c1ae9), `rbalestr-lab/lejepa` (c293d29) and `kaland313/CNN-JEPA` (b7b246c).
+**Status (2026-12-27): LeJEPA implemented, first comparison with DINO on ImageNet-100 finished.** With one launch of each method, the linear probe gives 43.18 % for LeJEPA and 30.28 % for DINO ([results](architecture_benchmarking/self_supervised_experiment_plan.md#results)); the second launches are still to run. On 2026-12-23 the user asked for a plan of the JEPA methods, and on 2026-12-24 for LeJEPA to be implemented and compared with DINO on ImageNet-100. `ProjectionHead.method: "lejepa"` trains it; the checks made on the CPU are in [JEPA Verification](#jepa-verification). JEM, chosen on 2026-12-28 as the method to try after LeJEPA in place of I-JEPA, is not started. The official code and the passages of the papers quoted below were read for this section, not the whole papers. File paths are those of `rbalestr-lab/lejepa` (commit c293d29) and `kaland313/CNN-JEPA` (b7b246c). No official code of JEM was found on 2026-12-28.
 
 ### Which JEPA First
 
@@ -737,9 +737,10 @@ In case you wonder what a JEPA is: a model that predicts the representation of o
 | I-JEPA ([2301.08243](https://arxiv.org/abs/2301.08243)) | The patch tokens of 4 hidden blocks, from the visible patches of the same view | An EMA teacher and a predictor, nothing in the loss | Poor: the convolution blocks see the hidden patches |
 | CNN-JEPA ([2408.07514](https://arxiv.org/abs/2408.07514)) | The same, for a ResNet | The same | Possible: every convolution is masked again after it runs |
 | **LeJEPA** ([2511.08544](https://arxiv.org/abs/2511.08544)) | The mean of the global views of an image, from each of its views | **A term of the loss, SIGReg** | Good: any backbone, convolutions only included |
+| JEM ([2610.10013](https://arxiv.org/abs/2610.10013)) | The categories the teacher gives to each patch, from the patch at the same place in another view | An EMA teacher and two terms of the loss | Not tested: published for transformers of 303 million parameters and more |
 | V-JEPA 2 ([2506.09985](https://arxiv.org/abs/2506.09985)) | Hidden parts of a video | An EMA teacher and a predictor | Later: it needs video training |
 
-**Recommendation: LeJEPA first, I-JEPA only if the comparison calls for it.** The reasons are these:
+**Recommendation: LeJEPA first, then JEM for the patches.** On 2026-12-28 the user chose JEM as the next method to try after LeJEPA, in place of I-JEPA ([JEM As A Second Step](#jem-as-a-second-step)). Its authors do not call it a JEPA, but it also predicts representations and never pixels. The reasons for LeJEPA first, and against I-JEPA, are these:
 - **Collapse**: SimCLR and Barlow Twins were removed because they collapsed too easily. I-JEPA carries the same risk: when only the last layer of the teacher is predicted, training beyond 200 epochs "makes kNN performance fall and the effective rank collapse" (Bootleg, [2603.15553](https://arxiv.org/abs/2603.15553), §6.5). LeJEPA penalizes the collapse directly.
 - **Small backbones**: on ViT-S/16 trained on ImageNet-1k, the linear probe gives 52.4 % for I-JEPA, 76.1 % for DINO and 77.0 % for iBOT (Bootleg, Table 1, I-JEPA retrained by its authors). LeJEPA publishes results for backbones of 8 to 27 million parameters (Table 5).
 - **Convolutions**: LeJEPA hides no token, so it needs no attention block. The published small, medium and large backbones can be pre-trained as they are, which DINO cannot do here.
@@ -861,18 +862,41 @@ So that the comparison says something about the methods and not about their sett
 4. **k-NN accuracy and effective rank** at every checkpoint, to follow the runs. The total losses of the two methods cannot be compared.
 5. **Training time**: give every score by iterations and by hours. On a tie, the faster method is kept.
 
-### I-JEPA As A Second Step
+### JEM As A Second Step
 
-If LeJEPA wins on whole images but loses on the dense tasks, predicting hidden patches becomes worth its cost. It is a larger change, for these reasons:
+Say LeJEPA keeps its lead on whole images: it still has no loss on the patches, which the dense tasks read. JEM ("Scalable Patch-Level Self-Supervised Learning", [2610.10013](https://arxiv.org/abs/2610.10013), Meta, October 2026) trains on the patches only. On 2026-12-28 the user chose it as the next method to try after LeJEPA, in place of I-JEPA. No code is written, and its start waits for the user's word.
 
-- **Leaks**: the convolution blocks mix hidden and visible pixels before the first attention block. CNN-JEPA blacks out the hidden pixels, sets the hidden positions back to 0 after every convolution and normalizes the visible positions only (`models/sparse_encoder.py:20-36`).
-- **Attention**: the hidden tokens must be left out of the attention with a mask, and the position convolution masked like the others.
-- **Predictor**: a new network, 12 attention layers of 384 channels in I-JEPA (`configs/in1k_vith14_ep300.yaml:37-38`), 3 depthwise separable convolutions in CNN-JEPA.
-- **Masks**: 4 blocks of 15 % to 20 % of the tokens each. On the 8x8 final map of a 256 pixel image they are 3 or 4 tokens wide and leave 51 % of the tokens visible on average (simulated), against 25 % in the paper (Table 6). A finer map may be needed.
-- **Official masks**: do not copy them. Bootleg lists five bugs in that code, one of which never shows the last row and column of the image (appendix D).
-- **Targets**: smooth L1 loss against the layer-normalized tokens of the teacher (`src/train.py:298, 311`). Predicting several layers of the teacher instead of the last one takes ViT-S/16 from 52.4 % to 70.4 % (Bootleg, Table 1), so start from that version.
+**The method**: a student sees crops of an image, most of them with hidden patches. A teacher, the moving average of its weights, sees another crop. The crops are cut on one patch grid, so that where they overlap a patch of the student and a patch of the teacher cover the same pixels. A head gives each patch a distribution over 4,096 categories. The loss adds three terms:
 
-For the action models planned later, V-JEPA 2-AC trains a predictor conditioned on actions on top of a frozen encoder, with less than 62 hours of robot videos. That predictor comes after the encoder, so starting with LeJEPA does not close this path.
+| Term | What it asks | Without it (ViT-L on ImageNet-22k, Table 1) |
+|---|---|---|
+| Alignment | The student gives each shared patch the distribution of the teacher, hidden (weight 0.8) or visible (0.2) | 63.1 % on ImageNet-1k instead of 82.8 % |
+| Against the global collapse | At each patch position, the categories are varied over the batch and sharp for one image | 10.3 %: the model collapses |
+| Against the structural collapse | The similarities between the patches of an image follow those of earlier layers of the teacher, after a learned projection | 82.3 %; the paper needs it for its larger models |
+
+**Published results**: on ViT-L trained on ImageNet-1k (Table 2), against DINOv2 trained again by the authors with the same setup, JEM gives 82.8 % against 83.8 % on classification, 46.4 against 45.7 mIoU on ADE20k and 13.5 against 12.1 mask AP on COCO. The paper gives no comparison with LeJEPA.
+
+**Already in the DINO code**:
+- The teacher as the moving average of the weights (`compute_teacher_targets`).
+- A prototype head that scores the patch tokens (`ibot_head`), and the hidden positions replaced by a mask token at the first attention block (`compute_tokens`).
+- The similarities between the patches of an image (`compute_patch_similarities`), which the structural term compares.
+
+**New**:
+- **Views on one grid**: `create_views` and `create_local_views` cut each view on its own, and nothing records where two views overlap. The crops have to start on the positions of the final feature map (8x8 for a view of 256 pixels) and their overlap has to be kept. The paper says that interpolating between two grids degrades the dense features (appendix A.1).
+- **Loss on every shared patch**: `compute_ibot_loss` only scores the hidden positions. JEM also needs the visible ones: without them, ADE20k falls from 48.1 to 28.1 mIoU (Table 1).
+- **The two terms against collapse**, in place of the Sinkhorn-Knopp normalization, the temperature schedule of the teacher and the frozen prototypes of DINO: student and teacher share one temperature, 0.1.
+- **A projection for the structural term**, and the tokens of earlier blocks of the teacher.
+
+**Start small**: the first version can leave out the masks (82.3 % and 45.3 mIoU without them, against 82.8 % and 48.1), the targets from several layers (81.7 % and 48.3) and the structural term. With masks, the hidden pixels pass through the convolution blocks before the mask token replaces them, as with DINO today; CNN-JEPA masks every convolution again after it runs (`models/sparse_encoder.py:20-36`).
+
+**Risks**, to check on ImageNet-100 with the protocol of [Comparing JEPA And DINO](#comparing-jepa-and-dino). The second and the third are our reading, not statements of the paper:
+- **Size**: the smallest published model has 303 million parameters, the backbone of the comparison 8.83 million.
+- **Batch**: the paper trains with 2,048 images per batch and more, against 256 here. The term against the global collapse is measured over the batch at each patch position, and 256 sharp predictions cannot fill 4,096 categories. Fewer categories may be needed.
+- **Backbone**: only transformers with patches of 16 pixels are published. Here the convolution blocks let a position see beyond its own cell, so two shared patches do not see exactly the same pixels.
+- **Scores**: JEM has no image token, and the paper scores classification with an attention probe. Here the k-NN and the linear probe read the pooled final feature map (`represent`), which no term of JEM trains directly.
+- **No official code** was found on 2026-12-28. The authors say they started from the open code of DINOv3.
+
+For the action models planned later, V-JEPA 2-AC trains a predictor conditioned on actions on top of a frozen encoder, with less than 62 hours of robot videos. That predictor comes after the encoder, so neither LeJEPA nor JEM closes this path.
 
 ### Left Out Of The JEPA Plan
 
@@ -886,6 +910,7 @@ So that nothing is forgotten, these parts are not planned:
 | SIGReg added to DINO | Its term in the total loss of DINO | It would mix the two methods being compared |
 | SIGReg on the patch tokens | A dense version of the loss | Not in the paper; an idea for weak dense results |
 | Video | V-JEPA 2 and its action-conditioned predictor | Needs a video loader and tokens over time |
+| I-JEPA | The hidden patches of a view, predicted by a predictor network | Replaced by JEM on 2026-12-28 (user's choice): it needs a predictor, masks through every convolution and targets from several layers of the teacher |
 | Meta's weights | The published I-JEPA and V-JEPA checkpoints | Weights trained in this repository only (user's choice of 2026-12-19) |
 
 ---
@@ -902,4 +927,4 @@ To get the fastest practical return with the lowest risk, tackle the remaining t
 | **4** | Export & Parity (Section 2, Stage 3–4) + CI/Smoke (Section 4, Step 11) | Native TensorRT `.plan` export (FP16 & BF16), serving defaults, uint8 gRPC option, batched NMS, plus CPU CI and end-to-end smoke script | Unlocks GB10 BF16 serving, maximum Triton throughput, and permanent fresh-machine regression protection. |
 | **5** | Hybrid attention blocks (Section 5) | Implemented 2026-12-19: `AttentionBlock`, `Backbone.modules.attention_starting_block`, the transfer by block kind. Next: the classification benchmark | Independent of the other tracks; its benchmark needs the GPU free of other trainings. |
 | **6** | DINO self-supervised method (Section 6) | Implemented 2026-12-22: DINO as the method of the task, then the `gram_anchoring` key. First run on ImageNet-100 finished on 2026-12-26, without the anchoring. Next: its second launch | Builds on the hybrid attention blocks of Section 5, which give its patch tokens. |
-| **7** | JEPA self-supervised method (Section 7) | Implemented 2026-12-24: LeJEPA behind `ProjectionHead.method`. First comparison with DINO on ImageNet-100 finished on 2026-12-27, LeJEPA ahead. Next: the second launches, then the tuning of each method. I-JEPA only if the comparison calls for it | Reuses the views, the evaluation and the transfer of Section 6. |
+| **7** | JEPA self-supervised method (Section 7) | Implemented 2026-12-24: LeJEPA behind `ProjectionHead.method`. First comparison with DINO on ImageNet-100 finished on 2026-12-27, LeJEPA ahead. Next: the second launches, then the tuning of each method. JEM is the next method to implement, in place of I-JEPA | Reuses the views, the evaluation and the transfer of Section 6. |

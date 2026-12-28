@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-27):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches, `run_3` and `run_4`, wait for the user's word
+- **Status (2026-12-27):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches, `run_3` and `run_4`, wait for the user's word. JEM was chosen on 2026-12-28 as the next method to add to the comparison ([Stages](#stages)); it is not implemented
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -126,7 +126,7 @@ To see the order and the reason of every stage at once, the table lists them. Ea
 | 2 | Long runs | 2 launches per method with its best values, on 300 classes of ImageNet-1k instead of 100 (about 381,000 images, the 100 classes of ImageNet-100 among them, so that the probes stay the same), chosen by the user on 2026-12-25. 49,100 iterations are about 33 passes, unless stage 0 shows that it takes too long. The dataset is written before this stage. One supervised classification run of the same backbone, from random weights, gives the accuracy that labels reach. This stage is the comparison itself. |
 | 3 | Transfer | From the backbone of every long run and from random weights: the trainings with 1 % and 10 % of the labels, then one dense task. It shows what the pre-training is for. |
 
-After stage 3, the method that wins becomes the one to train on a larger dataset. I-JEPA is only planned if LeJEPA wins on the whole images and loses on the dense task ([improving_grade.md, section 7](../improving_grade.md#i-jepa-as-a-second-step)).
+After stage 3, the method that wins becomes the one to train on a larger dataset. JEM, a method trained on the patches only, is the next one to add to this comparison, in place of I-JEPA (user's choice of 2026-12-28). It is not implemented, and its start waits for the user's word ([improving_grade.md, section 7](../improving_grade.md#jem-as-a-second-step)).
 
 ## Scores
 
@@ -196,7 +196,7 @@ To judge a launch, compare it with the same backbone untrained: its k-NN accurac
 
 In case a later comparison wants them, these were left out:
 
-- I-JEPA and the other parts of the table "Left Out Of The JEPA Plan" of [improving_grade.md, section 7](../improving_grade.md#left-out-of-the-jepa-plan).
+- I-JEPA, replaced by JEM as the next method on 2026-12-28, and the other parts of the table "Left Out Of The JEPA Plan" of [improving_grade.md, section 7](../improving_grade.md#left-out-of-the-jepa-plan).
 - The Gram anchoring of DINO: it starts late in a long run (`start_iteration` 100,000 in `configuration_example.yaml`), after these launches end.
 - A backbone of convolution blocks only: LeJEPA trains one, DINO does not, so it would not compare the methods.
 - The same head for both methods: the head is part of each method.
