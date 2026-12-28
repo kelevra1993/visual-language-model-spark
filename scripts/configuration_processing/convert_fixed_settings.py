@@ -122,8 +122,8 @@ FIXED_VALUES = {"ExperimentConfiguration.evaluation.top_k": TOP_K_ACCURACY_CLASS
 # files) instead of loading as runs of the fixed value
 RECORD_ONLY_SETTINGS = {"RegionProposal.box_loss": "the CIoU box loss of the region proposal network was removed, the "
                                                    "region proposal network always using the smooth L1",
-                        "Optimization.gradient_clipping_norm": "the gradient clipping was removed, the gradients "
-                                                               "never being clipped",
+                        "Optimization.gradient_clipping_norm": "the gradient clipping setting was removed, the DINO "
+                                                               "method alone clipping its gradients, to a fixed norm",
                         "RegionProposal.anchor_centres": "the anchors centred on the cell centres were removed, the "
                                                          "anchors always lying on the cell corners",
                         "MaskHead.mask_scoring.activated": "the mask scoring of Mask Scoring R-CNN was removed, the "

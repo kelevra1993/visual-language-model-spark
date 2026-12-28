@@ -640,7 +640,7 @@ G is the number of global views (2) and L the number of local views (`compute_di
 - The KoLeo loss falls, below 0 too, while the image tokens of a batch move apart.
 - The teacher targets are balanced over the prototypes by Sinkhorn-Knopp, so a collapse onto one prototype shows as a rising loss, not a falling one.
 - The patch similarity of two positions is the cosine similarity of their final map vectors (`compute_patch_similarities`). The Gram loss is 0 when the student and the Gram teacher give every pair of positions the same similarity, and at most 4.
-- Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. The curve restarts from a higher value at the next iteration, the Gram teacher no longer following the student.
+- Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. From the next iteration on it compares it with the Gram teacher, a frozen copy of that teacher, so the curve goes on from the same value. It may then rise, the Gram teacher no longer following the student. A `teacher_resolution_factor` above 1 or an earlier `teacher_iteration` can make it jump at the start.
 - During the anchoring the weight of `DINO Local Loss` goes from its value above towards that value times `gram_anchoring.local_loss_weight`.
 
 ### LeJEPA Losses

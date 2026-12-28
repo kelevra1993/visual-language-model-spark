@@ -97,8 +97,9 @@ REMOVED_SETTINGS = {
     "ExperimentConfiguration.diagnosis_modes.verbose": ("the verbose mode no longer exists", []),
     "Optimization.mixed_precision": ("the training and validation forward passes always run in bfloat16 (mixed "
                                      "precision), the weights and the test evaluation staying in float32", []),
-    "Optimization.gradient_clipping_norm": ("the gradients are never clipped, the optimizer stepping with the "
-                                            "gradients of the backward pass as they are", []),
+    "Optimization.gradient_clipping_norm": ("the optimizer steps with the gradients of the backward pass as they "
+                                            "are, the DINO method of the self-supervised task alone clipping them, to "
+                                            "a fixed norm", []),
     "Data.loading": (f"every loader reads its batches with {NUMBER_LOADER_WORKERS} worker processes "
                      f"(NUMBER_LOADER_WORKERS of vision_training/data/loaders.py), each preparing "
                      f"{PREFETCH_BATCHES} batches in advance (PREFETCH_BATCHES)", []),
