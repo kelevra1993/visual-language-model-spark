@@ -117,7 +117,7 @@ Should a file still hold one of these removed settings, it is refused before any
 | `ExperimentConfiguration.evaluation.top_k` | Top-k accuracy counts 5 classes (`TOP_K_ACCURACY_CLASSES`). SEL keeps the key. |
 | `tracking.log_artifacts`, `diagnosis_modes.compute_model_size`, `diagnosis_modes.verbose` | Files always sent to MLflow, parameters always printed (Export Sizes panel). |
 | `Optimization.mixed_precision` | Always on: forward passes in bfloat16, weights and test evaluation in float32. |
-| `Optimization.gradient_clipping_norm` | Gradients are never clipped. |
+| `Optimization.gradient_clipping_norm` | No setting clips the gradients. Only the DINO method of the self-supervised task clips them, to a norm of 3.0 on the backbone and on each head (`GRADIENT_CLIPPING_NORM` of `vision_training/trainers/dino_schedules.py`). |
 | `Data.loading` | Every loader uses 1 worker (`NUMBER_LOADER_WORKERS` of `vision_training/data/loaders.py`) and 2 prefetched batches (`PREFETCH_BATCHES`). The validation loader exists only when `validation_iteration_ratio` is above 0. |
 | `Backbone.modules.inception_starting_block` | Inception modules start at block 3 (`INCEPTION_STARTING_BLOCK`). |
 | `batch_normalization_momentum` of every section | 0.1 (`BATCH_NORMALIZATION_MOMENTUM`). |
