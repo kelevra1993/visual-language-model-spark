@@ -18,6 +18,7 @@
   - [Stage 1: Learning Rate](#stage-1-learning-rate)
   - [Stage 2: Heatmap Sigma](#stage-2-heatmap-sigma)
   - [Stage 3: Tag Loss Weights](#stage-3-tag-loss-weights)
+  - [Stage 3b: Tag Loss Weights, Higher Value](#stage-3b-tag-loss-weights-higher-value)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -205,6 +206,31 @@ The other Test_EMA scores of the pairs at 10,000 show that the gain grows with t
 
 ![Keypoint detection, stage 3: Tag Loss Weights](figures/keypoint_detection/stage_3_tag_loss_weights.png)
 
+### Stage 3b: Tag Loss Weights, Higher Value
+
+As 0.5 was the highest value tried in stage 3, the best weight could lie above it, so both tag loss weights were doubled to 1.0. The stage ended on 2026-12-28 at 07:00:
+
+| `tag_pull_weight`, `tag_push_weight` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 0.5 | Trained weights |
+|---|---|---|---|---|---|
+| 0.5 | `run_11`, `run_12` | 95.20 %, 94.98 % | 95.09 % | | 93.65 % |
+| **1.0** (kept) | `run_13`, `run_14` | 95.44 %, 95.63 % | **95.54 %** | +0.45 points | 94.21 % |
+
+The other Test_EMA scores of the pairs at 10,000 show the same pattern as stage 3, smaller:
+
+| Test_EMA score | 0.5 | 1.0 | Gap |
+|---|---|---|---|
+| mAP@0.75 | 95.68 % | 96.30 % | +0.62 points |
+| mAP@0.95 | 84.79 % | 85.16 % | +0.37 points |
+| mAP@[0.5:0.95], objects under 1/16 of the image side | 92.82 % | 92.91 % | +0.08 points |
+| mAP@[0.5:0.95], objects of half the image side and above | 84.27 % | 85.01 % | +0.75 points |
+| Mean keypoint error | 1.37 pixels | 1.16 pixels | -0.21 pixels |
+
+- **1.0 wins:** its gap is twice the 0.22 points between the two launches of 0.5, the larger launch gap of the two pairs. `run_13` and `run_14` are the reference pair of the following stages.
+- **The lead shrinks:** the pair is behind at 500 and 1,000, ahead by 1.76 points at 4,000, then by 0.45 at 10,000. A longer training may narrow it further.
+- **The heatmaps train slightly less well:** over the last 500 iterations the heatmap training loss is higher for both launches (0.385 and 0.359 against 0.349 and 0.352 at 0.5). With the shrinking lead, a weight above 1.0 is not planned.
+
+![Keypoint detection, stage 3b: Tag Loss Weights, Higher Value](figures/keypoint_detection/stage_3b_tag_loss_weights_higher_value.png)
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -223,8 +249,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_10` | 2, sigma 3 B | `run-10.yaml` | 2026-12-25 05:00 | Finished at 11:36 |
 | `run_11` | 3, tag weights 0.5 A | `run-11.yaml` (the settings of `run-7.yaml` with both tag weights at 0.5) | 2026-12-27 00:08 | Trained at the same time as `run_12`, by the user's choice, one other training sharing the GPU; 68 GiB of memory available beside it; finished at 11:30, after 11 h 22 min |
 | `run_12` | 3, tag weights 0.5 B | `run-12.yaml` | 2026-12-27 00:18 | Started 10 minutes after `run_11` so that their evaluations, which take the most memory, do not overlap; at least 28.5 GiB stayed available through their first evaluations; finished at 11:46 |
-| `run_13` | 3b, tag weights 1.0 A | `run-13.yaml` (the settings of `run-11.yaml` with both tag weights at 1.0) | 2026-12-27 22:08 | Trained at the same time as `run_14`; the other training of the GPU was stopped a few minutes after the start |
-| `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13` |
+| `run_13` | 3b, tag weights 1.0 A | `run-13.yaml` (the settings of `run-11.yaml` with both tag weights at 1.0) | 2026-12-27 22:08 | Trained at the same time as `run_14`; the other training of the GPU was stopped a few minutes after the start; finished on 2026-12-28 at 06:49, after 8 h 41 min |
+| `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13`; finished on 2026-12-28 at 07:00 |
 
 ## Not Planned
 
