@@ -115,7 +115,7 @@ Whenever a checkpoint of the labeller is evaluated, the run folder, TensorBoard 
 | `Evaluation/evaluation_summary.csv`, `evaluation_curves.png` | one row per evaluated iteration, increasing, every scalar; the curves of `Accuracy`, redrawn after each evaluation (Step 4.13) |
 | `Samples/<sequence>.png` | frame grid of 8 fixed test sequences, 4 frames per row, every frame captioned `true/predicted`, `X` on the wrong ones |
 | `Errors/<TRUE>-TO-<PREDICTED>/<sequence>_frame<index>_<score>.png` | one image per wrong frame, with `error_dumps.activated` |
-| TensorBoard | `Train/` and `Validation/` `Loss/Total`, `Loss/Classification` and `Accuracy` (labelled frames); `Test/` the global metrics as `Test/<name>` (not `Top-5 Accuracy`), the per-class metrics as `Test <metric>/<class>`, the samples as `Test Samples/<sequence>` and the confusion matrix image as `Test Images/Confusion Matrix` (the curve images stay in the evaluation folder) |
+| TensorBoard | `Train/` and `Validation/` `Loss/Total`, `Loss/Classification` and `Accuracy` (labelled frames), with a teacher also `Loss/Distillation` and `Teacher Agreement`; `Test/` the global metrics as `Test/<name>` (not `Top-5 Accuracy`), the per-class metrics as `Test <metric>/<class>`, the samples as `Test Samples/<sequence>` and the confusion matrix image as `Test Images/Confusion Matrix` (the curve images stay in the evaluation folder) |
 | `data.json` | the `frames` of every class in every split |
 
 ### Pitfalls
@@ -182,7 +182,7 @@ The sections are those of the sequence classification (`sequence_classification_
 
 **Example: the sections, the sequence settings and the temporal module**
 ```text
-model_configuration keys: Optimization, Data, Backbone, TemporalModel, ClassificationHead
+model_configuration keys: Optimization, Distillation, Data, Backbone, TemporalModel, ClassificationHead
 evaluation:               {'per_class_report': True, 'number_sample_images': 8, 'target_precision': 0.99,
                            'save_predictions': True, 'error_dumps': {'activated': False, 'maximum_per_class_pair': 20}}
 sequence_settings:        {'maximum_sequence_length': 50}

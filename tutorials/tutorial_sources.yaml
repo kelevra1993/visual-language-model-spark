@@ -107,7 +107,7 @@ repository_files:
   # Configuration whose data augmentation (activated types and probabilities) the data pipeline chapter shows and draws
   data_pipeline_configuration: vision_training/configurations/classification/configuration_synthetic_shapes.yaml
   # Launch file of the self-supervised task, whose settings, views, checks, run name, model, masks and schedules the
-  # self-supervised series draws on the CPU, no run of a real size existing yet (tutorials/figures/self_supervised)
+  # self-supervised series draws on the CPU, without any trained run (tutorials/figures/self_supervised)
   self_supervised_configuration: vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml
   # Serving benchmark of documentation/architecture_benchmarking/serving_benchmark_plan.md (committed copies of its two
   # results files next to it), whose speed, test metrics and table of false positives the deployment figures read

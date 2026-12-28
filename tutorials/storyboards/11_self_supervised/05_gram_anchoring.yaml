@@ -285,7 +285,7 @@ scenes:
     # Position of the topic in the agenda
     literal_numbers: ["3", "4"]
     elements:
-      - {type: text, position: [40, 10], text: "DINOv3 besides its loss: not in this repository", font: diagram_bold}
+      - {type: text, position: [40, 10], text: "DINOv3 besides its loss: not in the self-supervised task", font: diagram_bold}
       - {type: box, box: [40, 80, 590, 230], text: "register tokens", font: diagram_small, outline: border, highlight: [1]}
       - {type: box, box: [615, 80, 1165, 230], text: "rotary position embeddings", font: diagram_small, outline: border, highlight: [1]}
       - {type: box, box: [1190, 80, 1740, 230], text: "class token", font: diagram_small, outline: border, highlight: [1]}

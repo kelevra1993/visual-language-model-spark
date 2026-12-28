@@ -1,12 +1,12 @@
 """
 Sources of the figures of the self-supervised series of the tutorial videos (tutorials/figures/self_supervised/): the
 launch file of the task named in tutorial_sources.yaml (repository file self_supervised_configuration), whose settings
-the chapters show and whose model, views, checks and run name the figures build on the CPU, no run of a real size
-existing yet for the task, and the star of the series, a test image of the synthetic shapes committed with its reduced
-manifest in the dataset files of the run snapshots (tutorials/run_snapshots/datasets) and read from there in every
-build. The two random views of an image are drawn by the DataAugmenter of the launch file exactly as the sample images
-of an evaluation draw them (SAMPLE_VIEWS_SEED plus the sample identifier). The figure families of this folder (views,
-configuration checks, DINO figures) all read their sources through these helpers.
+the chapters show and whose model, views, checks and run name the figures build on the CPU, without any trained run,
+and the star of the series, a test image of the synthetic shapes committed with its reduced manifest in the dataset
+files of the run snapshots (tutorials/run_snapshots/datasets) and read from there in every build. The two random views
+of an image are drawn by the DataAugmenter of the launch file exactly as the sample images of an evaluation draw them
+(SAMPLE_VIEWS_SEED plus the sample identifier). The figure families of this folder (views, configuration checks, DINO
+figures) all read their sources through these helpers.
 """
 
 import json

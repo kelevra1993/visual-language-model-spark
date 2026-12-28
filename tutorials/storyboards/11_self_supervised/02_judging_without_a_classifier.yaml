@@ -3,8 +3,8 @@
 # standalone evaluation, the export of the encoder with its input contract and the parameters its Export Sizes panel
 # counts, the transfer of the backbone and the pitfalls of the task. Coordinates of the html scenes are in pixels of
 # the content area (1760 x 740, origin at its top left corner); the facts self_supervised.* are made by
-# tutorials/figures/self_supervised from the code and the launch file of the task, without a trained run: no run of a
-# real size exists yet for the task, so the chapter shows no metric of a run.
+# tutorials/figures/self_supervised from the code and the launch file of the task, without a trained run, so
+# the chapter shows no metric of a run.
 series: self_supervised
 series_title: "Self-Supervised Learning (SSL)"
 chapter: 2
@@ -24,6 +24,7 @@ references:
   - "vision_training/models/model_transfer.py · load_pretrained_component"
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
   - "documentation/task workflows/self_supervised_workflow.md"
+  - "documentation/architecture_benchmarking/self_supervised_experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Judging without a classifier"
@@ -34,7 +35,7 @@ scenes:
     narration:
       - "A self-supervised run has no classifier to score, so every evaluated checkpoint is judged by its representations: whether their nearest neighbours share a class, and how many directions they use."
       - "This chapter reads the code of that evaluation, then how the backbone is exported and transferred, and the pitfalls of the task."
-      - "No run of a real size exists yet for this task, so the chapter shows the code and a made-up vote, never the metrics of a run."
+      - "The chapter shows the code and a made-up vote, never the metrics of a run."
 
   - kind: html
     page: diagram
@@ -133,14 +134,14 @@ scenes:
       - {type: box, box: [900, 290, 1720, 510], outline: yellow, appear: 4, highlight: [4]}
       - {type: text, position: [930, 310], text: "test split without labels", font: diagram_bold, appear: 4}
       - {type: text, position: [930, 365], text: "k-NN skipped, said in the report\nheadline metric: Effective Rank\ninstead of k-NN Accuracy", font: diagram_small, colour: dim, appear: 4}
-      - {type: box, box: [40, 560, 1720, 690], text: "No run of a real size yet: this series shows no metric of a run", font: diagram_text, outline: magenta, appear: 5, highlight: [5]}
+      - {type: box, box: [40, 560, 1720, 690], text: "No metric of a run in this series: the first results are in the self-supervised experiment plan", font: diagram_text, outline: magenta, appear: 5, highlight: [5]}
     narration:
       - "Still on the report: every evaluation adds one block to Results.txt, with five global metrics, the three of the vote, the effective rank and the standard deviation of the representations, for the trained weights then for their moving average, the teacher."
       - "With the per class report on, the table of the classes follows, worst F1 first, then the k-NN recall of every class with its exact {{constant:vision_training/evaluation/recall_intervals.py#CONFIDENCE_LEVEL:percent_label}} confidence interval, and the class metrics file holds the same rows in class order."
       - "It also saves {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_sample_images}} fixed test images, each next to two views drawn from a seed of the image, so that every checkpoint and both sets of weights compare the same two views."
       - "The caption gives the cosine similarity of the representations of the two views, and a row of patch similarities is drawn below, read in the last chapter."
       - "Suppose the test split holds no labelled image: the vote is skipped, the report says so, and the effective rank becomes the headline metric."
-      - "These are the files a run writes; no run of a real size exists yet, so there is no number to read here."
+      - "These are the files a run writes; this series shows no number of a run, and the self-supervised experiment plan of the documentation holds the results of the first ones."
 
   - kind: code
     title: "Topic 2 of 4 · Evaluating checkpoints again"

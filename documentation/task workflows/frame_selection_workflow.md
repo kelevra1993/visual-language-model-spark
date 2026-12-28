@@ -149,7 +149,7 @@ scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]: same as every task
 The entry point of every task (`classification_workflow.md`, Step 1.1).
 
 ### Step 1.2 — `load_experiment_configuration()`
-The sections of the sequence labelling (`sequence_labelling_workflow.md`, Step 1.2), plus `Selection`. This table lists its keys.
+The sections of the sequence labelling (`sequence_labelling_workflow.md`, Step 1.2) without `Distillation`, plus `Selection`. This task has no teacher, and the checks refuse a file holding a `Distillation` section. This table lists the keys of `Selection`.
 
 | Key | Meaning |
 |---|---|
@@ -184,7 +184,7 @@ dict: {1: 0, 2: 1, 3: 2, 4: 3}       <- categories unselected, circle, triangle,
 
 ### Step 1.5 — `check_configuration()`
 The common checks run first, then `check_frame_selection_configuration()`:
-- the sequence labelling checks: a causal module (`causal: True`, or a GRU or LSTM not bidirectional) is refused with `Backbone.normalization.feature_map_normalization: "sequence"`, whose statistics come from the whole sequence;
+- the sequence labelling checks but the distillation one: a causal module (`causal: True`, or a GRU or LSTM not bidirectional) is refused with `Backbone.normalization.feature_map_normalization: "sequence"`, whose statistics come from the whole sequence;
 - a single `evaluation.target_precision` (a list is refused: the decoder keeps one threshold per class) and a positive integer `evaluation.top_k`;
 - `check_selection_configuration()` on the `Selection` section.
 

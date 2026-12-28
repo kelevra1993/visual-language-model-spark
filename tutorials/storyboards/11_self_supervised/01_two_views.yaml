@@ -6,7 +6,7 @@
 # Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the
 # figures named figures:self_supervised/... and the facts self_supervised.* are made by
 # tutorials/figures/self_supervised from the code and the launch file of the task (tutorial_sources.yaml, repository
-# file self_supervised_configuration), without a trained run: no run of a real size exists yet for the task.
+# file self_supervised_configuration), without a trained run.
 series: self_supervised
 series_title: "Self-Supervised Learning (SSL)"
 chapter: 1
@@ -25,6 +25,7 @@ references:
   - "vision_training/configuration_processing/self_supervised_checks.py · check_projection_head_configuration"
   - "vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
   - "documentation/task workflows/self_supervised_workflow.md"
+  - "documentation/architecture_benchmarking/self_supervised_experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Two views of one image"
@@ -36,7 +37,7 @@ scenes:
       - "The self-supervised task, SSL, trains the backbone without a single label, from random views of every image."
       - "This first chapter covers what it is for, how a run is launched, the keys of its views and of its heads, the checks at launch and its run name."
       - "The second chapter judges a checkpoint without a classifier, and the last three cover DINO, the method this series follows."
-      - "The task also trains LeJEPA, chosen by the method key of the launch file; its chapter will come with its first run of a real size."
+      - "The task also trains LeJEPA, chosen by the method key of the launch file; this series does not cover it yet."
 
   - kind: html
     page: diagram
@@ -107,7 +108,7 @@ scenes:
       - "Its seed argument, {{constant:vision_training/data/synthetic/create_synthetic_dataset.py#DEFAULT_SEED:words}} by default, fixes every image, so that a deleted data set comes back file for file."
       - "The training takes the self-supervised configuration, and the standalone evaluation scores its checkpoints again, as the next chapter shows."
       - "As written, the file trains batches of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.batch_size}} images of {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.image_settings.size}} pixels, and evaluates a checkpoint every {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.weight_saving_iterations}} iterations."
-      - "No run of a real size exists yet for this task, so this series draws its figures from the code and from this launch file, never from a trained run. That closes the first topic."
+      - "This series draws its figures from the code and from this launch file, never from a trained run: the results of the first runs are in the self-supervised experiment plan. That closes the first topic."
 
   - kind: yaml
     title: "Topic 2 of 4 · The projection head section"
@@ -280,7 +281,7 @@ scenes:
       - {text: "Pre-train the backbone on unlabelled images, transfer it with Backbone.pretrained", sentences: [0]}
       - {text: "Labels only serve the k-NN evaluation; unmapped images get {{constant:vision_training/core/contracts.py#IGNORED_LABEL_INDEX}}", sentences: [1]}
       - {text: "ProjectionHead: pooling to the representation, layers of the heads, the method", sentences: [2]}
-      - {text: "No run of a real size yet: figures from the code and the launch file", sentences: [3]}
+      - {text: "Figures from the code and the launch file, not from a trained run", sentences: [3]}
       - {text: "Views drawn by Data.data_augmentation, random_crop at probability {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#Data.data_augmentation.types.random_crop.probability}}", sentences: [4]}
       - {text: "Solarize and black-out on the second global view only", sentences: [5]}
       - {text: "No token for the augmentations, batch or learning rate: set run_name_suffix", sentences: [6]}
@@ -288,7 +289,7 @@ scenes:
       - "To recap: the task pre-trains the backbone on images without labels, and another task starts from it through the pre-trained settings of its backbone section."
       - "The labels only serve the nearest neighbour evaluation; an image without a mapped category gets the ignored label and is trained on like the others."
       - "The projection head section pools the last map into the representation, the vector that is evaluated and transferred, sets the layers of the heads, which serve the loss alone, and names the method, DINO in this series."
-      - "No run of a real size exists yet for the task, so the figures of this series come from the code and from the launch file."
+      - "The figures of this series come from the code and from the launch file, not from a trained run: they show how the method works, not what it scores."
       - "The data augmentation section draws the views and must be on, and the random crop is activated at a probability of one, since it cuts every view inside the window of its image."
       - "Solarization and black-out are drawn for the second global view only, so that the two global views of an image never share them."
       - "The augmentations of the views, the batch size and the learning rate leave no run name token, so a relaunch with stronger views resumes the previous folder unless a run name suffix is set."

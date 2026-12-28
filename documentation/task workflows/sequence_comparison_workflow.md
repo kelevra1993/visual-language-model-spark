@@ -182,7 +182,7 @@ scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]   same as every task
 The entry point is the same for every task (see `classification_workflow.md`, Step 1.1).
 
 ### Step 1.2 — `load_experiment_configuration()`
-The comparison adds the `TemporalModel` and `Fusion` sections to those of the classification. Its `sequence_settings` hold only `maximum_sequence_length`: every member is fed whole, and a pair with a longer member is left out.
+The comparison adds the `TemporalModel` and `Fusion` sections to those of the classification, without `Distillation`: this task has no teacher, and the checks refuse a file holding that section. Its `sequence_settings` hold only `maximum_sequence_length`: every member is fed whole, and a pair with a longer member is left out.
 
 **Example: the sections and the fusion settings**
 ```text
@@ -204,7 +204,7 @@ dict: {1: 0, 2: 1}       2 entries, 2 distinct classes
 ```
 
 ### Step 1.5 — `check_configuration()`
-After the common checks, `check_sequence_comparison_configuration()` runs the checks of the sequence classification (Step 1.5 of `sequence_classification_workflow.md`), then `check_fusion_configuration()`.
+After the common checks, `check_sequence_comparison_configuration()` runs the checks of the sequence classification but the distillation one (Step 1.5 of `sequence_classification_workflow.md`), then `check_fusion_configuration()`.
 
 **Example: `Fusion.type: "cross_attention"`, `number_heads: 3` and `sequence_normalization_scope: "frame"`**
 ```text
