@@ -3,7 +3,7 @@
 This document follows one frame selection run (SEL: in every whole sequence, the frames to choose for every wanted class) from `main()` to the evaluation of a checkpoint: which function runs when, what it receives and what it returns. The **Call Tree Overview** gives the whole run on one page. Each stage then has one step per function, with a short explanation and a **real** output. The frame selection trainer is the sequence labelling trainer fed with whole sequences. Steps shared with it are explained in `sequence_labelling_workflow.md`, those shared with the sequence classification (maximum sequence length, padding, frame encoder) in `sequence_classification_workflow.md`, and those of every task in `classification_workflow.md`. The steps specific to the selection (unselected class, whole sequences checked against the wanted classes, selection loss, Hungarian and greedy decodings, selection and ranking metrics, selections file, selection images) are explained in full.
 
 The examples come from real runs on CPU, on a small generated dataset (`create_synthetic_dataset(task="frame_selection")`): 500 training, 60 validation and 60 test sequences of 4 to 12 frames of 128 pixels, each holding one frame of each wanted class (`circle`, `triangle`, `star`), the other frames `unselected`.
-- **Stages 1 and 2**: `configurations/frame_selection/configuration_synthetic_sequences.yaml` (maximum sequence length 50, 256 pixel frames, batch size 16, bidirectional GRU, Hungarian decoding, one frame per class, selection loss weight 1).
+- **Stages 1 and 2**: `vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml` (maximum sequence length 50, 256 pixel frames, batch size 16, bidirectional GRU, Hungarian decoding, one frame per class, selection loss weight 1).
 - **Stages 3, 4 and 5**: the same configuration shortened to 64 pixel frames, batch size 4, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, a validation batch every 10. After 12 iterations every frame prefers `unselected`: the metrics are poor on purpose.
 
 ## Read This First
@@ -143,7 +143,7 @@ scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]: same as every task
 
 ## Stage 1 — Entry Point and Configuration Loading
 
-> The examples below are real outputs of the loader on `configurations/frame_selection/configuration_synthetic_sequences.yaml`, its data folders and mapping file redirected to the generated dataset.
+> The examples below are real outputs of the loader on `vision_training/configurations/frame_selection/configuration_synthetic_sequences.yaml`, its data folders and mapping file redirected to the generated dataset.
 
 ### Step 1.1 — `main()`
 The entry point of every task (`classification_workflow.md`, Step 1.1).

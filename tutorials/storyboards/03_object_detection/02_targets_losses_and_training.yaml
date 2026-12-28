@@ -276,15 +276,16 @@ scenes:
     code_reference: "vision_training/trainers/base_trainer.py · BaseTrainer.run_model_iteration"
     # The learning rate of the run, read in full, its significant digit lying beyond the second decimal
     exact_facts: [object_detection.run.learning_rate]
+    # The last values are the smoothed ones, those the legends of the panels print
     image: "figures:object_detection/training/loss_curves.png"
     highlights:
       - {box: "{{object_detection.losses.panel_1_box}}", sentences: [0]}
       - {box: "{{object_detection.losses.panel_2_box}}", sentences: [1]}
       - {box: "{{object_detection.losses.panel_3_box}}", sentences: [2]}
     narration:
-      - "Over the {{object_detection.losses.iterations:,}} iterations the run trained, the region proposal losses fall fast: the objectness loss from {{object_detection.losses.rpn_classification.first:.2f}} to {{object_detection.losses.rpn_classification.last:.2f}}, the box loss from {{object_detection.losses.rpn_regression.first:.2f}} to {{object_detection.losses.rpn_regression.last:.2f}}."
-      - "The detection classification loss starts at {{object_detection.losses.detection_classification.first:.2f}}, close to the logarithm of {{object_detection.inference.model.number_classes}}, drops at once, climbs back while the improving proposals bring more positives to tell apart among the shapes, then falls to {{object_detection.losses.detection_classification.last:.2f}}."
-      - "Their weighted sum goes from {{object_detection.losses.total.first:.2f}} to {{object_detection.losses.total.last:.2f}} at the constant learning rate of {{object_detection.run.learning_rate}} that the detection benchmark found best, the moving average of the weights being kept alongside."
+      - "Over the {{object_detection.losses.iterations:,}} iterations the run trained, the region proposal losses fall fast: the smoothed objectness loss from {{object_detection.losses.rpn_classification.first:.2f}} to {{object_detection.losses.rpn_classification.last_smoothed:.2f}}, the box loss from {{object_detection.losses.rpn_regression.first:.2f}} to {{object_detection.losses.rpn_regression.last_smoothed:.2f}}."
+      - "The detection classification loss starts at {{object_detection.losses.detection_classification.first:.2f}}, close to the logarithm of {{object_detection.inference.model.number_classes}}, drops at once, climbs back while the improving proposals bring more positives to tell apart among the shapes, then falls to {{object_detection.losses.detection_classification.last_smoothed:.2f}}."
+      - "Their weighted sum goes from {{object_detection.losses.total.first:.2f}} to {{object_detection.losses.total.last_smoothed:.2f}} at the constant learning rate of {{object_detection.run.learning_rate}} that the detection benchmark found best, the moving average of the weights being kept alongside."
 
   - kind: html
     page: diagram

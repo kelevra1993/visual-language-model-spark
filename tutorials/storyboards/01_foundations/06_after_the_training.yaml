@@ -64,7 +64,7 @@ scenes:
     narration:
       - "The maximum number of error images per pair of classes turns the error images on, and the tasks without error images skip it with a yellow warning."
       - "Target precisions replaces the precision of the class thresholds, several values giving the classifiers the threshold of every class at each precision; launched without any argument, the script prints this help."
-      - "When both evaluation folders hold thresholds of the exported checkpoint, the export takes those of this script, made on the chosen split and precision, and names both files."
+      - "When both evaluation folders hold thresholds of the exported checkpoint, the export takes those of this script, made at the chosen precision, and names both files."
 
   - kind: html
     page: diagram
@@ -74,16 +74,19 @@ scenes:
     elements:
       - {type: text, position: [30, 60], text: "<experiments>/<run name>/", font: diagram_monospace, anchor: ls}
       - {type: text, position: [30, 115], text: "├── Evaluation/   of the training", font: diagram_monospace, colour: dim, anchor: ls}
-      - {type: text, position: [30, 170], text: "└── Checkpoint_Evaluation/", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [30, 225], text: "\u00a0\u00a0\u00a0\u00a0├── Results.txt", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [30, 280], text: "\u00a0\u00a0\u00a0\u00a0├── Tensorboard/Test/", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [30, 335], text: "\u00a0\u00a0\u00a0\u00a0├── Iteration_<n>/", font: diagram_monospace, anchor: ls, highlight: [0]}
-      - {type: text, position: [30, 390], text: "\u00a0\u00a0\u00a0\u00a0│\u00a0\u00a0\u00a0└── the files of the task, Errors/ when on", font: diagram_monospace, colour: dim, anchor: ls}
-      - {type: text, position: [30, 445], text: "\u00a0\u00a0\u00a0\u00a0└── evaluation_summary.csv", font: diagram_monospace, anchor: ls, highlight: [1]}
+      - {type: text, position: [30, 170], text: "├── Checkpoint_Evaluation/", font: diagram_monospace, anchor: ls, highlight: [0]}
+      - {type: text, position: [30, 225], text: "│\u00a0\u00a0\u00a0├── Results.txt", font: diagram_monospace, anchor: ls, highlight: [0]}
+      - {type: text, position: [30, 280], text: "│\u00a0\u00a0\u00a0├── Tensorboard/Test/", font: diagram_monospace, anchor: ls, highlight: [0]}
+      - {type: text, position: [30, 335], text: "│\u00a0\u00a0\u00a0├── Iteration_<n>/", font: diagram_monospace, anchor: ls, highlight: [0]}
+      - {type: text, position: [30, 390], text: "│\u00a0\u00a0\u00a0│\u00a0\u00a0\u00a0└── the files of the task, Errors/ when on", font: diagram_monospace, colour: dim, anchor: ls}
+      - {type: text, position: [30, 445], text: "│\u00a0\u00a0\u00a0├── evaluation_summary.csv", font: diagram_monospace, anchor: ls, highlight: [2]}
+      - {type: text, position: [30, 500], text: "│\u00a0\u00a0\u00a0└── evaluation_curves.png", font: diagram_monospace, anchor: ls}
+      - {type: text, position: [30, 555], text: "└── Checkpoint_Evaluation_split_<parent>_<split>/", font: diagram_monospace, anchor: ls, appear: 1, highlight: [1]}
       - {type: box, box: [1000, 150, 1740, 330], text: "every checkpoint scored on the whole\ntest split, with the trained weights\nand the averaged ones when kept", font: diagram_text, outline: aqua, appear: 0, highlight: [0]}
-      - {type: box, box: [1000, 380, 1740, 560], text: "--iteration all: one row per checkpoint,\nthe best checkpoint printed\nfor the trained and averaged weights", font: diagram_text, outline: violet, appear: 1, highlight: [1]}
+      - {type: box, box: [1000, 380, 1740, 560], text: "--iteration all: one row per checkpoint,\nthe best checkpoint printed\nfor the trained and averaged weights", font: diagram_text, outline: violet, appear: 2, highlight: [2]}
     narration:
       - "The evaluation writes the results file, the test curves and one folder per checkpoint like a training does, in the checkpoint evaluation folder of the run, next to the evaluation folder of the training."
+      - "Another labelled split gets a folder of its own, named after it, so that the results of the splits never mix."
       - "With all the checkpoints, the evaluation summary compares their metrics in one table, and the best checkpoint is printed for the trained and for the averaged weights."
 
   # The evaluation curves of the detection run, drawn again by evaluation_curves.py from the evaluation summary of its
@@ -105,14 +108,16 @@ scenes:
       start: '^    parser = argparse\.ArgumentParser\('
       end: 'f"experiment folder\)\."\)'
     highlights:
-      - {match: 'add_argument\("--task"|add_argument\("--experiment_folder"', sentences: [0]}
-      - {match: 'add_argument\("--number_last_evaluations"', sentences: [1]}
-      - {match: 'add_argument\("--output_path"', sentences: [1]}
+      - {match: 'add_argument\("--experiment_folder"', sentences: [0]}
+      - {match: 'add_argument\("--task"', sentences: [1]}
+      - {match: 'add_argument\("--number_last_evaluations"', sentences: [2]}
+      - {match: 'add_argument\("--output_path"', sentences: [2]}
     # The folder names run_2 and run_23b read aloud, and the advice of two launches per setting
     literal_numbers: [two, twenty three]
     narration:
       - "To compare settings, train every launch in its own run folder of one experiment folder, run one, run two, and run twenty three b for a repeat launch of the same settings, then run the collect experiment results script."
-      - "It writes one row per launch with the test metric at every evaluation, its mean and the mean of the last evaluations, then a mean row for the launches of the same settings."
+      - "The task picks the settings written as columns, for classification, sequence labelling, object detection, keypoint detection or self-supervised launches."
+      - "It writes one row per launch, and one more for its averaged weights when kept, with the test metric at every evaluation, its mean and the mean of the last evaluations, then a mean row for the launches of the same settings."
       - "Compare settings by their mean and the mean of their last evaluations, with at least two launches each: in the benchmark, {{foundations.benchmark.launch_noise.launches_per_setting:words}} launches of the same settings went from {{foundations.benchmark.launch_noise.squeeze_excitation_on_whole_mean_minimum:percent}} to {{foundations.benchmark.launch_noise.squeeze_excitation_on_whole_mean_maximum:percent}} in mean test accuracy."
       - "To see a stage at a glance, the plot experiment comparisons script draws every launch and the mean of every setting from a copy of this file, for the stages listed in experiment comparisons yaml."
 

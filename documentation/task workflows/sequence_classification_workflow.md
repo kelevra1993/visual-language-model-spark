@@ -166,7 +166,7 @@ scripts/evaluation/evaluate_checkpoint.py  [STAGE 5]: evaluate_checkpoints() -> 
 The entry point of every task (`classification_workflow.md`, Step 1.1): `parse_configuration_path()` reads `--configuration_path`, then the file is loaded, the trainer of `ExperimentConfiguration.task` found and its loop started. Nothing here is specific to sequences.
 
 ### Step 1.2 — `load_experiment_configuration()`
-It splits the YAML into the experiment and model dictionaries, converts the types, adds `label_mode` and `label_dictionary` to `Data` (Step 1.4) and runs the checks (Step 1.5). On top of the classification sections, the task has `TemporalModel` and `Data.sequence_settings` with one key, `maximum_sequence_length`. Every `TemporalModel` setting is required, even those its type does not read, so the type can change without adding keys.
+It splits the YAML into the experiment and model dictionaries, replaces the `${DATA_ROOT}` and `${EXPERIMENTS_ROOT}` of the paths by their values in `.env`, converts the types, adds `label_mode` and `label_dictionary` to `Data` (Step 1.4) and runs the checks (Step 1.5). On top of the classification sections, the task has `TemporalModel` and `Data.sequence_settings` with one key, `maximum_sequence_length`. Every `TemporalModel` setting is required, even those its type does not read, so the type can change without adding keys.
 
 **Example: the sections and the settings of the sequences** (shortened)
 ```text
@@ -419,7 +419,7 @@ MetricTracker: batch_size 16, validation_iteration_ratio 25, sample_name 'Sequen
 ```
 
 ### Step 2.20 — `print_experiment_information()` (→ `describe_split()` → `count_split_sequences()`)
-`describe_split()` counts the sequences and frames of every split, and the sequences of at most `maximum_sequence_length` frames (`count_split_sequences()`). An epoch is the kept training sequences over the batch size. The count is made before the label mapping (see Pitfalls). These split lines are the last reader of the manifests: right after the panel, `release_shared_manifests()` frees those parsed once by `read_manifests_once()` and gives their memory back.
+`describe_split()` counts the sequences and frames of every split, and the sequences of at most `maximum_sequence_length` frames (`count_split_sequences()`). An epoch is the kept training sequences over the batch size (with `torchrun`, the share of one process over it, `batch_size` being per GPU). The count is made before the label mapping (see Pitfalls). These split lines are the last reader of the manifests: right after the panel, `release_shared_manifests()` frees those parsed once by `read_manifests_once()` and gives their memory back.
 
 **Example output** (shortened)
 ```text

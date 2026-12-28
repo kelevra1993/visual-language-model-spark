@@ -28,7 +28,8 @@ To find your way in the stages below, this diagram shows the whole task, from th
 ```text
 <split>/labels.json  {"id": 1, "file_name": "train_000000.png", "category_id": 26}   label_mapping.json {"1": 0, ..}
 <split>/data/train_000000.png ─► ClassificationDataset: read_image (BGR) + preprocess_image (512, keep_ratio)
-                                 sample {images [3, 512, 512] uint8, labels: class index, sample_identifiers}
+                                 sample {images [3, 512, 512] uint8, labels: class index, sample_identifiers,
+                                 image_windows}
 DataLoader (batch 64) ─► prepare_batch: images [64, 3, 512, 512] float32 in [0, 255], labels [64] int64
                       ─► DataAugmenter.augment_batch (training batches only, labels unchanged)
 ImageClassifier: InputNormalizer x / 255 - 0.5 ─► Backbone, 6 ConvolutionBlocks (SE, shortcuts in blocks 3 and 5)
@@ -61,7 +62,7 @@ If you are looking for the code of a step, this table lists the files of the tas
 | Dataset and loaders | `vision_training/data/classification/classification_dataset.py`, `vision_training/data/serialized_records.py`, `vision_training/data/loaders.py`, `vision_training/data/manifest_cache.py` | `ClassificationDataset`, `SerializedRecords` (`find_record`), `get_classification_dataloaders`, `build_native_loader`, `read_manifests_once`, `release_shared_manifests` |
 | Model | `vision_training/models/classification/image_classifier.py`, `vision_training/models/backbones/backbone.py`, `vision_training/models/components/convolution_block.py`, `vision_training/models/components/weight_initialization.py` | `ImageClassifier`, `build_backbone`, `Backbone`, `ConvolutionBlock`, `initialize_weights` |
 | Head | `vision_training/models/classification/classification_head.py`, `vision_training/models/components/fully_connected_block.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead`, `build_fully_connected_block` |
-| Loss | `vision_training/losses/classification_losses.py` | `compute_classification_loss`, `compute_weighted_cross_entropy` (also used by the segmentation and sequence labelling losses), `convert_logits_to_probabilities`, `compute_balanced_class_weights`, `compute_decorrelation_loss` |
+| Loss | `vision_training/losses/classification_losses.py` | `compute_classification_loss`, `compute_weighted_cross_entropy` (also used by the segmentation and sequence labelling losses), `convert_logits_to_probabilities`, `compute_balanced_class_weights`, `compute_decorrelation_loss`, `compute_feature_correlation` |
 | Metrics and evaluation | `vision_training/evaluation/classification/` | `compute_confusion_matrix`, `compute_metrics_from_confusion_matrix`, `compute_top_k_accuracy`, `find_class_thresholds`, `compute_class_score_curves`, `save_confusion_matrix_image`, `save_score_curve_images`, `build_class_metrics_table` |
 | Recall intervals | `vision_training/evaluation/recall_intervals.py` | `compute_clopper_pearson_intervals`, `build_recall_interval_table` |
 | Logit temperature | `vision_training/evaluation/classification/temperature_explorer.py`, `scripts/evaluation/serve_temperature_explorer.py`, `vision_training/deployment/explorer_export.py` | `save_temperature_explorer`, `save_class_logits`, `compute_temperature_thresholds`, `compute_score_ranges`, `serve_temperature_explorers`, `prepare_export_job`, `run_export_job` |
@@ -81,7 +82,7 @@ If you are looking for the code of a step, this table lists the files of the tas
 In order to train and evaluate the synthetic shapes classifier from scratch, run these commands from the repository root.
 
 ```bash
-# Synthetic dataset (500,000 / 50,000 / 50,000 images of 512 pixels by default, other sizes with --split_sizes)
+# Synthetic dataset (500,000 / 50,000 / 50,000 images of 512 pixels by default, other sizes with --split_sizes, seed 0 or --seed)
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=classification
 
 # Training: the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env
@@ -113,7 +114,7 @@ Before changing the synthetic configuration, this table shows the keys that chan
 | `Optimization.weight_initialization` | `"pytorch"` | starting weights of the layers trained from scratch: `"pytorch"` keeps those each layer draws when built, `"he"` draws every convolution and linear layer from the He normal law with biases at 0; no run name token (Step 2.12) |
 | `Distillation.teacher_experiment_folder` | `null` | a trained CLS run teaches this one (`KD`): total loss = (1 − `weight`) × classification loss + `weight` × distillation loss at `temperature` (defaults 0.5 and 2.0); the teacher checkpoint is `teacher_iteration` (null: the last) with `teacher_averaged_weights` |
 | `Distillation.unlabelled_data_folder` | `null` | with a teacher: `unlabelled_batch_size` (32) images without labels of this folder added to every training batch, learnt from the teacher only |
-| `Distillation.unlabelled_images_only` | `False` | `True`: the teacher classifies the images without labels only (`KD-U`), which needs `unlabelled_data_folder`; `False`: every image of a training batch |
+| `Distillation.unlabelled_images_only` | `False` | `True`: the teacher classifies the images without labels only (`KD-U`), which needs `unlabelled_data_folder`; `False`: every image of a training batch. Keep `False`: the teacher on every image gave the best results ([measured](../reference/training_reference.md#teacher-on-every-image)) |
 | `ExperimentConfiguration.evaluation.target_precision` | `0.99` | threshold of every class in `class_thresholds.json` and the `@ P99 %` columns; a list such as `[0.99, 0.95, 0.90]` adds the other precisions (Step 4.13) |
 | `ExperimentConfiguration.evaluation.per_class_report` | `True` | per-class tables and scalars, confusion matrix image, ROC and precision-recall curves, temperature explorer with its logits |
 
@@ -139,7 +140,7 @@ Should a result of the task look wrong, check these behaviours first.
 
 - Blocks 2, 4 and 6 of the synthetic configuration change the channel count (16 to 32, 32 to 64, 64 to 128, 2 layers each), so they add no residual shortcut. Only blocks 3 and 5 list `Residual Shortcuts` (`ConvolutionBlock.residual_parity`, `count_residual_additions()` of `convolution_block.py`). `Backbone.modules.residual_projections: True` gives these blocks a shortcut too.
 - The `flatten` pooling ties the head to `Data.image_settings.size` and `Backbone.last_max_pooling`. Another image size changes the first hidden layer input and the run name; a head transfers only to a run of the same image size (`compute_pooled_features()`; [training reference, Transfer Between Runs](../reference/training_reference.md#transfer-between-runs)).
-- The synthetic dataset holds the 35 classes of `SHAPE_CATEGORIES` (run ends with `MC35`) and is drawn without a seed, so a regenerated dataset holds other images. The CPU run and the 9-class README run used the older 9-class dataset ([tasks reference, Synthetic Datasets](../reference/tasks_reference.md#synthetic-datasets)).
+- The synthetic dataset holds the 35 classes of `SHAPE_CATEGORIES` (run ends with `MC35`). The same `--seed` (0 by default), task and split sizes write the same files again. The generator took no seed before 2026-12-18, so the images of the runs of this document cannot be drawn again. The CPU run and the 9-class README run used the older 9-class dataset ([tasks reference, Synthetic Datasets](../reference/tasks_reference.md#synthetic-datasets)).
 - `Iterations Per Epoch` and the sample counts sent to MLflow count the manifest samples before the label mapping, so they are too high when the mapping leaves categories out (`count_split_samples()` of `split_description.py`).
 - A teacher run must be a CLS run with the same class names in the same order (the `data.json` of both runs) and the same `Data.image_settings.keep_ratio`; otherwise the launch stops with `The teacher run cannot teach this run: ...` (`load_distillation_teacher()`). Its architecture and image size may differ. Its folder must stay, since every launch of the student, a resume included, loads it.
 - A CLS file without the `Distillation` section stops at the checks with `Missing configuration key 'Distillation.teacher_experiment_folder'.` Files and teacher runs written before 2026-12-05 are converted with `scripts/configuration_processing/convert_fixed_settings.py`, which adds the section without teacher ([configuration reference, Fixed Settings](../reference/configuration_reference.md#fixed-settings)).
@@ -162,11 +163,13 @@ To see the whole run on one page, this tree lists every function in calling orde
 ```text
 main()                                         entry point of every task: --configuration_path, expandable CUDA segments
 ├── parse_configuration_path()                 argparse; "No configuration file at ..." when the path is not a file
+├── initialize_distributed()                   torchrun launches only, closed by cleanup_distributed() when main() ends
 ├── load_experiment_configuration() -> prepare_experiment_configuration()   splits the YAML into the two dictionaries
 │   ├── load_configuration()                   yaml.safe_load into one raw dictionary, FileNotFoundError if missing
 │   ├── check_configuration_keys()
 │   │   ├── check_removed_settings()           a removed setting reported alone, with what replaced it
 │   │   └── check_unknown_keys()               every key the task does not read (KNOWN_KEY_PATHS)
+│   ├── expand_configuration_paths()           ${DATA_ROOT}, ${EXPERIMENTS_ROOT} replaced by their value in .env
 │   ├── build_label_dictionary()               "multi_class": {category: index} from Data.label_mapping.mapping_file_path
 │   └── check_configuration()                  gathers ALL errors, printed in red, exit code 1
 │       ├── check_experiment_configuration()   task, suffix, loop settings, per-class report, samples, MLflow
@@ -287,29 +290,34 @@ scripts/evaluation/score_image_split.py  [STEP 5.8]     scores a large split wit
 
 ## Stage 1 — Entry Point and Configuration Loading
 
-> The outputs below come from the loader on `configurations/classification/configuration_example.yaml` when it read ImageNet-1k (1000 classes); it reads ImageNet-22k (21,841 classes) since 2026-11-11.
+> The outputs below come from the loader on `vision_training/configurations/classification/configuration_example.yaml` when it read ImageNet-1k (1000 classes); it reads ImageNet-22k (21,841 classes) since 2026-11-11.
 
 ### Step 1.1 — `main()`
 Every task starts here.
 - `enable_expandable_cuda_segments()` (`os_utilities.py`) adds `expandable_segments:True` to `PYTORCH_CUDA_ALLOC_CONF` before any GPU use.
 - `parse_configuration_path()` reads `--configuration_path`; `parser.error()` stops with "No configuration file at ..." for a missing file.
 - Loading and trainer construction run inside `read_manifests_once()` (`vision_training/data/manifest_cache.py`): every `labels.json` is parsed once by `read_manifest()` and shared. The trainer frees them with their heap memory right after its launch summary, their last reader (Step 2.22); the block frees them at the latest when it ends. `evaluate_checkpoint.py` builds its trainer the same way.
+- `initialize_distributed()` and `cleanup_distributed()` (`vision_training/trainers/distributed.py`) open and close the process group of a `torchrun` launch, one process per GPU. They do nothing for a single process, the case of this document ([training reference, Distributed Training](../reference/training_reference.md#distributed-training)).
 
 The block below shows the body of `main()`.
 
 ```python
 enable_expandable_cuda_segments()                           # before the first CUDA call
 experiment_configuration_path = parse_configuration_path()  # absolute path of --configuration_path
-with read_manifests_once():                                 # every labels.json parsed once, freed after the summary
-    experiment_configuration, model_configuration = load_experiment_configuration(configuration_path=...)
-    trainer_class = get_trainer_class(task=experiment_configuration["task"])  # -> ClassificationTrainer
-    trainer = trainer_class(experiment_configuration=..., model_configuration=..., configuration_path=...)
-trainer.run_training_loop()
+initialize_distributed()                                    # torchrun launches only
+try:
+    with read_manifests_once():                             # every labels.json parsed once, freed after the summary
+        experiment_configuration, model_configuration = load_experiment_configuration(configuration_path=...)
+        trainer_class = get_trainer_class(task=experiment_configuration["task"])  # -> ClassificationTrainer
+        trainer = trainer_class(experiment_configuration=..., model_configuration=..., configuration_path=...)
+    trainer.run_training_loop()
+finally:
+    cleanup_distributed()
 ```
 
 ### Step 1.2 — `load_experiment_configuration()`
 Through `prepare_experiment_configuration()`, it returns the two dictionaries every later stage reads: `experiment_configuration` (the `ExperimentConfiguration` section) and `model_configuration` (every other section).
-- It checks the keys as written (Step 1.5), then fixes types YAML reads wrong: folders to `Path`, counts such as `1e10` to `int` (a non-integer count is left to the checks), the learning rate, optimization numbers without a dot such as `weight_decay: 1e-4`.
+- It checks the keys as written (Step 1.5), replaces the `${NAME}` placeholders of the paths by their value in `.env` (`expand_configuration_paths()`), then fixes types YAML reads wrong: folders to `Path`, counts such as `1e10` to `int` (a non-integer count is left to the checks), the learning rate, optimization numbers without a dot such as `weight_decay: 1e-4`.
 - It adds `tracking_root` (the `experiment_folder`, MLflow root), `run_name` (None, Step 2.4) and `standalone_evaluation_folder` (None, set by Step 5.2), and `label_mode` and `label_dictionary` to `Data` (Step 1.4), then runs the checks. Every model is built in float32 (`MODEL_DTYPE` of `vision_training/models/model_registry.py`).
 
 The block below shows how the keys are split.
@@ -361,7 +369,7 @@ This table lists what each check covers.
 | `check_data_configuration()` | augmentation types and probabilities, label mapping mode, image size a positive even integer |
 | `check_backbone_configuration()` | blocks numbered "1".."N", each [layers, channels], 3 input channels, residual options (`residual_nets_v2` and `residual_projections` only with `residual_nets`, `residual_projections` not with `residual_nets_v2`), feature map normalization, image size a multiple of 2 ** poolings with every map entering a pooling even, inception blocks with channels divisible by 8, attention blocks from block 4 to N with channels divisible by 32 and at most 4,096 tokens in the first one (`check_attention_blocks()`) |
 | `check_optimization_configuration()` | optimizer, weight decay, warm-up / cosine schedule, weight initialization (`"pytorch"` or `"he"`), moving average decay |
-| `check_classification_configuration()` | at least 2 classes indexed 0..K-1 without gaps; no sequence normalization; head settings (pooling, hidden layers, dropout and label smoothing in [0, 1), output mode, weighting, pretrained, batches of at least 2 with batch normalized layers); decorrelation; `target_precision`, `save_predictions`, error images only in multi_class mode; the `Distillation` section (`check_distillation_configuration()`: teacher folder and iteration, temperature above 0, weight in [0, 1] and above 0 with a teacher, unlabelled folder only with a teacher and required with one, batch size of at least 1) |
+| `check_classification_configuration()` | at least 2 classes indexed 0..K-1 without gaps; no sequence normalization; head settings (pooling, hidden layers, dropout and label smoothing in [0, 1), output mode, weighting, pretrained, batches of at least 2 with batch normalized layers); decorrelation; `target_precision`, `save_predictions`, error images only in multi_class mode; the `Distillation` section (`check_distillation_configuration()`: teacher folder and iteration, temperature above 0, weight in [0, 1] and above 0 with a teacher, unlabelled folder only with a teacher, required when `unlabelled_images_only` is True, batch size of at least 1) |
 
 Every CLS file must hold the `Distillation` section, even without teacher. A file written before it stops with `Missing configuration key 'Distillation.teacher_experiment_folder'.` until `convert_fixed_settings.py` adds it (see Pitfalls). The teacher run itself is read only at Step 2.12.
 
@@ -393,7 +401,7 @@ get_trainer_class(task="segmentation")
 
 ## Stage 2 — Trainer Initialization
 
-> The outputs below come from building the trainer on `configurations/classification/configuration_example.yaml` when it read ImageNet-1k (1000 classes, 256 pixel images), run folder redirected to a temporary folder. Nothing is trained here. The construction took 12.3 s on CPU; a normal run on this machine prints `cuda` where the example prints `cpu`.
+> The outputs below come from building the trainer on `vision_training/configurations/classification/configuration_example.yaml` when it read ImageNet-1k (1000 classes, 256 pixel images), run folder redirected to a temporary folder. Nothing is trained here. The construction took 12.3 s on CPU; a normal run on this machine prints `cuda` where the example prints `cpu`.
 
 ### Step 2.1 — `ClassificationTrainer.__init__()`
 Before calling `BaseTrainer.__init__()`, the trainer stores the settings its hooks read, since the base constructor already calls `build_dataloaders()`, `build_model()` and `get_tracked_metrics()`.
@@ -556,9 +564,8 @@ The example shows a manifest sample and a kept sample after mapping and shufflin
 ```text
 labels.json:   {'id': 1, 'file_name': 'n01440764/n01440764_10026_n01440764.JPEG', 'category_id': 1}
 categories[0]: {'id': 1, 'name': 'n01440764'}
-kept (shuffled order, its raw category is mapped to the class index 948, 'groups' empty since the manifest has none):
-               {'identifier': 1205097, 'file_name': 'n07742313/n07742313_4294_n07742313.JPEG', 'class_indices': [948],
-                'groups': {}}
+kept (shuffled order, its raw category is mapped to the class index 948):
+               {'identifier': 1205097, 'file_name': 'n07742313/n07742313_4294_n07742313.JPEG', 'class_indices': [948]}
 ```
 
 ### Step 2.10 — `build_native_loader()`
@@ -679,7 +686,8 @@ class with  722 images: 1271167 / (1000 x  722) = 1.7606     <- the largest weig
 This is the transfer learning step, for `Backbone` and `ClassificationHead` sections whose `pretrained.experiment_folder` is not `null`.
 - It loads the other run's weights and freezes the component (or only the backbone normalization scale and shift) if asked; every parameter frozen raises an error. A resume from its own checkpoint does not reload the source.
 - The source's averaged weights are read when it kept a moving average and this run has `Optimization.exponential_moving_average.activated`, its trained weights otherwise (`read_checkpoint_model_state()`).
-- A backbone deeper than its source loads its first blocks only (`loaded_backbone_blocks`, from the source configuration for a new run, from `pretrained_backbone_blocks` of the last checkpoint on resume). Only these are frozen (`get_transferred_part()`).
+- A new run first downloads the published models it loads (`pretrained_models/<name>`) when they are missing or older than the manifest (`ensure_pretrained_models()`).
+- A backbone deeper than its source, or with attention blocks where its source has convolution blocks (or the reverse), loads its first blocks only (`loaded_backbone_blocks`, from the source configuration for a new run, from `pretrained_backbone_blocks` of the last checkpoint on resume). Only these are frozen (`get_transferred_part()`).
 - `ClassificationHead.pretrained.class_layer: False` (default): `keep_target_class_layers()` loads the hidden layers only, whatever the classes; the class layer stays random and is never frozen. The console prints `Classification Head : Loaded Without Its Class Layer, Which Keeps The Random Initialisation Of This Run For Its <n> Classes (The Source Run Predicts <m> Classes).`
 - `class_layer: True`: `prepare_class_layers()` compares class names (`read_source_class_names()` from the source `data.json`). Every source class must exist in this run (`compare_class_names()`), as its first classes or under the same name anywhere; a missing class stops the run. `extend_class_layers()` copies the source rows to their classes (e.g. ImageNet-1k classes moved to the index of their name in the merged ImageNet); other classes keep random rows.
 
@@ -692,7 +700,7 @@ Classification Head Initialised From The Averaged Weights Of : model_002000.pt
 
 ### Step 2.20 — `build_optimizer()`
 It creates `Optimization.optimizer` (`adam`, `adamw`, or `sgd` with Nesterov momentum 0.9) with the run learning rate and `Optimization.weight_decay`.
-- With a weight decay above 0, every group is split in two (`split_weight_decay_groups()`): its weights are decayed, its biases, normalization layers and positional embeddings are not (weight decay 0).
+- With a weight decay above 0, every group is split in two (`split_weight_decay_groups()`): its weights are decayed, its biases, normalization layers, positional embeddings and the position convolutions of the attention blocks are not (weight decay 0).
 - Every transferred, unfrozen component gets its own parameter group at learning rate × `learning_rate_multiplier`: only the loaded blocks of a deeper backbone, only the hidden layers of a head loaded without its class layer. The group exists even at multiplier 1, so the multiplier can change on resume.
 - `base_learning_rates` keeps each group's rate for the schedule (Step 3.22).
 - With `Optimization.exponential_moving_average.activated`, an `ExponentialMovingAverage` (`vision_training/trainers/weight_averaging.py`) is created after the transfer: a copy of the model in `eval()` without gradients, updated after every step with `ema_weights = decay × ema_weights + (1 − decay) × current_weights`, evaluated next to the trained weights (Step 4.1).
@@ -830,7 +838,7 @@ pretrained_backbone = None    pretrained_classification_head = None
 
 ## Stage 3 — Training Loop
 
-> The outputs below come from a CPU run of `configurations/classification/configuration_synthetic_shapes.yaml` on the 9-class synthetic dataset of 2026-10-09: 64 pixel images, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, validation every 10, error images and MLflow on. Its run name is `CLS_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_HAVG.128_MC9` (`average` pooling, plain hidden layers, no class weighting, `learning_rate: 1.0e-3`, 2.0e-4 now). The same shortening of the current file gives `CLS_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_HFLAT.128-HLN-CWB_MC9`. Step 3.9 uses ImageNet images, whose sizes show the padding better.
+> The outputs below come from a CPU run of `vision_training/configurations/classification/configuration_synthetic_shapes.yaml` on the 9-class synthetic dataset of 2026-10-09: 64 pixel images, batch size 8, 12 iterations, a checkpoint every 6 (an intermediate one every 3), a summary every 4, validation every 10, error images and MLflow on. Its run name is `CLS_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_HAVG.128_MC9` (`average` pooling, plain hidden layers, no class weighting, `learning_rate: 1.0e-3`, 2.0e-4 now). The same shortening of the current file gives `CLS_IN-KAR-64_SE-RES-BN-B1x16.2x32.2x32.2x64.2x64.2x128_HFLAT.128-HLN-CWB_MC9`. Step 3.9 uses ImageNet images, whose sizes show the padding better.
 
 ### Step 3.1 — `trainer.run_training_loop()` → `run_training_iterations()`
 This is the training itself. `run_training_loop()` runs `run_training_iterations()` and closes the MLflow run with its status: `FINISHED`, `KILLED` (Ctrl+C) or `FAILED` (too many errors, a failed save or test evaluation, too many dropped batches, or an unexpected error, raised again once the run is closed).
@@ -872,7 +880,7 @@ Tensorboard/Test_EMA/     created by the first evaluation of the moving average 
 The current code writes the losses in one `Loss` section (`Loss/Total`, `Loss/Classification`) and the test curves and images in sections starting with `Test` (Step 4.18), so that TensorBoard, which sorts its sections alphabetically, shows the training sections first.
 
 ### Step 3.3 — `initialize_training_loop_state()`
-It prepares the loop body: an iterator over the training loader, one over the validation loader when `validation_iteration_ratio > 0` (`None` otherwise), a validation flag, the trackers of Step 3.4 (validation `None` without validation) and the consecutive error counter.
+It prepares the loop body: an iterator over the training loader, one over the validation loader when `validation_iteration_ratio > 0` (`None` otherwise), one over the unlabelled images of a distillation when there are some, a validation flag, the trackers of Step 3.4 (validation `None` without validation) and the consecutive error counter.
 
 ### Step 3.4 — `MetricTracker.create_trackers()`
 It returns one sum per tracked metric (Step 2.21), `interval_batches` and the interval start time; one for training, one for validation. `accumulate()` fills them (3.20); `average_trackers()` divides them at the end of the interval (3.24). The sequence tasks also count `interval_frames`.
@@ -953,12 +961,13 @@ images               [8, 3, 64, 64] torch.uint8     (BGR, values from 0 to 255)
 labels               [8] torch.int64                [1, 7, 6, 8, 3, 5, 8, 2]
 sample_identifiers   [8] torch.int64                [16905, 9751, 89490, 1234, 75284, 91572, 3544, 93323]
 ```
+The current code adds `image_windows`, `[8, 4]` in `float32`: the part of the input holding the image, outside the padding bars. The self-supervised task, which shares this dataset, crops its views inside it; the classification does not read it.
 
 ### Step 3.9 — `ClassificationDataset.__getitem__()` → `read_image()` + `preprocess_image()`
 These run in the loader workers, once per sample, in parallel with the training step.
 - `read_image()` (OpenCV, BGR, `uint8`) raises `ValueError("The image cannot be read : <file link>")` for a missing or corrupted file, so the dropped batch names it.
 - `preprocess_image()` resizes the longest side to `image_size`; with `keep_ratio: True` the other side is padded with centred black bars, otherwise the image is stretched.
-- The image becomes a `[3, H, W]` tensor returned with its class index and identifier; the default collate function stacks the batch.
+- The image becomes a `[3, H, W]` tensor returned with its class index, its identifier and its window `[left, top, right, bottom]` in the network input (`compute_image_window()`); the default collate function stacks the batch.
 
 Three ImageNet images with `image_size: 256` and `keep_ratio: True` give:
 ```text
@@ -1050,7 +1059,7 @@ class_logits.argmax(dim=-1)        = [2, 2, 2, 2, 2, 0, 2, 8]     <- predicted c
 - `multi_label`: binary cross entropy with logits against multi-hot labels smoothed towards 0.5, the positive targets of each class weighted by its class weight and its negative targets by 1 (the `pos_weight` of the binary cross entropy without smoothing).
 - A model giving every class the same probability scores ln K, the start of a training.
 - With a teacher, `compute_distillation_loss()` (`vision_training/losses/distillation_losses.py`) divides both logits by `Distillation.temperature` T, in float32. `multi_class`: T² × KL(softmax(teacher / T) ‖ softmax(student / T)), summed over the classes and averaged over the images. `multi_label`: T² × the binary KL of the sigmoids of every class, averaged over the classes and the images. The T² keeps the gradients at the scale of the classification loss whatever T. The loss is 0 when the student gives the teacher probabilities.
-- With `ClassificationHead.decorrelation` on (off here), the head runs `ClassificationHead.compute_logits(kept_hidden_layer=...)`, which also returns the features of the chosen hidden layer as its ReLU receives them. `compute_decorrelation_loss()` adds `decorrelation_loss` (weight × squared off-diagonal correlations over the batch) and `hidden_feature_correlation` (mean absolute correlation, tracked by 3.19).
+- With `ClassificationHead.decorrelation` on (off here), the head runs `ClassificationHead.compute_logits(kept_hidden_layer=...)`, which also returns the features of the chosen hidden layer as its ReLU receives them. `compute_decorrelation_loss()` adds `decorrelation_loss` (weight × squared off-diagonal correlations over the batch, `compute_feature_correlation()`) and `hidden_feature_correlation` (mean absolute correlation, tracked by 3.19).
 
 An untrained 9-class network gives:
 ```text
@@ -1179,9 +1188,9 @@ Test Evaluation Iteration 6: 100%|██████████| 625/625 [00:47
 ```
 
 ### Step 4.2 — `create_evaluation_accumulator()`
-It creates the storage filled during the test loop, so metrics are computed on the whole split at once: four lists (probabilities, labels, identifiers, and logits filled only when the temperature explorer is written), the error image folder and an empty error count per class pair.
+It creates the storage filled during the test loop, so metrics are computed on the whole split at once: five lists (probabilities, labels, identifiers, the 5 classes of highest logit filled in multi-class mode, and logits filled only when the temperature explorer is written), the error image folder and an empty error count per class pair.
 
-The accumulator below was recorded before the `logits` list.
+The accumulator below was recorded before the `top_classes` and `logits` lists.
 ```text
 {'probabilities': [], 'labels': [], 'sample_identifiers': [],
  'errors_folder': PosixPath('.../Evaluation/Iteration_6/Errors'), 'error_counts': {}}

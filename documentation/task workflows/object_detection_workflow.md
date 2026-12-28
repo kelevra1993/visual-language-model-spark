@@ -93,7 +93,7 @@ In order to train on the synthetic shapes, generate the dataset, train, then eva
 The DET configuration reads the instance segmentation dataset (boxes of the visible part of every shape). The `instance_segmentation` entries of `TASK_IMAGE_SIZES`, `TASK_SPLIT_SIZES` and `TASK_MAXIMUM_OBJECTS` of `create_synthetic_dataset.py` give 512 pixels, 128,000 / 20,000 / 20,000 images and 5 to 6 shapes, among the 35 shapes of `SHAPE_CATEGORIES` (`MC35`), with `--same_class_neighbour_probability` at its default 0.
 
 ```bash
-# Generate the dataset (the root folder is required)
+# Generate the dataset (in its folder under DATA_ROOT of .env, or in --output_folder)
 uv run python -m vision_training.data.synthetic.create_synthetic_dataset --task=instance_segmentation
 
 # Train (the folders of the configuration come from DATA_ROOT and EXPERIMENTS_ROOT of .env)
@@ -103,7 +103,7 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder <run folder>
 ```
 
-`evaluate_checkpoint.py` requires only `--experiment_folder`. It also takes `--iteration` (the last checkpoint by default, a number, or `all`), `--test_data_folder`, `--batch_size`, `--track_evaluation`, `--maximum_error_images_per_class_pair`, if needed `--target_precisions` (a single precision), and `--nms_criterion` and `--nms_distance_exponent` to score with another final NMS. It writes in `<run>/Checkpoint_Evaluation/`, or `<run>/Checkpoint_Evaluation_nms_<criterion>[_<exponent>]/` with another NMS.
+`evaluate_checkpoint.py` requires only `--experiment_folder`. It also takes `--iteration` (the last checkpoint by default, a number, or `all`), `--test_data_folder`, `--batch_size`, `--track_evaluation`, `--save_predictions`, `--maximum_error_images_per_class_pair`, if needed `--target_precisions` (a single precision), and `--nms_criterion` and `--nms_distance_exponent` to score with another final NMS. It writes in `<run>/Checkpoint_Evaluation/`, or `<run>/Checkpoint_Evaluation_nms_<criterion>[_<exponent>]/` with another NMS.
 
 ### Configuration Keys To Know First
 If one wishes to change what the detector learns or how it filters its outputs, these keys of the synthetic configuration matter most.
@@ -260,7 +260,7 @@ This table gives the model sections of the detection.
 | `RegionProposal` | settings shared by the region proposal heads: IoU thresholds labelling the anchors, proposals kept before and after the NMS |
 | `Detector` | settings shared by the detection heads and the inference post-processing |
 
-The `evaluation` section adds `score_threshold` (Step 2.1), `target_precision` (Step 4.12) and `error_dumps` (Step 4.5).
+The `evaluation` section adds `score_threshold` (Step 2.1), `target_precision` (Step 4.12), `error_dumps` (Step 4.5), `save_predictions` (Step 4.7) and `size_report` (Step 4.14).
 
 **Example: one detection level** (shortened)
 ```text
@@ -320,7 +320,7 @@ get_trainer_class(task="object_detection") -> <class 'vision_training.trainers.d
 > The examples below are real outputs of building the trainer on the redirected `configuration_synthetic_shapes.yaml` (1024 pixel images, batch size 40). The construction took 2.1 s on CPU.
 
 ### Step 2.1 — `DetectionTrainer.__init__()`
-Before the shared constructor, the trainer reads `evaluation.score_threshold` (the lowest score kept for the mAP, low so the precision-recall curves keep their low-confidence end) and `Detector.inference.score_threshold` (the deployment one, for the sample images, the confusion matrix and the error images). An evaluation threshold above the deployment one is refused, since detections in between would count as missed. It also reads `target_precision` and `error_dumps`.
+Before the shared constructor, the trainer reads `evaluation.score_threshold` (the lowest score kept for the mAP, low so the precision-recall curves keep their low-confidence end) and `Detector.inference.score_threshold` (the deployment one, for the sample images and the error images, and in the confusion matrix for the classes without a threshold of their own, Step 4.12). An evaluation threshold above the deployment one is refused, since detections in between would count as missed. It also reads `target_precision`, `error_dumps`, `save_predictions` and `size_report`.
 
 **Example: the attributes after the construction**
 ```text
@@ -992,9 +992,9 @@ class_thresholds.json
 The diagonal shows over 3,000 right detections for the square, circle, rectangle, plus_sign, star and annulus, none for the rhombus, trapezoid and kite. Most objects of these classes are missed rather than confused. Confusions are between similar shapes (430 heptagons found as hexagons, 400 nonagons as circles).
 
 ### Step 4.13 — `report_evaluation()` → `report_evaluation_results()` + `track_evaluation()`
-The report block lists the tables of Steps 4.10, 4.14, 4.12 (precision by score), 4.15 and 4.11, then, with `per_class_report`, the `Per Class Recall` table (`build_recall_interval_table()`): the ground truths of every class, `Recall @0.5` and `Recall @0.75`, each with `95 % Lower` and `95 % Upper`, worst first.
+The report block lists the tables of Steps 4.10, 4.14, 4.12 (precision by score), 4.15 and 4.11, then, with `per_class_report`, the `Per Class Recall` table (`build_recall_interval_table()`): the ground truths of every class, `Recall @0.5` and `Recall @0.75`, each with `95 % Lower` and `95 % Upper`, worst first. The titles of the average precision and recall tables now give the detections they read, e.g. `Mean Average Precision [Score ≥ 0.05, At Most 100 Detections Per Image]`.
 
-**Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout, its size rows of that day in Step 4.14, the Kept line recorded before it named `Detector.inference.score_threshold`; the same text, without the file lines, goes to `Results.txt`)
+**Example output: the block of iteration 5000** (shortened, the mean average precision table written in its current layout with `size_report: True`, its size rows of that day in Step 4.14, the Kept line recorded before it named `Detector.inference.score_threshold`; the same text, without the file lines, goes to `Results.txt`)
 ```text
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1051,11 +1051,11 @@ The current code names these curves `Test mAP@0.5/area`, `Test AP@0.5/<class>`, 
 `sanitise_metric_name()` writes `@` as `_at_`, drops brackets and writes `:` as `-` (`mAP@[0.5:0.95]/area` becomes `mAP_at_0.5-0.95/area`); `metric_names.json` keeps the originals. `best_` follows the headline metric only. `update_evaluation_curves()` then prints `Evaluation Curves : <run>/evaluation_curves.png` and sends `evaluation_summary.csv` and `evaluation_curves.png` to the MLflow run.
 
 ### Step 4.14 — `select_object_size_detections()` + `build_mean_average_precision_table()`
-`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The `Mean Average Precision` table gives all the objects in its first row, then, after an empty line, one row per size with its sides in pixels of the network input (`Pixels`: at 512, `< 32`, `32-64`, `64-128`, `128-256`, `>= 256`), as a share of the input side (`Share Of Side`: `< 6.25 %`, `6.25-12.5 %`, `12.5-25 %`, `25-50 %`, `>= 50 %`) and its `Count` of objects. A size without objects shows `—` and gives no scalar. The scalars are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
+`evaluate_detections()` computes the same mAPs again for five object sizes, reusing Steps 4.8 and 4.9. The size is the side of the box (the square root of its area) as a share of the side of the network input (`OBJECT_SIZE_SIDE_SHARES` in `object_sizes.py`, `compute_side_shares()` with the `image_area` of every ground truth). The bins double: Extra Small (under 1/16), Small (1/16 to 1/8), Medium (1/8 to 1/4), Large (1/4 to 1/2) and Extra Large (1/2 and above). So an object keeps its size whatever `Data.image_settings.size`. `select_object_size_detections()` applies the COCO rule: ground truths of other sizes are ignored, as are the detections matched to them and the unmatched detections whose own box is of another size. The `Mean Average Precision` table gives all the objects in its first row. With `evaluation.size_report: True` (`False` in the shipped files), it adds, after an empty line, one row per size with its sides in pixels of the network input (`Pixels`: at 512, `< 32`, `32-64`, `64-128`, `128-256`, `>= 256`), as a share of the input side (`Share Of Side`: `< 6.25 %`, `6.25-12.5 %`, `12.5-25 %`, `25-50 %`, `>= 50 %`) and its `Count` of objects. A size without objects shows `—` and gives no scalar. The scalars, written whatever `size_report`, are `mAP@0.5 By Size/<size>` and `mAP@[0.5:0.95] By Size/<size>`, the sizes being `under_1_16`, `1_16_to_1_8`, `1_8_to_1_4`, `1_4_to_1_2` and `1_2_and_above`.
 
 `build_average_recall_table()` then gives the `Mean Average Recall` table, with the same rows and columns: the share of objects found by any kept detection, at IoU 0.5, 0.75, 0.95 and over 0.5:0.95, averaged over the classes. A low mAP with a high recall means objects are found but scored below false positives; a low recall means they are not found. Its scalars are `mAR@<threshold>/<group>`, the group being `all` or a size.
 
-**Example output: iteration 5000**, printed with the COCO sizes of that day (the generator of that run drew no shape under 64 pixels, so the 184 small objects are mostly hidden shapes). The current tables have the layout of Step 4.13: an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`.
+**Example output: iteration 5000**, printed with the COCO sizes of that day (the generator of that run drew no shape under 64 pixels, so the 184 small objects are mostly hidden shapes). With `size_report: True`, the current tables have the layout of Step 4.13: an `All Objects` row, an empty line, then one row per relative size, under `Objects`, `Pixels`, `Share Of Side` and `Count`. Without it, they keep the `All Objects` row and drop the `Pixels` and `Share Of Side` columns.
 ```text
   Mean Average Precision By Object Size (Area)
    Object Size           Objects   mAP@0.5   mAP@0.75   mAP@0.95   mAP@[0.5:0.95]
@@ -1077,7 +1077,7 @@ Objects under 32 pixels reach 1.55 %: only 10.3 % of the 1,254 such training obj
 ### Step 4.15 — `accumulate_proposal_recall()` + `save_proposal_recall()`
 The anchor recall (Step 2.21) measures what the anchors allow; the proposal recall measures what the trained region proposal network gives the heads. `accumulate_proposal_recall()` keeps, for every test object, its best IoU with the valid proposals of Step 4.3 (`valid_proposal_mask`), overall and per level. `summarise_proposal_recall()` gives the share of objects reaching 0.5 and 0.75 (`PROPOSAL_RECALL_THRESHOLDS`, the overlaps of `mAP@0.5` and `mAP@0.75`) for all objects, every size and every block alone, with the mean proposals per image. The rows go to `proposal_recall.csv` and the scalars (`Proposal Recall@0.5/<group>`, ...) to TensorBoard and MLflow.
 
-**Example output: the table of iteration 5000**, with the COCO sizes and the layout of that day (the current table has the `Objects`, `Pixels`, `Share Of Side` and `Count` columns of Step 4.14 and one row per relative size, empty lines between all the objects, the sizes and the blocks, no count on the block rows, and the proposals per image with one decimal, empty for the sizes; the second recall column was at 0.7 before 2026-12-02, at 0.75 since)
+**Example output: the table of iteration 5000**, with the COCO sizes and the layout of that day (with `size_report: True`, the current table has the `Objects`, `Pixels`, `Share Of Side` and `Count` columns of Step 4.14 and one row per relative size, empty lines between all the objects, the sizes and the blocks, no count on the block rows, and the proposals per image with one decimal, empty for the sizes; without it, the row of all the objects alone; the second recall column was at 0.7 before 2026-12-02, at 0.75 since)
 ```text
   Proposal Recall
                                                            Proposals

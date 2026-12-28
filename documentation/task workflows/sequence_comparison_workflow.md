@@ -298,7 +298,7 @@ The run name then holds `T5`, so the run gets its own folder.
 
 **Example: the first pair after shuffling, and its sample**
 ```text
-pair:       {'identifier': 1997, 'name': 'train_001997', 'before': [2 frames], 'after': [3 frames], 'label': 1}
+pair:       {'identifier': 1997, 'pair_identifier': 1998, 'name': 'train_001997', 'before': [2 frames], 'after': [3 frames], 'label': 1}
 dataset[0]: images (6, 3, 512, 512) torch.uint8        before then after, both padded to 3 frames
             sequence_mask (6,) [True, True, False, True, True, True]     <- 1 black padding frame in the before member
 ```

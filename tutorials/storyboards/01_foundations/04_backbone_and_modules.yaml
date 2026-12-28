@@ -296,7 +296,7 @@ scenes:
     title: "Attention blocks"
     code_reference: "vision_training/models/components/attention_block.py · AttentionBlock"
     elements:
-      - {type: text, position: [20, 44], text: "attention_starting_block: {{foundations.listings.hybrid.attention_starting_block}}", font: diagram_monospace, anchor: ls, highlight: [0, 6]}
+      - {type: text, position: [20, 44], text: "attention_starting_block: {{foundations.listings.hybrid.attention_starting_block}}", font: diagram_monospace, anchor: ls, highlight: [0, 7]}
       - {type: box, box: [20, 110, 150, 190], text: "tokens", font: diagram_small, outline: blue, highlight: [0]}
       - {type: arrow, points: [[158, 150], [198, 150]], appear: 1}
       - {type: box, box: [206, 110, 386, 190], text: "layer\nnorm", font: diagram_small, outline: yellow, appear: 1}
@@ -325,7 +325,8 @@ scenes:
         highlights:
           - {match: "Attention  ", sentences: [3]}
           - {match: "Layer In The Attention Blocks", sentences: [3]}
-      - {type: box, box: [1000, 590, 1750, 710], text: "convolution blocks: loaded from a convolutional run\nattention blocks: random, at the learning rate of the run", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
+      - {type: box, box: [1000, 565, 1750, 650], text: "convolution blocks: loaded from a convolutional run\nattention blocks: random, at the learning rate of the run", font: diagram_small, outline: aqua, appear: 5, highlight: [5]}
+      - {type: box, box: [1000, 662, 1750, 718], text: "convolution blocks: also given to a convolutional backbone", font: diagram_small, outline: aqua, appear: 6, highlight: [6]}
     narration:
       - "Say you want every position of the last maps to see the whole image: attention starting block k turns blocks k to the last one into attention blocks, while the convolution blocks before them turn the image into tokens, one per position of their map."
       - "Every layer of an attention block normalizes the tokens and applies self-attention with heads of {{constant:vision_training/models/components/attention_block.py#ATTENTION_HEAD_CHANNELS}} channels, then an MLP {{constant:vision_training/models/components/attention_block.py#ATTENTION_EXPANSION_RATIO:words}} times wider with GELU, each step adding its output to the tokens."
@@ -333,7 +334,8 @@ scenes:
       - "Started at block {{foundations.listings.hybrid.attention_starting_block}}, the backbone of the classification run prints a Type column at launch, blocks {{foundations.listings.hybrid.attention_blocks}} being attention blocks with layer normalization."
       - "Every token attends to every token of its map, so the first attention block takes at most {{constant:vision_training/models/backbones/backbone.py#MAXIMUM_GLOBAL_ATTENTION_TOKENS:,}} tokens, and k starts at block {{constant:vision_training/models/backbones/backbone.py#ATTENTION_MINIMUM_STARTING_BLOCK:words}} or later."
       - "A pre-trained convolutional run of the same first blocks, a published ImageNet model among them, still starts such a backbone: its convolution blocks load, and the attention blocks keep random weights at the learning rate of the run, like the extra blocks of a deeper backbone."
-      - "The run name gains ATT followed by k, every shipped configuration leaves the setting at null, and no benchmark has compared these blocks with the convolution blocks yet."
+      - "The reverse works too: a backbone of convolution blocks takes the convolution blocks of a run with attention blocks, and its next blocks stay random."
+      - "The run name gains ATT followed by k, only the self-supervised configurations of the repository turn these blocks on, and no benchmark has compared them with the convolution blocks yet."
 
   - kind: html
     page: 01_foundations/receptive_field

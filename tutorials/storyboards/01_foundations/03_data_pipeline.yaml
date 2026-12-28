@@ -145,18 +145,18 @@ scenes:
       - {type: arrow, points: [[1300, 450], [1370, 450]], appear: 2}
       - {type: box, box: [1380, 380, 1740, 520], text: "augmented image:\none type, several,\nor none", font: diagram_small, outline: yellow, appear: 2, highlight: [2]}
       - {type: text, position: [1560, 560], text: "about {{foundations.data.changed_share:percent}} of the training\nimages change", font: diagram_small, colour: accent, anchor: ma, align: center, appear: 2}
-      - {type: text, position: [880, 725], text: "validation and test images: never augmented", font: diagram_small, colour: dim, anchor: md, appear: 3, highlight: [3]}
+      - {type: text, position: [880, 725], text: "supervised tasks: validation and test images never augmented", font: diagram_small, colour: dim, anchor: md, appear: 3, highlight: [3]}
     narration:
       - "For every training image, a first draw decides whether it is augmented at all, here with a probability of {{foundations.data.augmentation_probability}}."
       - "Then every activated type is drawn on its own with its own probability, and the drawn types are applied in a fixed order, the geometric ones first, so that boxes, masks and keypoints move with the image."
       - "An augmented image may thus get one type, several, or none: with these probabilities, about {{foundations.data.changed_share:percent}} of the training images change."
-      - "The validation and test images are never augmented, so that their curves and metrics measure the model on the real images."
+      - "In the supervised tasks, the validation and test images are never augmented, so that their curves and metrics measure the model on the real images."
 
   - kind: html
     page: diagram
     title: "Two strengths"
     code_reference: "vision_training/data/augmentations.py · SELF_SUPERVISED_AUGMENTATION_STRENGTHS"
-    # The two strength sets of the code and the two views of the self-supervised task, and the three types drawn here
+    # The two strength sets of the code and the two global views of the self-supervised task, and the three types drawn here
     literal_numbers: [two, three]
     elements:
       - {type: text, position: [620, 22], text: "original", font: diagram_small, colour: dim, anchor: ma}
@@ -176,11 +176,11 @@ scenes:
       - {type: image, path: "figures:foundations/augmentation_examples/random_black_out.png", crop: "{{foundations.augmentation_examples.random_black_out.image_1.original_box}}", box: [520, 510, 720, 710]}
       - {type: image, path: "figures:foundations/augmentation_examples/random_black_out.png", crop: "{{foundations.augmentation_examples.random_black_out.image_1.supervised_box}}", box: [790, 510, 990, 710], highlight: [2]}
       - {type: image, path: "figures:foundations/augmentation_examples/random_black_out.png", crop: "{{foundations.augmentation_examples.random_black_out.image_1.self_supervised_box}}", box: [1060, 510, 1260, 710], highlight: [2]}
-      - {type: text, position: [1320, 610], text: "more grid cells hidden,\nin the second view only", font: diagram_small, colour: dim, anchor: lm, appear: 2}
+      - {type: text, position: [1320, 610], text: "more grid cells hidden,\nin the second global\nview only", font: diagram_small, colour: dim, anchor: lm, appear: 2}
     narration:
       - "Here are three types applied alone to a photo of a cat, where the changes are easier to see than on a synthetic shape, with the strengths of the supervised tasks and with those of the self-supervised views."
-      - "The supervised crop keeps the aspect ratio and most of each side, while the self-supervised one keeps {{foundations.data.self_supervised_strengths.crop_area_minimum:percent_label}} of the area or more with another aspect ratio, so that a view can lose a large part of the object."
-      - "The colour changes and the black-out are stronger too, the black-out and the solarization hitting the second view only: the two views of one image must differ enough for the self-supervised loss to learn something."
+      - "The supervised crop keeps the aspect ratio and most of each side; the self-supervised one changes it and keeps {{foundations.data.self_supervised_strengths.crop_area_minimum:percent_label}} of the area or more for a global view, as here, and less for a local view."
+      - "The colour changes and the black-out are stronger too, the black-out and the solarization hitting the second global view only: the views of one image must differ enough for the self-supervised loss to learn something."
 
   - kind: html
     page: diagram
@@ -274,7 +274,7 @@ scenes:
       - {text: "Pixels mapped to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}} by the first layer of the model", sentences: [2]}
       - {text: "Augmentation: one draw per image, then one per activated type", sentences: [3]}
       - {text: "Strengths in the code, switches and probabilities in the file", sentences: [4]}
-      - {text: "Validation and test images are never augmented", sentences: [5]}
+      - {text: "Supervised tasks: validation and test images never augmented", sentences: [5]}
       - {text: "view_input_images shows what the network receives, Input_Samples/ keeps it", sentences: [6]}
     narration:
       - "To recap: loader workers read and resize the images of the labels file, each loader with workers of its own, their number and prefetched batches fixed in the code."
@@ -282,6 +282,6 @@ scenes:
       - "The input normalization, the first layer of the model, maps the pixels to {{foundations.data.normalized_pixel_minimum}} to {{foundations.data.normalized_pixel_maximum}} on the GPU, after the augmentation."
       - "A first draw decides whether a training image is augmented at all, then every activated type is drawn with its own probability, so an image may get several types or none."
       - "The strengths are fixed in the code, a stronger set for the self-supervised views, so a configuration file only switches the types on and sets their probabilities."
-      - "The validation and test images are never augmented, so that their curves and metrics measure the model on the real images."
+      - "In the supervised tasks, the validation and test images are never augmented, so that their curves and metrics measure the model on the real images."
       - "View input images shows the training images as the network receives them, then stops without training, and every launch writes its first samples to the input samples folder."
       - "The next chapter opens the model: the convolution blocks of the backbone, the modules that can be switched on and the attention blocks."

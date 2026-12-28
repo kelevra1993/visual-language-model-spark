@@ -215,15 +215,15 @@ scenes:
       - {type: text, position: [70, 50], text: "Views Similarity near 1 in the sample images", font: diagram_bold}
       - {type: text, position: [70, 105], text: "a collapsed backbone gives 1 to every pair of views\nread it with the k-NN accuracy and the effective rank, never alone", font: diagram_small, colour: dim}
       - {type: box, box: [40, 260, 1720, 460], outline: yellow, appear: 2, highlight: [2, 3]}
-      - {type: text, position: [70, 280], text: "a relaunch with other views trains in the folder of the previous run", font: diagram_bold, appear: 2}
-      - {type: text, position: [70, 335], text: "the views, the batch size and the learning rate leave no run name token\nset run_name_suffix before the relaunch", font: diagram_small, colour: dim, appear: 2}
+      - {type: text, position: [70, 280], text: "a relaunch with other augmentations trains in the folder of the previous run", font: diagram_bold, appear: 2}
+      - {type: text, position: [70, 335], text: "the augmentations of the views, the batch size and the learning rate leave no run name token\nset run_name_suffix before the relaunch", font: diagram_small, colour: dim, appear: 2}
       - {type: box, box: [40, 490, 1720, 690], outline: violet, appear: 4, highlight: [4, 5]}
       - {type: text, position: [70, 510], text: "a class of the test split is never predicted", font: diagram_bold, appear: 4}
       - {type: text, position: [70, 565], text: "no labelled training image of that class among the reference images: yellow warning at launch\nlabel some training images of the class", font: diagram_small, colour: dim, appear: 4}
     narration:
       - "First pitfall: imagine a sample image whose caption reads a views similarity near one, which looks like a backbone that ignores the augmentations."
       - "It proves nothing alone, since a collapsed backbone gives one to every pair of views: read it with the k-NN accuracy and the effective rank, which a collapse brings down."
-      - "Second pitfall: say you change the views, the batch size or the learning rate and launch again; none of them leaves a token in the run name, so the run resumes the checkpoints of the previous one."
+      - "Second pitfall: say you change the augmentations of the views, the batch size or the learning rate and launch again; none of them leaves a token in the run name, so the run resumes the checkpoints of the previous one."
       - "The comparison you wanted is lost, the new settings continuing the old weights: set a run name suffix before the relaunch, which gives the run a folder of its own."
       - "Third pitfall: a class of the test split with no labelled training image has no reference image, so the vote can never give it, and its test images all count as errors."
       - "The launch names such classes in a yellow warning; label a few training images of each, the training itself never reading those labels."
@@ -239,7 +239,7 @@ scenes:
       - {text: "Views Similarity near 1 proves nothing alone", sentences: [3]}
       - {text: "Export image_encoder: L2-normalized representations, no head", sentences: [4]}
       - {text: "Transfer through Backbone.pretrained: same attention blocks, or none", sentences: [5]}
-      - {text: "No token for the views: set run_name_suffix", sentences: [6]}
+      - {text: "No token for the augmentations: set run_name_suffix", sentences: [6]}
     narration:
       - "To recap: no classifier is trained; every labelled test image is classified by its nearest neighbours among a fixed set of labelled training images, encoded by the same weights."
       - "The {{config:vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml#ExperimentConfiguration.evaluation.number_neighbours}} nearest ones vote for their class, each weighing the exponential of its cosine similarity over {{constant:vision_training/evaluation/self_supervised/representation_metrics.py#NEAREST_NEIGHBOUR_TEMPERATURE}}, so that the nearest decide."
@@ -247,5 +247,5 @@ scenes:
       - "The similarity of the two views of a sample image proves nothing alone, a collapsed backbone giving one to every pair."
       - "The export serves the image encoder: L2-normalized representations without the prototype heads, so that a dot product is a cosine similarity."
       - "Another task starts from this backbone through its backbone pre-trained settings, with the same attention starting block, or with convolution blocks only, which take the convolution blocks of this run."
-      - "A relaunch with other views resumes the previous folder unless a run name suffix is set, the views leaving no run name token."
+      - "A relaunch with other augmentations resumes the previous folder unless a run name suffix is set, the augmentations leaving no run name token."
       - "The next chapter opens DINO, the method this series follows: a student network and its teacher."

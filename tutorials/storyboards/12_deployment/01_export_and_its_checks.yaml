@@ -103,7 +103,7 @@ scenes:
       - "Export experiment loads the checkpoint, trained or averaged weights, and wraps it in the inference model of its task, which keeps the input normalization inside the graph."
       - "Given no iteration, it takes the last saved checkpoint once, at the start, and every later step uses that iteration, so that a run still training can save newer ones while it is exported."
       - "Before any file is written, it builds the input contract of the run, so that a run whose preprocessing the contract cannot describe stops right there."
-      - "It then switches TF32 off, since PyTorch would otherwise run the reference convolutions at about three significant digits, and computes the eager outputs of a random check batch."
+      - "With TF32 switched off from the start, since PyTorch would otherwise run the reference convolutions at about three significant digits, it computes the eager outputs of a random check batch."
       - "Every format is exported into a staging folder next to the repository, outside the folder Triton reads: the TorchScript trace is run again by torch jit load on the GPU, the ONNX graph by ONNX Runtime on the CPU."
       - "Each exported file gets its Triton configuration and its preprocessing file, and its outputs are compared with the reference within the tolerances of the task."
       - "A detector also keeps the score threshold its evaluation found for every class, set before the reference so that the checks cover it; a class without one keeps the score threshold of its configuration."

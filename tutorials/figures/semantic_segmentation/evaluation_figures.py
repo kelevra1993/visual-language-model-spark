@@ -178,7 +178,7 @@ def draw_boundary_figure(output_folder: Path, run_folder: Path, boundary_toleran
     axes.xaxis.set_major_formatter(formatter=FuncFormatter(func=format_percentage_tick))
     axes.tick_params(axis="y", labelcolor=TEXT_PRIMARY_COLOUR, labelsize=18 * POINTS_PER_PIXEL)
     axes.grid(axis="y", visible=False)
-    axes.legend(loc="lower left", frameon=False, labelcolor=TEXT_SECONDARY_COLOUR, fontsize=18 * POINTS_PER_PIXEL)
+    axes.legend(loc="lower right", frameon=False, labelcolor=TEXT_SECONDARY_COLOUR, fontsize=18 * POINTS_PER_PIXEL)
     save_figure(figure=figure, output_path=output_folder / "evaluation" / "boundary_metrics.png")
     pyplot.close(fig=figure)
 
