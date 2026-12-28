@@ -118,7 +118,7 @@ scenes:
       - {key: Fusion.dropout_rate, sentences: [4]}
       - {key: Fusion.sequence_normalization_scope, sentences: [4]}
     narration:
-      - "The comparator reads the keys of the sequence classifier, and a Fusion section."
+      - "The comparator reads the keys of the sequence classifier, except its Distillation section, and adds a Fusion section."
       - "The maximum length applies to every member: a pair with a longer member is left out of its split, with a red warning naming the pair."
       - "This configuration reads the frames at {{config:vision_training/configurations/sequence_comparison/configuration_synthetic_pairs.yaml#Data.image_settings.size}} pixels; the temporal module type turns the frame vectors of a member into one vector, and the fusion type combines the vectors of the two members."
       - "Average global pooling suits this task, the class being a count of objects, not a position, the opposite of the moving shapes; and so does the left-right flip, a mirrored pair keeping its objects."

@@ -416,7 +416,7 @@ Suppose you must tell whether an object was lost between two visits: CMP predict
 }
 ```
 
-- **Configuration**: the keys of M2O and `Fusion`. `Fusion.sequence_normalization_scope` normalizes each member alone (`"member"`) or both together (`"pair"`).
+- **Configuration**: the keys of M2O without `Distillation`, and `Fusion`. `Fusion.sequence_normalization_scope` normalizes each member alone (`"member"`) or both together (`"pair"`).
 - **Evaluation**: the metrics and files of CLS, on the pairs.
 
 ## Frame Selection (SEL)
@@ -442,7 +442,7 @@ For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 
 }
 ```
 
-**Configuration.** The keys of M2M and `Selection` (`unselected_category`, `decoding`, `frames_per_class`, `selection_loss_weight`).
+**Configuration.** The keys of M2M without `Distillation`, and `Selection` (`unselected_category`, `decoding`, `frames_per_class`, `selection_loss_weight`).
 
 **Evaluation**
 - `Hungarian Selection Accuracy` and `Greedy Selection Accuracy`: the share of true frames chosen for their class; the one of `Selection.decoding` is the headline metric, with Korn-Graubard intervals per class.
