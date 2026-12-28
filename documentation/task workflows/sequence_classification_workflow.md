@@ -57,7 +57,7 @@ Should you need to change one step of the task, this table names the file and th
 | Frame pooling and head | `vision_training/models/classification/classification_head.py` | `build_global_pooling`, `compute_pooled_features`, `ClassificationHead` |
 | Sequence augmentation | `vision_training/data/augmentations.py` | `DataAugmenter.augment_batch`, `DataAugmenter.shuffle_frames` |
 | Checks, run name | `vision_training/configuration_processing/sequence_checks.py`, `run_name.py` | `check_sequence_classification_configuration`, `build_sequence_sections` |
-| Knowledge distillation | `vision_training/data/unlabelled_dataset.py`, `vision_training/models/model_loading.py`, `vision_training/trainers/base_trainer.py`, `vision_training/configuration_processing/distillation_checks.py` | `UnlabelledSequenceDataset`, `pad_batch_frames`, `load_distillation_teacher`, `add_distillation_outputs`, `predict_teacher_logits`, `check_distillation_configuration` |
+| Knowledge distillation | `vision_training/data/unlabelled_dataset.py`, `vision_training/data/sequence/sequence_dataset.py`, `vision_training/models/model_loading.py`, `vision_training/trainers/base_trainer.py`, `vision_training/configuration_processing/distillation_checks.py` | `UnlabelledSequenceDataset`, `pad_batch_frames`, `load_distillation_teacher`, `add_distillation_outputs`, `predict_teacher_logits`, `check_distillation_configuration` |
 | Synthetic data | `vision_training/data/synthetic/create_synthetic_dataset.py` | `generate_moving_shape_sequence`, `build_sequence_labels` |
 | Export | `vision_training/models/sequence/inference_sequence_model.py` | `InferenceSequenceModel` (model name `sequence_classifier`) |
 | Standalone evaluation | `scripts/evaluation/evaluate_checkpoint.py`, `vision_training/evaluation/checkpoint_evaluation.py` | `evaluate_checkpoints`, `summarise_checkpoint_evaluations` |
@@ -170,7 +170,7 @@ It splits the YAML into the experiment and model dictionaries, replaces the `${D
 
 **Example: the sections and the settings of the sequences** (shortened)
 ```text
-model_configuration keys: Optimization, Data, Backbone, TemporalModel, ClassificationHead
+model_configuration keys: Optimization, Distillation, Data, Backbone, TemporalModel, ClassificationHead
 sequence_settings:        {'maximum_sequence_length': 50}
 TemporalModel:            {'type': 'gru', 'hidden_size': 128, 'number_layers': 1, 'number_heads': 4, 'kernel_size': 3, 'dropout_rate': 0.0,
                            'bidirectional': True, 'causal': False, 'positional_embedding': True, 'pretrained': {...}}
@@ -182,7 +182,7 @@ Plain YAML reader, as for every task: no conversion and no check.
 
 **Example output**
 ```text
-top-level keys:    ['ExperimentConfiguration', 'Optimization', 'Data', 'Backbone', 'TemporalModel', 'ClassificationHead']
+top-level keys:    ['ExperimentConfiguration', 'Optimization', 'Distillation', 'Data', 'Backbone', 'TemporalModel', 'ClassificationHead']
 number_iterations: '1e10'      <- still a string
 ```
 
