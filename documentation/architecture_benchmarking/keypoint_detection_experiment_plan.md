@@ -282,6 +282,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13`; finished on 2026-12-28 at 07:00 |
 | `run_15` | 4, branch off A | `run-15.yaml` (the settings of `run-13.yaml` with `higher_resolution: False`) | 2026-12-28 11:29 | Trained at the same time as `run_16`, a model server using the GPU beside them; finished at 16:47 |
 | `run_16` | 4, branch off B | `run-16.yaml` | 2026-12-28 11:30 | Trained at the same time as `run_15`; finished at 16:49 |
+| `run_17` | 5, width 64 A | `run-17.yaml` (the settings of `run-13.yaml` with `hidden_width: 64`) | 2026-12-29 12:56 | `run_17` and `run_18` trained one after the other by `launch_stage.sh`, one other training sharing the GPU |
+| `run_18` | 5, width 64 B | `run-18.yaml` | not yet | After `run_17` |
 
 ## Not Planned
 
