@@ -711,3 +711,4 @@ In case you want to follow what comes next: DINO and LeJEPA are implemented, and
 3. Compare the linear probe, the transfer to the other tasks and the training time.
 4. Write the LeJEPA chapter of the tutorials from its first launch, now finished, and build the videos of the self-supervised series.
 5. Add JEM, a method trained on the patches only, as the next method after LeJEPA, in place of I-JEPA.
+6. Test a class token as the image token of DINO, learned or started from the average of the patch tokens.

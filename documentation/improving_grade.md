@@ -701,7 +701,7 @@ So that nothing DINOv3 changed is forgotten, these parts are not implemented. Th
 |---|---|---|
 | Register tokens | 4 extra learned tokens (`n_storage_tokens: 4`) that absorb global information | The hybrid backbone has no extra tokens; they would change the backbone of every task |
 | RoPE | Rotary position embeddings with box jitter (`pos_embed_type: rope`) | Positions come from the position convolution of the attention blocks; see also section 5 |
-| Class token | A learned token read as the image representation | The pooled final map is the image token; a class token would change every head |
+| Class token | A learned token read as the image representation | The pooled final map is the image token, which leaves the backbone as it is. Two class tokens are to test later (user's request of 2026-12-29): [To Test Later](architecture_benchmarking/self_supervised_experiment_plan.md#to-test-later) |
 | Stochastic depth | Drop path 0.3 to 0.4 in the ViT blocks | `drop_path_rate` is a removed setting; the backbones are small |
 | High-resolution adaptation | 10,000 more iterations on crops of 512 to 768 pixels (paper §5.1) | A separate phase after Gram anchoring |
 | Distillation from a larger teacher | ViT-S to ViT-H+ and ConvNeXt students trained on the frozen ViT-7B (paper §5.2) | Needs a large trained teacher |

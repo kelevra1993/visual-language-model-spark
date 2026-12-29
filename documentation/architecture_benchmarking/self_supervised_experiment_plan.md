@@ -21,6 +21,7 @@
   - [Time](#time)
 - [Launches](#launches)
 - [Results](#results)
+- [To Test Later](#to-test-later)
 - [Not Planned](#not-planned)
 
 ## Strategy
@@ -191,6 +192,21 @@ To judge a launch, compare it with the same backbone untrained: its k-NN accurac
 - **LeJEPA is ahead at every evaluation:** the k-NN accuracy of its averaged weights passes the final score of DINO (17.12 %) by iteration 3,000 (19.20 %).
 - **No collapse:** between iterations 1,000 and 10,000 the effective rank grows from 137 to 212 of 256 values for DINO, and from 49 to 85 for LeJEPA.
 - **End of the launches:** the k-NN accuracy of DINO still rises at the last evaluation. That of LeJEPA levels off (30.66 % at iteration 9,000, 30.52 % at 10,000), where the learning rate is almost at its lowest value. The 20 passes of a stage 0 launch are short.
+
+## To Test Later
+
+Should you wonder whether its image token costs DINO part of its score: today that token is the average of the final feature map, where a vision transformer reads a class token. On 2026-12-29 the user asked to test two class tokens later. Neither is implemented, and no launch starts before the user says so.
+
+| Version | The image token | What it adds |
+|---|---|---|
+| Pooled map (today, `run_1` and `run_3`) | The average of the positions of the final feature map, 64 for a view of 256 pixels | Nothing |
+| Learned class token | A learned vector added to the tokens at the first attention block, and read after the last one | One learned vector |
+| Class token from the average | The same extra token, started for each image as the average of the tokens that enter the first attention block | No parameter |
+
+- **Why it may help:** with the pooled map, the image loss pulls on every patch token equally, which can make the patches of an image alike. A class token gives the image-level information a place of its own, and DINO was written for one.
+- **In the backbone:** the extra token follows the tokens of the map through the attention layers of every attention block. It has no position on the map, so it skips the position convolution and the 2x2 max pooling, and it takes the 1x1 convolution of a block that changes the channel count. The other tasks read the map and leave the token out.
+- **Launches:** DINO first, 2 launches per version with the settings of `run_1`, about 70 hours with their probes. They come after the second launches of stage 0, which give the gap between two launches that a version has to beat. LeJEPA can read the same token afterwards.
+- **Scores:** the linear probe first, then the patch similarity images of the evaluation, since the patch tokens are where the versions should differ.
 
 ## Not Planned
 
