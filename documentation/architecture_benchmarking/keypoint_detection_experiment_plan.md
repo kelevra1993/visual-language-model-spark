@@ -20,6 +20,8 @@
   - [Stage 3: Tag Loss Weights](#stage-3-tag-loss-weights)
   - [Stage 3b: Tag Loss Weights, Higher Value](#stage-3b-tag-loss-weights-higher-value)
   - [Stage 4: Higher-Resolution Branch](#stage-4-higher-resolution-branch)
+  - [Stage 5: Head Hidden Width](#stage-5-head-hidden-width)
+  - [Settings Kept](#settings-kept)
 - [Launches](#launches)
 - [Not Planned](#not-planned)
 
@@ -260,6 +262,45 @@ The other Test_EMA scores of the pairs at 10,000 show that the branch serves pre
 
 ![Keypoint detection, stage 4: Higher-Resolution Branch](figures/keypoint_detection/stage_4_higher_resolution_branch.png)
 
+### Stage 5: Head Hidden Width
+
+To know whether a narrower head is enough, the pair of this stage trains with a `hidden_width` of 64 channels, with the branch on and the tag weights of 1.0. The stage ended on 2026-12-30 at 08:19:
+
+| `hidden_width` | Launches | Test_EMA OKS mAP@[0.5:0.95] at 10,000 | Pair | Gap to 128 | Trained weights |
+|---|---|---|---|---|---|
+| **128** (kept) | `run_13`, `run_14` | 95.44 %, 95.63 % | **95.54 %** | | 94.21 % |
+| 64 | `run_17`, `run_18` | 95.33 %, 95.29 % | 95.31 % | -0.22 points | 93.84 % |
+
+The other Test_EMA scores of the pairs at 10,000 are close, and not all on the same side:
+
+| Test_EMA score | 128 | 64 | Gap |
+|---|---|---|---|
+| mAP@0.75 | 96.30 % | 96.08 % | -0.22 points |
+| mAP@0.95 | 85.16 % | 84.62 % | -0.54 points |
+| mAP@[0.5:0.95], objects under 1/16 of the image side | 92.91 % | 93.06 % | +0.15 points |
+| mAP@[0.5:0.95], objects from 1/4 to 1/2 | 93.73 % | 93.36 % | -0.37 points |
+| mAP@[0.5:0.95], objects of half the image side and above | 85.01 % | 85.42 % | +0.41 points |
+| Mean keypoint error | 1.16 pixels | 1.22 pixels | +0.06 pixels |
+
+- **128 is kept, narrowly:** the exact gap, 0.225 points, is just above the 0.197 points between the two launches of 128, so the rule does not call it a tie. Two launches per value cannot settle a gap this small with certainty.
+- **64 learns more slowly:** it is behind by 2.02 points at 3,500, then by 0.22 at 10,000. A longer training may close the gap.
+- **64 saves little:** 4.50 million parameters instead of 4.56, and 16.9 GiB on the GPU for a training instead of 17.6 GiB.
+
+![Keypoint detection, stage 5: Head Hidden Width](figures/keypoint_detection/stage_5_head_hidden_width.png)
+
+### Settings Kept
+
+For a later training to start from the result of the benchmark, these are the settings of `run_13` and `run_14`, which raise the Test_EMA OKS mAP@[0.5:0.95] from 92.08 % (stage 0) to 95.54 %:
+
+| Setting | Stage 0 | Kept | Stage |
+|---|---|---|---|
+| `learning_rate` | 1e-3 | 1e-3 | 1 |
+| `KeypointHead.inference` | `keypoint_threshold` 0.1, `tag_threshold` 1.0 | the same | 0b |
+| `KeypointHead.heatmap_sigma` | 2 cells | 1.5 cells (a tie, the user's choice) | 2 |
+| `KeypointHead.tag_pull_weight`, `tag_push_weight` | 0.1, 0.1 | 1.0, 1.0 | 3, 3b |
+| `KeypointHead.higher_resolution` | True | True | 4 |
+| `KeypointHead.hidden_width` | 128 | 128 | 5 |
+
 ## Launches
 
 To follow which launch of a pair has run, every launch is listed with its folder in `hyperparameter_experiments/keypoint_detection`:
@@ -282,8 +323,8 @@ To follow which launch of a pair has run, every launch is listed with its folder
 | `run_14` | 3b, tag weights 1.0 B | `run-14.yaml` | 2026-12-27 22:18 | Started 10 minutes after `run_13`; finished on 2026-12-28 at 07:00 |
 | `run_15` | 4, branch off A | `run-15.yaml` (the settings of `run-13.yaml` with `higher_resolution: False`) | 2026-12-28 11:29 | Trained at the same time as `run_16`, a model server using the GPU beside them; finished at 16:47 |
 | `run_16` | 4, branch off B | `run-16.yaml` | 2026-12-28 11:30 | Trained at the same time as `run_15`; finished at 16:49 |
-| `run_17` | 5, width 64 A | `run-17.yaml` (the settings of `run-13.yaml` with `hidden_width: 64`) | 2026-12-29 12:56 | `run_17` and `run_18` trained one after the other by `launch_stage.sh`, one other training sharing the GPU |
-| `run_18` | 5, width 64 B | `run-18.yaml` | not yet | After `run_17` |
+| `run_17` | 5, width 64 A | `run-17.yaml` (the settings of `run-13.yaml` with `hidden_width: 64`) | 2026-12-29 12:56 | `run_17` and `run_18` trained one after the other by `launch_stage.sh`, one other training sharing the GPU; finished at 21:50, after 8 h 54 min |
+| `run_18` | 5, width 64 B | `run-18.yaml` | 2026-12-29 21:50 | Finished on 2026-12-30 at 08:19, after 10 h 29 min |
 
 ## Not Planned
 
