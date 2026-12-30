@@ -163,7 +163,7 @@ scenes:
       - {match: "scatter_reduce_", sentences: [2]}
     narration:
       - "The targets are built on the device for every batch, after the augmentations, at the strides {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_STRIDE:words}} and {{keypoint_detection.branch_stride:words}}."
-      - "Every trained key point draws a Gaussian of sigma {{keypoint_detection.grid_sigma:.3g}} cells, whose centre is the key point over the stride minus half a cell, and cut {{keypoint_detection.grid_radius_cells}} cells away."
+      - "In the run shown here, every trained key point draws a Gaussian of sigma {{keypoint_detection.grid_sigma:.3g}} cells, whose centre is the key point over the stride minus half a cell, and cut {{keypoint_detection.grid_radius_cells}} cells away."
       - "The cell holding the key point is set to exactly one, the only positive cell of the focal loss, and overlapping Gaussians of one channel keep their maximum."
 
   - kind: html
@@ -221,13 +221,13 @@ scenes:
       - {text: "Key point names and skeletons come from the COCO categories of labels.json", sentences: [1]}
       - {text: "Consecutive channels per class: {{keypoint_detection.channels_total}} for {{keypoint_detection.channels_classes}} classes, the table saved in the checkpoint", sentences: [2]}
       - {text: "Augmentations move key points but never rename them: flips off for sided names", sentences: [3]}
-      - {text: "Gaussian targets of sigma {{keypoint_detection.grid_sigma:g}} cells at strides {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_STRIDE}} and {{keypoint_detection.branch_stride}}, the key point cell at exactly 1", sentences: [4]}
+      - {text: "Gaussian targets at strides {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_STRIDE}} and {{keypoint_detection.branch_stride}}, of sigma {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.heatmap_sigma}} cells ({{keypoint_detection.grid_sigma:g}} in the run), the key point cell at exactly 1", sentences: [4]}
       - {text: "Almost empty targets: the reason for the focal loss", sentences: [5]}
     narration:
       - "To recap: the detector is bottom-up, with a heat map and a tag map for every key point of every class, and the tags group the candidates into objects on the CPU, without any box."
       - "The key point names and skeletons come from the categories of the training labels file, not from the configuration, so every class has its own key points."
       - "Every class takes consecutive channels, {{keypoint_detection.channels_total}} for the {{keypoint_detection.channels_classes}} synthetic classes, and the channel table is saved in every checkpoint; the export writes their names next to the model, so a client needs no training labels."
       - "The geometric augmentations move the key points but never rename them, so keep the flips off when the names depend on the side, like a left and a right eye."
-      - "The targets are Gaussians of sigma {{keypoint_detection.grid_sigma:.3g}} cells at strides {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_STRIDE:words}} and {{keypoint_detection.branch_stride:words}}, with the cell holding the key point at exactly one, the only positive cell of the loss."
+      - "The targets are Gaussians, of sigma {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.heatmap_sigma}} cells in the shipped configuration and {{keypoint_detection.grid_sigma:.3g}} in the run shown here, at strides {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_STRIDE:words}} and {{keypoint_detection.branch_stride:words}}, with the cell holding the key point at exactly one, the only positive cell of the loss."
       - "With only {{keypoint_detection.targets_stride_4_nonzero_share:percent}} of the cells not empty, a squared error collapsed to empty heat maps: that is why the focal loss replaced it."
       - "The next chapter follows the network itself: the stem, the high resolution network and its two heads, then the focal heat map loss and the tag losses."

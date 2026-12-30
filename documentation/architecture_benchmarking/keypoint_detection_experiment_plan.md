@@ -290,7 +290,7 @@ The other Test_EMA scores of the pairs at 10,000 are close, and not all on the s
 
 ### Settings Kept
 
-For a later training to start from the result of the benchmark, these are the settings of `run_13` and `run_14`, which raise the Test_EMA OKS mAP@[0.5:0.95] from 92.08 % (stage 0) to 95.54 %:
+For a later training to start from the result of the benchmark, these are the settings of `run_13` and `run_14`, which raise the Test_EMA OKS mAP@[0.5:0.95] from 92.08 % (stage 0) to 95.54 %. Since 2026-12-30 `configuration_example.yaml` and `configuration_synthetic_shapes.yaml` hold the kept `heatmap_sigma` and tag loss weights, by the user's choice; they were measured on the synthetic shapes only, not on persons:
 
 | Setting | Stage 0 | Kept | Stage |
 |---|---|---|---|

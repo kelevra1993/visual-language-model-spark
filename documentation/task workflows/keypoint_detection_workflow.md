@@ -10,11 +10,11 @@ The table below gives the configuration behind each stage (full configuration va
 
 | Stages | Configuration |
 |---|---|
-| 1 and 2 | `vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml`: 512 pixel images, a 3-block stem ending at 1/4, an HRNet of base width 16 with 1, 2 and 2 modules in its stages of 2, 3 and 4 branches, hidden width 256, the higher resolution branch, heatmap sigma 2 cells, tag weights 0.1; iterations of Stage 3 |
+| 1 and 2 | `vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml`: 512 pixel images, a 3-block stem ending at 1/4, an HRNet of base width 16 with 1, 2 and 2 modules in its stages of 2, 3 and 4 branches, hidden width 256, the higher resolution branch, heatmap sigma 2 cells and tag weights 0.1 (now 1.5 cells and 1.0); iterations of Stage 3 |
 | 3, 4 and 5 | the same with batch size 8 (16), 60 iterations (20000), a checkpoint and test evaluation every 30 (2000), an intermediate checkpoint every 15 (1000), a summary every 10 (500), a validation batch every 10 (0, none), warm-up 10 and decay 50 (500 and 19500), 2 workers (now fixed at 1), MLflow on (off) |
 | 6 | the checkpoint of iteration 60 exported to TorchScript and ONNX on CPU by a script repeating `export_experiment()`, which only runs on CUDA (Step 6.1) |
 
-The augmentation types were drawn at the probabilities of that time (0.3 for most, 0.5 for the translation); every type is now drawn at 0.25 (flips, off here, at 0.5), and `random_haze` is on. After 60 iterations the detector is far from trained, so the metrics are low on purpose. The client of Step 6.6 and the test batch steps of Stage 4 use a GPU run of the same model trained on the night of 2026-10-17 (iterations 6000 and 2000).
+The augmentation types were drawn at the probabilities of that time (0.3 for most, 0.5 for the translation); every type is now drawn at 0.25 (flips, off here, at 0.5), and `random_haze` is on. The heatmap sigma of 2 cells and the tag weights of 0.1 are also those of that time: both keypoint configurations hold 1.5 cells and 1.0 since 2026-12-30, the values kept by the keypoint benchmark (`documentation/architecture_benchmarking/keypoint_detection_experiment_plan.md`). After 60 iterations the detector is far from trained, so the metrics are low on purpose. The client of Step 6.6 and the test batch steps of Stage 4 use a GPU run of the same model trained on the night of 2026-10-17 (iterations 6000 and 2000).
 
 ## Read This First
 
@@ -42,8 +42,8 @@ HRNet          3 stages, branches [16, 16, 128, 128] [16, 32, 64, 64] [16, 64, 3
 head           3x3 16 -> 256, 1x1 256 -> 486: heatmap logits [16, 243, 128, 128], tags [16, 243, 128, 128]
 higher res.    cat [16, 502, 128, 128] -> 4x4 transposed conv -> [16, 16, 256, 256] -> 4 conv -> 3x3 -> 1x1
                -> heatmap logits [16, 243, 256, 256]
-targets        Gaussians of sigma 2 cells at strides 4 and 2 (keypoint cell = 1), tag_indices [16, M, 18]
-losses         focal heatmap loss (both strides summed) + 0.1 x tag pull + 0.1 x tag push = total loss
+targets        Gaussians of sigma 1.5 cells at strides 4 and 2 (keypoint cell = 1), tag_indices [16, M, 18]
+losses         focal heatmap loss (both strides summed) + 1.0 x tag pull + 1.0 x tag push = total loss
 inference      heatmaps averaged at stride 2 -> 30 local maxima per channel: candidate_positions [B, 243, 30, 2],
                candidate_scores [B, 243, 30], candidate_tags [B, 243, 30] (the exported outputs)
 grouping       group_keypoint_candidates (NumPy): labels [D], keypoints [D, 18, 2] (NaN not found), scores [D]
@@ -98,8 +98,8 @@ Before editing a configuration, the table below gives the keys that change this 
 
 | Key | Value in the synthetic configuration | Effect |
 |---|---|---|
-| `KeypointHead.heatmap_sigma` | `2.0` | standard deviation of the target Gaussians in cells at strides 4 and 2, truncated at ceil(3 sigma) = 6 cells |
-| `KeypointHead.tag_pull_weight`, `KeypointHead.tag_push_weight` | `0.1`, `0.1` | weights of the two tag losses |
+| `KeypointHead.heatmap_sigma` | `1.5` | standard deviation of the target Gaussians in cells at strides 4 and 2, truncated at ceil(3 sigma) = 5 cells |
+| `KeypointHead.tag_pull_weight`, `KeypointHead.tag_push_weight` | `1.0`, `1.0` | weights of the two tag losses |
 | `KeypointHead.hidden_width` | `256` | 3x3 convolution before the 1x1 predictions (`KH256`); 0 for HigherHRNet heads |
 | `KeypointHead.higher_resolution` | `True` | second heatmaps at 1/2 (`HH`), averaged with the 1/4 ones at inference |
 | `KeypointHead.inference` | `maximum_candidates: 30`, `keypoint_threshold: 0.1`, `tag_threshold: 1.0`, `object_score_threshold: 0.2` | candidates per channel and grouping thresholds; the evaluation keeps every object, sample images and clients those scoring at least 0.2 |
@@ -462,7 +462,7 @@ Targets are built on the device for every batch, from the augmented keypoints. O
 
 | Target | How it is built |
 |---|---|
-| heatmaps, at strides 4 and 2 | `draw_gaussian_heatmaps()`: a Gaussian of sigma 2 cells centred at keypoint / stride − 0.5, truncated at 6 cells; the keypoint cell set to exactly 1; overlaps keep the maximum |
+| heatmaps, at strides 4 and 2 | `draw_gaussian_heatmaps()`: a Gaussian of `heatmap_sigma` cells (2 in this run) centred at keypoint / stride − 0.5, truncated at ceil(3 sigma) cells (6 in this run); the keypoint cell set to exactly 1; overlaps keep the maximum |
 | `tag_indices` | the keypoint cell in the 1/4 tag map: (channel × 128 + floor(y / 4)) × 128 + floor(x / 4) |
 | `ignored_cells` (with ignored regions) | [B, 1, h, w] per stride: cells at least half (`IGNORED_CELL_FRACTION`, 0.5) inside the regions; None here |
 
@@ -496,7 +496,7 @@ The associative embedding losses, in float32. The tag of every trained keypoint 
 | pull | mean over objects of the mean squared distance of their tags to their reference |
 | push | mean of exp(−(h_m − h_n)²) over ordered pairs of distinct objects of the **same class** (the only ones sharing channels) |
 
-Both are averaged over images (0 without object or pair), then weighted by 0.1.
+Both are averaged over images (0 without object or pair), then weighted by `tag_pull_weight` and `tag_push_weight` (0.1 in this run).
 
 **Example: object 0 of class 1 with tags 0.9 and 1.1, object 1 of class 1 with 3.0 and 3.0, object 2 of class 2 with 1.0**
 ```text

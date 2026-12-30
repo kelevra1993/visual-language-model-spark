@@ -284,10 +284,10 @@ HRNet:
 KeypointHead:
   higher_resolution: True
   hidden_width: 0
-  heatmap_sigma: 2.0
+  heatmap_sigma: 1.5
   ignore_unlabelled_objects: True
-  tag_pull_weight: 0.1
-  tag_push_weight: 0.1
+  tag_pull_weight: 1.0
+  tag_push_weight: 1.0
   inference: { maximum_candidates: 30, keypoint_threshold: 0.1, tag_threshold: 1.0, object_score_threshold: 0.2 }
 ```
 

@@ -48,14 +48,15 @@ scenes:
       - {key: HRNet.base_width, sentences: [2, 3]}
       - {key: HRNet.modules_per_stage, sentences: [2, 3]}
       - {key: HRNet.blocks_per_branch, sentences: [2, 3]}
-      - {key: KeypointHead.heatmap_sigma, sentences: [4]}
-      - {key: KeypointHead.tag_pull_weight, sentences: [4]}
-      - {key: KeypointHead.tag_push_weight, sentences: [4]}
+      - {key: KeypointHead.heatmap_sigma, sentences: [4, 5]}
+      - {key: KeypointHead.tag_pull_weight, sentences: [4, 5]}
+      - {key: KeypointHead.tag_push_weight, sentences: [4, 5]}
     narration:
       - "The stem is the backbone design of the other tasks, cut at a quarter of the image: {{keypoint_detection.stem_blocks_without_last_pooling:words}} blocks without the last max pooling, or {{keypoint_detection.stem_blocks_with_last_pooling:words}} with it, which the checks enforce."
       - "If one wishes to start the stem from a deeper backbone trained by another task, its first blocks are loaded when they match the stem, and its deeper blocks are left out."
       - "The high resolution network has a base width of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.base_width}}, {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[0]:words}}, {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[1]:words}} and {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.modules_per_stage[2]:words}} exchange modules in its {{keypoint_detection.network_stage_count:words}} stages, and {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#HRNet.blocks_per_branch:words}} residual pairs per branch."
       - "With {{keypoint_detection.network_stage_count:words}} stages its lowest branch has a stride of {{keypoint_detection.network_lowest_stride}}, so the image size must be a multiple of {{keypoint_detection.network_lowest_stride}}."
+      - "The sigma of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.heatmap_sigma}} cells and the tag weights of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.tag_pull_weight:.3g}} were kept by the key point benchmark; the run shown here, trained before it, has a sigma of {{keypoint_detection.grid_sigma:.3g}} cells and tag weights of {{keypoint_detection.tag_loss_weight}}."
       - "Should you want to change sigma, the tag weights or the grouping thresholds, a resumed run accepts it: they give no token to the run name."
 
   - kind: html
@@ -348,7 +349,7 @@ scenes:
     narration:
       - "The tags have no target: every labelled key point takes the tag of its channel at its cell, and only the distances between tags are trained."
       - "The pull loss is the mean squared distance of the tags of an object to their mean, which gathers its key points around one value."
-      - "The push loss averages e to the minus squared difference of the mean tags, over the pairs of objects of the same class only, the only ones that share channels; both losses are weighted by {{keypoint_detection.tag_loss_weight}}."
+      - "The push loss averages e to the minus squared difference of the mean tags, over the pairs of objects of the same class only, the only ones that share channels; both losses are weighted by {{keypoint_detection.tag_loss_weight}} in the run shown here."
       - "Here the mean tags of the {{keypoint_detection.pair_object_count:words}} {{keypoint_detection.pair_class_plural}} end only {{keypoint_detection.tags_pair_distance:.2f}} apart, so the push loss of this image is {{keypoint_detection.tags_push_loss:.4f}}, its maximum being one: the {{keypoint_detection.pair_object_count:words}} objects of one class were not separated."
 
   - kind: image
@@ -383,7 +384,7 @@ scenes:
       - {text: "Higher resolution branch: {{keypoint_detection.channels_total}} more heat maps at {{keypoint_detection.branch_fraction}}", sentences: [3]}
       - {text: "hidden_width {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.hidden_width}}, heat map bias at logit({{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}})", sentences: [4]}
       - {text: "Focal loss of both strides over the positive cells", sentences: [5]}
-      - {text: "Pull and push tag losses, weighted by {{keypoint_detection.tag_loss_weight}}, same class only", sentences: [6]}
+      - {text: "Pull and push tag losses, weighted by {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.tag_pull_weight:.3g}} ({{keypoint_detection.tag_loss_weight}} in the run), push within a class only", sentences: [6]}
     narration:
       - "To recap: the stem reaches a quarter of the image with convolutions and max pooling only, then the high resolution network runs {{keypoint_detection.network_branch_count:words}} branches exchanging their features after every module."
       - "In modules per stage, the length of the list sets the branches and each number the modules of its stage, while blocks per branch sets the residual pairs of every module."
@@ -391,5 +392,5 @@ scenes:
       - "The higher resolution branch concatenates the features with these predictions, doubles their resolution and predicts {{keypoint_detection.channels_total}} more heat maps at half the image."
       - "The hidden width of {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.hidden_width}} gives every heat map room for its own key points, and the bias at the logit of {{constant:vision_training/models/keypoints/keypoint_detector.py#HEATMAP_PRIOR_PROBABILITY}} lets the empty cells start almost free."
       - "The focal loss is summed over both strides and divided by the number of positive cells, so that neither the channels nor the size of the maps dilute the key points."
-      - "The pull loss gathers the tags of an object, the push loss separates objects of the same class only, both weighted by {{keypoint_detection.tag_loss_weight}}; in this run the push loss barely fell."
+      - "The pull loss gathers the tags of an object, the push loss separates objects of the same class only; with a weight of {{keypoint_detection.tag_loss_weight}} the push loss of this run barely fell, and the shipped configuration now weights both by {{config:vision_training/configurations/keypoint_detection/configuration_synthetic_shapes.yaml#KeypointHead.tag_pull_weight:.3g}}."
       - "The next chapter turns the heat maps into objects: the candidates and their refinement, the grouping by tags, the object key point similarity, the metrics of the run and the export."
