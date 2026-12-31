@@ -175,7 +175,7 @@ In case a training slows down or memory runs short, the **Machine** page shows w
 Before training a model, its export sizes can be estimated on the **Export Sizes** page. The page runs `scripts/deployment/estimate_export_sizes.py` as a job. It builds each model on the CPU with random weights and prints the Export Sizes panel of the training launch: PyTorch weights, TorchScript, ONNX, TensorRT engines and training checkpoint.
 
 - Add launch files one by one, or the `*_model.yaml` files of a task.
-- Add variants of one launch file by giving settings and their values, e.g. `Data.image_settings.size` with `256, 512, 1024`.
+- Add variants of one launch file by giving settings and their values, e.g. `Data.image_settings.size` with `256, 512, 1024`. An estimate takes 24 configurations at most, variants included.
 - The sizes are compared side by side, a bar per size. Every estimate is kept in `<state folder>/export_size_estimates/`.
 
 ```bash
@@ -183,23 +183,23 @@ Before training a model, its export sizes can be estimated on the **Export Sizes
 uv run python -m scripts.deployment.estimate_export_sizes --configuration_paths <launch file> [<launch file> ...]
 ```
 
-The script runs at a lower priority, on 4 threads by default (`--threads`), so that the loader workers of the running trainings keep their cores.
+The script runs on 4 threads by default (`--threads`), and the page launches it at a lower priority (`nice -n 10`), so that the loader workers of the running trainings keep their cores.
 
 ## Serving
 If you are looking for the Triton server, the **Serving** page reads the server of `vision_training/deployment/triton/docker-compose.yml`.
 
-- **Server** shows the container, its image, its ports and its mounted repository, the health of the server and its models with their statistics, and the container log. **Start**, **Stop** and **Restart** run `docker compose` as jobs after a confirmation that shows the command. Start is refused while the mounted `served_models` folder is missing.
-- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and the run they came from. The window of a served model shows how to call it from code, with its own input and output names: through the helpers of the repository, with `tritonclient` alone, or with `curl`.
-- **Exports** lists the exports and parity reports of every run, with buttons to the export, inference and half precision forms.
-- **Test Request** sends up to 8 images to a served model and shows its outputs and the time per request.
-- **Serving Benchmark** shows the results of `benchmark_serving_formats.py` and `evaluate_served_formats.py`: test metrics of every served path and throughput by batch size.
+- **Server** shows the container, its image, its ports and its mounted repository, the health of the server and its models with their statistics, and the container log. **Start**, **Stop** and **Restart** run `docker compose` as jobs after a confirmation that shows the command. Start and restart are refused while the mounted `served_models` folder is missing.
+- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and, when the export recorded it, the run they came from. The window of a served model shows how to call it from code, with its own input and output names: through the helpers of the repository, with `tritonclient` alone, or with `curl`.
+- **Exports** lists the runs holding exports in their `Exports/` folder or parity reports, or one chosen run. The models written by `export_model.py` go to the served repository instead, shown by **Model Repository**. The buttons of a run open the forms of the export, of the throughput measure (`run_inference`) and, for CLS, of the half precision trial.
+- **Test Request** sends up to 8 images (one request each), or one sequence of frames, to a served model. It shows the outputs and the time of every request. The run the model was exported from gives the preprocessing.
+- **Serving Benchmark** shows the results of `benchmark_serving_formats.py` and `evaluate_served_formats.py`: test metrics of every served path, throughput and median request time by batch size.
 
 ## Inference
 To run a checkpoint on images, open the **Inference** page from the sidebar or from a run page.
 
 - **Model** starts a session on a run, a checkpoint and optionally its averaged weights. The model is loaded once, in a worker process of its own. A live session with the same run, checkpoint and weights is reused.
-- **Images** sends images dropped in the page, the images of a folder of the machine, or samples of the test split of the run.
-- **Predictions** draws the output of every task with its preprocessing, model and drawing times. The score slider of the detectors (DET, INS, KPT) redraws without running the model again, with or without the class thresholds of the evaluation.
+- **Images** sends images dropped in the page, the images of a folder of the machine, or samples of the test split of the run: at most 64 images, or 8 sequences or pairs, at once.
+- **Predictions** draws the output of every task with its preprocessing, model and drawing times. The score slider of DET, INS and KPT redraws without running the model again. For DET and INS, the class thresholds of the evaluation can replace it.
 
 | Task | Shown |
 |---|---|
@@ -207,28 +207,33 @@ To run a checkpoint on images, open the **Inference** page from the sidebar or f
 | DET, INS | boxes with class names and scores, and the masks of INS |
 | KPT | keypoints and skeleton |
 | SEG | the class map over the image, with the share of every class |
-| M2O, M2M, SEL, CMP | a folder of frames is one sequence, a folder of folders several; CMP takes a pair |
+| M2O, CMP | the frames of the sequence or of the pair, with the five best classes |
+| M2M, SEL | the class of every frame, and for SEL the frames chosen for every class |
 | SSL | the size and norm of every representation, their cosine similarities and the nearest image of each |
 
-A session stops after 15 minutes without request, when the panel stops, or from its **Stop** button. At most 3 sessions run at once, and none starts below the memory margin of the queue. The results and logs are kept in `<state folder>/inference_sessions/`.
+For the sequence tasks, a folder of frames is one sequence, and a folder of sequence folders gives one sequence per subfolder. A CMP pair is a folder with `before` and `after` subfolders, or a folder of frames split in two halves.
+
+A session stops after 15 minutes without request, when the panel stops, or from its **Stop** button. At most 3 sessions run at once, and none starts below the memory margin of the queue. Its images sit in `<state folder>/inference_sessions/` and are deleted when it stops; its log stays in the `logs` folder beside them.
 
 ## Datasets
-To check a split before training on it, open it on the **Datasets** page. The page lists the splits named by the launch files and the runs, grouped by dataset. The ImageNet folders are left out.
+To check a split before training on it, open it on the **Datasets** page. The page lists the splits named by the launch files and the runs, grouped by task, then by dataset. **Open the split** adds any other split folder to the list. The ImageNet folders are left out.
 
-- **Statistics** counts the samples, the classes, the objects per image, the box sizes and aspect ratios, the keypoints, the sequence lengths and the mask coverage. Image sizes are measured on a sample of files. Statistics are cached until the manifest changes. A manifest above 64 MB is read in a process of its own; above 512 MB the page asks first, with a memory estimate.
-- **Gallery** draws records with their labels: boxes, masks, keypoints, segmentation, captions, frame strips and comparison pairs.
+- **Statistics** counts the samples, the classes, the objects per image, the box sizes and aspect ratios, the keypoints, the sequence lengths and the mask coverage. The image sizes of DET, INS and KPT come from the manifest, those of the other tasks from a sample of 100 files. Statistics are cached until the manifest changes. A manifest above 64 MB is read in a process of its own; above 512 MB the page asks first, with a memory estimate. Above 64 MB, the manifest is not read when that would leave less available memory than the margin of the queue.
+- **Gallery** draws records with their labels: boxes, masks, keypoints, segmentation, captions, frame strips and comparison pairs. It holds every record of a manifest up to 64 MB, and above it the first records, some of every category and random ones.
 - **Label mapping** shows the class index of every category for a configuration or a mapping file.
 
 ## State Folder
-To find what the panel keeps, open its state folder (`~/.cache/vision_training_control_panel` by default). Deleting it loses the job history, the queue and the notes, never a run.
+To find what the panel keeps, open its state folder (`~/.cache/vision_training_control_panel` by default). Deleting it loses the job history, the queue and its settings, the notes and stars, the backups of the launch files, the export size estimates and the experiments folders added from the page, never a run.
 
 | Entry | Content |
 |---|---|
-| `jobs/<job>/` | `job.json`, `console.log`, `process.json`, `exit.json` of every job |
+| `jobs/<job>/` | `job.json`, `console.log`, `process.json`, `exit.json` and `runner.log` of every job, with `stop_requested.json` when it was stopped |
 | `training_queue.json`, `settings.json` | the queued trainings and the settings of the queue |
 | `configuration_backups/` | the copies of the overwritten launch files |
 | `resume_configurations/` | the copies of the saved configurations of the resumed runs |
 | `export_size_estimates/` | the request and results of every export size estimate |
-| `run_notes.json`, `experiments_roots.json` | the notes of the runs and the experiments folders added from the runs page |
+| `run_notes.json`, `experiments_roots.json` | the notes and stars of the runs and the experiments folders added from the runs page |
 | `tool_catalog_cache.json` | the parsers of the scripts, read again when a script changes |
-| `dataset_browser/`, `inference_sessions/`, `serving_test_requests/` | the caches of the datasets, inference and serving pages |
+| `dataset_browser/` | the statistics, gallery records and drawings of the splits, and the splits opened by hand |
+| `inference_sessions/` | the images of the live inference sessions and the logs of the last ones |
+| `serving_test_requests/` | the images of a test request, deleted once read |
