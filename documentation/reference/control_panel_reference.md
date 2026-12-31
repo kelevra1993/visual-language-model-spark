@@ -59,6 +59,12 @@ To find a page, look in the sidebar. It groups the pages by step, and each group
 | Data | **Datasets**, **Data Scripts** |
 | Tools | **All Scripts**, **Pretrained Models**, **Documentation** |
 
+<p align="center">
+  <img src="../../README/control_panel_dashboard.png" width="100%" alt="Dashboard: the machine, the running trainings and the shortcuts to the usual tasks." />
+</p>
+
+*Dashboard: the machine, the running trainings and the shortcuts to the usual tasks.*
+
 The address of a page keeps its state (`#/run?run=<folder>&tab=curves`), so that a page can be bookmarked or sent.
 
 If you know what you are looking for, press **Ctrl K** (or `/`). The command palette searches the pages, the runs, the launch files and the scripts by any part of their name.
@@ -113,6 +119,12 @@ Whenever a launch file must be created or changed, open it on the **Configuratio
 
 In order to resume a run with its own settings, press **Resume training** on its run page. The saved `training_configuration.yaml` is relaunched from a copy in `<state folder>/resume_configurations/`.
 
+<p align="center">
+  <img src="../../README/control_panel_configurations.png" width="100%" alt="Configurations: the check of a launch file, with the run it trains." />
+</p>
+
+*Configurations: the check of a launch file, with the run it trains.*
+
 ## Sweeps
 Suppose several learning rates or batch sizes must be compared. The **Sweeps** page writes one launch file per combination of the values given to some settings of a base file.
 
@@ -126,8 +138,20 @@ Suppose several learning rates or batch sizes must be compared. The **Sweeps** p
 
 Once the runs of a sweep are evaluated, open the sweep in **Sweeps written**. Its **Results** show the best test score of the run of every launch as bars, the best first, with its swept values, last score and progress. **Compare these runs** opens them in **Compare Runs**.
 
+<p align="center">
+  <img src="../../README/control_panel_sweeps.png" width="100%" alt="Sweeps: three learning rates checked with Preview before any file is written." />
+</p>
+
+*Sweeps: three learning rates checked with Preview before any file is written.*
+
 ## Runs
 To find a run, open the **Runs** page. It lists the runs of every experiments folder, with their task, last activity, checkpoints and headline test metric. An experiments folder can be added from the page, kept in `<state folder>/experiments_roots.json`.
+
+<p align="center">
+  <img src="../../README/control_panel_runs.png" width="100%" alt="Runs: the runs of every experiments folder, with their best and last test score." />
+</p>
+
+*Runs: the runs of every experiments folder, with their best and last test score.*
 
 The run page has six tabs:
 
@@ -147,11 +171,23 @@ Suppose a class is often mistaken for another. The opened iteration of a run sho
 - **Class threshold** gives the precision, recall and F1 of one class at every threshold of its score, with the threshold saved by the evaluation and the best F1 marked. Its buttons open the false positives, the missed samples and the found ones at the chosen threshold.
 - **Detections** (DET) draws the true and detected boxes over every test image. An object is found by a detection of its class kept at the chosen score with an overlap of at least 0.5, as for the average precision at 0.5. Found objects are green, missed ones yellow, right detections blue and false ones red. The images are filtered by class and by their errors and sorted by them, and the boxes, their labels and their opacity are switched in place. A cell of the detection matrix opens the images missing its true class, or the false detections of the background row.
 
+<p align="center">
+  <img src="../../README/control_panel_run_evaluations.png" width="100%" alt="Evaluations tab of a run: the confusion matrix in shares of the true class, each cell opening its images." />
+</p>
+
+*Evaluations tab of a run: the confusion matrix in shares of the true class, each cell opening its images.*
+
 The images and the threshold need the `predictions.csv` of the iteration, written with `evaluation.save_predictions: True` or `evaluate_checkpoint.py --save_predictions True`. Without it, the matrix shows its counts only. The detections need the `predictions.jsonl` the same setting writes for DET, and the `labels.json` of the evaluated split for the objects. INS writes no predictions file, so its masks are not drawn. The images are read in the `data` folder of the evaluated split.
 
 The buttons at the top of the run page start TensorBoard on the run, MLflow when the run is tracked, and the temperature explorer for a CLS run. The others resume the run, open the forms of its evaluation and export with the run filled in, and open the **Inference** page on it.
 
 **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve. **Same evaluation sample** shows the sample image of the same name from every compared run side by side, at its last or best evaluation; the arrows of the enlarged image move from one run to the next.
+
+<p align="center">
+  <img src="../../README/control_panel_compare.png" width="100%" alt="Compare Runs: the scores against the first run, and the settings that differ." />
+</p>
+
+*Compare Runs: the scores against the first run, and the settings that differ.*
 
 The filters of the runs page (task, folder, active or starred) are kept in the address.
 
@@ -163,6 +199,12 @@ If one wishes to explore a run with TensorBoard or MLflow, start the viewer from
 ## Scripts
 Should a script of the repository be needed, the **All Scripts** page has a form for each one taking arguments, except the ImageNet download, the temperature explorer and the panel itself. The form is built from the parser of the script, read by running it until it parses its arguments, so that it follows the script. The script runs as a job with the values typed in. A script publishing outside the machine asks for a confirmation first.
 
+<p align="center">
+  <img src="../../README/control_panel_scripts.png" width="100%" alt="All Scripts: the form of the checkpoint evaluation." />
+</p>
+
+*All Scripts: the form of the checkpoint evaluation.*
+
 ## Machine
 In case a training slows down or memory runs short, the **Machine** page shows where the memory goes.
 
@@ -170,6 +212,12 @@ In case a training slows down or memory runs short, the **Machine** page shows w
 - **GPU** shows the utilization, power, temperature and load over the last hour, and the applications on the GPU.
 - **Containers** lists the Docker containers with their memory and processor use (`docker stats`).
 - **Disk Space** shows the free space of the disks and every run by size, split into checkpoints, TensorBoard, evaluations, exports and other files.
+
+<p align="center">
+  <img src="../../README/control_panel_machine.png" width="100%" alt="Machine: where the memory goes, and the applications holding it." />
+</p>
+
+*Machine: where the memory goes, and the applications holding it.*
 
 ## Export Sizes
 Before training a model, its export sizes can be estimated on the **Export Sizes** page. The page runs `scripts/deployment/estimate_export_sizes.py` as a job. It builds each model on the CPU with random weights and prints the Export Sizes panel of the training launch: PyTorch weights, TorchScript, ONNX, TensorRT engines and training checkpoint.
@@ -221,6 +269,12 @@ To check a split before training on it, open it on the **Datasets** page. The pa
 - **Statistics** counts the samples, the classes, the objects per image, the box sizes and aspect ratios, the keypoints, the sequence lengths and the mask coverage. The image sizes of DET, INS and KPT come from the manifest, those of the other tasks from a sample of 100 files. Statistics are cached until the manifest changes. A manifest above 64 MB is read in a process of its own; above 512 MB the page asks first, with a memory estimate. Above 64 MB, the manifest is not read when that would leave less available memory than the margin of the queue.
 - **Gallery** draws records with their labels: boxes, masks, keypoints, segmentation, captions, frame strips and comparison pairs. It holds every record of a manifest up to 64 MB, and above it the first records, some of every category and random ones.
 - **Label mapping** shows the class index of every category for a configuration or a mapping file.
+
+<p align="center">
+  <img src="../../README/control_panel_datasets.png" width="100%" alt="Datasets: the gallery of a split of the synthetic shapes, with its boxes and masks." />
+</p>
+
+*Datasets: the gallery of a split of the synthetic shapes, with its boxes and masks.*
 
 ## State Folder
 To find what the panel keeps, open its state folder (`~/.cache/vision_training_control_panel` by default). Deleting it loses the job history, the queue and its settings, the notes and stars, the backups of the launch files, the export size estimates and the experiments folders added from the page, never a run.
