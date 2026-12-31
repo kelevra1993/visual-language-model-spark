@@ -409,7 +409,7 @@ The table lists the layers moved by class.
 | Final class layer and deep supervision layers of the decoder | `SegmentationDecoder` with `class_layers` |
 | Last heatmap and tag convolutions (same keypoints required, never moved by name) | `KeypointHead` with `class_layers` |
 
-On the synthetic shapes (9 classes extended to 20, stage 14 of `documentation/architecture_benchmarking/experiment_plan.md`), the averaged weights reached 81.90 % accuracy on the new classes at iteration 250, and 99.86 % on the source classes. The trained weights reached 75.13 % and 94.88 %.
+On the synthetic shapes (9 classes extended to 20, stage 14 of `documentation/architecture_benchmarking/classification/experiment_plan.md`), the averaged weights reached 81.90 % accuracy on the new classes at iteration 250, and 99.86 % on the source classes. The trained weights reached 75.13 % and 94.88 %.
 
 ## Knowledge Distillation
 Should a small model need to work nearly as well as a large one, a trained teacher run teaches it through the `Distillation` section of the classification (CLS), object detection (DET), instance segmentation (INS), sequence classification (M2O), sequence labelling (M2M) and semantic segmentation (SEG) configurations (Hinton et al., 2015, [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531)).

@@ -581,7 +581,7 @@ image_classifier_onnx: 100%|██████████| 1000/1000 [00:10<00:
 ```
 
 ### Serving Formats And Precision
-Before a model goes to production, its serving path and [number format](documentation/reference/tools_reference.md#the-same-values-in-every-format) set its speed, memory and drift from the FP32 model. The numbers come from the [serving benchmark](documentation/architecture_benchmarking/serving_benchmark_plan.md) on the DGX Spark, Triton 26.01; its results per path are in the [tools reference](documentation/reference/tools_reference.md#serving-benchmark-results).
+Before a model goes to production, its serving path and [number format](documentation/reference/tools_reference.md#the-same-values-in-every-format) set its speed, memory and drift from the FP32 model. The numbers come from the [serving benchmark](documentation/architecture_benchmarking/serving/experiment_plan.md) on the DGX Spark, Triton 26.01; its results per path are in the [tools reference](documentation/reference/tools_reference.md#serving-benchmark-results).
 
 #### What Is Exported Today
 If you are looking for what deploys without new code, the table lists what `export_model.py` writes. Inputs and outputs stay float32 whatever the precision.
@@ -651,7 +651,7 @@ To find your way in the code, the diagram follows the packages along the path of
 ├── pyproject.toml, uv.lock            # Dependencies and their locked versions
 ├── .env.example                       # Template of .env (git-ignored): DATA_ROOT and EXPERIMENTS_ROOT of the machine
 ├── documentation/
-│   ├── architecture_benchmarking/     # Experiment plans, copies of their results, stage figures, experiment_comparisons.yaml
+│   ├── architecture_benchmarking/     # One folder per task: experiment plan, copies of its results, stage figures
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it
 │   ├── reference/                     # Training, tasks, configurations, tools, control panel and pretraining (ImageNet-22k, Open Images V7, order of the S, M and L sizes) in detail
 │   ├── task workflows/                # One run of every task followed function by function
@@ -703,7 +703,7 @@ The table gives the headline metric of each task and what it evaluates:
 | SSL | `k-NN Accuracy` | share of test images given the right class by the vote of their nearest labelled training images |
 
 ## Implementation Plan
-In case you want to follow what comes next: DINO and LeJEPA are implemented, and the first launch of each on ImageNet-100 is finished. LeJEPA is ahead, with a linear probe of 43.18 % against 30.28 %. The settings, the results and the next stages are in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised_experiment_plan.md).
+In case you want to follow what comes next: DINO and LeJEPA are implemented, and the first launch of each on ImageNet-100 is finished. LeJEPA is ahead, with a linear probe of 43.18 % against 30.28 %. The settings, the results and the next stages are in the [self-supervised experiment plan](documentation/architecture_benchmarking/self_supervised/experiment_plan.md).
 
 1. Finish stage 0 of the comparison with the second launch of each method.
 2. Tune each method (stage 1), then train the long runs (stage 2).

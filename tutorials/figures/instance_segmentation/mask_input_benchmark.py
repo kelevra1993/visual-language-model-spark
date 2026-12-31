@@ -2,8 +2,8 @@
 Facts of the scene of the finer inputs of the mask heads (instance segmentation tutorials, the chapter on scoring and
 shipping masks), read at every build by tutorials/figures/instance_segmentation/figures.py from stage 3b of the instance
 segmentation benchmark of the repository
-(documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md), through its committed results
-(instance_segmentation_benchmark_results of tutorials/tutorial_sources.yaml, instance_segmentation_results.csv): the
+(documentation/architecture_benchmarking/instance_segmentation/experiment_plan.md), through its committed results
+(instance_segmentation_benchmark_results of tutorials/tutorial_sources.yaml, instance_segmentation/results.csv): the
 test mask mAP@[0.5:0.95] of the averaged weights at every evaluation of the
 heads of stage 3, of design A (the image branch), of design B (the backbone skips) and of the control (the fusion
 convolution alone), averaged over the two launches of each arm as the plan compares them, with the gap between the two
@@ -61,7 +61,7 @@ def read_launch_settings(results_path: Path, launch_names: List[str]) -> Dict[st
     whose curves it draws.
 
     Args:
-        results_path (Path): The results of the benchmark, instance_segmentation_results.csv.
+        results_path (Path): The results of the benchmark, instance_segmentation/results.csv.
         launch_names (List[str]): The launches, named as in the results (run_7, run_9...).
 
     Returns:

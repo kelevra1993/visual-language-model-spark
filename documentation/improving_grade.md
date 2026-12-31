@@ -32,13 +32,13 @@ To see at a glance which of the larger upgrades are done, dropped or still to do
 
 ## 1. ConvNeXt Blocks In The Backbone
 
-In case you wonder why the backbone has no ConvNeXt blocks: they were built on 2026-12-13, reached 19.82 % against 86.45 % for the residual blocks when trained from scratch, and were removed on 2026-12-17 ([stage 15](architecture_benchmarking/experiment_plan.md#stage-15-convnext-blocks-7-launches)).
+In case you wonder why the backbone has no ConvNeXt blocks: they were built on 2026-12-13, reached 19.82 % against 86.45 % for the residual blocks when trained from scratch, and were removed on 2026-12-17 ([stage 15](architecture_benchmarking/classification/experiment_plan.md#stage-15-convnext-blocks-7-launches)).
 
 ---
 
 ## 2. Export And Numerical Parity
 
-Should you need an exported model to serve at full speed from its first request, four stages are left. None is started (checked in the code on 2026-12-31). The measurements behind them are in the [serving benchmark](architecture_benchmarking/serving_benchmark_plan.md#follow-ups).
+Should you need an exported model to serve at full speed from its first request, four stages are left. None is started (checked in the code on 2026-12-31). The measurements behind them are in the [serving benchmark](architecture_benchmarking/serving/experiment_plan.md#follow-ups).
 
 | Stage | Problem today | Change |
 |---|---|---|
@@ -132,7 +132,7 @@ For pre-training a hybrid backbone without labels, `ProjectionHead.method: "dino
 - DINOv2 first, then one key for the Gram loss (user, 2026-12-21).
 - SimCLR and Barlow Twins removed: they collapse too easily (user, 2026-12-22).
 
-**Left to do**: the next launches, in the [self-supervised experiment plan](architecture_benchmarking/self_supervised_experiment_plan.md#stages), then two class tokens to compare with the pooled image token ([To Test Later](architecture_benchmarking/self_supervised_experiment_plan.md#to-test-later)). The Gram loss was never tried on a long run.
+**Left to do**: the next launches, in the [self-supervised experiment plan](architecture_benchmarking/self_supervised/experiment_plan.md#stages), then two class tokens to compare with the pooled image token ([To Test Later](architecture_benchmarking/self_supervised/experiment_plan.md#to-test-later)). The Gram loss was never tried on a long run.
 
 ### Comparing DINOv2 And DINOv3
 
@@ -145,7 +145,7 @@ To measure it, continue one run twice from the same iteration, with and without 
 So that the first curves of a run do not surprise you, these are the results of the short runs of 2026-12-21 and 2026-12-22, on 2,000 synthetic shapes of 64 pixels with 256 prototypes:
 - Both DINO losses start near ln(256) = 5.545, the value of a uniform prediction. They fell to 5.17 by iteration 950 with a teacher temperature warm-up of 3,000 iterations. With a warm-up of 500, they fell to 5.40, then rose back to 5.48.
 - With the prototype layer of DINOv3, without weight normalization, they stayed at ln(256) for 300 iterations. The layer of DINOv2 is kept.
-- The k-NN accuracy did not rise on so few images. It did on ImageNet-100 ([results](architecture_benchmarking/self_supervised_experiment_plan.md#results)).
+- The k-NN accuracy did not rise on so few images. It did on ImageNet-100 ([results](architecture_benchmarking/self_supervised/experiment_plan.md#results)).
 
 ### Left Out Of The DINO Method
 
@@ -175,7 +175,7 @@ The smaller differences with the official code are these:
 
 If you are looking for a method without a teacher, or for a backbone of convolution blocks only, `ProjectionHead.method: "lejepa"` trains it with LeJEPA ([2511.08544](https://arxiv.org/abs/2511.08544)). It is implemented: the method and its keys are in [Self-Supervised Learning](reference/tasks_reference.md#self-supervised-learning-ssl).
 
-**First result** (2026-12-27): on ImageNet-100, the linear probe gives 43.18 % for LeJEPA and 30.28 % for DINO, with one launch of each ([results](architecture_benchmarking/self_supervised_experiment_plan.md#results)).
+**First result** (2026-12-27): on ImageNet-100, the linear probe gives 43.18 % for LeJEPA and 30.28 % for DINO, with one launch of each ([results](architecture_benchmarking/self_supervised/experiment_plan.md#results)).
 
 **Decisions**
 - LeJEPA before the other JEPA methods: its loss penalizes the collapse directly, and it needs no attention block.
@@ -186,7 +186,7 @@ If you are looking for a method without a teacher, or for a backbone of convolut
 - The pooled final map is the image vector.
 - No averaged weights for the centre of the views.
 
-**Left to do**: the second launches, the settings of each method, the long runs and the transfer, all in the [self-supervised experiment plan](architecture_benchmarking/self_supervised_experiment_plan.md#stages). Then JEM.
+**Left to do**: the second launches, the settings of each method, the long runs and the transfer, all in the [self-supervised experiment plan](architecture_benchmarking/self_supervised/experiment_plan.md#stages). Then JEM.
 
 ### JEM As A Second Step
 
@@ -215,7 +215,7 @@ Say LeJEPA keeps its lead on whole images: it still has no loss on the patches, 
 
 **Start small**: the first version can leave out the masks (82.3 % and 45.3 mIoU without them, against 82.8 % and 48.1), the targets from several layers (81.7 % and 48.3) and the structural term. With masks, the hidden pixels pass through the convolution blocks before the mask token replaces them, as with DINO today; CNN-JEPA masks every convolution again after it runs (`models/sparse_encoder.py:20-36`).
 
-**Risks**, to check on ImageNet-100 with the protocol of the [self-supervised experiment plan](architecture_benchmarking/self_supervised_experiment_plan.md). The second and the third are our reading, not statements of the paper:
+**Risks**, to check on ImageNet-100 with the protocol of the [self-supervised experiment plan](architecture_benchmarking/self_supervised/experiment_plan.md). The second and the third are our reading, not statements of the paper:
 - **Size**: the smallest published model has 303 million parameters, the backbone of the comparison 8.83 million.
 - **Batch**: the paper trains with 2,048 images per batch and more, against 256 here. The term against the global collapse is measured over the batch at each patch position, and 256 sharp predictions cannot fill 4,096 categories. Fewer categories may be needed.
 - **Backbone**: only transformers with patches of 16 pixels are published. Here the convolution blocks let a position see beyond its own cell, so two shared patches do not see exactly the same pixels.

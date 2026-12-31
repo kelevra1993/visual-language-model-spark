@@ -4,7 +4,7 @@
 - **Dataset:** synthetic hard shapes for instance segmentation (`create_synthetic_dataset(task="instance_segmentation", hard_objects=True)`, generated on 2026-11-04 with the settings of the detection dataset), `/home/robert_kelevra/Data/instance_segmentation_data/synthetic_hard_shapes`: 512,000 train / 50,000 validation / 10,000 test images of 1024 pixels, 5 to 12 of the 35 shape classes per image (8.5 on average), the boxes being those of the visible part of every shape, 11.8 % of the visible parts in several pieces. The masks are compressed COCO RLE strings (a train `labels.json` of 3.8 GB, 10.9 GB at the peak of its loading). The test split was generated with 50,000 images and cut on 2026-11-13 to its first 10,000 (84,922 objects), the 40,000 others deleted, so that the dataset keeps one train, one validation and one test split (the user: "I just want one 10k dataset and that's it")
 - **Launch folders:** `hyperparameter_experiments/instance_segmentation/run_<n>` at the repository root, set as `ExperimentConfiguration.experiment_folder` before every launch
 
-Suppose you hold a value of these tables against a figure: the scales differ. The tables and text of this plan, like `instance_segmentation_results.csv` from which the figures are drawn, give the mask mAP@[0.5:0.95] between 0 and 1, while the verdicts of `experiment_comparisons.yaml` and the figures of `figures/instance_segmentation/` write it as a percentage with two decimals (0.7884 as 78.84 %) and the gap between two settings in points (-0.0122 as -1.22 points).
+Suppose you hold a value of these tables against a figure: the scales differ. The tables and text of this plan, like `results.csv` from which the figures are drawn, give the mask mAP@[0.5:0.95] between 0 and 1, while the verdicts of `experiment_comparisons.yaml` and the figures of `figures/instance_segmentation/` write it as a percentage with two decimals (0.7884 as 78.84 %) and the gap between two settings in points (-0.0122 as -1.22 points).
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -28,7 +28,7 @@ Suppose you hold a value of these tables against a figure: the scales differ. Th
 
 ## Strategy
 
-So that the stages can be read like those of the detection benchmark (`object_detection_experiment_plan.md`), the method is the same, the user's choice of 2026-11-12 ("we will proceed in the same manner but the defaults will be our best one for the object detection"):
+So that the stages can be read like those of the detection benchmark (`../object_detection/experiment_plan.md`), the method is the same, the user's choice of 2026-11-12 ("we will proceed in the same manner but the defaults will be our best one for the object detection"):
 
 - one parameter changes at a time, and the best value of a stage is kept for all the following stages;
 - every value is trained twice, A and B, two launches side by side sharing the GPU through the MPS daemon, without random seed;
@@ -93,7 +93,7 @@ The benchmark ended on 2026-11-27 with stage 5, stage 8 being dropped: `run-1.ya
 
 ## The Stages
 
-For a stage to be read without the git-ignored run folders, the copy of the driver gathers the test mask mAP of every launch at every evaluation, trained and averaged weights, in `hyperparameter_experiments/instance_segmentation/results.csv` (`refresh_results`, one column per swept setting, from stage 3 on also the convolutions of the mask heads and the four settings of their finer inputs, lists that `collect_experiment_results.py` groups by their values). A copy is kept next to this plan and committed after every stage, `instance_segmentation_results.csv`, from which `scripts/evaluation/plot_experiment_comparisons.py` draws the figure of every stage of `experiment_comparisons.yaml` (`figures/instance_segmentation/`): the launches and pair means of the trained and averaged weights, and the gap of every value to the reference below.
+For a stage to be read without the git-ignored run folders, the copy of the driver gathers the test mask mAP of every launch at every evaluation, trained and averaged weights, in `hyperparameter_experiments/instance_segmentation/results.csv` (`refresh_results`, one column per swept setting, from stage 3 on also the convolutions of the mask heads and the four settings of their finer inputs, lists that `collect_experiment_results.py` groups by their values). A copy is kept next to this plan and committed after every stage, `results.csv`, from which `scripts/evaluation/plot_experiment_comparisons.py` draws the figure of every stage of `experiment_comparisons.yaml` (`figures/instance_segmentation/`): the launches and pair means of the trained and averaged weights, and the gap of every value to the reference below.
 
 ### Stage 0: Reference And Preflight
 
@@ -113,11 +113,11 @@ Once both launches had ended, on 2026-11-14 at 01:12 (14 hours 56 minutes after 
 
 The two launches agree within 0.0005, and the mask mAP is still rising at 15,000 (+0.0045 since 14,000). Next to the score, the pair reads a mask mAP@0.5 of 0.9559, @0.75 of 0.9027 and @0.95 of 0.1500, and 0.7166, 0.8263 and 0.8070 for the small, medium and large objects: the large objects, whose 28 x 28 masks are stretched over up to 800 pixels, score below the medium ones, which stage 2 addresses. The anchor recall of the training objects is that of the detection dataset (0.8140 against 0.8141 over all levels, 0.4458 against 0.4459 for the small objects), so the boxes of the visible parts need no other anchors. Each launch held about 18 GB of GPU memory (18,067 MiB for run_2 during its last evaluation), and its training loader worker copied the parsed training manifest (9.55 GB of private memory at iteration 9000); the packed manifests, the single parse of every `labels.json` and the validation loader left out at a `validation_iteration_ratio` of 0, merged during the pair, remove that copy from the next stages.
 
-![Instance segmentation, stage 0: Reference](figures/instance_segmentation/stage_0_reference.png)
+![Instance segmentation, stage 0: Reference](figures/stage_0_reference.png)
 
 #### Box Detection On The Same Images
 
-Suppose one wishes to know whether learning the masks costs the boxes anything: on 2026-11-14 the user asked for the detection reference to be evaluated on the test images of this benchmark ("running our best object detector on the 10 000 images, we know their boxes, that will be a fair comparison"). `hyperparameter_experiments/instance_segmentation/cross_evaluation/run_cross_evaluations.py` evaluates the 15,000 checkpoints of run_21 and run_22 (detection stage 7, 0.8183 on the detection test split) on the 10,000 test images as `scripts/evaluation/evaluate_checkpoint.py` does with its `test_data_folder`, writing to `<run>/Checkpoint_Evaluation_instance_segmentation_test/`. The two datasets do not label a covered shape alike, the detection with the box of the whole shape clipped to the image, this dataset with the box of its visible part (`keep_visible_objects` of `create_synthetic_dataset.py`), and 35 % of the 84,922 test objects have a box meeting the box of a later shape or the image border, where the two boxes may differ. `select_box_identical_images.py` therefore keeps the 418 test images (2,590 objects) whose every shape keeps its whole box (no later box within one pixel, no image border), on which the four launches were also evaluated (`<run>/Checkpoint_Evaluation_box_identical_test/`). The values are the box mAP@[0.5:0.95] of the averaged weights at 15,000 unless named, gathered with those of the trained weights by `compare_box_detection.py` in `instance_segmentation_box_detection_comparison.csv` next to this plan:
+Suppose one wishes to know whether learning the masks costs the boxes anything: on 2026-11-14 the user asked for the detection reference to be evaluated on the test images of this benchmark ("running our best object detector on the 10 000 images, we know their boxes, that will be a fair comparison"). `hyperparameter_experiments/instance_segmentation/cross_evaluation/run_cross_evaluations.py` evaluates the 15,000 checkpoints of run_21 and run_22 (detection stage 7, 0.8183 on the detection test split) on the 10,000 test images as `scripts/evaluation/evaluate_checkpoint.py` does with its `test_data_folder`, writing to `<run>/Checkpoint_Evaluation_instance_segmentation_test/`. The two datasets do not label a covered shape alike, the detection with the box of the whole shape clipped to the image, this dataset with the box of its visible part (`keep_visible_objects` of `create_synthetic_dataset.py`), and 35 % of the 84,922 test objects have a box meeting the box of a later shape or the image border, where the two boxes may differ. `select_box_identical_images.py` therefore keeps the 418 test images (2,590 objects) whose every shape keeps its whole box (no later box within one pixel, no image border), on which the four launches were also evaluated (`<run>/Checkpoint_Evaluation_box_identical_test/`). The values are the box mAP@[0.5:0.95] of the averaged weights at 15,000 unless named, gathered with those of the trained weights by `compare_box_detection.py` in `box_detection_comparison.csv` next to this plan:
 
 | Test images | Detection (run_21, run_22) | Instance segmentation (run_1, run_2) | Gap |
 |---|---|---|---|
@@ -138,7 +138,7 @@ Since `MaskHead.inference.mask_threshold` and the final NMS act in evaluation on
 - `mask_threshold` 0.4 and 0.6 against 0.5, the probability from which a pixel of a pasted mask belongs to its object;
 - the greedy NMS against DIoU-NMS 0.6, which the detection benchmark kept on boxes (+0.0034 on its occlusion split) but never measured on masks.
 
-After the pair had ended, `hyperparameter_experiments/instance_segmentation/run_stage_0b_evaluations.py` evaluated both launches side by side on 2026-11-14 from 02:13 to 03:02 (16 minutes per setting and launch, trained and averaged weights), each setting in its own folder of the run (`Checkpoint_Evaluation_mask_threshold_0.4`, `Checkpoint_Evaluation_mask_threshold_0.6`, `Checkpoint_Evaluation_nms_iou`), the values gathered by `compare_stage_0b.py` in `instance_segmentation_stage_0b_results.csv` next to this plan:
+After the pair had ended, `hyperparameter_experiments/instance_segmentation/run_stage_0b_evaluations.py` evaluated both launches side by side on 2026-11-14 from 02:13 to 03:02 (16 minutes per setting and launch, trained and averaged weights), each setting in its own folder of the run (`Checkpoint_Evaluation_mask_threshold_0.4`, `Checkpoint_Evaluation_mask_threshold_0.6`, `Checkpoint_Evaluation_nms_iou`), the values gathered by `compare_stage_0b.py` in `stage_0b_results.csv` next to this plan:
 
 | Setting | Test_EMA mask mAP@[0.5:0.95] at 15,000 | Gap | Mask mAP@0.75 / @0.95 |
 |---|---|---|---|
@@ -168,7 +168,7 @@ Once both launches had ended, on 2026-11-14 at 17:26 and 17:53 (run_3 and run_4,
 
 The pool of 14 is kept: the pool of 22 loses 0.0122, beyond the launch gaps (0.0005 and 0.0047), and was behind from iteration 2000 on (-0.0178 at 6000, -0.0155 at 9000). It loses on every object size, most on the large objects (-0.0202), at every threshold, most at the strict ones (mask mAP@0.95 -0.0134), with the trained weights (-0.0177) and on the boxes (-0.0088), so the larger grid only spreads the few cells of the map of a proposal over more samples, as expected above. The pool of 18 was dropped by the user, so `run-1.yaml` is unchanged for stage 2. Each launch held about 18.9 GB of GPU memory (18,831 and 18,931 MiB, against 18,067 for the reference), and with the packed manifests parsed once, no validation loader and no pinned batches, the training loader worker stayed at 4.1 to 4.4 GB of private memory from iteration 1000 to 9000 (9.55 GB for the reference at 9000), the main process at 2.0 to 2.5 GB (5.6), the machine keeping 45 to 48 GB free with both launches training (19.4 GB for the reference at 9000).
 
-![Instance segmentation, stage 1: Mask RoIAlign pool size](figures/instance_segmentation/stage_1_mask_roialign_pool_size.png)
+![Instance segmentation, stage 1: Mask RoIAlign pool size](figures/stage_1_mask_roialign_pool_size.png)
 
 ### Stage 2: Mask Resolution
 
@@ -183,7 +183,7 @@ Once both launches had ended, on 2026-11-15 at 08:35 (run_5 and run_6, launched 
 
 The resolution of 28 is kept: the resolution of 56 loses 0.0053, beyond the launch gaps (0.0005 and 0.0020), and was behind from iteration 2000 on (-0.0064 at 5000 and 9000, -0.0053 at 13,000), with the trained weights by 0.0218 at 15,000 (a noisier gap, between +0.0123 and -0.0511 over the evaluations) and on the boxes by 0.0065 (box mAP@0.95 -0.0209). It loses most on the large objects (-0.0095), the objects the second doubling was meant to serve, and at mask mAP@0.75 and @0.95 (-0.0046 and -0.0048), the small objects alone gaining within their launch gaps (+0.0048, launch gaps 0.0131 and 0.0077). As with the pool of 22, a finer output does not help while the features stay those of a few cells of the level map, so `run-1.yaml` is unchanged for stage 3. Each launch held about 18.1 GB of GPU memory at the start of its training (18,093 and 18,029 MiB), as much as the reference, and the training loader worker 4.2 to 4.4 GB of private memory at iterations 3500 and 9000, the machine keeping 46 to 47 GB free.
 
-![Instance segmentation, stage 2: Mask resolution](figures/instance_segmentation/stage_2_mask_resolution.png)
+![Instance segmentation, stage 2: Mask resolution](figures/stage_2_mask_resolution.png)
 
 ### Stage 3: Mask Head Size
 
@@ -200,7 +200,7 @@ Since another training held the GPU, the user had the launches started one at a 
 
 The heads `[4, 64]` are kept: they gain 0.0262, seven times the larger launch gap (0.0037, the reference 0.0005), and were ahead at every evaluation, from +0.045 at 1000 to +0.026 to +0.030 from 7000 on; run_7 alone passed the final value of the reference at 11,000 (0.7958). The trained weights gain 0.0202. The gain grows with the IoU threshold (+0.0052 at mask mAP@0.5, +0.0204 at @0.75, +0.0399 at @0.95), so the larger heads draw finer borders rather than find more objects, and it is largest on the small objects (+0.0401, medium +0.0245, large +0.0175), where the second doubling of stage 2, which changed the output only, had gained within its launch gaps. The boxes lose a little: box mAP@[0.5:0.95] 0.8335 against 0.8371 (-0.0036, beyond the launch gaps of 0.0001 and 0.0019) and box mAP@0.95 0.1614 against 0.1910, the larger mask heads sending their larger gradients into the backbone and the feature pyramid that the box branch shares. From stage 3b on the mask heads of every level are `[4, 64]`, the base of the following stages. The training loader worker held 4.0 to 4.5 GB of private memory at iteration 3500, as in the reference, and the machine kept 41 to 54 GB available while both launches trained.
 
-![Instance segmentation, stage 3: Mask head size](figures/instance_segmentation/stage_3_mask_head_size.png)
+![Instance segmentation, stage 3: Mask head size](figures/stage_3_mask_head_size.png)
 
 ### Stage 3b: Finer Inputs Of The Mask Heads
 
@@ -212,7 +212,7 @@ Faced with borders that can only follow the few cells a box covers on its level 
 | B | block 4 before its pooling (stride 8, 32 channels) pooled at 14 and concatenated to the level features before the four convolutions; block 3 before its pooling (stride 4, 16 channels) pooled at 28 and concatenated after the doubling; one fusion convolution from 80 to 64 channels | `skip_blocks_at_pool_size: [4]`, `skip_blocks_at_mask_resolution: [3]`, `fusion_convolutions: [1, 64]` | `...-MR28-MSP4-MSM3-MF1x64_MC35` | run_11, run_12 |
 | Control | none, one fusion convolution from 64 to 64 channels at 28 | `fusion_convolutions: [1, 64]` | `...-MR28-MF1x64_MC35` | run_13, run_14 |
 
-![Instance segmentation, stage 3b: Mask head designs](figures/instance_segmentation/mask_head_designs.png)
+![Instance segmentation, stage 3b: Mask head designs](figures/mask_head_designs.png)
 
 `scripts/models/instance_segmentation/draw_mask_head_designs.py` draws the figure from the layers the code builds for every design (`run-1.yaml` with the settings of the design), counting their multiply-accumulates for one box with forward hooks. The predictor has 36 maps, the 35 shapes and the background.
 
@@ -258,7 +258,7 @@ Design A was trained first, run_9 and run_10 started together on 2026-11-16 at 1
 
 Design A gains 0.0719, about twenty times the larger launch gap (0.0037 for stage 3, 0.0008 for A), nearly three times the gain of stage 3 over the reference (0.0262), and was ahead at every evaluation: +0.047 at 1000, +0.085 at 5000 and 6000, then a slow narrowing to +0.072 at 15,000, while the gain of stage 3 over the reference settled at 0.026 from 10,000 on. The trained weights gain 0.0918. The masks find the same objects (mask mAP@0.5 0.9610 against 0.9611) and draw far finer borders: mask mAP@0.75 +0.0288 and mask mAP@0.95 0.3949 against 0.1899, twice stage 3 and 2.6 times the reference; the small objects gain the most (+0.1197, medium +0.0592, large +0.0455). The boxes lose again, more than with stage 3: box mAP@[0.5:0.95] 0.8212 against 0.8335 (-0.0123, launch gaps 0.0010 and 0.0001) and box mAP@0.95 0.1396 against 0.1614; the image branch gives no gradient to the backbone, so the loss comes through the features the mask path still shares with the boxes, a cause not measured. Two cautions before the design is kept: the gain may come in part from the fusion convolution at 28 that A adds, which the control (run_13, run_14) measures alone, and the flat colours and sharp edges of these shapes make the image branch read the borders more easily than on real images. Each launch kept the training loader worker at 4.2 GB of private memory at iteration 3500, as stage 3, and the machine 39 to 49 GB available while both trained. As the user asked, B and the control wait for the user.
 
-![Instance segmentation, stage 3b A: Image branch of the mask heads](figures/instance_segmentation/stage_3b_a_image_branch_of_the_mask_heads.png)
+![Instance segmentation, stage 3b A: Image branch of the mask heads](figures/stage_3b_a_image_branch_of_the_mask_heads.png)
 
 Design B was trained once the user gave the go, run_11 and run_12 started on 2026-11-17 at 20:28, 30 seconds apart (111.6 GB available before, 55.2 GB or 45 % 20 minutes after), and ended on 2026-11-18 at 12:15 and 12:06 (15 hours 47 and 15 hours 37 minutes, under the 16 hours the step predicted). Against the heads of stage 3 and design A:
 
@@ -270,7 +270,7 @@ Design B was trained once the user gave the go, run_11 and run_12 started on 202
 
 Design B ties with A: 0.0006 under it at 15,000, inside the launch gaps of both (0.0008 for A, 0.0007 for B), and 0.0004 under it on the mean of the last four evaluations (0.8814 against 0.8818). It was ahead of stage 3 at every evaluation (+0.047 at 1000, +0.083 at 7000, +0.071 at 15,000) but started slower than A, 0.0147 under it at 4000, then closed the gap (-0.0035 at 6000, -0.0013 at 10,000, -0.0001 at 13,000). Both draw borders as fine (mask mAP@0.95 0.3937 against 0.3949) and part elsewhere: B finds a few more objects (mask mAP@0.5 +0.0046 and @0.75 +0.0032 over A) and gains more than A on the medium and large objects (+0.0730 and +0.0489 over stage 3, against +0.0592 and +0.0455), but less on the small ones (+0.0952 against +0.1197), its finest skip being at stride 4 where A crops the pixels, a cause not measured. B keeps more of the boxes: box mAP@[0.5:0.95] 0.8289 against 0.8335 for stage 3 (-0.0046, launch gaps 0.0002 and 0.0001, where A loses 0.0123) and box mAP@0.95 0.1460 against 0.1396 for A. B also costs less (70.0 M multiply-accumulates per box against 103.2 M, a training step 9.3 % over the reference against 13.4 %, 17.35 GB of peak GPU memory against 18.96 GB) and reads learned features instead of colours, which the caution above expects to carry better to photographs. The control (run_13, run_14), due since A and B both beat stage 3, still has to tell the gain of the finer inputs from the gain of the fusion convolution that both add; as the user asked, it waits for the user. Each launch kept the training loader worker at 3.5 and 4.5 GB of private memory at iteration 3500 (4.2 GB for A), and the machine 48 to 52 GB available while both trained.
 
-![Instance segmentation, stage 3b B: Backbone skips of the mask heads](figures/instance_segmentation/stage_3b_b_backbone_skips_of_the_mask_heads.png)
+![Instance segmentation, stage 3b B: Backbone skips of the mask heads](figures/stage_3b_b_backbone_skips_of_the_mask_heads.png)
 
 The control was trained once the user gave the go, after a reboot of the machine: run_13 started on 2026-11-18 at 19:43 and run_14 at 19:55 (112.5 GB available before, 58.6 GB or 48 % 20 minutes after), the cache drop before each launch waiting for a copy to an external drive. They ended on 2026-11-19 at 15:17 and 15:32 (19 hours 34 and 19 hours 37 minutes): trainings of another session shared the machine from about 22:00 to 09:00, when the pair took up to 118 minutes per 1000 iterations instead of 68 and the machine kept as little as 24 GB available (20 %). Against the heads of stage 3 and both designs:
 
@@ -285,7 +285,7 @@ The fusion convolution alone gains 0.0053, just beyond the larger launch gap (0.
 
 The user chose design A on 2026-11-19, from the tie on the decision metric (+0.0005 over B), its lead on the small objects (0.8764 against 0.8519) and its finest borders (mask mAP@0.95 0.3949 against 0.3937), against the smaller box loss and cost of B: `run-1.yaml` takes the image branch `[5, 32]` and the fusion convolutions `[1, 64]` (`MaskHead.image_branch_convolutions`, `MaskHead.fusion_convolutions`, the settings of run_9 and run_10). No next stage is started until the user asks.
 
-![Instance segmentation, stage 3b control: Fusion convolution alone](figures/instance_segmentation/stage_3b_control_fusion_convolution_alone.png)
+![Instance segmentation, stage 3b control: Fusion convolution alone](figures/stage_3b_control_fusion_convolution_alone.png)
 
 ### Stage 4: Upsampling
 
@@ -300,7 +300,7 @@ The stage was trained on design A once the user gave the go ("Run the next stage
 
 Bilinear ties with the transposed convolution: +0.0015 at 13,000, inside the launch gaps of both (0.0021 for A, 0.0022 for bilinear), and +0.0005 on the mean of the last four evaluations (0.8747 against 0.8742). It started slower, 0.0140 under A at 4000 and 0.0036 at 6000, then closed the gap (-0.0005 at 10,000, +0.0004 at 11,000, +0.0007 at 12,000). The borders are no finer (mask mAP@0.95 0.3933 against 0.3904), the small objects gain 0.0118 and the large lose 0.0045, both within what one launch moves, and the boxes are unchanged (box mAP@[0.5:0.95] 0.8137 against 0.8129). Each launch kept its training loader workers at 3.4 to 4.2 GB of private memory at iteration 3500, and the machine about 48 GB available while both trained. As the plan expects for a tie, the user kept `bilinear` on 2026-11-20, which learns no weights in the doubling: `run-1.yaml` takes `MaskHead.upsampling: "bilinear"` (the setting of run_15 and run_16). No next stage is started until the user asks.
 
-![Instance segmentation, stage 4: Upsampling](figures/instance_segmentation/stage_4_upsampling.png)
+![Instance segmentation, stage 4: Upsampling](figures/stage_4_upsampling.png)
 
 ### Stage 5: One Mask Head Shared By The Levels
 
@@ -315,7 +315,7 @@ The stage was trained once the user gave the go ("Ok run the next stage."): run_
 
 By the rule of the Strategy the shared head ties with the per-level heads: +0.0050 at 10,000 is just inside the launch gap of the reference (0.0053; 0.0015 for the shared pair), so the earlier value, per level, stays unless the user keeps the shared head. Everything else leans its way: it led at every evaluation, by up to +0.0292 at 4000, a lead shrinking to +0.0094 at 8000, +0.0069 at 9000 and +0.0050 at 10,000; the mean of the last four evaluations is 0.8606 against 0.8522 (+0.0083); the per-level pair reaches its score of 10,000 only at about 10,800 (0.8728 at 11,000), and its curve led by about 900 iterations from 7000 on; its trained weights gain 0.0109; the large objects, whose boxes come from the few proposals of blocks 5 to 7 (4.5, 5.2 and 7.7 of the 250 per test image in run_15 at 13,000, against 232.6 for block 4), gain 0.0169 while the small lose 0.0040; the boxes gain 0.0092 (0.0126 at @0.95). With one head instead of four, the mask heads hold 224,548 parameters instead of 898,192, and the mask branch of the export spends 12.9 instead of 42.7 billion multiply-accumulates per image of 100 detections (99.3 million per box in a head, 29.6 million in the image branch, which both run once), the per-level export running every head on every detection; the training costs the same (68 minutes per 1000 iterations alone for both). As the Strategy allows for a stage that needs code, the user kept the shared head on 2026-11-21 (tie on the score, ahead everywhere else, a cheaper export): `run-1.yaml` takes `MaskHead.shared: True`, the only difference from `run-17.yaml` but its header, folder and iterations, and the later stages train on one shared head.
 
-![Instance segmentation, stage 5: One mask head shared by the levels](figures/instance_segmentation/stage_5_one_mask_head_shared_by_the_levels.png)
+![Instance segmentation, stage 5: One mask head shared by the levels](figures/stage_5_one_mask_head_shared_by_the_levels.png)
 
 ### Stage 6: Mask Level Chosen By The Box Size
 

@@ -27,7 +27,7 @@ references:
   - "vision_training/models/pretrained_models.py · ensure_pretrained_models"
   - "vision_training/trainers/base_trainer.py · BaseTrainer.print_pretrained_components"
   - "tests/trainers/test_backbone_transfer_training.py"
-  - "documentation/architecture_benchmarking/experiment_plan.md"
+  - "documentation/architecture_benchmarking/classification/experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "The backbone and its modules"
@@ -431,7 +431,7 @@ scenes:
 
   - kind: image
     title: "What the benchmark measured"
-    code_reference: "documentation/architecture_benchmarking/experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/classification/experiment_plan.md"
     image: "figures:foundations/benchmark/benchmark_model_settings_axes.png"
     overlay: "figures:foundations/benchmark/benchmark_model_settings.png"
     highlights:
@@ -449,7 +449,7 @@ scenes:
 
   - kind: image
     title: "Within the noise"
-    code_reference: "documentation/architecture_benchmarking/experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/classification/experiment_plan.md"
     image: "figures:foundations/benchmark/benchmark_launch_noise_axes.png"
     overlay: "figures:foundations/benchmark/benchmark_launch_noise.png"
     highlights:

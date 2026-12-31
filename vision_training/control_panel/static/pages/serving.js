@@ -894,10 +894,9 @@ Panel.serving.renderBenchmark = async function (panel, state) {
   };
   sourceSelect.addEventListener("change", () => {
     const source = sources[Number(sourceSelect.value)];
-    if (source.folder) folderField.input.value = source.folder;
+    folderField.input.value = source.folder;
     drawForms();
-    load(source.folder ? {folder: source.folder} : {results_file: source.results_file,
-      metrics_file: source.metrics_file});
+    load({folder: source.folder});
   });
   panel.append(Panel.card("Serving benchmark", [
     Panel.element("p", {class: "muted"}, ["Results of scripts/deployment/benchmark_serving_formats.py (results.csv) " +

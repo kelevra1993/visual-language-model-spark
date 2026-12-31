@@ -1,6 +1,6 @@
 """
 When run, draws the mask head designs compared by stages 3 and 3b of the instance segmentation benchmark
-(documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md) into one figure of the plan, so that
+(documentation/architecture_benchmarking/instance_segmentation/experiment_plan.md) into one figure of the plan, so that
 the convolutions before the mask and the paths of the finer inputs are seen before the pairs are trained: the mask
 heads of stages 0 to 2 (three convolutions of 32 channels), those of stage 3 (four of 64), and the three arms of stage
 3b on the heads of stage 3, design A (an image branch on the box crop of the input image), design B (U-Net skips from
@@ -11,7 +11,7 @@ shortcuts from the built mask heads, and its multiply-accumulates per box are co
 on one box, so that the figure follows the code.
 Usage: uv run python -m scripts.models.instance_segmentation.draw_mask_head_designs
 --configuration_path=vision_training/configurations/instance_segmentation/run-1.yaml
---output_path=documentation/architecture_benchmarking/figures/instance_segmentation/mask_head_designs.png
+--output_path=documentation/architecture_benchmarking/instance_segmentation/figures/mask_head_designs.png
 """
 
 import argparse

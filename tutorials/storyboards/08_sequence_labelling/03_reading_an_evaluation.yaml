@@ -3,7 +3,7 @@
 # by file (Results.txt and its Per Class Recall table, a sample image, predictions.csv with the macro ROC AUC computed
 # from it by the figure script, the report no longer writing one, class_thresholds.json); every
 # metric against its value for a model predicting no_change on every frame (a degenerate solution); the run against
-# the benchmark launches trained from scratch (documentation/architecture_benchmarking/sequence_labelling_results.csv);
+# the benchmark launches trained from scratch (documentation/architecture_benchmarking/sequence_labelling/results.csv);
 # the segment metrics on the example of documentation/reference/tasks_reference.md and on the run; the settings the
 # experiment plan kept, shown in configuration_example.yaml; the pitfalls and the export with its TensorRT engine
 # check. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner);
@@ -24,8 +24,8 @@ references:
   - "vision_training/evaluation/classification/score_curves.py · compute_class_score_curves"
   - "vision_training/evaluation/classification/threshold_finder.py · find_class_thresholds"
   - "vision_training/evaluation/sequence/sequence_metrics.py · compute_sequence_exact_matches"
-  - "documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md"
-  - "documentation/architecture_benchmarking/sequence_labelling_results.csv"
+  - "documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md"
+  - "documentation/architecture_benchmarking/sequence_labelling/results.csv"
   - "vision_training/deployment/input_contract.py · build_input_contract"
   - "vision_training/deployment/export_size_estimates.py · print_export_size_summary"
   - "vision_training/deployment/export_model.py · check_tensorrt_export"
@@ -180,7 +180,7 @@ scenes:
 
   - kind: image
     title: "The run against the benchmark"
-    code_reference: "documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md"
     image: "figures:sequence_labelling/evaluation/benchmark_curves.png"
     highlights:
       - {box: "{{sequence_labelling.plan.panel_box}}", sentences: [3]}
@@ -247,7 +247,7 @@ scenes:
   # the settings it kept, so the scene reads no run folder and the narration quotes no score
   - kind: yaml
     title: "What the experiment plan kept"
-    code_reference: "documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md"
     source:
       file: vision_training/configurations/sequence_labelling/configuration_example.yaml
       keys: [ExperimentConfiguration.learning_rate, Backbone.pretrained.experiment_folder, TemporalModel.type,

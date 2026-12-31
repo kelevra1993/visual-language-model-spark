@@ -168,9 +168,9 @@ def test_plot_registry_draws_both_weights_when_every_launch_has_them(tmp_path: P
     write_registry(registry_path=tmp_path / "experiment_comparisons.yaml", comparisons=[TWO_SETTING_COMPARISON])
 
     figure_paths = plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml",
-                                 output_folder=tmp_path / "figures")
+                                 output_folder=tmp_path)
 
-    assert figure_paths == [tmp_path / "figures" / "classification" / "stage_2_learning_rate.png"]
+    assert figure_paths == [tmp_path / "classification" / "figures" / "stage_2_learning_rate.png"]
     with Image.open(fp=figure_paths[0]) as figure_image:
         two_column_width = figure_image.width
 
@@ -178,7 +178,7 @@ def test_plot_registry_draws_both_weights_when_every_launch_has_them(tmp_path: P
     rows_without_one_average = [row for row in TWO_SETTING_ROWS
                                 if not (row["launch"] == "run_4" and row["evaluated_weights"] == "ema")]
     write_results_file(results_path=tmp_path / "results.csv", rows=rows_without_one_average, columns=RESULTS_COLUMNS)
-    plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path / "figures")
+    plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path)
     with Image.open(fp=figure_paths[0]) as figure_image:
         assert figure_image.width == pytest.approx(two_column_width / 2, abs=2)
 
@@ -196,7 +196,7 @@ def test_plot_registry_refuses_a_stage_without_one_reference(tmp_path: Path) -> 
     write_registry(registry_path=tmp_path / "experiment_comparisons.yaml", comparisons=[comparison_without_reference])
 
     with pytest.raises(ValueError, match="one reference"):
-        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path / "figures")
+        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path)
 
 
 def test_plot_registry_refuses_a_filter_matching_no_stage(tmp_path: Path) -> None:
@@ -209,7 +209,7 @@ def test_plot_registry_refuses_a_filter_matching_no_stage(tmp_path: Path) -> Non
     write_registry(registry_path=tmp_path / "experiment_comparisons.yaml", comparisons=[TWO_SETTING_COMPARISON])
 
     with pytest.raises(ValueError, match="No comparison"):
-        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path / "figures",
+        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path,
                       stage="9")
 
 
@@ -253,7 +253,7 @@ def test_plot_registry_draws_a_setting_of_more_launches_than_line_styles(tmp_pat
     write_registry(registry_path=tmp_path / "experiment_comparisons.yaml", comparisons=[comparison])
 
     figure_paths = plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml",
-                                 output_folder=tmp_path / "figures")
+                                 output_folder=tmp_path)
 
     assert figure_paths[0].is_file()
 
@@ -317,7 +317,7 @@ def test_every_compared_metric_is_drawn_as_a_percentage(tmp_path: Path, experime
     # Labels of the column of the averaged weights and of its gap panel, read from the axes the figure was drawn on
     with patch(target="scripts.evaluation.plot_experiment_comparisons.draw_weights_column",
                wraps=draw_weights_column) as column_mock:
-        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path / "figures")
+        plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml", output_folder=tmp_path)
     curve_axis, gap_axis = column_mock.call_args.kwargs["curve_axis"], column_mock.call_args.kwargs["gap_axis"]
     assert [annotation.get_text() for annotation in curve_axis.texts] == ["1e-3 40.00 %", "2e-3 60.00 %"]
     assert [annotation.get_text() for annotation in gap_axis.texts] == ["+20.00 points"]
@@ -361,9 +361,9 @@ def test_plot_registry_draws_an_instance_segmentation_reference_of_one_setting(t
         "kept": "pool 14", "verdict": "Reference pair.", "notes": ""}])
 
     figure_paths = plot_registry(registry_path=tmp_path / "experiment_comparisons.yaml",
-                                 output_folder=tmp_path / "figures")
+                                 output_folder=tmp_path)
 
-    assert figure_paths == [tmp_path / "figures" / "instance_segmentation" / "stage_0_reference.png"]
+    assert figure_paths == [tmp_path / "instance_segmentation" / "figures" / "stage_0_reference.png"]
     assert figure_paths[0].is_file()
 
 
@@ -393,7 +393,7 @@ def test_comparison_arguments_default_to_every_stage_of_the_repository() -> None
                                       "experiment": None, "stage": None}
     assert set(vars(parsed_arguments)) == set(inspect.signature(plot_registry).parameters)
     assert DEFAULT_REGISTRY_PATH == BENCHMARKING_FOLDER / "experiment_comparisons.yaml"
-    assert DEFAULT_OUTPUT_FOLDER == BENCHMARKING_FOLDER / "figures"
+    assert DEFAULT_OUTPUT_FOLDER == BENCHMARKING_FOLDER
     assert DEFAULT_REGISTRY_PATH.is_file()
 
 
@@ -445,8 +445,8 @@ def test_comparison_script_draws_the_stage_of_its_arguments(tmp_path: Path, monk
     # The script run as a module would run it, with every argument given
     monkeypatch.setattr(target=sys, name="argv", value=[
         plot_experiment_comparisons.__file__, "--registry_path", str(tmp_path / "experiment_comparisons.yaml"),
-        "--output_folder", str(tmp_path / "figures"), "--experiment", "classification", "--stage", "3"])
+        "--output_folder", str(tmp_path), "--experiment", "classification", "--stage", "3"])
     runpy.run_path(path_name=plot_experiment_comparisons.__file__, run_name="__main__")
 
-    assert sorted(tmp_path.joinpath("figures").rglob("*.png")) == [
-        tmp_path / "figures" / "classification" / "stage_3_repeat.png"]
+    assert sorted(tmp_path.rglob("*.png")) == [
+        tmp_path / "classification" / "figures" / "stage_3_repeat.png"]

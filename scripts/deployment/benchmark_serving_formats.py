@@ -1,6 +1,6 @@
 """
 Benchmarks the serving formats and precisions of exported models (documentation/architecture_benchmarking/
-serving_benchmark_plan.md): it exports trained runs into one Triton model repository per precision setting with
+serving/experiment_plan.md): it exports trained runs into one Triton model repository per precision setting with
 vision_training/deployment/export_model.py (the FP32 TorchScript model with ONNX Runtime CUDA, the FP16 TorchScript
 model alone in the torchscript_fp16 setting), times the inference model in the process (eager, TorchScript FP32 and
 FP16), then serves every exported model alone in a Triton container and times it under several server settings, batch

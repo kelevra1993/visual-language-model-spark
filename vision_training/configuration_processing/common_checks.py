@@ -108,7 +108,7 @@ REMOVED_SETTINGS = {
                                                   f"vision_training/models/backbones/backbone.py)", []),
     "Backbone.modules.convnext": ("the ConvNeXt blocks were removed, far behind the residual convolution blocks when "
                                   "trained from scratch (stage 15 of documentation/architecture_benchmarking/"
-                                  "experiment_plan.md)", []),
+                                  "classification/experiment_plan.md)", []),
     "Backbone.modules.drop_path_rate": ("the stochastic depth only acted on the ConvNeXt blocks, removed with them",
                                         []),
     **{key_path: (f"the batch normalization of the {component_name} follows its batch statistics with a momentum of "

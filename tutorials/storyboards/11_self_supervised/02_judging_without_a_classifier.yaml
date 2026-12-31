@@ -24,7 +24,7 @@ references:
   - "vision_training/models/model_transfer.py · load_pretrained_component"
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
   - "documentation/task workflows/self_supervised_workflow.md"
-  - "documentation/architecture_benchmarking/self_supervised_experiment_plan.md"
+  - "documentation/architecture_benchmarking/self_supervised/experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Judging without a classifier"

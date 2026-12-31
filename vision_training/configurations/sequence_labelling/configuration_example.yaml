@@ -299,7 +299,7 @@ TemporalModel:
   # convolution).
   hidden_size: 256
   # Stacked layers (GRU, LSTM, transformer, temporal convolution); 2 kept by the sequence labelling benchmark with a
-  # pretrained backbone, 1 from scratch (documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md).
+  # pretrained backbone, 1 from scratch (documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md).
   number_layers: 2
   # Attention heads per transformer layer.
   number_heads: 8

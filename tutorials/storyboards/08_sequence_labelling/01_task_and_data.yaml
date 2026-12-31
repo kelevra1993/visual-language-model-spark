@@ -170,7 +170,7 @@ scenes:
     title: "Generate, train, evaluate"
     code_reference: "scripts/data/create_sequence_split_subset.py · create_sequence_split_subset"
     # The evaluation time of the full test split, measured once by the experiment plan
-    # (documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md), which no file records as a value
+    # (documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md), which no file records as a value
     literal_numbers: ["26", "256"]
     lines:
       - {role: comment, text: "# Data: folder under DATA_ROOT, {{sequence_labelling.generator.train_sequences:,}} / {{sequence_labelling.generator.validation_sequences:,}} / {{sequence_labelling.generator.test_sequences:,}} sequences (--split_sizes, --seed)"}

@@ -1,13 +1,12 @@
 # Export and deployment, chapter 3: the serving benchmark and what it decided: the rows, models and loads of
-# documentation/architecture_benchmarking/serving_benchmark_plan.md and its drivers, the latency and throughput of every
+# documentation/architecture_benchmarking/serving/experiment_plan.md and its drivers, the latency and throughput of every
 # row, the test metric of every served format against the eager model, the float16 overflow of the group offsets of the
 # exported NMS of the detector and its fix (suppress_stacked_groups, DIoU-NMS on boxes in fractions of the image), the
 # server settings (dynamic batching and instances), the batches of the eager detector, and the measurement pitfalls.
 # Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left corner); the
 # figures and facts named deployment.* are made by tutorials/figures/deployment/serving_benchmark.py from the committed
-# copies of the results (serving_benchmark_results.csv, serving_benchmark_test_metrics.csv), the plan, and the
-# committed copies of the outputs of the detector exported again (serving_benchmark_nms_fix_test_metrics.csv and the
-# perf_analyzer reports of serving_benchmark_nms_fix_loads/).
+# copies of the results (results.csv and test_metrics.csv of the serving folder), the plan, and the test metrics and
+# loads of the detector exported again (nms_fix_results.csv).
 series: deployment
 series_title: "Export And Deployment"
 chapter: 3
@@ -26,8 +25,8 @@ references:
   - "vision_training/models/detection/postprocessing.py · suppress_stacked_groups"
   - "vision_training/models/detection/postprocessing.py · suppress_every_pair_by_distance"
   - "vision_training/deployment/export_parity.py · run_test_split_parity"
-  - "documentation/architecture_benchmarking/serving_benchmark_results.csv"
-  - "documentation/architecture_benchmarking/serving_benchmark_test_metrics.csv"
+  - "documentation/architecture_benchmarking/serving/results.csv"
+  - "documentation/architecture_benchmarking/serving/test_metrics.csv"
   - "README.md"
 scenes:
   - kind: title_card
@@ -43,7 +42,7 @@ scenes:
   - kind: html
     page: diagram
     title: "Rows, models and loads"
-    code_reference: "documentation/architecture_benchmarking/serving_benchmark_plan.md"
+    code_reference: "documentation/architecture_benchmarking/serving/experiment_plan.md"
     elements:
       - {type: box, box: [20, 20, 570, 250], text: "CLS · shapes classifier\n{{deployment.models.CLS.image_size}} pixels, {{deployment.models.CLS.class_count}} classes\na plain classifier\n{{deployment.metric.CLS.evaluated}}", font: diagram_small, outline: blue, highlight: [0]}
       - {type: box, box: [605, 20, 1155, 250], text: "DET · detection benchmark\n{{deployment.models.DET.image_size}} pixels, {{deployment.models.DET.class_count}} classes\nNMS inside the model\n{{deployment.metric.DET.evaluated}}", font: diagram_small, outline: blue, highlight: [0]}
@@ -79,7 +78,7 @@ scenes:
 
   - kind: image
     title: "Latency and throughput"
-    code_reference: "documentation/architecture_benchmarking/serving_benchmark_results.csv"
+    code_reference: "documentation/architecture_benchmarking/serving/results.csv"
     image: "figures:deployment/benchmark/serving_speed.png"
     views:
       - {box: "{{deployment.figures.speed.p50_view}}", from_sentence: 0}
@@ -231,7 +230,7 @@ scenes:
       - {text: "Dynamic batching as exported: off in the fastest setting of every model", sentences: [3]}
       - {text: "Shared memory over gRPC for large images", sentences: [4]}
       - {text: "Eager and TorchScript DET: batches grow with the square of the batch size", sentences: [5]}
-      - {text: "Plan and results: documentation/architecture_benchmarking/serving_benchmark_*", monospace: true, sentences: [6]}
+      - {text: "Plan and results: documentation/architecture_benchmarking/serving/", monospace: true, sentences: [6]}
     narration:
       - "To recap: TensorRT FP16 is the fastest row of every model, and the classifier and the sequence labeller keep their test accuracy, within {{deployment.metric.CLS.tensorrt_fp16_gap:points}} and {{deployment.metric.M2M.tensorrt_fp16_gap:points}}."
       - "The detector read {{deployment.metric.DET.tensorrt_fp16_gap:points}} of mAP in FP16: in batches, the group offsets of its exported NMS passed the largest FP16 value, so the duplicates of the later images survived."

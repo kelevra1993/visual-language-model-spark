@@ -1,14 +1,14 @@
 # Comparisons of the hyperparameter experiments, one entry per stage of the experiment plans next to this file, read by
-# scripts/evaluation/plot_experiment_comparisons.py to draw the figures of figures/<experiment>/.
+# scripts/evaluation/plot_experiment_comparisons.py to draw the figures of <experiment>/figures/.
 # Each entry gives the results file of the stage, the iteration and weights the plan compares, the settings compared
 # (arms, their launches as written in the results file, the reference being the setting kept so far) and the verdict.
 # An arm trained without a moving average sets trained_as_averaged, its trained weights then standing in the column
 # of the averaged weights; plan_lines run from the heading of the stage to the last line of its section.
-# After every new stage, add its entry here, copy its results file next to the plans and draw its figure again.
+# After every new stage, add its entry here, copy its results file next to its plan and draw its figure again.
 comparisons:
-  # Classification: experiment_plan.md and results.csv, accuracy_<iteration> columns.
+  # Classification: classification/experiment_plan.md and classification/results.csv, accuracy_<iteration> columns.
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "1"
     title: Learning Rate
     plan_lines: "41-65"
@@ -25,7 +25,7 @@ comparisons:
     notes: "Rows of run_1 to run_32 have an empty evaluated_weights (trained weights, recorded before the column existed). The launch numbers do not follow the plan order: 5e-4 is run_9 and run_10, 1e-3 run_5 and run_6, 2e-3 run_7 and run_8 (learning_rate column checked)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "2"
     title: Fully Connected Normalization
     plan_lines: "67-87"
@@ -40,7 +40,7 @@ comparisons:
     notes: "Reference none is run_3 and run_4 of stage 1. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "3"
     title: Backbone Batch Normalization Momentum
     plan_lines: "89-105"
@@ -54,7 +54,7 @@ comparisons:
     notes: "Only backbone_batch_normalization_momentum changes (head_batch_normalization_momentum stays 0.1). Reference is run_13 and run_14 of stage 2. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "4"
     title: Feature Map Normalization
     plan_lines: "107-124"
@@ -68,7 +68,7 @@ comparisons:
     notes: "run_17 and run_18 stop at iteration 500: finished False, accuracy_750 to accuracy_2000 and accuracy_last_4_mean empty; the reference pair has every evaluation to 2000. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "5"
     title: Global Pooling
     plan_lines: "126-143"
@@ -82,7 +82,7 @@ comparisons:
     notes: "Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "6"
     title: Residual Connections
     plan_lines: "145-161"
@@ -96,7 +96,7 @@ comparisons:
     notes: "Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "7"
     title: Squeeze And Excitation
     plan_lines: "163-179"
@@ -110,7 +110,7 @@ comparisons:
     notes: "Rows have an empty evaluated_weights (trained weights). The repeat stage (lines 239-263) later finds the two settings level over six launches each."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "8"
     title: Data Type
     plan_lines: "181-197"
@@ -124,7 +124,7 @@ comparisons:
     notes: "The CSV tells the arms apart by mixed_precision, dtype being float32 for both. float64 was removed from the stage (run_27 measured over 10 iterations only): results.csv has no run_27 or run_28 row. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "9"
     title: Class Weighting
     plan_lines: "199-216"
@@ -138,7 +138,7 @@ comparisons:
     notes: "The bullet of line 214 gives 0.8815 for the mean of none, its table row (line 210) 0.8814, results.csv 0.881417. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "10"
     title: Dropout
     plan_lines: "218-237"
@@ -152,7 +152,7 @@ comparisons:
     notes: "Rows have an empty evaluated_weights (trained weights). Line 237 closes the ten stages with the settings they kept."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "repeat"
     title: Squeeze And Excitation
     plan_lines: "239-263"
@@ -166,7 +166,7 @@ comparisons:
     notes: "The plan gives no verdict for this stage; kept is False because the next stages stay copies of run-23.yaml and run-24.yaml (line 267). Each arm holds the two launches of stage 7 (False) or stage 2 (True) and their four repeats. Rows have an empty evaluated_weights (trained weights)."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "11"
     title: Pre-Activation Residual Shortcuts
     plan_lines: "269-283"
@@ -180,7 +180,7 @@ comparisons:
     notes: "run_23 and run_24 rows have an empty evaluated_weights and an empty residual_nets_v2 (setting added later, False by the plan); run_33 and run_34 rows are trained (no moving average). The plan table also gives the mean of the 6 repeat launches (run_23, run_23b, run_23c, run_24, run_24b, run_24c) as a second reference row. The reference is set in the New Settings Stages introduction (line 267), whose launches shared the GPU with an ImageNet training."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "12"
     title: Weight Initialisation
     plan_lines: "285-298"
@@ -194,7 +194,7 @@ comparisons:
     notes: "results.csv has no weight_initialization column (the setting was removed from the code with run-35.yaml and run-36.yaml): run_35 and run_36 carry the setting columns of the reference and are told apart by launch name only. run_23 and run_24 rows have an empty evaluated_weights, run_35 and run_36 rows are trained."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "13"
     title: Moving Average Of The Weights
     plan_lines: "300-318"
@@ -208,7 +208,7 @@ comparisons:
     notes: "The weights differ by arm: run_23 and run_24 have no ema row (moving average off, evaluated_weights empty), so the reference is their trained weights, while run_37 and run_38 are read from their ema rows. The plan also shows the trained weights of run_37 and run_38 (trained (EMA on), mean 89.24 %), held in their trained rows. Plan typo at line 314: the EMA row of run_37 names its launch 'run_37, source'; its values are those of the run_37 ema row."
 
   - experiment: classification
-    results_file: results.csv
+    results_file: classification/results.csv
     stage: "14"
     title: Adding Classes
     plan_lines: "324-375"
@@ -222,9 +222,9 @@ comparisons:
     verdict: "run_37 head with random new classes kept: on the 20 classes it matches the random head (mean 97.90 % against 98.07 % with the averaged weights, 95.28 % against 94.35 % with the trained ones) and beats the source initialisation at every evaluation (89.02 % averaged, 86.17 % trained), whose 11 new classes start far slower (38.90 % against 83.75 % at iteration 250, averaged weights)."
     notes: "Accuracy over 20 classes (synthetic_shapes_20 in train_data_folder), not comparable with the earlier stages. The plan compares both weights; the trained rows are in results.csv as well. The CSV tells the arms apart by pretrained_classification_head (empty for random) and new_class_initialisation (source, random; a setting removed since). The tables of the 9 classes of run_37 and of the 11 new classes come from the class_metrics.csv of every evaluation and cannot be drawn from results.csv."
 
-  # Sequence labelling: sequence_labelling_experiment_plan.md and sequence_labelling_results.csv, macro_f1_<iteration> columns.
+  # Sequence labelling: sequence_labelling/experiment_plan.md and sequence_labelling/results.csv, macro_f1_<iteration> columns.
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "1"
     title: Learning Rate
     plan_lines: "71-92"
@@ -240,7 +240,7 @@ comparisons:
     notes: "Stages 1 to 3 score the mean over all evaluations of the averaged weights (Strategy, line 13)."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "2"
     title: Class Weighting
     plan_lines: "94-110"
@@ -254,7 +254,7 @@ comparisons:
     notes: "run_9 and run_10 train the stage 1 settings again for 6000 iterations (run_1 and run_2 trained 2000 only, line 9); they share every setting column with run_1 and run_2, which results.csv groups under one mean row, so they are told apart by launch name only."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "3"
     title: Direction
     plan_lines: "112-128"
@@ -268,7 +268,7 @@ comparisons:
     notes: "The plan table labels the reference 'uni'. The CSV tells the arms apart by bidirectional and causal (False and True for unidirectional, True and False for bidirectional)."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "4"
     title: Temporal Module
     plan_lines: "130-153"
@@ -284,7 +284,7 @@ comparisons:
     notes: "From this stage on the score is the value at the last iteration (user decision of 2026-10-30, line 13). The transformer and temporal_convolution rows have bidirectional False and causal False, their non-causal form being the bidirectional direction (line 65)."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "5"
     title: Temporal Layers
     plan_lines: "155-171"
@@ -298,7 +298,7 @@ comparisons:
     notes: ""
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "6"
     title: Frame Pooling
     plan_lines: "173-192"
@@ -313,7 +313,7 @@ comparisons:
     notes: ""
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "7"
     title: Feature Map Normalization
     plan_lines: "194-210"
@@ -327,7 +327,7 @@ comparisons:
     notes: ""
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "8"
     title: Pretraining
     plan_lines: "212-234"
@@ -342,7 +342,7 @@ comparisons:
     notes: "The CSV tells the arms apart by pretrained_backbone (empty for none) and backbone_learning_rate_multiplier (1.0 for fine_tuned, 0.1 for fine_tuned_slow). The per-label F1 of run_30 (98.15 % for the 50 labels of the 25 learned shapes, 15.64 % for the 20 others, line 234) cannot be drawn from the CSV."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "9"
     title: Learning Rate, Pretrained
     plan_lines: "236-258"
@@ -358,7 +358,7 @@ comparisons:
     notes: "run_29 and run_30 (stage 8) trained 6000 iterations under the constant learning rate and are read at 4000; the new launches stop at 4000. The plan's Mean column is taken over the 16 evaluations 250 to 4000, not the macro_f1_mean of the CSV (24 evaluations for run_29 and run_30)."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "10"
     title: Class Weighting, Pretrained
     plan_lines: "260-275"
@@ -372,7 +372,7 @@ comparisons:
     notes: "Reference is run_29 and run_30 of stage 8."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "11"
     title: Temporal Module, Pretrained
     plan_lines: "277-296"
@@ -387,7 +387,7 @@ comparisons:
     notes: "Reference is run_29 and run_30 of stage 8. The transformer rows have bidirectional False and causal False, the non-causal transformer being the bidirectional form (line 65). run_41 and run_42, a pretrained direction stage stopped after 250 iterations and deleted (line 63), are not in the CSV."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "12"
     title: Temporal Layers, Pretrained
     plan_lines: "298-313"
@@ -401,7 +401,7 @@ comparisons:
     notes: "Reference is run_29 and run_30 of stage 8."
 
   - experiment: sequence_labelling
-    results_file: sequence_labelling_results.csv
+    results_file: sequence_labelling/results.csv
     stage: "13"
     title: Frame Pooling, Pretrained
     plan_lines: "315-330"
@@ -414,9 +414,9 @@ comparisons:
     verdict: "flatten kept: 75.84 % at iteration 6000 against 75.65 % for max, a gap (0.19 points) smaller than the gap between the two flatten launches (75.62 % and 76.07 %); max keeps the highest mean over the evaluations (66.07 % against 64.50 %)."
     notes: "Reference is run_47 and run_48 of stage 12."
 
-  # Object detection: object_detection_experiment_plan.md; stage 1 in its own results file, stages 2 and later numbering their launches from run_1 again.
+  # Object detection: object_detection/experiment_plan.md; stage 1 in its own results file, stages 2 and later numbering their launches from run_1 again.
   - experiment: object_detection
-    results_file: object_detection_learning_rate_stage_results.csv
+    results_file: object_detection/learning_rate_stage_results.csv
     stage: "1"
     title: Learning Rate
     plan_lines: "65-77"
@@ -428,10 +428,10 @@ comparisons:
       - {label: "2e-4", launches: [run_5, run_6], reference: false, trained_as_averaged: false}
     kept: "1e-3"
     verdict: "1e-3 kept: 77.66 % at 15,000 (79.05 %, 76.28 %); 2e-3 tied at 75.49 % (-2.18 points within the launch gap of 6.09 points); 2e-4, stopped at 7500, far behind (46.42 % against 70.10 % for 1e-3 at 7500)."
-    notes: "These launches are not those of object_detection_results.csv, whose run_1 to run_6 are other launches. Searched one pair at a time against 1e-3. run_1 and run_2 trained 20,000 iterations (pair 0.7956 at 20,000) and are read at 15,000 under the constant learning rate; the plan says the 2e-3 pair was stopped at 15,000, but run_3 holds an evaluation at 15,500 (finished False); run_5 and run_6 end at 7500, where 2e-4 was compared. Augmentation of this stage: the haze alone, unlike stages 2 and later."
+    notes: "These launches are not those of object_detection/results.csv, whose run_1 to run_6 are other launches. Searched one pair at a time against 1e-3. run_1 and run_2 trained 20,000 iterations (pair 0.7956 at 20,000) and are read at 15,000 under the constant learning rate; the plan says the 2e-3 pair was stopped at 15,000, but run_3 holds an evaluation at 15,500 (finished False); run_5 and run_6 end at 7500, where 2e-4 was compared. Augmentation of this stage: the haze alone, unlike stages 2 and later."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "2"
     title: Background IoU Minimum
     plan_lines: "79-91"
@@ -446,7 +446,7 @@ comparisons:
     notes: "Searched one pair at a time: 0.1 against 0.0, then 0.15 against 0.1, the best value so far. run_1 and run_2 are new launches with the 1e-3 of stage 1 and the augmentation defaults of 2026-11-05, not the run_1 and run_2 of the learning rate stage file. The mAP@0.95 pair column of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "2b"
     title: Easy Negatives Mixed With The Hard Ones
     plan_lines: "93-104"
@@ -460,7 +460,7 @@ comparisons:
     notes: "The CSV has no easy_negative_fraction column: run_7 and run_8 carry the setting columns of run_3 and run_4 (background_iou_minimum 0.1, detector_normalization batch, neck_type none) and the four share one mean row, so the arms are told apart by launch name only. The plan says run_7 and run_8 were stopped at 12,500, but the CSV holds later evaluations: run_7 to 13,500 (trained and ema), run_8 to 13,500 (trained) and 13,000 (ema). The launch gap of 0.25 at 12,500 is 0.006661 (0.0067 rounded, the plan writes 0.0066). The Stages table calls the stage not conclusive (line 50). mAP@0.95 cannot be drawn from the CSV."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "3"
     title: Neck, Feature Pyramid
     plan_lines: "106-128"
@@ -474,7 +474,7 @@ comparisons:
     notes: "The section heading covers stages 3 and 4, stage 4 having an entry of its own (plan_lines up to the stage 3 figure here). The mAP@0.95, mAP@0.75, object size and timing figures of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "4"
     title: Neck, Path Aggregation
     plan_lines: "106-141"
@@ -488,7 +488,7 @@ comparisons:
     notes: "run_9 and run_10, the feature pyramid kept by stage 3, are the reference, reused without training. The section heading covers stages 3 and 4 (plan_lines from it to the stage 4 figure). The object size, mAP@0.75, mAP@0.95 and timing figures of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "5"
     title: Box Loss
     plan_lines: "143-156"
@@ -503,7 +503,7 @@ comparisons:
     notes: "run_9 and run_10 are the reference, reused without training. The CSV has no region_proposal_box_loss column (RegionProposal.box_loss removed on 2026-11-10): run_15 to run_18 share their setting columns and one mean row, the arms told apart by launch name only (the run folders of run_13 to run_16 keep the RCIOU token). Both CIoU arms train at the loss weight 1; run_13 and run_14 (CIoU in both stages at the weight 6) hold only their 500 evaluation and are left out of the arms, their single point drawing nothing but a label over the legend. Stage 5b (DIoU-NMS) evaluates the 15,000 checkpoints of run_9, run_10, run_15 and run_16 again without training, so it has no entry nor figure."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "6"
     title: Detector Normalization
     plan_lines: "179-194"
@@ -517,7 +517,7 @@ comparisons:
     notes: "run_9 and run_10 are the reference, reused without training; run_10b and run_20b, third launches started on 2026-11-11, were stopped by the user at 15:58 the same day (iterations 8778 and 8637, evaluations up to 8500), so the stage is compared at 8000, where the figure marks it, and the mean curves of the figure end at 8500. run_10b shares the setting columns of run_9 and run_10, whose mean rows therefore average run_10b in up to 8500. The figure shows the mean of the three launches; the plan compares the mean of the best two of three (run_9 and run_10b, run_19 and run_20b at 8000). The mAP@0.75, mAP@0.95, object size and timing figures of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "7"
     title: Proposal Selection
     plan_lines: "196-218"
@@ -531,7 +531,7 @@ comparisons:
     notes: "run_9 and run_10 are the reference, reused without training. run_10b shares their setting columns, so the joint mean rows of the CSV average it in up to 8500, while the figure averages the launches of the arms. run_13 to run_16, trained before the setting existed, got proposal_selection 'joint' in their run folder configurations so that the results could be collected again. The object size, mAP@0.75, mAP@0.95, proposal and timing figures of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
   - experiment: object_detection
-    results_file: object_detection_results.csv
+    results_file: object_detection/results.csv
     stage: "8"
     title: Anchor Centres
     plan_lines: "220-249"
@@ -544,9 +544,9 @@ comparisons:
     verdict: "cell_corners kept (tie): cell_centres 77.57 % against 77.65 % at 8500 (-0.08 points, within the launch gap of 1.60 points of run_21 and run_22), the lead within 0.16 points of zero from 2500 on and negative from 4500 on; the user stopped the stage at 8500 and had RegionProposal.anchor_centres removed, the anchors staying on the cell corners."
     notes: "run_21 and run_22, the proposal selection per level kept by stage 7, are the reference, reused without training. run_23 and run_24 were stopped by the user on 2026-11-13 at iterations 8832 and 8719 (evaluations up to 8500), so the stage is compared at 8500, where the figure marks it. The CSV keeps the anchor_centres column of the results collected before the setting was removed, run_23 and run_24 holding cell_centres. The mAP@0.5, mAP@0.75, mAP@0.95, object size and timing figures of the plan cannot be drawn from the CSV, which holds mAP@[0.5:0.95] only."
 
-  # Instance segmentation: instance_segmentation_experiment_plan.md and instance_segmentation_results.csv, mask_map_50_95_<iteration> columns.
+  # Instance segmentation: instance_segmentation/experiment_plan.md and instance_segmentation/results.csv, mask_map_50_95_<iteration> columns.
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "0"
     title: Reference
     plan_lines: "94-128"
@@ -559,7 +559,7 @@ comparisons:
     notes: "One setting, the starting values of the plan; the pair trained from 2026-11-13 10:16 to 2026-11-14 01:12, the 10,000 test images evaluated every 1000 iterations. The earlier reference launches of 2026-11-13, stopped by the user (the last pair at 500 and 474 for its slow evaluation), were deleted, so they are not in the CSV. The mask mAP@0.75, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "1"
     title: Mask RoIAlign pool size
     plan_lines: "148-167"
@@ -573,7 +573,7 @@ comparisons:
     notes: "run_1 and run_2, the reference of stage 0, are reused without training. The pool of 18 (planned as run_5 and run_6) was dropped by the user on 2026-11-14, so the stage has two arms. The mask mAP@0.75, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "2"
     title: Mask resolution
     plan_lines: "169-182"
@@ -587,7 +587,7 @@ comparisons:
     notes: "run_1 and run_2, the reference of stage 0, are reused without training. The mask mAP@0.75, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "3"
     title: Mask head size
     plan_lines: "186-201"
@@ -601,7 +601,7 @@ comparisons:
     notes: "run_1 and run_2, the reference of stage 0, are reused without training. The user had the launches started one at a time (run_7 at 01:30 next to a tutorial training, run_8 at 04:00), which changes their pace, not their schedule of iterations. The mask mAP@0.75, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "3b"
     title: A, image branch of the mask heads
     plan_lines: "203-259"
@@ -616,7 +616,7 @@ comparisons:
     notes: "run_1, run_2 (stage 0) and run_7, run_8 (stage 3) are reused without training. A adds the image branch and one fusion convolution at 28; the control (run_13, run_14), which trains the fusion convolution alone, and design B wait for the user. The mask mAP@0.75, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "3b"
     title: B, backbone skips of the mask heads
     plan_lines: "203-271"
@@ -632,7 +632,7 @@ comparisons:
     notes: "run_1, run_2 (stage 0), run_7, run_8 (stage 3) and run_9, run_10 (design A) are reused without training. B adds the skips of block 4 at 14 and block 3 at 28 and one fusion convolution at 28; the control (run_13, run_14), which trains the fusion convolution alone, waits for the user. The mask mAP@0.5, @0.75 and @0.95, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "3b"
     title: Control, fusion convolution alone
     plan_lines: "203-284"
@@ -648,7 +648,7 @@ comparisons:
     notes: "run_7, run_8 (stage 3), run_9, run_10 (design A) and run_11, run_12 (design B) are reused without training. The control adds one fusion convolution of 64 channels at 28 to the heads of stage 3, the convolution A and B also add. Trainings of another session shared the machine from about 22:00 to 09:00, slowing the pair without changing its iterations. The mask mAP@0.95 and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "4"
     title: Upsampling
     plan_lines: "288-301"
@@ -662,7 +662,7 @@ comparisons:
     notes: "run_9, run_10 (design A, transposed) are reused without training. The user cut run_15 and run_16 at iteration 13,250 to free the GPUs, so the comparison stops at 13,000, their last test evaluation. The mask mAP@0.5, @0.75 and @0.95, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
   - experiment: instance_segmentation
-    results_file: instance_segmentation_results.csv
+    results_file: instance_segmentation/results.csv
     stage: "5"
     title: One Mask Head Shared By The Levels
     plan_lines: "303-316"
@@ -675,9 +675,9 @@ comparisons:
     verdict: "Shared: 87.17 % (87.24 %, 87.09 %) against 86.67 % for the per-level heads at 10,000 (+0.50 points, inside the reference launch gap of 0.53 points), a tie that led at every evaluation (+2.92 points at 4000, +0.94 at 8000); large objects +1.69 points, box mAP@[0.5:0.95] 80.27 % against 79.35 %, one head of 224,548 parameters instead of four and an export mask branch of 12.9 instead of 42.7 billion multiply-accumulates per image."
     notes: "run_15, run_16 (stage 4, bilinear, per level) are reused without training, read at 10,000, the stages training 10,000 iterations from stage 5 on. Other jobs of the user shared the GPU from about 02:00 to 06:25 and from about 11:45 to the end, slowing the pair without changing its iterations. The mask mAP by IoU, the object sizes and the box mAP of the plan cannot be drawn from the CSV, which holds the mask mAP@[0.5:0.95] only."
 
-  # Keypoint detection: keypoint_detection_experiment_plan.md and keypoint_detection_results.csv, oks_map_50_95_<iteration> columns.
+  # Keypoint detection: keypoint_detection/experiment_plan.md and keypoint_detection/results.csv, oks_map_50_95_<iteration> columns.
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "0"
     title: Reference
     plan_lines: "104-124"
@@ -690,7 +690,7 @@ comparisons:
     notes: "One setting, the starting values of the plan (learning rate 1e-3); the launches trained one after the other, from 2026-12-21 22:37 to 2026-12-22 09:19 and from 15:27 to 23:03, the 10,000 test images evaluated every 500 iterations. The mAP@0.95, the object sizes and the keypoint accuracy of the plan cannot be drawn from the CSV, which holds the OKS mAP@[0.5:0.95] only."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "1"
     title: Learning Rate
     plan_lines: "142-157"
@@ -705,7 +705,7 @@ comparisons:
     notes: "run_1, run_2 (stage 0) are reused without training. 4e-3 and 1e-4, the outer values of the stage, were not trained."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "2"
     title: Heatmap Sigma
     plan_lines: "159-182"
@@ -720,7 +720,7 @@ comparisons:
     notes: "run_1, run_2 (stage 0) are reused without training. 1.5 cells is kept as an exception to the tie rule: it gains 1.49 points of mAP@0.95 and 1.49 points on the objects under 1/16 of the image side. run_7, run_8 are the reference pair of the following stages."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "3"
     title: Tag Loss Weights
     plan_lines: "184-210"
@@ -734,7 +734,7 @@ comparisons:
     notes: "run_7, run_8 (stage 2, sigma 1.5) are reused without training. Both tag weights (pull and push) change together. run_11 and run_12 trained at the same time. A weight above 0.5 is tested by stage 3b."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "3b"
     title: Tag Loss Weights, Higher Value
     plan_lines: "212-235"
@@ -748,7 +748,7 @@ comparisons:
     notes: "run_11, run_12 (stage 3) are reused without training. Both tag weights (pull and push) change together. run_13 and run_14 trained at the same time, and are the reference pair of the following stages."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "4"
     title: Higher-Resolution Branch
     plan_lines: "237-263"
@@ -762,7 +762,7 @@ comparisons:
     notes: "run_13, run_14 (stage 3b, tag weights 1.0) are reused without training. Without the branch a training takes 10.5 GiB on the GPU instead of 17.6 GiB, and objects above 1/8 of the image side score the same or better."
 
   - experiment: keypoint_detection
-    results_file: keypoint_detection_results.csv
+    results_file: keypoint_detection/results.csv
     stage: "5"
     title: Head Hidden Width
     plan_lines: "265-289"

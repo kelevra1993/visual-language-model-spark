@@ -1,6 +1,6 @@
 """
 Benchmark charts of the foundations tutorials, made at every build by tutorials/figures/foundations/figures.py from the
-launches recorded in documentation/architecture_benchmarking/results.csv (the benchmark_results file of
+launches recorded in documentation/architecture_benchmarking/classification/results.csv (the benchmark_results file of
 tutorials/tutorial_sources.yaml: synthetic shapes, 9 classes, one setting changed at a time, test accuracy at every 250
 iterations up to 2000): the residual shortcuts and the feature map normalizations of the backbone chapter, the learning
 rates and the moving average of the weights of the optimization chapter, and the spread between launches of the same

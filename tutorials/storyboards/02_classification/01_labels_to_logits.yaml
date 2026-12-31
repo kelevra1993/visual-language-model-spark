@@ -27,7 +27,7 @@ references:
   - "vision_training/trainers/base_trainer.py · BaseTrainer.merge_unlabelled_batch"
   - "scripts/configuration_processing/convert_fixed_settings.py"
   - "documentation/task workflows/classification_workflow.md"
-  - "documentation/architecture_benchmarking/experiment_plan.md"
+  - "documentation/architecture_benchmarking/classification/experiment_plan.md"
   - "documentation/reference/training_reference.md"
 scenes:
   - kind: title_card

@@ -287,7 +287,7 @@ scenes:
   - kind: html
     page: diagram
     title: "Measured effects of the head settings"
-    code_reference: "documentation/architecture_benchmarking/experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/classification/experiment_plan.md"
     elements:
       - {type: text, position: [40, 30], text: "hidden layer normalization\naccuracy at iteration {{classification.benchmark.normalization_iteration}}", font: diagram_small, colour: dim}
       - {type: bars, box: [40, 140, 620, 560], maximum: 1, values: ["{{classification.benchmark.normalization.none}}", "{{classification.benchmark.normalization.batch}}", "{{classification.benchmark.normalization.layer}}"], labels: ["none", "batch", "layer"], value_labels: ["{{classification.benchmark.normalization.none:percent}}", "{{classification.benchmark.normalization.batch:percent}}", "{{classification.benchmark.normalization.layer:percent}}"], colours: [dim, yellow, blue], gap: 40, appear: 0, highlight: [1]}

@@ -2,9 +2,9 @@
 
 - **Configurations:** `vision_training/configurations/object_detection/run-<n>.yaml`, one per launch, launched with `uv run python -m vision_training.main --configuration_path=vision_training/configurations/object_detection/run-<n>.yaml`; the files after `run-1.yaml` are copies of it with the settings kept by the previous stages and the changed parameter, written by the driver `hyperparameter_experiments/object_detection/run_benchmark_stages.py`. The files were deleted on 2026-11-22, after the last stage, the `training_configuration.yaml` of every run folder keeping its settings and the settings kept by the stages being those of `configuration_example.yaml` and `configuration_synthetic_shapes.yaml` of the folder
 - **Dataset:** synthetic hard shapes (`create_synthetic_dataset(task="object_detection", hard_objects=True)`), `/home/robert_kelevra/Data/object_detection_data/synthetic_hard_shapes`: 512,000 train / 50,000 validation / 50,000 test images of 1024 pixels, 5 to 12 shapes of the 35 shape classes per image (8.5 on average), from 16 pixels to 80% of the image side with log-uniform sizes (as many objects per scale octave), drawn from the largest to the smallest so that small shapes lie over large ones, up to 30% of a shape outside the image (box clipped, 19% of the boxes touching the border), on a flat background (20% of its shapes in a colour 20 to 40 levels from the background) or, for half of the images, a textured one (gradient, smooth noise or clutter lines changing the background by up to 40 levels). Below about 64 pixels the round polygons (heptagon, octagon, nonagon) are hard to tell from each other and from the circle
-- **Launch folders:** `hyperparameter_experiments/object_detection/run_<n>` at the repository root, set as `ExperimentConfiguration.experiment_folder` before every launch. The learning rate stage is archived in `hyperparameter_experiments/object_detection/learning_rate_stage/` (its launches, state, results and a copy of its driver), the stages from 2026-11-05 numbering their launches from run_1 again. The folder was deleted on 2026-11-22, its results being those of `object_detection_results.csv` and `object_detection_learning_rate_stage_results.csv` next to this plan, and run_9, run_10, run_21 and run_22, read by the tutorials and the deployment scripts, being kept in `~/Data/tutorial_runs/hyperparameter_experiments/object_detection`
+- **Launch folders:** `hyperparameter_experiments/object_detection/run_<n>` at the repository root, set as `ExperimentConfiguration.experiment_folder` before every launch. The learning rate stage is archived in `hyperparameter_experiments/object_detection/learning_rate_stage/` (its launches, state, results and a copy of its driver), the stages from 2026-11-05 numbering their launches from run_1 again. The folder was deleted on 2026-11-22, its results being those of `results.csv` and `learning_rate_stage_results.csv` next to this plan, and run_9, run_10, run_21 and run_22, read by the tutorials and the deployment scripts, being kept in `~/Data/tutorial_runs/hyperparameter_experiments/object_detection`
 
-Before reading a figure next to a table of this plan, note that the two use different scales. The tables and text of this plan, like `object_detection_results.csv` and `object_detection_learning_rate_stage_results.csv` from which the figures are drawn, give the mAP@[0.5:0.95] between 0 and 1, while the verdicts of `experiment_comparisons.yaml` and the figures of `figures/object_detection/` write it as a percentage with two decimals (0.7983 as 79.83 %) and the gap between two settings in points (0.0194 as +1.94 points).
+Before reading a figure next to a table of this plan, note that the two use different scales. The tables and text of this plan, like `results.csv` and `learning_rate_stage_results.csv` from which the figures are drawn, give the mAP@[0.5:0.95] between 0 and 1, while the verdicts of `experiment_comparisons.yaml` and the figures of `figures/object_detection/` write it as a percentage with two decimals (0.7983 as 79.83 %) and the gap between two settings in points (0.0194 as +1.94 points).
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -74,11 +74,11 @@ The values of a stage are searched one pair at a time (the user's choice of 2026
 | 7 | `RegionProposal.proposal_selection` (audit M3, with L7) | joint, per_level | 15,000 | done, per_level kept (+0.0104, beyond the launch gap 0.0065), set in the object detection configurations and run-1.yaml |
 | 8 | Anchor centres (audit L1), `RegionProposal.anchor_centres` while it existed | cell_corners (run_21, run_22), cell_centres (run_23, run_24) | 15,000, stopped at 8500 by the user | done, tie (-0.0008 at 8500, within the launch gap 0.0160), cell corners kept, setting removed |
 
-On 2026-11-07 the user reordered the stages after stage 2b by the gains the literature makes most likely (the neck, then the CIoU box loss, the detector normalization, the proposal selection per level and the anchor centres last). Every code stage is merged right before its pair, which trains against the reference kept so far on the earlier code, and is reverted when it is not better, a tie keeping the earlier code (the easy negatives of stage 2b, merged before run_7 and reverted after run_8, left the draws of a share of 0.0 unchanged). The path aggregation of stage 4 is the exception: before its end the user kept its code whatever the outcome, for projects with very small objects ("either way if PAN does not win we will not revert the implementation because i might have some projects that might have very smal ojbects"), so after its tie `Neck.type: "path_aggregation"` stays available while the later stages train with the feature pyramid. `RegionProposal.foreground_iou_threshold.max`, read by the checks but never by the model, is removed from the configuration files with the code of a later stage (no number changes). On 2026-11-08 the user added DIoU-NMS after the CIoU box loss ("Add diounms as something to be tested too. After ciou box loss"), as stage 5b, without renumbering the later stages. On 2026-11-12 the user had the values kept by stages 1 to 3 (the learning rate 1e-3, the background IoU minimum 0.1 and the feature pyramid) set in the object detection configurations, as those of stages 5b and 7 had been; the instance segmentation configurations keep theirs, the instance segmentation benchmark (`instance_segmentation_experiment_plan.md`) starting from the values kept here.
+On 2026-11-07 the user reordered the stages after stage 2b by the gains the literature makes most likely (the neck, then the CIoU box loss, the detector normalization, the proposal selection per level and the anchor centres last). Every code stage is merged right before its pair, which trains against the reference kept so far on the earlier code, and is reverted when it is not better, a tie keeping the earlier code (the easy negatives of stage 2b, merged before run_7 and reverted after run_8, left the draws of a share of 0.0 unchanged). The path aggregation of stage 4 is the exception: before its end the user kept its code whatever the outcome, for projects with very small objects ("either way if PAN does not win we will not revert the implementation because i might have some projects that might have very smal ojbects"), so after its tie `Neck.type: "path_aggregation"` stays available while the later stages train with the feature pyramid. `RegionProposal.foreground_iou_threshold.max`, read by the checks but never by the model, is removed from the configuration files with the code of a later stage (no number changes). On 2026-11-08 the user added DIoU-NMS after the CIoU box loss ("Add diounms as something to be tested too. After ciou box loss"), as stage 5b, without renumbering the later stages. On 2026-11-12 the user had the values kept by stages 1 to 3 (the learning rate 1e-3, the background IoU minimum 0.1 and the feature pyramid) set in the object detection configurations, as those of stages 5b and 7 had been; the instance segmentation configurations keep theirs, the instance segmentation benchmark (`../instance_segmentation/experiment_plan.md`) starting from the values kept here.
 
 ## Launches
 
-Every launch gives its test mean average precision at every evaluation (every 500 iterations) for its trained and averaged weights, all gathered in `hyperparameter_experiments/object_detection/results.csv` by the driver (one column per swept setting), launches and mean rows as in the tables below. Since that folder is not versioned, a copy is kept next to this plan and committed after every stage: `object_detection_results.csv` for the stages from 2026-11-05, `object_detection_learning_rate_stage_results.csv` for stage 1. The figure of every stage (`figures/object_detection/`, drawn from these copies by `scripts/evaluation/plot_experiment_comparisons.py` with the stages of `experiment_comparisons.yaml`) shows the launches and pair means of the trained and averaged weights, and the gap of every value to the reference below.
+Every launch gives its test mean average precision at every evaluation (every 500 iterations) for its trained and averaged weights, all gathered in `hyperparameter_experiments/object_detection/results.csv` by the driver (one column per swept setting), launches and mean rows as in the tables below. Since that folder is not versioned, a copy is kept next to this plan and committed after every stage: `results.csv` for the stages from 2026-11-05, `learning_rate_stage_results.csv` for stage 1. The figure of every stage (`figures/object_detection/`, drawn from these copies by `scripts/evaluation/plot_experiment_comparisons.py` with the stages of `experiment_comparisons.yaml`) shows the launches and pair means of the trained and averaged weights, and the gap of every value to the reference below.
 
 ### Stage 1: Learning Rate (6 launches, done)
 
@@ -92,7 +92,7 @@ The learning rates were searched one pair at a time: 2e-3 first, kept if better 
 
 1e-3 was kept. At 20,000 its pair reached 0.7956 (run_1 0.8088, run_2 0.7823), the averaged weights ahead of the trained ones at every evaluation (0.7102 for the trained weights at 20,000). At 15,000, run_1 found almost every object (proposal recall at 0.5 of 0.998, 0.995 for the small objects) with a mAP@0.5 of 0.97, but its boxes are not tight: mAP@0.75 0.93 and mAP@0.95 0.05, which stages 3 to 8 address.
 
-![Object detection, stage 1: Learning Rate](figures/object_detection/stage_1_learning_rate.png)
+![Object detection, stage 1: Learning Rate](figures/stage_1_learning_rate.png)
 
 ### Stage 2: Background IoU Minimum (6 launches, done)
 
@@ -106,7 +106,7 @@ The anchors whose best overlap is below `RegionProposal.background_iou_threshold
 
 The comparison of run_1 and run_2 with run_1 and run_2 of stage 1 (same settings, but the haze alone) measures the augmentation of the defaults, without any training.
 
-![Object detection, stage 2: Background IoU Minimum](figures/object_detection/stage_2_background_iou_minimum.png)
+![Object detection, stage 2: Background IoU Minimum](figures/stage_2_background_iou_minimum.png)
 
 ### Stage 2b: Easy Negatives Mixed With The Hard Ones (2 launches, done, reverted)
 
@@ -119,7 +119,7 @@ With the minimum 0.1, `RegionProposal.easy_negative_fraction` (merged in c3068e3
 | 0.0 | run_3, run_4 | 0.7827, 0.7865 | 0.7846 | 0.0970 |
 | 0.25 | run_7, run_8 | 0.7688, 0.7622 | 0.7655 | 0.0471 |
 
-![Object detection, stage 2b: Easy Negatives Mixed With The Hard Ones](figures/object_detection/stage_2b_easy_negatives_mixed_with_the_hard_ones.png)
+![Object detection, stage 2b: Easy Negatives Mixed With The Hard Ones](figures/stage_2b_easy_negatives_mixed_with_the_hard_ones.png)
 
 ### Stages 3 And 4: Neck (4 launches, done)
 
@@ -143,7 +143,7 @@ Stage 3 ended on 2026-11-08, both launches with their 15,000 checkpoint. The fea
 
 A launch with the feature pyramid took 14.45 hours from its first to its last iteration, against 13.85 for run_3 and run_4 (+4.3 %), both pairs trained side by side. Most of that came from the first 4000 iterations, 15 to 20 % slower than the reference while the machine was busier (2.7 seconds per iteration, against 2.4 later in the same launches); from 5000 on an iteration cost 1.5 % more on average (from 2 % less to 4 % more over each 1000 iterations, median 2.39 seconds against 2.37). The two test evaluations of every checkpoint (10,000 images each, trained and averaged weights) took about 4.1 of those hours, 8.3 minutes per checkpoint, the neck adding 2 %.
 
-![Object detection, stage 3: Neck, Feature Pyramid](figures/object_detection/stage_3_neck_feature_pyramid.png)
+![Object detection, stage 3: Neck, Feature Pyramid](figures/stage_3_neck_feature_pyramid.png)
 
 Stage 4 started on 2026-11-08 at 12:50 (run_11 and run_12, the MPS daemon restarted after a reboot first), at the pace of stage 3 (500 iterations in 19 and 20 minutes). On 2026-11-08 the path aggregation was checked against the PANet paper, its official code, the PAFPN of mmdetection, YOLOv4 and EfficientDet: the neck is the bottom-up path of the released PANet model with batch normalization in place of group normalization, so it needs no other code, and `test_path_aggregation_follows_the_panet_building_block` holds its order. The git-ignored launcher `launch_runs_11_and_12_path_aggregation.py` was dry-run the same day, its configuration files differing from those of run_9 and run_10 by `Neck.type: "path_aggregation"` only (run name token `L4567-NPAN32BN`). The published gains of the bottom-up path are about one point of box AP on COCO, largest on the large objects (PANet Table 3: +0.9, large +2.3), so the stage reads mAP@0.75, mAP@0.95 and the large objects beside the decision metric; path aggregation is kept if its pair beats 0.8079 by more than the larger launch gap (0.0038 for run_9 and run_10).
 
@@ -156,7 +156,7 @@ Stage 4 ended on 2026-11-09 at about 02:30, both launches with their 15,000 chec
 
 A launch with path aggregation took 13.43 and 13.57 hours from its first to its last iteration, against 14.43 and 14.48 for the feature pyramid, whose first iterations ran on a busier machine; from 5000 on an iteration took the same time (median 2.38 and 2.36 seconds, against 2.39 for both launches of the feature pyramid), so the bottom-up path, 55,872 parameters more than the feature pyramid, costs no measurable time.
 
-![Object detection, stage 4: Neck, Path Aggregation](figures/object_detection/stage_4_neck_path_aggregation.png)
+![Object detection, stage 4: Neck, Path Aggregation](figures/stage_4_neck_path_aggregation.png)
 
 ### Stage 5: Box Loss (6 launches, done)
 
@@ -171,7 +171,7 @@ The CIoU loss takes 1 - CIoU between the decoded boxes of the sampled positives 
 
 Both CIoU pairs ended below the smooth L1, by more than their launch gaps (0.0048 and 0.0090), so the smooth L1 stays the reference of the later stages. On 2026-11-10 the user kept a single CIoU option, on the detection heads only as in the published Faster R-CNN (`Detector.box_loss: "complete_iou"`, off in every configuration): `RegionProposal.box_loss` was removed, the region proposal network always using the smooth L1, and run_13 to run_16 stay as records, their folders keeping the `RCIOU` token.
 
-![Object detection, stage 5: Box Loss](figures/object_detection/stage_5_box_loss.png)
+![Object detection, stage 5: Box Loss](figures/stage_5_box_loss.png)
 
 ### Stage 5b: DIoU-NMS (24 evaluations, done)
 
@@ -209,7 +209,7 @@ So that the tie did not rest on one launch of each, the user asked on 2026-11-11
 
 Layer normalization cost no measurable time: run_19 and run_20 took 14.20 and 14.33 hours from their first to their last iteration, against 14.43 and 14.48 for run_9 and run_10, and from 5000 on an iteration took the same time (median 2.39 and 2.40 seconds, against 2.39 for both batch launches); run_20b and run_10b, trained side by side, reached 8000 in 8.01 and 8.07 hours.
 
-![Object detection, stage 6: Detector Normalization](figures/object_detection/stage_6_detector_normalization.png)
+![Object detection, stage 6: Detector Normalization](figures/stage_6_detector_normalization.png)
 
 ### Stage 7: Proposal Selection (2 launches, done)
 
@@ -233,7 +233,7 @@ run_21 and run_22 started on 2026-11-11 at 23:09:58 and 23:10:28 (`launch_runs_2
 
 The selection per level cost no measurable time: run_21 and run_22 took 13.98 and 14.11 hours from their first to their last iteration, against 14.43 and 14.48 for run_9 and run_10. On 2026-11-12 the user kept `"per_level"` in the object detection configurations and in `run-1.yaml`, the base of the later stages; the instance segmentation configurations (never trained with it) and the workflow run configurations (which produced the documented outputs) keep `"joint"`.
 
-![Object detection, stage 7: Proposal Selection](figures/object_detection/stage_7_proposal_selection.png)
+![Object detection, stage 7: Proposal Selection](figures/stage_7_proposal_selection.png)
 
 ### Stage 8: Anchor Centres (2 launches, done)
 
@@ -262,6 +262,6 @@ At 8500 the centres were ahead on mAP@0.5 and the large objects and behind on mA
 | cell corners | run_21, run_22 | 0.7845, 0.7685 | 0.7765 | 0.9315 / 0.8972 / 0.0938 | 0.6659 / 0.8094 / 0.7913 | 0.6756 |
 | cell centres | run_23, run_24 | 0.7729, 0.7784 | 0.7757 (-0.0008) | 0.9340 / 0.8966 / 0.0899 | 0.6628 / 0.8077 / 0.7947 | 0.6834 (+0.0077) |
 
-run_23 and run_24 reached 8500 in 9.23 and 9.29 hours, against 7.88 and 7.94 for run_21 and run_22. The centring adds one addition when the anchors are built and keeps their number, so the slower pair is not put down to it; the cause was not measured. On 2026-11-13 the user stopped the stage at 8500 ("Ok it was also supposed to be a tie, so just cut it and remove centering"), run_23 and run_24 being stopped at about 07:00 at iterations 8832 and 8719, and had the setting removed, a tie keeping the earlier code: the anchors stay on the cell corners, a configuration still holding `RegionProposal.anchor_centres` is refused by the check (`REMOVED_SETTINGS` of `common_checks.py`), and `convert_fixed_settings.py` removes `"cell_corners"` from the saved runs and launch files (backups `_before_anchor_centres_removal`), the run folders of run_23 and run_24 keeping `"cell_centres"` and the `AC` token as records (`RECORD_ONLY_SETTINGS`), their numbers kept in `object_detection_results.csv`.
+run_23 and run_24 reached 8500 in 9.23 and 9.29 hours, against 7.88 and 7.94 for run_21 and run_22. The centring adds one addition when the anchors are built and keeps their number, so the slower pair is not put down to it; the cause was not measured. On 2026-11-13 the user stopped the stage at 8500 ("Ok it was also supposed to be a tie, so just cut it and remove centering"), run_23 and run_24 being stopped at about 07:00 at iterations 8832 and 8719, and had the setting removed, a tie keeping the earlier code: the anchors stay on the cell corners, a configuration still holding `RegionProposal.anchor_centres` is refused by the check (`REMOVED_SETTINGS` of `common_checks.py`), and `convert_fixed_settings.py` removes `"cell_corners"` from the saved runs and launch files (backups `_before_anchor_centres_removal`), the run folders of run_23 and run_24 keeping `"cell_centres"` and the `AC` token as records (`RECORD_ONLY_SETTINGS`), their numbers kept in `results.csv`.
 
-![Object detection, stage 8: Anchor Centres](figures/object_detection/stage_8_anchor_centres.png)
+![Object detection, stage 8: Anchor Centres](figures/stage_8_anchor_centres.png)

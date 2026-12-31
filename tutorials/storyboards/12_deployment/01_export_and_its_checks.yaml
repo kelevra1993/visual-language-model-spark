@@ -12,7 +12,7 @@
 # corner); the facts named deployment.* and the listings under figures:deployment/listings are made by
 # tutorials/figures/deployment from the code, the README classifier (its Export Sizes panel from its model built on
 # the CPU), the run_9 detector and the sequence labelling run of tutorial_sources.yaml, and the file list of a model
-# repository of the serving benchmark (serving_benchmark_model_repository_files.txt, committed next to its plan).
+# repository of the serving benchmark (serving/model_repository_files.txt, committed next to its plan).
 series: deployment
 series_title: "Export And Deployment"
 chapter: 1

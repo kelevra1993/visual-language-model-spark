@@ -214,7 +214,7 @@ It prints:
 A run not evaluated yet is printed in yellow and left out. A missing curve or count stops the script.
 
 ### Drawing The Comparison Of Every Stage
-After a stage of a hyperparameter experiment, `scripts/evaluation/plot_experiment_comparisons.py` draws its figure from the results file in `documentation/architecture_benchmarking` and its entry in `experiment_comparisons.yaml`.
+After a stage of a hyperparameter experiment, `scripts/evaluation/plot_experiment_comparisons.py` draws its figure from the results file of its task in `documentation/architecture_benchmarking` and its entry in `experiment_comparisons.yaml`.
 
 ```bash
 # Draw every stage of every experiment again
@@ -229,7 +229,7 @@ Should you need another registry, figures folder or stage, the arguments name th
 | Argument | Meaning |
 |---|---|
 | `--registry_path` | `documentation/architecture_benchmarking/experiment_comparisons.yaml` by default |
-| `--output_folder` | `documentation/architecture_benchmarking/figures` by default, one subfolder per experiment |
+| `--output_folder` | `documentation/architecture_benchmarking` by default, each figure in `<experiment>/figures/` |
 | `--experiment`, `--stage` | the stage to draw alone (`3`, `2b`, `repeat`), every stage by default |
 
 Each registry entry gives the results file, stage, title, compared iteration and weights, verdict, and compared settings (`arms`). Each launch is a thin line, the mean of each setting a thick one, and a lower panel gives the gap to the reference in points. A stage without exactly one reference stops the script.
@@ -242,7 +242,7 @@ If one wishes to see every convolution of the mask head designs of stages 3 and 
 uv run python -m scripts.models.instance_segmentation.draw_mask_head_designs --configuration_path=vision_training/configurations/instance_segmentation/configuration_synthetic_shapes.yaml --output_path=/tmp/mask_head_designs.png
 ```
 
-Any instance segmentation configuration works. Each design of `DESIGNS` is built from it as the training builds it. Multiply-accumulates per box are counted with forward hooks. The figure of the [instance segmentation plan](../architecture_benchmarking/instance_segmentation_experiment_plan.md) was drawn this way.
+Any instance segmentation configuration works. Each design of `DESIGNS` is built from it as the training builds it. Multiply-accumulates per box are counted with forward hooks. The figure of the [instance segmentation plan](../architecture_benchmarking/instance_segmentation/experiment_plan.md) was drawn this way.
 
 ## Clustering Image Embeddings
 Suppose a dataset of video frames holds many near-identical images: `scripts/embedding/cluster_image_embeddings.py` embeds them with a trained run and clusters them, to keep diverse ones.
@@ -466,7 +466,7 @@ uv run python -m scripts.deployment.check_half_precision_parity --experiment_fol
 So that the served models of the run of `--experiment_folder` (required) can be timed, `vision_training/deployment/run_inference.py` sends them the images of `--image_folder`, `vision_training/deployment/inference_data/` by default. Image tasks send one request per image; a SEG run trained on tiles is refused. Sequence tasks send the folder as one sequence of at most `maximum_sequence_length` images; CMP splits it in two halves of at most that length, so it needs two images or more. SEL queries Triton through its ensembles.
 
 ### Serving Benchmark
-Should you need to compare the serving paths of trained runs on an idle GPU, run the two drivers of `scripts/deployment/` one after the other. Both require `--benchmark_folder`, their output folder outside the repository, and `--runs_folder` and `--data_folder`, which the runs and test splits of `BENCHMARKED_MODELS` are relative to. The plan of the sweep stays in the constants of `benchmark_serving_formats.py`, and the [serving benchmark plan](../architecture_benchmarking/serving_benchmark_plan.md) records the results.
+Should you need to compare the serving paths of trained runs on an idle GPU, run the two drivers of `scripts/deployment/` one after the other. Both require `--benchmark_folder`, their output folder outside the repository, and `--runs_folder` and `--data_folder`, which the runs and test splits of `BENCHMARKED_MODELS` are relative to. The plan of the sweep stays in the constants of `benchmark_serving_formats.py`, and the [serving benchmark plan](../architecture_benchmarking/serving/experiment_plan.md) records the results.
 
 ```bash
 # Export and time every format, in the process and through Triton

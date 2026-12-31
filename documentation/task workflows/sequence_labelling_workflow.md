@@ -78,7 +78,7 @@ uv run python -m vision_training.main --configuration_path="vision_training/conf
 # Evaluate every checkpoint into <run>/Checkpoint_Evaluation/ (split, batch size and the other settings are arguments too)
 uv run python -m scripts.evaluation.evaluate_checkpoint --experiment_folder <run folder> --iteration all
 ```
-`scripts/data/create_sequence_split_subset.py` writes `test_10000` (10,000 of the 50,000 test sequences, seed 0), the test split of `documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md`.
+`scripts/data/create_sequence_split_subset.py` writes `test_10000` (10,000 of the 50,000 test sequences, seed 0), the test split of `documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md`.
 
 ```bash
 # Write the subset, its frames linked to those of the test split (<DATA_ROOT>: its value in .env; --number_sequences and --seed change the draw)

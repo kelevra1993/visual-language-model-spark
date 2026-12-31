@@ -103,7 +103,7 @@ The time of a pair, 640,000 training images and 20 evaluations of the test split
 
 ## The Stages
 
-For a stage to be read without the git-ignored run folders, `keypoint_detection_results.csv` next to this plan is a copy of the `results.csv` of the launches (test OKS mAP@[0.5:0.95] at every evaluation, trained and averaged weights), from which `scripts/evaluation/plot_experiment_comparisons.py` draws the figure of every stage.
+For a stage to be read without the git-ignored run folders, `results.csv` next to this plan is a copy of the `results.csv` of the launches (test OKS mAP@[0.5:0.95] at every evaluation, trained and averaged weights), from which `scripts/evaluation/plot_experiment_comparisons.py` draws the figure of every stage.
 
 ### Stage 0: Reference
 
@@ -121,7 +121,7 @@ Before any comparison, the pair of the starting values gives the score to beat. 
 - **Time:** 7 h 36 min for `run_2` with one other training on the GPU, 10 h 42 min for `run_1` with several.
 - **Memory:** a launch takes about 35 GiB of the Spark at its peak, 27 GiB of it on the GPU during the evaluation. Two launches at once would leave about 20 GiB while the ImageNet Tiny training runs, under the 25 GB to keep free, so the launches run one after the other until it ends.
 
-![Keypoint detection, stage 0: Reference](figures/keypoint_detection/stage_0_reference.png)
+![Keypoint detection, stage 0: Reference](figures/stage_0_reference.png)
 
 ### Stage 0b: Grouping Thresholds (evaluation only)
 
@@ -137,7 +137,7 @@ Since the two thresholds act after the network, the 10,000 checkpoints of `run_1
 - **Extra large objects:** the best pair gives them 77.25 % against 77.19 %, so the thresholds are not what holds them back.
 - **Check:** the thresholds of the trainings give the scores of the runs again within 0.01 points.
 
-`keypoint_detection_stage_0b_results.csv` next to this plan holds every score of every pair, written by the git-ignored `hyperparameter_experiments/keypoint_detection/run_stage_0b_evaluations.py`.
+`stage_0b_results.csv` next to this plan holds every score of every pair, written by the git-ignored `hyperparameter_experiments/keypoint_detection/run_stage_0b_evaluations.py`.
 
 ### Stage 1: Learning Rate
 
@@ -154,7 +154,7 @@ To see whether 1e-3 suits the batch of 64, the two nearest values were trained i
 - **2e-3 learns faster at first, then loses its lead:** its pair is ahead by 0.66 points at 500 and by 0.34 at 2,000, and behind from 4,000 on.
 - **Not trained:** 4e-3 and 1e-4, the two outer values of the stage. The score is flat from 1e-3 to 2e-3 and already lower at 5e-4, so the user chose to go on to stage 2 (2026-12-24).
 
-![Keypoint detection, stage 1: Learning Rate](figures/keypoint_detection/stage_1_learning_rate.png)
+![Keypoint detection, stage 1: Learning Rate](figures/stage_1_learning_rate.png)
 
 ### Stage 2: Heatmap Sigma
 
@@ -179,7 +179,7 @@ The other Test_EMA scores of the pairs at 10,000 show where the sigma acts, on t
 - **1.5 cells is more precise:** it gains 1.49 points of mAP@0.95 and 1.49 points on the smallest objects, more than the gaps between launches (at most 0.32 and 0.98 points).
 - **1.5 cells is kept by the user's choice (2026-12-25):** an exception to the tie rule, for this precision. `run_7` and `run_8` are the reference pair of the following stages.
 
-![Keypoint detection, stage 2: Heatmap Sigma](figures/keypoint_detection/stage_2_heatmap_sigma.png)
+![Keypoint detection, stage 2: Heatmap Sigma](figures/stage_2_heatmap_sigma.png)
 
 ### Stage 3: Tag Loss Weights
 
@@ -207,7 +207,7 @@ The other Test_EMA scores of the pairs at 10,000 show that the gain grows with t
 - **The heatmaps do not suffer:** over the last 500 iterations the heatmap training loss is almost the same for both pairs (0.350 and 0.351), while the push loss before its weight falls by about half (0.093 to 0.048): the tags of different objects are better separated.
 - **Next:** 0.5 is the highest value tried, so stage 3b tests 1.0.
 
-![Keypoint detection, stage 3: Tag Loss Weights](figures/keypoint_detection/stage_3_tag_loss_weights.png)
+![Keypoint detection, stage 3: Tag Loss Weights](figures/stage_3_tag_loss_weights.png)
 
 ### Stage 3b: Tag Loss Weights, Higher Value
 
@@ -232,7 +232,7 @@ The other Test_EMA scores of the pairs at 10,000 show the same pattern as stage 
 - **The lead shrinks:** the pair is behind at 500 and 1,000, ahead by 1.76 points at 4,000, then by 0.45 at 10,000. A longer training may narrow it further.
 - **The heatmaps train slightly less well:** over the last 500 iterations the heatmap training loss is higher for both launches (0.385 and 0.359 against 0.349 and 0.352 at 0.5). With the shrinking lead, a weight above 1.0 is not planned.
 
-![Keypoint detection, stage 3b: Tag Loss Weights, Higher Value](figures/keypoint_detection/stage_3b_tag_loss_weights_higher_value.png)
+![Keypoint detection, stage 3b: Tag Loss Weights, Higher Value](figures/stage_3b_tag_loss_weights_higher_value.png)
 
 ### Stage 4: Higher-Resolution Branch
 
@@ -260,7 +260,7 @@ The other Test_EMA scores of the pairs at 10,000 show that the branch serves pre
 - **What it costs:** 17.6 GiB on the GPU for a training instead of 10.5 GiB, 8 h 41 min for a pair trained at the same time instead of 5 h 20 min, and 4.56 million parameters instead of 4.37.
 - **When to turn it off:** for objects above 1/8 of the image side the scores are the same or better without it, so a task without small objects can save this memory and time.
 
-![Keypoint detection, stage 4: Higher-Resolution Branch](figures/keypoint_detection/stage_4_higher_resolution_branch.png)
+![Keypoint detection, stage 4: Higher-Resolution Branch](figures/stage_4_higher_resolution_branch.png)
 
 ### Stage 5: Head Hidden Width
 
@@ -286,7 +286,7 @@ The other Test_EMA scores of the pairs at 10,000 are close, and not all on the s
 - **64 learns more slowly:** it is behind by 2.02 points at 3,500, then by 0.22 at 10,000. A longer training may close the gap.
 - **64 saves little:** 4.50 million parameters instead of 4.56, and 16.9 GiB on the GPU for a training instead of 17.6 GiB.
 
-![Keypoint detection, stage 5: Head Hidden Width](figures/keypoint_detection/stage_5_head_hidden_width.png)
+![Keypoint detection, stage 5: Head Hidden Width](figures/stage_5_head_hidden_width.png)
 
 ### Settings Kept
 

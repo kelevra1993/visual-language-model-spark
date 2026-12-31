@@ -2,7 +2,7 @@
 # 2020), in the order of its published list, also the list of the solo-learn library: one WordNet identifier per
 # line, the category names of the ImageNet-1k manifests. Read by
 # scripts/data/create_classification_dataset_subset.py (--class_names_file) for the comparison of
-# self_supervised_experiment_plan.md.
+# experiment_plan.md next to this file.
 n02869837
 n01749939
 n02488291
