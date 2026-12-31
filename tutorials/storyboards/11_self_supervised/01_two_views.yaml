@@ -25,7 +25,7 @@ references:
   - "vision_training/configuration_processing/self_supervised_checks.py · check_projection_head_configuration"
   - "vision_training/configurations/self_supervised/configuration_synthetic_shapes.yaml"
   - "documentation/task workflows/self_supervised_workflow.md"
-  - "documentation/architecture_benchmarking/self_supervised_experiment_plan.md"
+  - "documentation/architecture_benchmarking/self_supervised/experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Two views of one image"

@@ -4,7 +4,7 @@ tutorials.figures.make_figures --series deployment) at every build: the values a
 Triton read from the code of the repository, the README classifier, the reference detector of the detection benchmark
 and the sequence labelling run of tutorials/tutorial_sources.yaml, and the real model repository of the serving
 benchmark (export_values.py), then the figures and numbers of the serving benchmark, from the committed copies of its
-results next to documentation/architecture_benchmarking/serving_benchmark_plan.md and the raw outputs of its detector
+results next to documentation/architecture_benchmarking/serving/experiment_plan.md and the outputs of its detector
 exported again (serving_benchmark.py), gathered into the facts.json the storyboards quote as {{deployment.<name>}}.
 """
 

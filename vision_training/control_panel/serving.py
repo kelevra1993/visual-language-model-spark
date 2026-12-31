@@ -62,11 +62,9 @@ CONTROL_TITLES = {"start": "Start the Triton server", "stop": "Stop the Triton s
 # (HALF_PRECISION_PARITY_FOLDER_NAME there, not imported: the package never imports the scripts folder)
 HALF_PRECISION_PARITY_FOLDER_NAME = "Half_Precision_Parity"
 
-# Copies of the serving benchmark results committed with its plan (serving_benchmark_plan.md: the sweep, then the test
-# metrics measured again after the NMS fix of the detectors), each named '<prefix>_results.csv' and
-# '<prefix>_test_metrics.csv', and the file names the two benchmark drivers write into their benchmark folder
-COMMITTED_BENCHMARK_FOLDER = Path("documentation") / "architecture_benchmarking"
-COMMITTED_BENCHMARK_PREFIX = "serving_benchmark"
+# Copy of the serving benchmark results committed with its plan (experiment_plan.md of the folder), under the file names
+# the two benchmark drivers write into their benchmark folder
+COMMITTED_BENCHMARK_FOLDER = Path("documentation") / "architecture_benchmarking" / "serving"
 BENCHMARK_RESULTS_FILE_NAME = "results.csv"
 BENCHMARK_METRICS_FILE_NAME = "test_metrics.csv"
 BENCHMARK_MODULES = ["scripts.deployment.benchmark_serving_formats", "scripts.deployment.evaluate_served_formats"]
@@ -1006,30 +1004,19 @@ def route_test_request(request: PanelRequest) -> Dict[str, Any]:
 
 def find_benchmark_sources(context: PanelContext) -> List[Dict[str, Any]]:
     """
-    Lists the serving benchmark results the page proposes: the copies committed with the benchmark plan (every
-    '<prefix>_results.csv' and '<prefix>_test_metrics.csv' pair of COMMITTED_BENCHMARK_FOLDER, either file alone
-    when the other is missing), and the benchmark folders of the benchmark jobs launched from the panel
+    Lists the serving benchmark results the page proposes: the copy committed with the benchmark plan
+    (COMMITTED_BENCHMARK_FOLDER) and the benchmark folders of the benchmark jobs launched from the panel
     ('--benchmark_folder' of their command).
 
     Args:
         context (PanelContext): The context of the panel.
 
     Returns:
-        List[Dict[str, Any]]: 'title' and either 'folder', or 'results_file' and 'metrics_file' (None when missing),
-            of every source.
+        List[Dict[str, Any]]: 'title' and 'folder' of every source.
     """
-    committed_folder = context.repository_root / COMMITTED_BENCHMARK_FOLDER
-    committed_files: Dict[str, Dict[str, Optional[str]]] = {}
-    for path in sorted(committed_folder.glob(pattern=f"{COMMITTED_BENCHMARK_PREFIX}*.csv")):
-        for suffix, key in [(f"_{BENCHMARK_RESULTS_FILE_NAME}", "results_file"),
-                            (f"_{BENCHMARK_METRICS_FILE_NAME}", "metrics_file")]:
-            if path.name.endswith(suffix):
-                files = committed_files.setdefault(path.name[:-len(suffix)], {"results_file": None,
-                                                                              "metrics_file": None})
-                files[key] = str(path)
-    # The copies holding the measurements first, the page opening the first source
-    sources = [{"title": f"Committed {prefix} ({COMMITTED_BENCHMARK_FOLDER})", **files}
-               for prefix, files in sorted(committed_files.items(), key=lambda item: item[1]["results_file"] is None)]
+    # The committed copy first, the page opening the first source
+    sources = [{"title": f"Committed serving benchmark ({COMMITTED_BENCHMARK_FOLDER})",
+                "folder": str(context.repository_root / COMMITTED_BENCHMARK_FOLDER)}]
     folders = []
     for job in get_job_manager(context=context).list_jobs(kind=None):
         command = job["command"]
@@ -1061,33 +1048,25 @@ def route_benchmark_sources(request: PanelRequest) -> Dict[str, Any]:
 def route_benchmark_results(request: PanelRequest) -> Dict[str, Any]:
     """
     Answers the tables of a serving benchmark: results.csv of benchmark_serving_formats.py (one measurement per
-    line) and test_metrics.csv of evaluate_served_formats.py (one scalar per line), from a benchmark folder or from
-    the files themselves (the committed copy names them otherwise).
+    line) and test_metrics.csv of evaluate_served_formats.py (one scalar per line), from a benchmark folder.
 
     Args:
-        request (PanelRequest): The request, with a 'folder', or a 'results_file' and a 'metrics_file' (one of them
-            may be left out).
+        request (PanelRequest): The request, with a 'folder'.
 
     Returns:
         Dict[str, Any]: 'results' and 'test_metrics' (path, columns, rows and row count of read_csv_table, None for a
-            file that is missing or not asked).
+            missing file).
 
     Raises:
-        PanelError: If no file is asked, or neither file exists.
+        PanelError: If no folder is given, or neither file exists.
     """
-    if request.query.get("folder"):
-        folder = check_readable_path(path=Path(request.query["folder"]).expanduser(), context=request.context)
-        results_path, metrics_path = folder / BENCHMARK_RESULTS_FILE_NAME, folder / BENCHMARK_METRICS_FILE_NAME
-    else:
-        if not request.query.get("results_file") and not request.query.get("metrics_file"):
-            raise PanelError(message="Expected a benchmark 'folder', or a 'results_file' or 'metrics_file'.")
-        results_path, metrics_path = [check_readable_path(path=Path(request.query[key]), context=request.context)
-                                      if request.query.get(key) else None
-                                      for key in ["results_file", "metrics_file"]]
+    if not request.query.get("folder"):
+        raise PanelError(message="Expected a benchmark 'folder'.")
+    folder = check_readable_path(path=Path(request.query["folder"]).expanduser(), context=request.context)
+    results_path, metrics_path = folder / BENCHMARK_RESULTS_FILE_NAME, folder / BENCHMARK_METRICS_FILE_NAME
     tables = {}
     for name, path in [("results", results_path), ("test_metrics", metrics_path)]:
-        tables[name] = {"path": str(path), **read_csv_table(path=path)} if path is not None and path.is_file() \
-            else None
+        tables[name] = {"path": str(path), **read_csv_table(path=path)} if path.is_file() else None
     if tables["results"] is None and tables["test_metrics"] is None:
         raise PanelError(message=f"No serving benchmark results at {results_path} nor {metrics_path}.",
                          status=HTTPStatus.NOT_FOUND)

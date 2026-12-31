@@ -107,7 +107,7 @@ SAMPLE_CAPTION_MARGIN = 8
 # Recall under which a change class counts as poorly found in the narration of the recall table
 LOW_RECALL_THRESHOLD = 0.5
 
-# Shapes, with their hollow versions, that documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md
+# Shapes, with their hollow versions, that documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md
 # reports as not learned by the multi-label shape classifier the backbone of the run was pre-trained on
 UNLEARNED_PRETRAINING_SHAPES = ["triangle", "parallelogram", "rhombus", "kite", "trapezoid"]
 

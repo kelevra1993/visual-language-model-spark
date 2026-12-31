@@ -32,7 +32,7 @@ from scripts.deployment.benchmark_serving_formats import (BATCH_SIZES, BENCHMARK
                                                           select_test_sample)
 
 # Committed copy of the results.csv of the sweep, whose measurements the plan of the driver must still list
-COMMITTED_RESULTS_PATH = Path("documentation") / "architecture_benchmarking" / "serving_benchmark_results.csv"
+COMMITTED_RESULTS_PATH = Path("documentation") / "architecture_benchmarking" / "serving" / "results.csv"
 
 # Rows of the FP16 TorchScript model, planned since 2026-11-25 and not measured in the committed results
 UNMEASURED_ROWS = {"in_process_torchscript_fp16", "triton_torchscript_fp16"}

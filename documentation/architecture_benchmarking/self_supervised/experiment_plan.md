@@ -43,7 +43,7 @@ In order to write the dataset again, on this machine or another one, these comma
 
 ```bash
 # ImageNet-100: the three splits of the 100 classes
-uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-1k/manifests" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --class_names_file documentation/architecture_benchmarking/self_supervised_imagenet_100_classes.txt
+uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-1k/manifests" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --class_names_file documentation/architecture_benchmarking/self_supervised/imagenet_100_classes.txt
 
 # Its training split with 1 % of the labels
 uv run python -m scripts.data.create_classification_dataset_subset --source_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100" --output_dataset_folder "<DATA_ROOT>/classifier_data/imagenet-100-labels-1-percent" --splits train --sample_fraction 0.01
@@ -60,7 +60,7 @@ uv run python -m scripts.data.create_classification_dataset_subset --source_data
 | `imagenet-100-labels-1-percent` | `train` | 1,264 | 7 to 13 |
 | `imagenet-100-labels-10-percent` | `train` | 12,569 | 74 to 129 |
 
-- **Classes:** the 100 WordNet identifiers of `self_supervised_imagenet_100_classes.txt`, the list of the paper "Contrastive Multiview Coding" (Tian et al., 2020), also the list of the solo-learn library. All 100 are classes of the ImageNet-1k on disk.
+- **Classes:** the 100 WordNet identifiers of `imagenet_100_classes.txt`, the list of the paper "Contrastive Multiview Coding" (Tian et al., 2020), also the list of the solo-learn library. All 100 are classes of the ImageNet-1k on disk.
 - **Splits:** those of the ImageNet-1k on disk. The test split is the 50 official validation images of every class. The validation split is 10 training images per class, held out, so the training split has 125,689 images where the published ImageNet-100 has 126,689.
 - **Labels:** the categories are numbered again from 1 to 100, in the order of ImageNet-1k, and `label_mapping.json` gives the class indices 0 to 99. Every sample keeps its identifier and file name of ImageNet-1k.
 - **Few labels:** every class keeps 1 % or 10 % of its own training images, drawn once with the seed 0.
@@ -127,7 +127,7 @@ To see the order and the reason of every stage at once, the table lists them. Ea
 | 2 | Long runs | 2 launches per method with its best values, on 300 classes of ImageNet-1k instead of 100 (about 381,000 images, the 100 classes of ImageNet-100 among them, so that the probes stay the same), chosen by the user on 2026-12-25. 49,100 iterations are about 33 passes, unless stage 0 shows that it takes too long. The dataset is written before this stage. One supervised classification run of the same backbone, from random weights, gives the accuracy that labels reach. This stage is the comparison itself. |
 | 3 | Transfer | From the backbone of every long run and from random weights: the trainings with 1 % and 10 % of the labels, then one dense task. It shows what the pre-training is for. |
 
-After stage 3, the method that wins becomes the one to train on a larger dataset. JEM, a method trained on the patches only, is the next one to add to this comparison, in place of I-JEPA (user's choice of 2026-12-28). It is not implemented, and its start waits for the user's word ([improving_grade.md, section 7](../improving_grade.md#jem-as-a-second-step)).
+After stage 3, the method that wins becomes the one to train on a larger dataset. JEM, a method trained on the patches only, is the next one to add to this comparison, in place of I-JEPA (user's choice of 2026-12-28). It is not implemented, and its start waits for the user's word ([improving_grade.md, section 7](../../improving_grade.md#jem-as-a-second-step)).
 
 ## Scores
 
@@ -212,7 +212,7 @@ Should you wonder whether its image token costs DINO part of its score: today th
 
 In case a later comparison wants them, these were left out:
 
-- I-JEPA, replaced by JEM as the next method on 2026-12-28, and the other parts of the table "Left Out Of The JEPA Plan" of [improving_grade.md, section 7](../improving_grade.md#left-out-of-the-jepa-plan).
+- I-JEPA, replaced by JEM as the next method on 2026-12-28, and the other parts of the table "Left Out Of The JEPA Plan" of [improving_grade.md, section 7](../../improving_grade.md#left-out-of-the-jepa-plan).
 - The Gram anchoring of DINO: it starts late in a long run (`start_iteration` 100,000 in `configuration_example.yaml`), after these launches end.
 - A backbone of convolution blocks only: LeJEPA trains one, DINO does not, so it would not compare the methods.
 - The same head for both methods: the head is part of each method.

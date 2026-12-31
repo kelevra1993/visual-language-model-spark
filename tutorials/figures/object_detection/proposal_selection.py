@@ -1,13 +1,13 @@
 """
 Facts of the proposal selection scenes of the object detection tutorials (chapter 1, the joint selection against the
 per-level one), read at every build by tutorials/figures/object_detection/figures.py from stage 7 of the detection
-benchmark of the repository (documentation/architecture_benchmarking/object_detection_experiment_plan.md): the anchors
+benchmark of the repository (documentation/architecture_benchmarking/object_detection/experiment_plan.md): the anchors
 of every level and the proposal counts of the benchmark detector, built untrained on the CPU from the configuration of
 a per-level launch (the anchors and counts do not depend on the weights, so no checkpoint is read); the proposals
 per image and the proposal recall of every level of the averaged weights at the compared iteration, read from the test
 curves of the two launches of each selection (the object_detection_benchmark_* runs of tutorials/tutorial_sources.yaml);
 the test mAP of the averaged weights at every evaluation, read from the committed results of the benchmark
-(object_detection_benchmark_results, object_detection_results.csv), averaged over the two launches of each selection as
+(object_detection_benchmark_results, object_detection/results.csv), averaged over the two launches of each selection as
 the plan compares them, with the gap between the two launches of a selection (the noise of a training); and the
 inference-only preview of the per-level selection on the weights of a joint launch. Nothing is drawn: the scenes draw
 the values as pipelines, bars and curves, the labels of the recalls and the ticks of the mAP written as the percentages
@@ -60,8 +60,8 @@ def read_selection_curves(results_path: Path, launch_names: List[str],
     the numbers the plan compares and can be drawn on a machine without the run folders.
 
     Args:
-        results_path (Path): The results of the benchmark, object_detection_results.csv or
-            instance_segmentation_results.csv.
+        results_path (Path): The results of the benchmark, object_detection/results.csv or
+            instance_segmentation/results.csv.
         launch_names (List[str]): The launches, named as in the results (run_9, run_21...).
         column_prefix (str): The start of the columns of the metric, followed by the iteration: map_50_95_ for the
             boxes of the detection benchmark, mask_map_50_95_ for the masks of the instance segmentation benchmark.
@@ -244,7 +244,7 @@ def describe_training_comparison(results_path: Path) -> Dict[str, Any]:
     margin in percentage points).
 
     Args:
-        results_path (Path): The results of the benchmark, object_detection_results.csv.
+        results_path (Path): The results of the benchmark, object_detection/results.csv.
 
     Returns:
         Dict[str, Any]: The curves, final values, lead and margin (between 0 and 1, the curves of the lead and margin

@@ -4,7 +4,7 @@ vision_training/data/classification/classification_dataset.py, each a 'data/' fo
 manifest, next to the 'label_mapping.json' of the 'multi_class' label mapping mode) holding only the classes named in a
 file, a fixed random share of the images of every class, or both, without copying any image: the 'data' of every
 written split is a symbolic link to the images of the source split. Used to write ImageNet-100 from ImageNet-1k for the
-comparison of the self-supervised methods (documentation/architecture_benchmarking/self_supervised_experiment_plan.md),
+comparison of the self-supervised methods (documentation/architecture_benchmarking/self_supervised/experiment_plan.md),
 and its training splits with 1 % and 10 % of the labels. The source dataset and the folder of the subset are required
 arguments, the class file, the splits, the share and the seed optional (DEFAULT_SUBSET_SETTINGS), the help being
 printed when no argument is given.
@@ -211,7 +211,7 @@ def parse_dataset_subset_arguments(arguments: List[str]) -> argparse.Namespace:
                "      --source_dataset_folder ~/Data/classifier_data/imagenet-1k/manifests \\\n"
                "      --output_dataset_folder ~/Data/classifier_data/imagenet-100 \\\n"
                "      --class_names_file documentation/architecture_benchmarking/"
-               "self_supervised_imagenet_100_classes.txt\n"
+               "self_supervised/imagenet_100_classes.txt\n"
                "  uv run python -m scripts.data.create_classification_dataset_subset \\\n"
                "      --source_dataset_folder ~/Data/classifier_data/imagenet-100 \\\n"
                "      --output_dataset_folder ~/Data/classifier_data/imagenet-100-labels-10-percent \\\n"

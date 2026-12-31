@@ -1,7 +1,7 @@
 """
 Draws the moving average figure of the object detection benchmark: the test mAP@[0.5:0.95] of the trained and of the
 averaged weights of its reference pair (run_21 and run_22, stage 7, proposal selection per level), read from the results
-copy committed next to the benchmark plan (documentation/architecture_benchmarking/object_detection_results.csv).
+copy committed next to the benchmark plan (documentation/architecture_benchmarking/object_detection/results.csv).
 Without --experiments_folder it draws the image of the moving average slide of the presentation deck
 (documentation/presentation/figures/detection_moving_average.png), uploaded to the Slides artifact of the deck as an
 asset. With it, it draws the image of the Moving Average Of The Weights section of the README
@@ -12,7 +12,7 @@ saved in their run folders, and with the smaller decay the warm-up of Exponentia
 is drawn from the run snapshots committed for the tutorials:
 
     uv run python -m documentation.presentation.figures.plot_detection_moving_average \
-        --results_path documentation/architecture_benchmarking/object_detection_results.csv \
+        --results_path documentation/architecture_benchmarking/object_detection/results.csv \
         --output_path README/moving_average_of_the_weights.png \
         --experiments_folder tutorials/run_snapshots/hyperparameter_experiments/object_detection
 """

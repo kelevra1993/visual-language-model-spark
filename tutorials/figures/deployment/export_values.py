@@ -9,7 +9,7 @@ export specifications, into a temporary folder), the input contract of the READM
 no file written), the Export Sizes panel its launch prints (estimate_export_sizes on its model built on the CPU), the
 size of the float32 requests, the ports and image of the Triton docker compose file, and the
 layout of a real model repository of the serving benchmark (its file list committed next to the plan of the benchmark,
-serving_benchmark_model_repository_files.txt). The listings are text files drawn by the listing elements of the diagram
+serving/model_repository_files.txt). The listings are text files drawn by the listing elements of the diagram
 scenes; the facts are quoted as {{deployment.<name>}}.
 """
 

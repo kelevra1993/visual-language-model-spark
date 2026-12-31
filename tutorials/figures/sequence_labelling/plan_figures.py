@@ -1,8 +1,8 @@
 """
 Benchmark figure of the sequence labelling tutorials (the chapter on reading an evaluation), made at every build by
 tutorials/figures/sequence_labelling/figures.py from the results of the sequence labelling benchmark
-(documentation/architecture_benchmarking/sequence_labelling_results.csv, the copy of the results.csv of
-documentation/architecture_benchmarking/sequence_labelling_experiment_plan.md named under repository_files of
+(documentation/architecture_benchmarking/sequence_labelling/results.csv, the copy of the results.csv of
+documentation/architecture_benchmarking/sequence_labelling/experiment_plan.md named under repository_files of
 tutorial_sources.yaml): the test macro F1 of the weights the run of the series was evaluated with (the averaged
 weights) at every evaluation of three pairs of launches on the same synthetic changing shapes, trained from scratch
 without class weights (one of them held at the score of a model predicting no_change on every frame), from scratch

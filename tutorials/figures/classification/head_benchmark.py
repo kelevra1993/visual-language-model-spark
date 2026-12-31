@@ -2,8 +2,8 @@
 Measured effects of the classification head for the classification tutorials (the chapter judging and shipping a
 classifier), read at every build by tutorials/figures/classification/figures.py from the results of the architecture
 benchmark of the repository (benchmark_results of tutorials/tutorial_sources.yaml,
-documentation/architecture_benchmarking/results.csv, its stages described in experiment_plan.md): the test accuracy of
-the launches comparing the normalization of the hidden layers, the global pooling, the class weighting and the
+documentation/architecture_benchmarking/classification/results.csv, its stages described in experiment_plan.md): the test
+accuracy of the launches comparing the normalization of the hidden layers, the global pooling, the class weighting and the
 learning rate, averaged over the two launches of every setting the plan compares, and the differences of flatten
 over average pooling and of balanced over no class weights, so that the narration quotes the benchmark the way the
 plan reads it, with the image size and classes of the benchmark read from its run names, the launches per setting

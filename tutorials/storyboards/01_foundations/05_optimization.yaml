@@ -2,9 +2,9 @@
 # starting weights of Optimization.weight_initialization among them), one optimizer step, the three optimizers and the
 # weight decay of the weights only, the learning rate and what the benchmark measured for it, the warm-up and the
 # cosine decay, mixed precision and the moving average of the weights. The curves are those of
-# benchmark.py (documentation/architecture_benchmarking/results.csv) and learning_rate_schedule.py (the schedule of the
+# benchmark.py (documentation/architecture_benchmarking/classification/results.csv) and learning_rate_schedule.py (the schedule of the
 # keypoint configuration) of tutorials/figures/foundations; the costs of mixed precision are those recorded in
-# documentation/architecture_benchmarking/experiment_plan.md, as the decay of the moving average stage, whose window
+# documentation/architecture_benchmarking/classification/experiment_plan.md, as the decay of the moving average stage, whose window
 # 1 / (1 - decay) at the last evaluation benchmark.py shades.
 series: foundations
 series_title: "Foundations"
@@ -21,7 +21,7 @@ references:
   - "vision_training/models/components/weight_initialization.py · initialize_weights"
   - "vision_training/trainers/weight_averaging.py · ExponentialMovingAverage"
   - "vision_training/configuration_processing/run_name.py · build_optimizer_tokens"
-  - "documentation/architecture_benchmarking/experiment_plan.md"
+  - "documentation/architecture_benchmarking/classification/experiment_plan.md"
 scenes:
   - kind: title_card
     heading: "Optimization"
@@ -108,7 +108,7 @@ scenes:
 
   - kind: image
     title: "The learning rate"
-    code_reference: "documentation/architecture_benchmarking/experiment_plan.md"
+    code_reference: "documentation/architecture_benchmarking/classification/experiment_plan.md"
     image: "figures:foundations/benchmark/benchmark_learning_rate_axes.png"
     overlay: "figures:foundations/benchmark/benchmark_learning_rate.png"
     highlights:

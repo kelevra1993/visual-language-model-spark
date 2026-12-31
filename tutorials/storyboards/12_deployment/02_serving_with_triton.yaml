@@ -10,8 +10,8 @@
 # TensorRT engines built at the first requests, and how the dynamic batching and the instances of a model are
 # changed. Coordinates of the html scenes are in pixels of the content area (1760 x 740, origin at its top left
 # corner); the facts named deployment.* are made by tutorials/figures/deployment from the code and from the serving
-# benchmark (serving_benchmark_results.csv and the file list of its model repository,
-# serving_benchmark_model_repository_files.txt, committed next to its plan).
+# benchmark (serving/results.csv and the file list of its model repository,
+# serving/model_repository_files.txt, committed next to its plan).
 series: deployment
 series_title: "Export And Deployment"
 chapter: 2
@@ -30,7 +30,7 @@ references:
   - "vision_training/deployment/triton_server.py · start_triton_server"
   - "vision_training/deployment/triton_server.py · load_served_model"
   - "scripts/deployment/benchmark_serving_formats.py · time_first_requests"
-  - "documentation/architecture_benchmarking/serving_benchmark_plan.md"
+  - "documentation/architecture_benchmarking/serving/experiment_plan.md"
   - "documentation/reference/control_panel_reference.md"
   - "vision_training/control_panel/inference_worker.py"
   - "README.md"

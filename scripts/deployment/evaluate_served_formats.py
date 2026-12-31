@@ -1,6 +1,6 @@
 """
 Measures the test metric of every served format of the serving benchmark (documentation/architecture_benchmarking/
-serving_benchmark_plan.md) against the eager FP32 model: the test split of each benchmarked model goes through the
+serving/experiment_plan.md) against the eager FP32 model: the test split of each benchmarked model goes through the
 eager inference model in this process, then through every model of the Triton repositories written by
 scripts/deployment/benchmark_serving_formats.py (TorchScript FP32, ONNX Runtime CUDA, TensorRT FP32 and FP16,
 TorchScript FP16), each scored

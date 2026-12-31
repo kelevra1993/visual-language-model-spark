@@ -21,7 +21,7 @@ from scripts.deployment.evaluate_served_formats import (EAGER_ROW_NAME, METRIC_C
                                                         parse_evaluation_arguments, read_measured_rows)
 
 # Committed copy of the test_metrics.csv of the evaluation, whose rows the plan of the speed sweep must still list
-COMMITTED_METRICS_PATH = Path("documentation") / "architecture_benchmarking" / "serving_benchmark_test_metrics.csv"
+COMMITTED_METRICS_PATH = Path("documentation") / "architecture_benchmarking" / "serving" / "test_metrics.csv"
 
 # Folders of the machine given on the command line, never read by the parser
 FOLDER_ARGUMENTS = ["--benchmark_folder", "serving_benchmark", "--runs_folder", "tutorial_runs",

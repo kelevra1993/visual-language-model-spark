@@ -8,7 +8,7 @@ next to the experiment plans (collect_experiment_results.py and the detection dr
 hyperparameter_experiments folder, the plans keep a copy, the instance segmentation results giving the test mask mAP).
 Each figure shows, for the trained and the averaged weights, every launch as a thin line and the mean of the launches
 of each setting as a thick one, with the gap of every setting to the reference setting of the stage below; the figures
-are written to documentation/architecture_benchmarking/figures/<experiment>/ and linked from the experiment plans.
+are written to documentation/architecture_benchmarking/<experiment>/figures/ and linked from the experiment plans.
 Every compared metric is a rate written as the percentages of the reports (labels "85.81 %", gaps "+0.95 points", axes
 "86 %"): the accuracy of the classification, the macro F1 of the sequence labelling, the mAP of the detection, the mask
 mAP of the instance segmentation and the OKS mAP of the keypoint detection. Run as a script with the registry, the
@@ -35,13 +35,14 @@ from vision_training.evaluation.report_formatting import (format_percentage, for
                                                           format_points_tick)
 from vision_training.utilities.os_utilities import format_path_link, print_color
 
-# Folder of the experiment plans, their results files, the comparison registry and the figures
+# Folder of the comparison registry and of one folder per task, with its experiment plan, results files and figures
 BENCHMARKING_FOLDER = Path(__file__).resolve().parents[2] / "documentation" / "architecture_benchmarking"
 
-# Registry of the compared stages, next to the results files it reads, and folder of the figures, one subfolder per
-# experiment, the experiment plans linking every figure: the defaults of the command line of the script
+# Registry of the compared stages, naming the results files from its own folder, and folder of the figures, written in
+# <experiment>/figures, next to the plan linking them: the defaults of the command line of the script
 DEFAULT_REGISTRY_PATH = BENCHMARKING_FOLDER / "experiment_comparisons.yaml"
-DEFAULT_OUTPUT_FOLDER = BENCHMARKING_FOLDER / "figures"
+DEFAULT_OUTPUT_FOLDER = BENCHMARKING_FOLDER
+FIGURES_FOLDER_NAME = "figures"
 
 # Titles of the experiments, of the test metric of their results files (the prefix of the metric columns) and of the
 # evaluated weights, in the order of the figure columns
@@ -413,8 +414,8 @@ def plot_comparison(comparison: Dict[str, Any], benchmarking_folder: Path, outpu
 
     Args:
         comparison (Dict[str, Any]): The comparison of the registry.
-        benchmarking_folder (Path): The folder of the results files.
-        output_folder (Path): The folder of the figures, one subfolder per experiment.
+        benchmarking_folder (Path): The folder the results files are named from.
+        output_folder (Path): The folder receiving the figures, in <experiment>/figures.
 
     Returns:
         Path: The written figure.
@@ -473,7 +474,8 @@ def plot_comparison(comparison: Dict[str, Any], benchmarking_folder: Path, outpu
     figure.tight_layout(rect=(0, 0, 1, 0.95 - 0.018 * verdict_text.count("\n")))
 
     # Write the figure in the folder of its experiment
-    figure_path = output_folder / comparison["experiment"] / make_figure_name(comparison=comparison)
+    figures_folder = output_folder / comparison["experiment"] / FIGURES_FOLDER_NAME
+    figure_path = figures_folder / make_figure_name(comparison=comparison)
     figure_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(figure_path, dpi=130, facecolor=SURFACE_COLOR)
     return figure_path
@@ -487,7 +489,7 @@ def plot_registry(registry_path: Path, output_folder: Path, experiment: Optional
 
     Args:
         registry_path (Path): The comparison registry (experiment_comparisons.yaml).
-        output_folder (Path): The folder of the figures, one subfolder per experiment.
+        output_folder (Path): The folder receiving the figures, in <experiment>/figures.
         experiment (Optional[str]): Draws only the comparisons of this experiment when given.
         stage (Optional[str]): Draws only the comparisons of this stage when given.
 
@@ -540,8 +542,8 @@ def parse_comparison_arguments(arguments: List[str]) -> argparse.Namespace:
                         help="Registry of the compared stages, the results files being read from its folder (default: "
                              "documentation/architecture_benchmarking/experiment_comparisons.yaml of the repository).")
     parser.add_argument("--output_folder", type=Path, default=DEFAULT_OUTPUT_FOLDER,
-                        help="Folder of the figures, one subfolder per experiment (default: "
-                             "documentation/architecture_benchmarking/figures of the repository).")
+                        help="Folder receiving the figures, in <experiment>/figures (default: "
+                             "documentation/architecture_benchmarking of the repository).")
     # The stages drawn
     parser.add_argument("--experiment", choices=list(EXPERIMENT_TITLES), default=None,
                         help="Experiment whose stages are drawn alone (default: every experiment).")

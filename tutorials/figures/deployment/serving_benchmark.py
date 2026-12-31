@@ -1,11 +1,10 @@
 """
 Figures and facts of the serving benchmark chapter of the deployment tutorials, made at every build by
 tutorials/figures/deployment/figures.py from the results of the serving benchmark
-(documentation/architecture_benchmarking/serving_benchmark_plan.md): the committed copies of its speed results and test
-metrics (serving_benchmark_results.csv and serving_benchmark_test_metrics.csv, the repository_files of
+(documentation/architecture_benchmarking/serving/experiment_plan.md): the committed copies of its speed results and test
+metrics (results.csv and test_metrics.csv, among the repository_files of
 tutorials/tutorial_sources.yaml), the table of the false positives of the detector by request size written in the plan,
-and the committed copies of the outputs of the detector exported again with its NMS without offsets
-(serving_benchmark_nms_fix_test_metrics.csv and the perf_analyzer reports of serving_benchmark_nms_fix_loads/). It
+and the test metrics and loads of the detector exported again with its NMS without offsets (nms_fix_results.csv). It
 draws the latency and throughput of every row of every model, the test metric of every served format against the
 eager model in points, and the images per second of TensorRT FP16 under the four server settings, and gives the
 numbers the narration quotes as {{deployment.<name>}}: the rows as the plan reads them, the first requests building the
@@ -16,7 +15,6 @@ group offsets of its NMS.
 import csv
 import json
 import math
-import re
 
 import matplotlib.lines
 import matplotlib.ticker
@@ -36,7 +34,7 @@ from tutorial_builder.layout import NAMED_COLOURS
 
 # Models of the benchmark in the order of the plan, with their short name on the figures and in the facts, and the
 # run of tutorial_sources.yaml every model was exported from: the classifier measured is the run of the 9-class
-# version of the synthetic shapes (serving_benchmark_plan.md), not the classification run of the tutorials
+# version of the synthetic shapes (serving/experiment_plan.md), not the classification run of the tutorials
 MODEL_NAMES = {"classification": "CLS", "object_detection": "DET", "sequence_labelling": "M2M"}
 MODEL_RUN_KEYS = {"CLS": "classification_nine_classes", "DET": "object_detection_benchmark_joint_a",
                   "M2M": "sequence_labelling"}
@@ -61,7 +59,7 @@ ROW_FACT_NAMES = {"in_process_eager": "eager", "in_process_torchscript": "torchs
 EAGER_ROW = "in_process_eager"
 SERVED_ROWS = ["triton_torchscript", "triton_onnxruntime_cuda", "triton_tensorrt_fp32", "triton_tensorrt_fp16"]
 
-# Rows of the detector measured again with its NMS without offsets, with the perf_analyzer report of every load
+# Rows of the detector measured again with its NMS without offsets, with their names in the facts
 FIXED_DETECTOR_ROWS = {"triton_tensorrt_fp32": "tensorrt_fp32", "triton_tensorrt_fp16": "tensorrt_fp16"}
 
 # Transports of the measurements: the rows in the process are called in the process, the served ones are read over
@@ -82,9 +80,7 @@ SERVER_SETTING_COLOURS = {("True", "1"): "yellow", ("False", "1"): "blue", ("Tru
 DETECTOR_RECALL_METRIC = "mAR@0.5/all"
 DETECTOR_STRICT_METRIC = "mAP@[0.5:0.95]/area"
 
-# Columns of the perf_analyzer reports: concurrency, inferences per second and the p50 latency in microseconds
-PERF_ANALYZER_THROUGHPUT_COLUMN = "Inferences/Second"
-PERF_ANALYZER_P50_COLUMN = "p50 latency"
+# Server queue times of the results, in microseconds
 MICROSECONDS_PER_MILLISECOND = 1000.0
 
 # Heading of the table of the plan giving the false positives of the detector by request size, and its row labels
@@ -120,7 +116,7 @@ def find_single_row(rows: List[Dict[str, str]], **column_values: str) -> Dict[st
     measurement stops the build instead of quoting another one.
 
     Args:
-        rows (List[Dict[str, str]]): The rows of serving_benchmark_results.csv.
+        rows (List[Dict[str, str]]): The rows of serving/results.csv.
         **column_values (str): The value of every column the measurement must have.
 
     Returns:
@@ -142,7 +138,7 @@ def find_load(rows: List[Dict[str, str]], model: str, row_name: str, transport: 
     Finds a load measurement of the speed sweep, the rows in the process having no server setting.
 
     Args:
-        rows (List[Dict[str, str]]): The rows of serving_benchmark_results.csv.
+        rows (List[Dict[str, str]]): The rows of serving/results.csv.
         model (str): The model, a key of MODEL_NAMES.
         row_name (str): The row, a key of ROW_LABELS.
         transport (str): The transport of the measurement.
@@ -160,24 +156,25 @@ def find_load(rows: List[Dict[str, str]], model: str, row_name: str, transport: 
                            instance_count="" if is_in_process else server_setting[1])
 
 
-def read_perf_analyzer_report(report_path: Path) -> Dict[str, float]:
+def find_fixed_detector_value(fixed_rows: List[Dict[str, str]], **settings: str) -> float:
     """
-    Reads the throughput and the p50 latency of a perf_analyzer report of one load (one line of measurements).
+    Finds one value of the detector exported again, its rows being kept in one file for its test metrics and its loads.
 
     Args:
-        report_path (Path): The CSV report of perf_analyzer.
+        fixed_rows (List[Dict[str, str]]): The rows of serving/nms_fix_results.csv.
+        settings (str): The columns naming the value (kind, row, metric and the settings of the load).
 
     Returns:
-        Dict[str, float]: 'images_per_second' and 'p50_milliseconds'.
+        float: The value.
 
     Raises:
-        ValueError: If the report does not hold exactly one measurement.
+        ValueError: If the settings do not name exactly one value.
     """
-    report_rows = read_csv_rows(csv_path=report_path)
-    if len(report_rows) != 1:
-        raise ValueError(f"{report_path} holds {len(report_rows)} measurements, expected one.")
-    return {"images_per_second": float(report_rows[0][PERF_ANALYZER_THROUGHPUT_COLUMN]),
-            "p50_milliseconds": float(report_rows[0][PERF_ANALYZER_P50_COLUMN]) / MICROSECONDS_PER_MILLISECOND}
+    values = [float(row["value"]) for row in fixed_rows
+              if all(row[column] == setting for column, setting in settings.items())]
+    if len(values) != 1:
+        raise ValueError(f"nms_fix_results.csv holds {len(values)} values for {settings}, expected one.")
+    return values[0]
 
 
 def read_markdown_table(text: str, header: str) -> List[Dict[str, str]]:
@@ -231,7 +228,7 @@ def describe_speed(result_rows: List[Dict[str, str]], batch_sizes: List[int]) ->
     over the eager model and over TensorRT FP32.
 
     Args:
-        result_rows (List[Dict[str, str]]): The rows of serving_benchmark_results.csv.
+        result_rows (List[Dict[str, str]]): The rows of serving/results.csv.
         batch_sizes (List[int]): The client batch sizes of the sweep, in increasing order.
 
     Returns:
@@ -287,7 +284,7 @@ def describe_server_settings(result_rows: List[Dict[str, str]], concurrencies: L
     with and without the dynamic batcher, the cost of the batcher the serving benchmark chapter quotes.
 
     Args:
-        result_rows (List[Dict[str, str]]): The rows of serving_benchmark_results.csv.
+        result_rows (List[Dict[str, str]]): The rows of serving/results.csv.
         concurrencies (List[int]): The concurrencies of the sweep, in increasing order.
 
     Returns:
@@ -320,15 +317,14 @@ def describe_server_settings(result_rows: List[Dict[str, str]], concurrencies: L
     return facts
 
 
-def describe_test_metrics(metric_rows: List[Dict[str, str]], fixed_metric_rows: List[Dict[str, str]]) -> Dict[str, Any]:
+def describe_test_metrics(metric_rows: List[Dict[str, str]], fixed_rows: List[Dict[str, str]]) -> Dict[str, Any]:
     """
     Gives the headline test metric of every model and row, its gap to the eager model as a rate difference, and for
     the detector its recall and strict mAP, before and after its NMS without offsets.
 
     Args:
-        metric_rows (List[Dict[str, str]]): The rows of serving_benchmark_test_metrics.csv.
-        fixed_metric_rows (List[Dict[str, str]]): The rows of serving_benchmark_nms_fix_test_metrics.csv, the detector
-            exported again.
+        metric_rows (List[Dict[str, str]]): The rows of serving/test_metrics.csv.
+        fixed_rows (List[Dict[str, str]]): The rows of serving/nms_fix_results.csv, the detector exported again.
 
     Returns:
         Dict[str, Any]: The facts metric.<model>.* and metric.DET_fixed.*.
@@ -356,7 +352,7 @@ def describe_test_metrics(metric_rows: List[Dict[str, str]], fixed_metric_rows: 
 
     # Detector exported again: its headline metric against the same eager reference
     headline_name = facts["metric.DET.name"]
-    fixed_values = {row["row"]: float(row["value"]) for row in fixed_metric_rows if row["metric"] == headline_name}
+    fixed_values = {row["row"]: float(row["value"]) for row in fixed_rows if row["metric"] == headline_name}
     if EAGER_ROW not in fixed_values or round_fact(value=fixed_values[EAGER_ROW]) != facts["metric.DET.eager"]:
         raise ValueError(f"The test metrics of the detector exported again do not hold the eager {headline_name} of "
                          f"the benchmark ({facts['metric.DET.eager']}).")
@@ -367,30 +363,30 @@ def describe_test_metrics(metric_rows: List[Dict[str, str]], fixed_metric_rows: 
     return facts
 
 
-def describe_fixed_detector_speed(loads_folder: Path) -> Dict[str, Any]:
+def describe_fixed_detector_speed(fixed_rows: List[Dict[str, str]]) -> Dict[str, Any]:
     """
-    Gives the speed of the detector exported again with its NMS without offsets, from the perf_analyzer reports of
-    its loads over shared memory: the p50 at batch 1 and the images per second at batch 16 of both precisions with one
-    client, and the images per second of TensorRT FP16 with single images at every concurrency, batching on and off.
+    Gives the speed of the detector exported again with its NMS without offsets, from its perf_analyzer loads over
+    shared memory: the p50 at batch 1 and the images per second at batch 16 of both precisions with one client, and
+    the images per second of TensorRT FP16 with single images at every concurrency, batching on and off.
 
     Args:
-        loads_folder (Path): The serving_benchmark_nms_fix_loads folder, the loads of the detector exported again.
+        fixed_rows (List[Dict[str, str]]): The rows of serving/nms_fix_results.csv.
 
     Returns:
         Dict[str, Any]: The facts fixed.<row>.* and fixed.settings.batching_<on|off>.concurrency_<n>.
     """
     facts = {}
-    for row_fact_name in FIXED_DETECTOR_ROWS.values():
-        single_image = read_perf_analyzer_report(report_path=loads_folder / f"{row_fact_name}_batch_1.csv")
-        full_batch = read_perf_analyzer_report(report_path=loads_folder / f"{row_fact_name}_batch_16.csv")
-        facts[f"fixed.{row_fact_name}.p50_batch_1"] = round_fact(value=single_image["p50_milliseconds"])
-        facts[f"fixed.{row_fact_name}.images_per_second_batch_16"] = round_fact(value=full_batch["images_per_second"])
-        facts[f"fixed.{row_fact_name}.p50_batch_16"] = round_fact(value=full_batch["p50_milliseconds"])
-    for batching_name, batching_value in [("on", "True"), ("off", "False")]:
-        for report_path in sorted(loads_folder.glob(f"tensorrt_fp16_batching_{batching_value}_concurrency_*.csv")):
-            concurrency = int(re.search(pattern=r"concurrency_(\d+)", string=report_path.name).group(1))
-            facts[f"fixed.settings.batching_{batching_name}.concurrency_{concurrency}"] = round_fact(
-                value=read_perf_analyzer_report(report_path=report_path)["images_per_second"])
+    for row_name, row_fact_name in FIXED_DETECTOR_ROWS.items():
+        for fact_name, batch_size, metric in [("p50_batch_1", "1", "p50_milliseconds"),
+                                              ("images_per_second_batch_16", "16", "images_per_second"),
+                                              ("p50_batch_16", "16", "p50_milliseconds")]:
+            facts[f"fixed.{row_fact_name}.{fact_name}"] = round_fact(value=find_fixed_detector_value(
+                fixed_rows=fixed_rows, kind="batch_load", row=row_name, batch_size=batch_size, metric=metric))
+    for row in fixed_rows:
+        if row["kind"] == "concurrency_load" and row["metric"] == "images_per_second":
+            batching_name = "on" if row["dynamic_batching"] == "True" else "off"
+            facts[f"fixed.settings.batching_{batching_name}.concurrency_{row['concurrency']}"] = round_fact(
+                value=float(row["value"]))
     return facts
 
 
@@ -460,7 +456,7 @@ def describe_false_positives(plan_text: str) -> Dict[str, Any]:
     image per request and sixteen per request, from the table of the plan.
 
     Args:
-        plan_text (str): The text of serving_benchmark_plan.md.
+        plan_text (str): The text of serving/experiment_plan.md.
 
     Returns:
         Dict[str, Any]: The facts false_positives.<row>_<request>.
@@ -751,7 +747,7 @@ def make_serving_benchmark_figures(output_folder: Path, experiments_folder: Path
     result_rows = read_csv_rows(csv_path=find_repository_file(file_key="serving_benchmark_results"))
     metric_rows = read_csv_rows(csv_path=find_repository_file(file_key="serving_benchmark_test_metrics"))
     plan_text = find_repository_file(file_key="serving_benchmark_plan").read_text(encoding="utf-8")
-    fixed_metric_rows = read_csv_rows(csv_path=find_repository_file(file_key="serving_benchmark_nms_fix_test_metrics"))
+    fixed_rows = read_csv_rows(csv_path=find_repository_file(file_key="serving_benchmark_nms_fix_results"))
     detection_run_folder = find_run_folder(experiments_folder=experiments_folder,
                                            run_key="object_detection_benchmark_joint_a")
 
@@ -776,9 +772,8 @@ def make_serving_benchmark_figures(output_folder: Path, experiments_folder: Path
     # Facts of every family, then the figures drawn from them
     facts.update(describe_speed(result_rows=result_rows, batch_sizes=batch_sizes))
     facts.update(describe_server_settings(result_rows=result_rows, concurrencies=concurrencies))
-    facts.update(describe_test_metrics(metric_rows=metric_rows, fixed_metric_rows=fixed_metric_rows))
-    fixed_loads_folder = find_repository_file(file_key="serving_benchmark_nms_fix_loads")
-    facts.update(describe_fixed_detector_speed(loads_folder=fixed_loads_folder))
+    facts.update(describe_test_metrics(metric_rows=metric_rows, fixed_rows=fixed_rows))
+    facts.update(describe_fixed_detector_speed(fixed_rows=fixed_rows))
     facts.update(describe_group_offsets(detection_run_folder=detection_run_folder))
     facts.update(describe_false_positives(plan_text=plan_text))
     facts.update(describe_benchmark_models(experiments_folder=experiments_folder))

@@ -57,7 +57,7 @@ If one wishes to pick the size of a production model, the table lists the three 
 The files are in `vision_training/configurations/classification/`.
 
 ### Classification Pretraining On ImageNet-22k
-For the three sizes to compare, each trains on ImageNet-22k at 256 pixels with the same recipe: learning rate 2e-4, the best of stage 1 of the [classification benchmark](../architecture_benchmarking/experiment_plan.md#stage-1-learning-rate-10-launches).
+For the three sizes to compare, each trains on ImageNet-22k at 256 pixels with the same recipe: learning rate 2e-4, the best of stage 1 of the [classification benchmark](../architecture_benchmarking/classification/experiment_plan.md#stage-1-learning-rate-10-launches).
 
 The published models were trained on ImageNet-22k merged with ImageNet-1k, which gives 21,842 classes (`MC21842` in their run names) instead of the 21,841 of the download. They are the last averaged checkpoint of each run: iteration 250,000 for S and M, 350,000 for L. Their runs ended at a learning rate of 1e-4.
 

@@ -1,7 +1,7 @@
 # Serving Benchmark Plan
 
 - **Drivers:** `scripts/deployment/benchmark_serving_formats.py` (exports, speed and memory) and `scripts/deployment/evaluate_served_formats.py` (test metric), their plan in the constants of the first one and the folders of the machine as arguments (`--benchmark_folder`, `--runs_folder`, `--data_folder`), run from the repository root with `.venv/bin/python -m scripts.deployment.<name>`, one after the other; each resumes from its results file, so a stopped sweep restarts where it stopped.
-- **Outputs:** `~/Data/serving_benchmark/`, outside the repository: the Triton model repositories of every precision setting, the TensorRT engine caches, the inputs sent to the models, the raw file of every load, the logs, `results.csv` and `test_metrics.csv`. Only this plan and the copies next to it are committed: the two results files of the sweep (`serving_benchmark_results.csv`, `serving_benchmark_test_metrics.csv`), the listing of the model repositories (`serving_benchmark_model_repository_files.txt`) and the results of the exported NMS fix (`serving_benchmark_nms_fix_test_metrics.csv`, `serving_benchmark_nms_fix_loads/`).
+- **Outputs:** `~/Data/serving_benchmark/`, outside the repository: the Triton model repositories of every precision setting, the TensorRT engine caches, the inputs sent to the models, the raw file of every load, the logs, `results.csv` and `test_metrics.csv`. Only this plan and the copies next to it are committed: the two results files of the sweep (`results.csv`, `test_metrics.csv`), the listing of the model repositories (`model_repository_files.txt`) and the detector after its NMS fix (`nms_fix_results.csv`).
 - **Machine:** DGX Spark (GB10, unified memory), Triton `nvcr.io/nvidia/tritonserver:26.01-py3` (Triton 2.65.0, ONNX Runtime 1.23.2, TensorRT 10.14.1), `perf_analyzer` of `nvcr.io/nvidia/tritonserver:26.01-py3-sdk`, no training running.
 
 ## Table Of Content
@@ -68,17 +68,17 @@ Should a result need checking, its raw files are under `~/Data/serving_benchmark
 
 | Folder | Content |
 |---|---|
-| `model_repositories/<setting>/` | the exports of the three models for `onnxruntime_cuda` (TorchScript and ONNX), `tensorrt_fp32` and `tensorrt_fp16` (ONNX), and `torchscript_fp16` (the FP16 TorchScript `model_fp16.pt`, not exported yet); the file list of the README classifier and detector folders of `onnxruntime_cuda` is copied next to this plan as `serving_benchmark_model_repository_files.txt`, drawn by the deployment tutorials |
+| `model_repositories/<setting>/` | the exports of the three models for `onnxruntime_cuda` (TorchScript and ONNX), `tensorrt_fp32` and `tensorrt_fp16` (ONNX), and `torchscript_fp16` (the FP16 TorchScript `model_fp16.pt`, not exported yet); the file list of the README classifier and detector folders of `onnxruntime_cuda` is copied next to this plan as `model_repository_files.txt`, drawn by the deployment tutorials |
 | `tensorrt_engine_cache/<setting>/` | the engines built by ONNX Runtime, mounted into the Triton container |
 | `inputs/<model>/` | the preprocessed test sample sent by `perf_analyzer` (one raw float32 file per input) and its source images |
 | `loads/<model>/` | one file per load: the `perf_analyzer` CSV report and the log of its runs for shared memory, the JSON measure and latencies of the client for gRPC |
 | `logs/` | the Triton server logs |
-| `results.csv` | one line per measurement, copied next to this plan as `serving_benchmark_results.csv` |
+| `results.csv` | one line per measurement, copied next to this plan as `results.csv` |
 | `test_metric/<model>/` | the evaluation files of every row of the test metric |
-| `test_metrics.csv` | one line per scalar of every evaluated row, copied next to this plan as `serving_benchmark_test_metrics.csv` |
+| `test_metrics.csv` | one line per scalar of every evaluated row, copied next to this plan as `test_metrics.csv` |
 
 ## Results
-Should you need the numbers behind a serving choice, they come from `serving_benchmark_results.csv` (sweep of 2026-11-17 from 13:44 to 15:29, 324 measurements, none failed, no other process on the GPU, the memory never under 20 GB available) and `serving_benchmark_test_metrics.csv`. Throughputs count images, frames for M2M (7 per sequence); "shared memory" is `perf_analyzer` with system shared memory, "gRPC" the tritonclient client.
+Should you need the numbers behind a serving choice, they come from `results.csv` (sweep of 2026-11-17 from 13:44 to 15:29, 324 measurements, none failed, no other process on the GPU, the memory never under 20 GB available) and `test_metrics.csv`. Throughputs count images, frames for M2M (7 per sequence); "shared memory" is `perf_analyzer` with system shared memory, "gRPC" the tritonclient client.
 
 ### One Client
 In case a single caller sends one request at a time (concurrency 1), the exported configuration (dynamic batching on, 1 instance) gives:
@@ -227,7 +227,7 @@ Once the cause was found, the exported NMS of the detectors stopped moving the g
 | Triton, ONNX with TensorRT FP16, before | 78.89 % (-7.88) | 62.54 % (-5.73) | 87.31 % | 17.6 | 246 |
 | Triton, ONNX with TensorRT FP16, after | 86.97 % (+0.21) | 68.32 % (+0.05) | 87.72 % | 7.7 | 189 |
 
-These rows come from `~/Data/serving_benchmark_nms_fix/`, whose `test_metrics.csv` and `perf_analyzer` reports of `loads/` are copied next to this plan as `serving_benchmark_nms_fix_test_metrics.csv` and `serving_benchmark_nms_fix_loads/` (the ONNX Runtime CUDA rows measured again on 2026-11-18 with the exported configuration over shared memory and one client, as `onnxruntime_cuda_batch_1.csv` and `onnxruntime_cuda_batch_16.csv`). ONNX Runtime CUDA computes in float32, so its test metric was right before the fix and stays so; its batches of 16 are 2.4 times faster (218.8 against 532.6 milliseconds of server compute), while one image takes 2.5 milliseconds more (17.9 against 15.5 of server compute).
+The rows after the fix are in `nms_fix_results.csv`: the three test metrics, then the images per second and p50 of every load (ONNX Runtime CUDA measured again on 2026-11-18, over shared memory with one client). ONNX Runtime CUDA computes in float32, so its test metric was right before the fix and stays so; its batches of 16 are 2.4 times faster (218.8 against 532.6 milliseconds of server compute), while one image takes 2.5 milliseconds more (17.9 against 15.5 of server compute).
 
 Both engines now match the eager model, the small gap of FP32 having come from the same offsets. One image takes half the time, likely because every suppression now compares the 250 boxes of one class instead of the 8,500 pairs of the image; at batch 16 both precisions take the same 83 milliseconds of server compute, so FP16 no longer gains there (its 246 images per second before were measured with the broken suppression). The dynamic batcher no longer helps DET either: with single images over shared memory at 1, 4 and 16 requests in flight, the FP16 engine serves 125, 160 and 153 images per second with it and 149, 166 and 166 without (171 against 64 before the fix).
 
@@ -246,7 +246,7 @@ To read the tables in one pass:
 ## Follow-Ups
 In case you pick up the work this benchmark left open, these entries are still to do:
 - **Batches of the detector outside TensorRT.** The inference detector runs two torchvision NMS calls over the whole batch, one on the proposals of every image (`suppress_overlapping_proposals` of `region_proposer.py`) and one on every (proposal, foreground class) pair (`postprocess_detections` of `postprocessing.py`), each moving its groups apart in one call (`suppress_groups_apart` of `vision_training/models/detection/postprocessing.py`, through `suppress_stacked_groups`), so that their pairwise work grows with the square of the batch: the eager and TorchScript DET take 16 milliseconds for one image and 1.4 seconds for 16, the TensorRT engines 82 milliseconds with their NMS of one batch per group. Profiled on run_9 in the process, the two `nms` calls (proposals and detections) take 4.2 milliseconds at batch 1 and 1,313 milliseconds at batch 16 (89 % of the GPU time), the backbone and neck 9.1 and 140.7. Candidates: the score threshold before the NMS of the evaluation (`suppress_candidates_only`) in the process, a fixed top-k of the pairs per image before the NMS in the exports.
-- **Serving defaults of the export**, from the [Serving Benchmark Results](../reference/tools_reference.md#serving-benchmark-results):
+- **Serving defaults of the export**, from the [Serving Benchmark Results](../../reference/tools_reference.md#serving-benchmark-results):
   - Dynamic batching off for the three models, with two instances for CLS and M2M (CLS 1,747 against 1,168 images per second at 16 requests in flight, twice the throughput at one client; DET 166 against 153 without it since the NMS fix).
   - The TensorRT engine cache mounted by `docker-compose.yml`, or native engines built at export with optimization profiles of the batch sizes, the only route to BF16 since the ONNX Runtime backend of Triton 26.01 refuses it.
   - Inputs smaller than float32 tensors over gRPC (uint8 images normalized in the model), a batch of 16 large images being bound by the request.

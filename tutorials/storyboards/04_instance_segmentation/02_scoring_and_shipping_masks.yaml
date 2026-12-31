@@ -20,8 +20,8 @@ references:
   - "vision_training/models/instance_segmentation/inference_instance_segmenter.py · InferenceInstanceSegmenter.predict_masks"
   - "vision_training/data/preprocessing.py · restore_boxes_to_original_image"
   - "vision_training/deployment/input_contract.py · write_onnx_input_contract"
-  - "documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md"
-  - "documentation/architecture_benchmarking/instance_segmentation_results.csv"
+  - "documentation/architecture_benchmarking/instance_segmentation/experiment_plan.md"
+  - "documentation/architecture_benchmarking/instance_segmentation/results.csv"
 scenes:
   - kind: title_card
     heading: "Scoring and shipping masks"
@@ -154,7 +154,7 @@ scenes:
       - "Think of thin walls and points: pooled from strides of {{instance_segmentation.geometry.strides_text}}, their features hold only a few cells, too coarse for their borders."
       - "Most filled shapes gain instead at 0.95, the {{instance_segmentation.classes.largest_gain_95.name_text}} most: {{instance_segmentation.classes.largest_gain_95.mask_ap_95:percent}} on its masks, against {{instance_segmentation.classes.largest_gain_95.box_ap_95:percent}} on its boxes."
 
-  # Stage 3b of documentation/architecture_benchmarking/instance_segmentation_experiment_plan.md (design A, the image
+  # Stage 3b of documentation/architecture_benchmarking/instance_segmentation/experiment_plan.md (design A, the image
   # branch, and design B, the backbone skips, against the heads of stage 3 and the control, the fusion convolution
   # alone) and its stage 2 (the doubled mask resolution): the facts instance_segmentation.mask_inputs.* are read from
   # the committed results of the benchmark by mask_input_benchmark.py, which checks the comparisons said here; the
