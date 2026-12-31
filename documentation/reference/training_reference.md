@@ -41,7 +41,7 @@ To find your way in a run, the tree shows what each file holds.
 <experiment_folder>/<run name>/
 ├── training_configuration.yaml        # Configuration of the last start
 ├── training_configuration_until_iteration_<n>.yaml  # Configuration up to iteration n, kept by a resume that changed it
-├── data.json                          # Class counts per split, data folders, SHA-256 of labels.json and images
+├── data.json                          # Class counts per split, data folders, SHA-256 of labels.json, list of images
 ├── data_until_iteration_<n>.json      # Data up to iteration n, kept by a resume whose data changed
 ├── label_dictionary.json              # Class index of every category, the classes of the run
 ├── anchor_recall.csv                  # Anchor recall of the training and test objects, first launch (DET, INS)
@@ -60,6 +60,7 @@ To find your way in a run, the tree shows what each file holds.
 │   ├── evaluation_summary.csv         # Every test scalar of every evaluated iteration
 │   └── Iteration_<n>/[EMA/]           # Evaluation files of iteration n
 ├── Checkpoint_Evaluation/             # Same layout, written by scripts/evaluation/evaluate_checkpoint.py
+├── Checkpoint_Evaluation_split_<name>/ # Same layout, for a split other than the test split
 ├── Checkpoint_Evaluation_nms_<name>/  # DET or INS run evaluated with another final NMS
 └── mlflow_run.json                    # MLflow run, with the tracking on
 ```
@@ -91,10 +92,10 @@ The table gives what is counted per class in each task.
 | M2M, SEL | `frames` |
 | CMP | `pairs` |
 
-So that a run can be checked against what it was fed, `Input_Samples/` is written before the first iteration of every training launch (`BaseTrainer.save_input_samples`, `vision_training/trainers/input_samples.py`).
+So that a run can be checked against what it was fed, `Input_Samples/` is written before the first iteration of a new run (`BaseTrainer.save_input_samples`, `vision_training/trainers/input_samples.py`).
 - **Samples**: the first 10 of every split by identifier (`NUMBER_INPUT_SAMPLES`), the same at every launch. An unreadable sample is recorded with its error.
 - **Images**: the windows of the [input viewer](#viewing-the-input-images). Training samples are augmented as by the training step, and the random states restored afterwards. SSL training and validation images show their two global views and their first 2 local views.
-- **Resume**: when the configuration or data changed, the folder is kept as `Input_Samples_until_iteration_<n>` and the samples written again.
+- **Resume**: the folder stays as it is when nothing changed. When the configuration or data changed, it is kept as `Input_Samples_until_iteration_<n>` and the samples written again.
 - **Cost**: 0.2 to 0.9 seconds for the tiny synthetic runs, 1.0 second at 1024 pixels for detection.
 
 ## Console Output
@@ -132,7 +133,7 @@ The two figures show the launch information and an interval summary.
 In case a run has to stop, the rules below say what is saved.
 
 **Stopping**
-- Ctrl+C saves a checkpoint of the last step. An unevaluated checkpoint is announced, to evaluate with [evaluate_checkpoint.py](tools_reference.md#evaluating-checkpoints).
+- Ctrl+C saves a checkpoint of the last step. When this step is a multiple of `weight_saving_iterations` and its test evaluation was not done, the console says so, to evaluate it with [evaluate_checkpoint.py](tools_reference.md#evaluating-checkpoints).
 - An iteration fails after 10 failed batch fetches in a row. A batch with a NaN or infinite loss is skipped without optimizer step. More than 5 failing iterations in a row stop the training, with a checkpoint.
 - A failed save, a failed test evaluation or a split dropping too many batches stop the training at once: `Critical Error At Iteration <n>, Exiting: <error>`.
 - A split giving no batch is refused at launch.
@@ -168,7 +169,7 @@ NCCL_SOCKET_IFNAME=<interface> .venv/bin/torchrun --nnodes=2 --nproc_per_node=1 
 **Batches**
 - Every GPU takes the whole `batch_size`. Two GPUs train 2 × `batch_size` samples per step.
 - The learning rate, the run name and `number_iterations` stay as configured.
-- Every process reads its own share of the training, validation and unlabelled samples, other at every pass. The first process evaluates the whole test split.
+- Every process reads its own share of the training, validation and unlabelled samples, in a new order at every pass. The first process evaluates the whole test split.
 - Batch normalization keeps its statistics per GPU, over the whole batch of the GPU. The statistics of the first process are the saved ones.
 
 **Machines**
@@ -215,7 +216,7 @@ The other types have the same strength in both:
 - `random_perspective`: corners moved inwards by up to 5 % of half the side.
 - `random_jigsaw`: 2x2 pieces shuffled; size a multiple of 2.
 - `clahe_augment`: clip limit 2.0 on 4x4 tiles. `sharp_augment`: unsharp mask, sigma 1.5, strength 3.
-- `equalize_histogram_augment`: luminance. `equalize_bgr_histogram_augment`: one channel or all three.
+- `equalize_histogram_augment`: luminance. `equalize_bgr_histogram_augment`: one channel or all three. An image gets at most one of these two and `clahe_augment`.
 - `gray_scale_augment`: grayscale on three channels. `random_colour_augmentation`: blue and red swapped.
 - `random_gamma`: 0.8 to 1.25. `random_linear_illumination`: ramp of 12.75 to 38.25 levels.
 - `random_blur`: 9x9 Gaussian, sigma 2.5. `random_motion_blur`: line of 5 to 15 pixels, angle 0 to 180 degrees.
@@ -247,7 +248,7 @@ The figure shows the viewer; the animation shows boxes following the flips, rota
 <p align="center"><em>Augmentation draws of <code>object_detection/configuration_example.yaml</code> on one image.</em></p>
 
 ## Viewing The Training Targets
-Suppose a detector learns badly while its inputs look right: `ExperimentConfiguration.diagnosis_modes.view_training_targets: True` (DET, INS) shows what its losses are computed on. Every training batch is prepared and augmented as in training, then run through the model in training mode with its ground truth (`DetectionTrainer.view_training_targets`). Each image gets one window of three panels:
+Suppose a detector learns badly while its inputs look right: `ExperimentConfiguration.diagnosis_modes.view_training_targets: True` (DET, INS) shows what its losses are computed on. Every training batch is prepared and augmented as in training, then run through the model in training mode with its ground truth (`DetectionTrainer.view_training_targets`). Each image gets one window of three panels, with a strip of mask targets under them for INS:
 - **Anchors**: the sampled positive anchors in green, 20 of the sampled negatives in red, the objects in white.
 - **Proposals**: the 20 best proposals kept by the proposal filter, in yellow.
 - **Sampled RoIs**: the positive RoIs in green, the ground truth boxes added to the proposals dashed, 20 negatives in red.
@@ -303,7 +304,8 @@ To follow a run live, open TensorBoard on its folders, listed below.
 
 | Folder | Written | Content |
 |---|---|---|
-| `Train`, `Validation` | every iteration | losses in the `Loss` section (`Loss/Total`, `Loss/Classification`), other batch metrics under their names (`Accuracy`, `Learning Rate`) |
+| `Train` | every iteration | losses in the `Loss` section (`Loss/Total`, `Loss/Classification`), other batch metrics under their names (`Accuracy`), `Learning Rate` |
+| `Validation` | every `validation_iteration_ratio` iterations, no folder at 0 | the same losses and batch metrics on a validation batch |
 | `Test` | every evaluation | test scalars as `Test/<name>` (`Test/Accuracy`) or `Test <name>` for a name with `/` (`Test Precision/<class>`, `Test mAP@0.5/area`), images as `Test Images/<name>` (`Test Images/Confusion Matrix`) and `Test Samples/<sample>` |
 | `Test_EMA` | every evaluation, moving average on | the `Test` tags of the averaged weights |
 
@@ -335,7 +337,7 @@ Suppose a run trains some of its layers from scratch: `Optimization.weight_initi
 - It gives no run name token and changes nothing on resume.
 
 ## Attention Blocks
-Should a backbone mix convolutions and transformer layers, `Backbone.modules.attention_starting_block: k` turns blocks `k` to N into attention blocks. Blocks 1 to `k-1` stay convolution blocks and give the tokens. The design is section 5 of [improving_grade.md](../improving_grade.md#5-hybrid-attention-blocks-in-the-backbone).
+Should a backbone mix convolutions and transformer layers, `Backbone.modules.attention_starting_block: k` turns blocks `k` to N into attention blocks. Blocks 1 to `k-1` stay convolution blocks and give the tokens. Section 5 of [improving_grade.md](../improving_grade.md#5-hybrid-attention-blocks-in-the-backbone) says why, which block to start from and which benchmark is still to run.
 - Each block of `[layers, channels]` holds `layers` pre-norm layers: `x + Attention(LayerNorm(x))`, then `x + MLP(LayerNorm(x))`.
 - Heads have 32 channels (`ATTENTION_HEAD_CHANNELS`). The MLP is 4 times wider, with GELU.
 - A 3×3 depthwise position convolution follows the first layer, so the block reads any image size.
@@ -363,17 +365,19 @@ If one wishes to start a component from a trained run, set the `pretrained` bloc
 | `HRNet` | high resolution network | KPT |
 | `KeypointHead` | heatmap and tag head, keypoint channel layers with `class_layers: True` | KPT |
 
-The settings defining the layers must match, which is checked at launch. The image size may differ. The table lists what must match per component.
+The settings defining the layers must match, which is checked at launch. The image size may differ, except after `flatten`. The table lists what must match per component.
 
 | Component | Settings that must match |
 |---|---|
 | Backbone | `input_channels`, `convolutions`, `modules`, `normalization`, `last_max_pooling`; when one backbone's blocks start the other's, the shared blocks are loaded |
-| Classification head | `fully_connected`, `fully_connected_normalization`, the image size after `flatten` |
-| Transformer with positional embedding | `maximum_sequence_length` |
+| Temporal module | `type`, the channels of the last backbone block, and the settings of the type: `hidden_size` for every type, `number_layers` for all but `attention_pooling`, `bidirectional` for `gru` and `lstm`, `number_heads` and `positional_embedding` for `transformer`, `kernel_size` for `temporal_convolution`; `maximum_sequence_length` for a transformer with positional embedding |
+| Classification head | `fully_connected`, `fully_connected_normalization` |
+| Temporal module and classification head | `ClassificationHead.global_pooling` when one of the runs uses `flatten`, and the image size when both do |
+| Segmentation decoder | `upsampling`, `convolutions`, `modules`, `feature_map_normalization`, the channels of the backbone blocks |
 | Neck | `type` (not `none`), `output_channels`, `normalization`, the detection levels and the channels of their backbone blocks |
-| Region proposal, detection and mask heads | detection levels and their head settings, anchors per position, `shared` (a run written before it has one head per level), normalization, modules, the same `Neck.type` and, with a neck, `Neck.output_channels`; the mask image branch is not transferred and stays `[0, 0]` |
+| Region proposal, detection and mask heads | detection levels and their head settings, anchors per position, `shared` (a run written before it has one head per level), normalization, modules, the same `Neck.type` and, with a neck, `Neck.output_channels`; for the mask heads, also `mask_resolution`, `upsampling` and the finer inputs, with `image_branch_convolutions` at `[0, 0]` since the image branch is not transferred |
 | High resolution network | `base_width`, `modules_per_stage`, `blocks_per_branch`, `modules`, `normalization`, channels of the last stem block |
-| Keypoint head | `higher_resolution`, `hidden_width`, `HRNet.base_width`; with `class_layers: True`, every channel must predict the same keypoint of the same class |
+| Keypoint head | `higher_resolution`, `hidden_width`, `HRNet.base_width`; `HRNet.normalization` with a hidden width above 0 or `higher_resolution`; `HRNet.blocks_per_branch` and `HRNet.modules` with `higher_resolution`; with `class_layers: True`, every channel must predict the same keypoint of the same class |
 
 The transfer follows these rules:
 - A detection run can initialise an instance segmentation run, whose mask heads train alone with the rest frozen.
@@ -405,7 +409,7 @@ The table lists the layers moved by class.
 | Final class layer and deep supervision layers of the decoder | `SegmentationDecoder` with `class_layers` |
 | Last heatmap and tag convolutions (same keypoints required, never moved by name) | `KeypointHead` with `class_layers` |
 
-On the synthetic shapes (9 classes extended to 20, stage 14 of `documentation/architecture_benchmarking/experiment_plan.md`), the new classes reached 75.13 % accuracy at iteration 250, and the source classes kept 99.86 %.
+On the synthetic shapes (9 classes extended to 20, stage 14 of `documentation/architecture_benchmarking/experiment_plan.md`), the averaged weights reached 81.90 % accuracy on the new classes at iteration 250, and 99.86 % on the source classes. The trained weights reached 75.13 % and 94.88 %.
 
 ## Knowledge Distillation
 Should a small model need to work nearly as well as a large one, a trained teacher run teaches it through the `Distillation` section of the classification (CLS), object detection (DET), instance segmentation (INS), sequence classification (M2O), sequence labelling (M2M) and semantic segmentation (SEG) configurations (Hinton et al., 2015, [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531)).
@@ -415,7 +419,7 @@ The student learns the teacher probabilities as follows:
 - Both logits are divided by the temperature T. The distillation loss is the KL divergence from the teacher probabilities to the student ones, times T² (`compute_distillation_loss` of `vision_training/losses/distillation_losses.py`).
 - A higher T spreads the probabilities, so the student also learns which wrong classes the teacher finds close.
 - CLS: the teacher classifies every image of a training batch. With `unlabelled_images_only` True, it classifies the images without labels only, which needs `unlabelled_data_folder`. The distillation loss compares the two on the images it classified. The total loss is (1 − `weight`) × the classification loss of the labelled images + `weight` × the distillation loss.
-- CLS with `unlabelled_images_only` True: both losses are means, so the few unlabelled images carry `weight` of the total loss. With 320 labelled and 32 unlabelled images, each unlabelled image weighs about 10 times a labelled one.
+- CLS with `unlabelled_images_only` True: both losses are means, so the few unlabelled images carry `weight` of the total loss. With 320 labelled and 32 unlabelled images, each unlabelled image weighs 10 times a labelled one at `weight` 0.5.
 - M2O: as CLS, on whole sequences. The teacher gets the frames of every sequence, resized to its input size, with their sequence mask. `unlabelled_images_only` True keeps it on the sequences without labels.
 - M2M: as M2O, on every frame. The distillation loss compares the two on every real frame of the sequences the teacher classified, the frames without class included and the padding frames left out. The classification loss counts the labelled frames of the labelled sequences.
 - M2M: a teacher reading the frames in both directions can teach a causal student, each keeping its own temporal module.
@@ -445,7 +449,7 @@ The teacher must match the student:
 
 What the run shows:
 - The run name gets the `KD` section, `KD-U` for a teacher on the unlabelled samples only, so the two never resume each other's run. The teacher, temperature, weights, scores and unlabelled images give no token, so they can change between two resumptions.
-- The console names the teacher, its checkpoint, its input size, the loss weights, the unlabelled folder and the images or sequences the teacher classifies. For DET and INS, it adds the two teacher box scores.
+- The console names the teacher, its checkpoint, its input size, the loss weights, the unlabelled folder and the images or sequences the teacher classifies. For DET and INS with an unlabelled folder, it adds the two teacher box scores.
 - TensorBoard tracks `Loss/Distillation` and `Teacher Agreement`, the share of the samples the teacher classified (frames for M2M, pixels for SEG, sampled proposals for DET and INS) whose most probable class is the one of the teacher.
 - DET and INS also track `Teacher Boxes Per Image`.
 - MLflow tags the run with `distillation_teacher`.

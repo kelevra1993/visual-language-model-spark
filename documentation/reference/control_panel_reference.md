@@ -45,7 +45,7 @@ Should you open the panel from another computer, forward its port through SSH, t
 ssh -N -L 8095:localhost:8095 <user>@<machine>
 ```
 
-Stopping the server (Ctrl+C) leaves its jobs running. A new server finds them again.
+Stopping the server (Ctrl+C) leaves its jobs running. A new server finds them again. The training queue launches nothing while the server is stopped; it goes on once a page of the new server is opened.
 
 ## Pages
 To find a page, look in the sidebar. It groups the pages by step, and each group folds.
