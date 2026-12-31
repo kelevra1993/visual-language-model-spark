@@ -45,7 +45,7 @@ Should you open the panel from another computer, forward its port through SSH, t
 ssh -N -L 8095:localhost:8095 <user>@<machine>
 ```
 
-Stopping the server (Ctrl+C) leaves its jobs running. A new server finds them again.
+Stopping the server (Ctrl+C) leaves its jobs running. A new server finds them again. The training queue launches nothing while the server is stopped; it goes on once a page of the new server is opened.
 
 ## Pages
 To find a page, look in the sidebar. It groups the pages by step, and each group folds.
@@ -74,22 +74,22 @@ If you know what you are looking for, press **Ctrl K** (or `/`). The command pal
 
 The fields that take a run, a launch file, a checkpoint or a setting with named choices are dropdowns. Typing filters their choices, and a value outside them can still be typed.
 
-While the panel sits in a background tab, its title and icon tell how the work goes: `(2 running)` and a green dot, or `(1 failed)` and a red dot until the jobs page is opened. A job ending after a minute or more, or failing, is also notified.
+While the panel sits in a background tab, its title and icon tell how the work goes: `(2 running)` and a green dot, or `(1 failed)` and a red dot until the jobs page is opened. A job ending after a minute or more, or failing, is also notified by a toast in the page. The browser shows the notification too once **Notify me when jobs end** is chosen in the command palette.
 
 A page holding unsaved changes (the launch file editor) asks before another page opens or the tab closes.
 
 ## Jobs And The Training Queue
 Each time the panel launches something (a training, a script, a viewer, an estimate), it runs as a job detached from the server. Its console is written to `<state folder>/jobs/<job>/console.log` and followed live on the **Jobs And Queue** page.
 
-- **Stop (Ctrl+C)** sends an interrupt to the command. A training saves its checkpoint, then exits.
+- **Stop** sends an interrupt (Ctrl+C) to the command. A training saves its checkpoint, then exits.
 - **Terminate** ends the command without saving.
-- **Remove** deletes the job folder of an ended job. The outputs of the job stay.
+- **Remove the record** deletes the job folder of an ended job, and **Remove ended records** those of every ended job. The outputs of the jobs stay.
 - The removals of a job record, of the ended records and of a queued training run after six seconds. Until then, **Undo** in the toast keeps them.
 - **Run again with changes** opens the form of the script of the job, filled with the arguments of its command.
 
 To see when a training ends, the training cards of the **Dashboard** and the **Time left** column of the jobs show its iteration, its speed over its last points and its time left. A training process names no run, so the panel takes the active run whose saved `training_configuration.yaml` is the launch file of the process. When the launch file was edited since, it takes the active run whose configuration was saved within half an hour after the start of the process.
 
-The console of a job keeps the end of the log in view while lines arrive. Scrolling up pauses it and counts the new lines; **Following** goes back to the end. **Search the log** marks every match, `Enter` and `Shift Enter` move between them. The error lines (tracebacks, exceptions, CUDA errors, out of memory) are marked in red, and a failed job opens at the first one. **Download** saves the log as text.
+The console of a job keeps the end of the log in view while lines arrive, its button reading **Following**. Scrolling up pauses it, and the button then counts the new lines; a click on it goes back to the end. **Search the log** marks every match, `Enter` and `Shift Enter` move between them. The error lines (tracebacks, exceptions, CUDA errors, out of memory) are marked in red, and a failed job opens at the first one. **Download** saves the lines the page holds as text. For a long log, these are the last ones only: the whole log is the `console.log` of the job.
 
 So that the trainings do not slow each other down, **Add to queue** waits for room before launching. The queue launches its next training when:
 
@@ -106,10 +106,10 @@ Whenever a launch file must be created or changed, open it on the **Configuratio
 
 - **Settings** shows every setting with the comment written above it. An edit replaces the value of its line only, every comment kept. A number typed as `3e-4` is written `3.0e-4`, which YAML reads as a number. The bar above the settings jumps to a section. A setting whose comment quotes its choices is a dropdown of them. The `experiment_folder` of a `pretrained` section and `teacher_experiment_folder` are dropdowns of the shared pretrained models and the runs. A changed setting has a **Reset** button, and **only changed** lists the changed settings alone.
 - **Text** edits the whole file. Saving the text asks first when changes of the Settings tab are pending, since the text does not hold them.
-- **Check And Launch** loads the file as a training would. It shows the run name, the run folder, and whether the run exists and from which checkpoint it would resume. **Check the paths** runs `vision_training.check_configuration --check_paths`. **Launch now** starts the training, **Add to queue** queues it.
+- **Check And Launch** loads the file as a training would. It shows the run name, the run folder, and whether the run exists and from which checkpoint it would resume. **Check the paths** runs `vision_training.check_configuration --check_paths`.
 - **Compare** lists the differences with another file or with the saved configuration of a run.
 - **Backups** lists the copies of this file made before every overwrite, in `<state folder>/configuration_backups/`. **Restore** writes one back, the current file kept as a new backup. A backup made before the panel recorded the folder of the copied file (the `.source` file beside it) can be opened, not restored, since several task folders hold files of one name.
-- **Save as…** creates a new launch file from the open one, with its pending changes.
+- The buttons above the tabs act on the open file. **Launch now** starts its training and **Add to queue** queues it, once its changes are saved. **Save as…** creates a new launch file from it, with its pending changes.
 
 In order to resume a run with its own settings, press **Resume training** on its run page. The saved `training_configuration.yaml` is relaunched from a copy in `<state folder>/resume_configurations/`.
 
@@ -119,7 +119,7 @@ Suppose several learning rates or batch sizes must be compared. The **Sweeps** p
 - The swept settings are chosen from a dropdown of the settings of the base file, with their current value.
 - **Every combination** gives every combination of the values. **Values taken together** gives one launch per position, each setting having as many values.
 - A sweep has 64 launches at most.
-- **Preview** checks every launch as a training loads it and shows its run, without writing files.
+- **Preview** checks every launch as a training loads it and shows its run, without writing the launch files.
 - **Write the files** writes `<base file folder>/sweeps/<sweep name>/<sweep name>_<number>.yaml` and the record `sweep.json`.
 - When two launches would train the same run folder (settings without run name token), every file gets `run_name_suffix: "<sweep name>-<number>"`.
 - **Queue them all** adds every valid launch to the training queue.
@@ -133,12 +133,12 @@ The run page has six tabs:
 
 | Tab | Content |
 |---|---|
-| Overview | progress, speed (evaluation pauses left out), time left, checkpoints, evaluations, disk space |
+| Overview | best and last test scores, progress, speed (evaluation pauses left out), time left, checkpoints, classes, reports and exports, jobs of the run, disk space (on **Measure**) |
 | Curves | every training, validation and test curve under the names of the reports (`Total Loss`, `Accuracy`, `Precision/<class>`), whether the run wrote the TensorBoard tags with the `Loss` and `Test` sections (`Loss/Total`, `Test/Accuracy`) or before them, with smoothing and logarithmic losses; the scale ignores the outliers (the spike of the first iterations) unless unticked; the hover cursor is shared by the charts; drag across a chart to zoom, double-click to go back |
 | Evaluations | the evaluation summary, the per-class tables and the reports of an evaluated iteration chosen from a dropdown, trained or averaged weights, and the explorer of its predictions (below) |
 | Images | the image folders of the evaluations, and the progression of an evaluation sample over the iterations |
-| Configuration | the saved configuration, compared with a launch file |
-| Notes | a note on the run, kept in `<state folder>/run_notes.json` |
+| Configuration | the saved configuration, compared with a launch file or with the configurations archived when the run resumed |
+| Notes | a note and a star on the run, kept in `<state folder>/run_notes.json` |
 
 Suppose a class is often mistaken for another. The opened iteration of a run shows **Explore the predictions**: the whole explorer for CLS, M2O, M2M and CMP, the confusion matrix and the detections for DET, the confusion matrix alone for SEL, INS and SEG.
 
@@ -149,17 +149,19 @@ Suppose a class is often mistaken for another. The opened iteration of a run sho
 
 The images and the threshold need the `predictions.csv` of the iteration, written with `evaluation.save_predictions: True` or `evaluate_checkpoint.py --save_predictions True`. Without it, the matrix shows its counts only. The detections need the `predictions.jsonl` the same setting writes for DET, and the `labels.json` of the evaluated split for the objects. INS writes no predictions file, so its masks are not drawn. The images are read in the `data` folder of the evaluated split.
 
-Its buttons start TensorBoard, MLflow or the temperature explorer on the run, resume it, and open the forms of the evaluation, export and inference with the run filled in. **Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve. **Same evaluation sample** shows the sample image of the same name from every compared run side by side, at its last or best evaluation; the arrows of the enlarged image move from one run to the next.
+The buttons at the top of the run page start TensorBoard on the run, MLflow when the run is tracked, and the temperature explorer for a CLS run. The others resume the run, open the forms of its evaluation and export with the run filled in, and open the **Inference** page on it.
+
+**Compare Runs** shows the runs picked on the runs page, or added from its own dropdown, side by side: their headline metrics, the settings that differ, and every curve overlaid, one colour per run. The first run is the baseline: every other run shows the change of its best test score from it (in points for the rates), and the pin of a row makes that run the baseline. A click on a legend entry hides or shows its curve, and hovering it highlights the curve. **Same evaluation sample** shows the sample image of the same name from every compared run side by side, at its last or best evaluation; the arrows of the enlarged image move from one run to the next.
 
 The filters of the runs page (task, folder, active or starred) are kept in the address.
 
 Say you compare runs that differ by one setting. **Columns** on the runs page hides columns and adds settings of the runs as columns, read in their `training_configuration.yaml`. The settings that differ between runs are listed first, and a search finds the others. The choice is kept in the browser.
 
 ## TensorBoard, MLflow And The Temperature Explorer
-If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers already listening on these ports are listed too.
+If one wishes to explore a run with TensorBoard or MLflow, start the viewer from the run page or from the **TensorBoard And MLflow** page. Each viewer runs as a job on a free port, from `6006` (TensorBoard), `5000` (MLflow) and `8091` (temperature explorer). The viewers started outside the panel are listed too, when they listen on one of the first five ports of their kind.
 
 ## Scripts
-Should a script of the repository be needed, the **All Scripts** page has a form for each one. The form is built from the parser of the script, read by running it until it parses its arguments, so that it follows the script. The script runs as a job with the values typed in. A script publishing outside the machine asks for a confirmation first.
+Should a script of the repository be needed, the **All Scripts** page has a form for each one taking arguments, except the ImageNet download, the temperature explorer and the panel itself. The form is built from the parser of the script, read by running it until it parses its arguments, so that it follows the script. The script runs as a job with the values typed in. A script publishing outside the machine asks for a confirmation first.
 
 ## Machine
 In case a training slows down or memory runs short, the **Machine** page shows where the memory goes.
@@ -173,7 +175,7 @@ In case a training slows down or memory runs short, the **Machine** page shows w
 Before training a model, its export sizes can be estimated on the **Export Sizes** page. The page runs `scripts/deployment/estimate_export_sizes.py` as a job. It builds each model on the CPU with random weights and prints the Export Sizes panel of the training launch: PyTorch weights, TorchScript, ONNX, TensorRT engines and training checkpoint.
 
 - Add launch files one by one, or the `*_model.yaml` files of a task.
-- Add variants of one launch file by giving settings and their values, e.g. `Data.image_settings.size` with `256, 512, 1024`.
+- Add variants of one launch file by giving settings and their values, e.g. `Data.image_settings.size` with `256, 512, 1024`. An estimate takes 24 configurations at most, variants included.
 - The sizes are compared side by side, a bar per size. Every estimate is kept in `<state folder>/export_size_estimates/`.
 
 ```bash
@@ -181,23 +183,23 @@ Before training a model, its export sizes can be estimated on the **Export Sizes
 uv run python -m scripts.deployment.estimate_export_sizes --configuration_paths <launch file> [<launch file> ...]
 ```
 
-The script runs at a lower priority, on 4 threads by default (`--threads`), so that the loader workers of the running trainings keep their cores.
+The script runs on 4 threads by default (`--threads`), and the page launches it at a lower priority (`nice -n 10`), so that the loader workers of the running trainings keep their cores.
 
 ## Serving
 If you are looking for the Triton server, the **Serving** page reads the server of `vision_training/deployment/triton/docker-compose.yml`.
 
-- **Server** shows the container, its image, its ports and its mounted repository, the health of the server and its models with their statistics, and the container log. **Start**, **Stop** and **Restart** run `docker compose` as jobs after a confirmation that shows the command. Start is refused while the mounted `served_models` folder is missing.
-- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and the run they came from. The window of a served model shows how to call it from code, with its own input and output names: through the helpers of the repository, with `tritonclient` alone, or with `curl`.
-- **Exports** lists the exports and parity reports of every run, with buttons to the export, inference and half precision forms.
-- **Test Request** sends up to 8 images to a served model and shows its outputs and the time per request.
-- **Serving Benchmark** shows the results of `benchmark_serving_formats.py` and `evaluate_served_formats.py`: test metrics of every served path and throughput by batch size.
+- **Server** shows the container, its image, its ports and its mounted repository, the health of the server and its models with their statistics, and the container log. **Start**, **Stop** and **Restart** run `docker compose` as jobs after a confirmation that shows the command. Start and restart are refused while the mounted `served_models` folder is missing.
+- **Model Repository** lists the models of a repository with their versions, files, input contract, configuration and, when the export recorded it, the run they came from. The window of a served model shows how to call it from code, with its own input and output names: through the helpers of the repository, with `tritonclient` alone, or with `curl`.
+- **Exports** lists the runs holding exports in their `Exports/` folder or parity reports, or one chosen run. The models written by `export_model.py` go to the served repository instead, shown by **Model Repository**. The buttons of a run open the forms of the export, of the throughput measure (`run_inference`) and, for CLS, of the half precision trial.
+- **Test Request** sends up to 8 images (one request each), or one sequence of frames, to a served model. It shows the outputs and the time of every request. The run the model was exported from gives the preprocessing.
+- **Serving Benchmark** shows the results of `benchmark_serving_formats.py` and `evaluate_served_formats.py`: test metrics of every served path, throughput and median request time by batch size.
 
 ## Inference
 To run a checkpoint on images, open the **Inference** page from the sidebar or from a run page.
 
 - **Model** starts a session on a run, a checkpoint and optionally its averaged weights. The model is loaded once, in a worker process of its own. A live session with the same run, checkpoint and weights is reused.
-- **Images** sends images dropped in the page, the images of a folder of the machine, or samples of the test split of the run.
-- **Predictions** draws the output of every task with its preprocessing, model and drawing times. The score slider of the detectors (DET, INS, KPT) redraws without running the model again, with or without the class thresholds of the evaluation.
+- **Images** sends images dropped in the page, the images of a folder of the machine, or samples of the test split of the run: at most 64 images, or 8 sequences or pairs, at once.
+- **Predictions** draws the output of every task with its preprocessing, model and drawing times. The score slider of DET, INS and KPT redraws without running the model again. For DET and INS, the class thresholds of the evaluation can replace it.
 
 | Task | Shown |
 |---|---|
@@ -205,28 +207,33 @@ To run a checkpoint on images, open the **Inference** page from the sidebar or f
 | DET, INS | boxes with class names and scores, and the masks of INS |
 | KPT | keypoints and skeleton |
 | SEG | the class map over the image, with the share of every class |
-| M2O, M2M, SEL, CMP | a folder of frames is one sequence, a folder of folders several; CMP takes a pair |
+| M2O, CMP | the frames of the sequence or of the pair, with the five best classes |
+| M2M, SEL | the class of every frame, and for SEL the frames chosen for every class |
 | SSL | the size and norm of every representation, their cosine similarities and the nearest image of each |
 
-A session stops after 15 minutes without request, when the panel stops, or from its **Stop** button. At most 3 sessions run at once, and none starts below the memory margin of the queue. The results and logs are kept in `<state folder>/inference_sessions/`.
+For the sequence tasks, a folder of frames is one sequence, and a folder of sequence folders gives one sequence per subfolder. A CMP pair is a folder with `before` and `after` subfolders, or a folder of frames split in two halves.
+
+A session stops after 15 minutes without request, when the panel stops, or from its **Stop** button. At most 3 sessions run at once, and none starts below the memory margin of the queue. Its images sit in `<state folder>/inference_sessions/` and are deleted when it stops; its log stays in the `logs` folder beside them.
 
 ## Datasets
-To check a split before training on it, open it on the **Datasets** page. The page lists the splits named by the launch files and the runs, grouped by dataset. The ImageNet folders are left out.
+To check a split before training on it, open it on the **Datasets** page. The page lists the splits named by the launch files and the runs, grouped by task, then by dataset. **Open the split** adds any other split folder to the list. The ImageNet folders are left out.
 
-- **Statistics** counts the samples, the classes, the objects per image, the box sizes and aspect ratios, the keypoints, the sequence lengths and the mask coverage. Image sizes are measured on a sample of files. Statistics are cached until the manifest changes. A manifest above 64 MB is read in a process of its own; above 512 MB the page asks first, with a memory estimate.
-- **Gallery** draws records with their labels: boxes, masks, keypoints, segmentation, captions, frame strips and comparison pairs.
+- **Statistics** counts the samples, the classes, the objects per image, the box sizes and aspect ratios, the keypoints, the sequence lengths and the mask coverage. The image sizes of DET, INS and KPT come from the manifest, those of the other tasks from a sample of 100 files. Statistics are cached until the manifest changes. A manifest above 64 MB is read in a process of its own; above 512 MB the page asks first, with a memory estimate. Above 64 MB, the manifest is not read when that would leave less available memory than the margin of the queue.
+- **Gallery** draws records with their labels: boxes, masks, keypoints, segmentation, captions, frame strips and comparison pairs. It holds every record of a manifest up to 64 MB, and above it the first records, some of every category and random ones.
 - **Label mapping** shows the class index of every category for a configuration or a mapping file.
 
 ## State Folder
-To find what the panel keeps, open its state folder (`~/.cache/vision_training_control_panel` by default). Deleting it loses the job history, the queue and the notes, never a run.
+To find what the panel keeps, open its state folder (`~/.cache/vision_training_control_panel` by default). Deleting it loses the job history, the queue and its settings, the notes and stars, the backups of the launch files, the export size estimates and the experiments folders added from the page, never a run.
 
 | Entry | Content |
 |---|---|
-| `jobs/<job>/` | `job.json`, `console.log`, `process.json`, `exit.json` of every job |
+| `jobs/<job>/` | `job.json`, `console.log`, `process.json`, `exit.json` and `runner.log` of every job, with `stop_requested.json` when it was stopped |
 | `training_queue.json`, `settings.json` | the queued trainings and the settings of the queue |
 | `configuration_backups/` | the copies of the overwritten launch files |
 | `resume_configurations/` | the copies of the saved configurations of the resumed runs |
 | `export_size_estimates/` | the request and results of every export size estimate |
-| `run_notes.json`, `experiments_roots.json` | the notes of the runs and the experiments folders added from the runs page |
+| `run_notes.json`, `experiments_roots.json` | the notes and stars of the runs and the experiments folders added from the runs page |
 | `tool_catalog_cache.json` | the parsers of the scripts, read again when a script changes |
-| `dataset_browser/`, `inference_sessions/`, `serving_test_requests/` | the caches of the datasets, inference and serving pages |
+| `dataset_browser/` | the statistics, gallery records and drawings of the splits, and the splits opened by hand |
+| `inference_sessions/` | the images of the live inference sessions and the logs of the last ones |
+| `serving_test_requests/` | the images of a test request, deleted once read |
