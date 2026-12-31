@@ -383,7 +383,7 @@ If one wishes to predict one class per sequence (many to one), give every sequen
 - **Evaluation**: the metrics and files of CLS, on the sequences, without the temperature explorer.
 
 ## Sequence Labelling (M2M)
-Should you need one class per frame (many to many), use M2M. With `TemporalModel.causal: True` (transformer, temporal convolution), every frame sees only the frames before it, as in a live stream; `sequence` normalization is then refused.
+Should you need one class per frame (many to many), use M2M. With `TemporalModel.causal: True` (transformer, temporal convolution) or `bidirectional: False` (GRU, LSTM), every frame sees only itself and the frames before it, as in a live stream; `sequence` normalization is then refused.
 
 ```jsonc
 {
@@ -418,7 +418,7 @@ Suppose you must tell whether an object was lost between two visits: CMP predict
 ```
 
 - **Configuration**: the keys of M2O without `Distillation`, and `Fusion`. `Fusion.sequence_normalization_scope` normalizes each member alone (`"member"`) or both together (`"pair"`).
-- **Evaluation**: the metrics and files of CLS, on the pairs.
+- **Evaluation**: the metrics and files of CLS, on the pairs, without the temperature explorer.
 
 ## Frame Selection (SEL)
 In case you need the best `Selection.frames_per_class` frames of every wanted class in a sequence, e.g. the sharpest view of each side of an object, use SEL. Every class except `Selection.unselected_category` is wanted.
@@ -431,7 +431,7 @@ In case you need the best `Selection.frames_per_class` frames of every wanted cl
 
 For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 0.05), (0.45, 0.05, 0.50) and (0.02, 0.08, 0.90), greedy gives A to frame 1 and B to frame 3. Hungarian gives B to frame 1 and A to frame 2, about nine times more probable. Both are scored; `Selection.decoding` is the one drawn, thresholded and deployed.
 
-**Data.** The M2M layout, `frame_category_ids` giving the unselected or a wanted category per frame. A sequence without exactly `frames_per_class` frames of every wanted class stops the training.
+**Data.** The M2M layout, `frame_category_ids` giving the unselected or a wanted category per frame. A sequence without exactly `frames_per_class` frames of every wanted class stops the launch.
 
 ```jsonc
 {
@@ -447,10 +447,10 @@ For example, with three frames of probabilities (A, B, unselected) (0.50, 0.45, 
 
 **Evaluation**
 - `Hungarian Selection Accuracy` and `Greedy Selection Accuracy`: the share of true frames chosen for their class; the one of `Selection.decoding` is the headline metric, with Korn-Graubard intervals per class.
-- `<Decoding> Fully Right Sequences`, `<Decoding> Background Picks` and `<Decoding> Swapped Picks`: wrong picks that took a frame to leave unselected, or a true frame of another class.
+- `<Decoding> Fully Right Sequences`: the share of sequences whose every choice is right. `<Decoding> Background Picks` and `<Decoding> Swapped Picks`: the shares of the picks that took a frame to leave unselected, or a true frame of another class.
 - `Top-<k> Selection Accuracy` and `Mean True Frame Rank`: whether a wrong choice was close. The first is in the report only, not a TensorBoard or MLflow scalar.
 - `Frame Accuracy`, `Frame Balanced Accuracy` and `Frame Macro F1`, before decoding.
-- `class_thresholds.json`: the probability from which every class reaches `target_precision`; the deployed model flags lower choices as low confidence.
+- `class_thresholds.json`: the probability from which every class reaches `target_precision`, a single value for this task; the deployed model flags lower choices as low confidence.
 - `selections.csv` (`save_predictions`) and `Errors/<CLASS>/<sequence>.png` (`error_dumps.activated`).
 
 The sample images show a thumbnail grid: green for a right choice, red for a wrong one, dashed yellow for a missed true frame, with a probability heat map below.
@@ -469,12 +469,12 @@ The evaluated and exported representation is the pooled final feature map, befor
 - `random_solarize` and `random_black_out` apply to the second global view only (`SECOND_VIEW_ONLY_TYPES`), as DINOv2 solarizes its second global view only.
 - A cue shared by the views, such as colour or position, lets the backbone match them without learning the content.
 
-**Configuration.** `self_supervised/configuration_synthetic_shapes.yaml` (the synthetic shapes) or `configuration_example.yaml` (ImageNet-22k, not benchmarked).
+**Configuration.** `self_supervised/configuration_synthetic_shapes.yaml` (the synthetic shapes) or `configuration_example.yaml` (ImageNet-22k). Both train with DINO, and neither is benchmarked.
 - `ProjectionHead`: `global_pooling`, `fully_connected` (the layers of the heads, the bottleneck last), `fully_connected_normalization`, `method`, and the `dino` and `lejepa` blocks.
-- Both blocks are required whatever the method. The block of the other method is checked for its types only and gives no run name token, so a file changes method by its `method` key alone.
-- `batch_size` is at least 2, and each used split holds at least one full batch.
+- Both blocks are required whatever the method. The values of the block of the other method are checked too, except its `local_view_size` against the backbone and the image size. It gives no run name token, so a file changes method by its `method` key alone.
+- `batch_size` is at least 2, and the training split, and the validation split when it is used, hold at least one full batch.
 - `ProjectionHead.simclr` and `ProjectionHead.barlow_twins` are removed settings, refused at launch like `method: "simclr"` or `"barlow_twins"`: SimCLR and Barlow Twins were removed. `scripts/configuration_processing/convert_fixed_settings.py` removes the two blocks from a file trained with DINO, and adds `method: "dino"` and the `lejepa` block to a file written before LeJEPA.
-- `Data.grouped_batches` is a removed setting too: the batches are always random, and the `groups` of the samples of a manifest are left unread. The same script removes the block when it is off.
+- `Data.grouped_batches` is a removed setting too: the batches are always random, and the training does not read the `groups` of the samples of a manifest. The same script removes the block when it is off.
 - A run trained with SimCLR or Barlow Twins can no longer be resumed, evaluated or exported. Its backbone still initialises another task (`Backbone.pretrained`).
 
 **DINO method.** The student is the trained model and the teacher is the averaged model of `Optimization.exponential_moving_average`, scored as `Test_EMA`. Each step:
@@ -497,7 +497,7 @@ The `dino` block holds its settings:
 - `prototype_freeze_iterations`: the prototypes keep their starting values during these first iterations.
 - `gram_anchoring`: the late phase of DINOv3, described in the **Gram anchoring** paragraph below. It gives no run name token.
 
-The gradient norm is clipped to 3.0 on the backbone and on each head. A step runs the backbone on 2 + `number_local_views` views per image for the student and on 2 for the teacher. The design, its differences with DINOv2 and DINOv3 and what is left out are in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
+The gradient norm is clipped to 3.0 on the backbone and on each head. A step runs the backbone on 2 + `number_local_views` views per image for the student and on 2 for the teacher. The decisions, the differences with DINOv2 and DINOv3 and what is left out are in [section 6 of improving_grade.md](../improving_grade.md#6-dino-self-supervised-method).
 
 **Gram anchoring.** In case a long DINO run keeps its k-NN accuracy while its final map gets worse for segmentation or detection, `ProjectionHead.dino.gram_anchoring` adds the Gram loss of DINOv3 to the run. The loss keeps the similarities between the final map positions of a view close to those of an earlier teacher, the Gram teacher.
 - `activated`: tracks `Gram Loss`. Up to `start_iteration` it is measured against the teacher of the step and never trained on.
@@ -528,7 +528,7 @@ What changes from DINO:
 - `dino.gram_anchoring.activated: True` is refused.
 - In a [distributed training](training_reference.md#distributed-training), the SIGReg loss reads the embeddings of every process (`average_across_processes` of `vision_training/trainers/distributed.py`).
 
-The design, its differences with the official code and what is left out are in [section 7 of improving_grade.md](../improving_grade.md#7-jepa-self-supervised-methods).
+The decisions, the differences with the official code and what is left out are in [section 7 of improving_grade.md](../improving_grade.md#7-jepa-self-supervised-methods).
 
 **Training metrics**, next to the total loss:
 - DINO: `DINO Global Loss`, `DINO Local Loss`, `iBOT Loss` and `KoLeo Loss`, and `Gram Loss` with `gram_anchoring.activated`: [DINO Losses](metrics_reference.md#dino-losses).
@@ -541,6 +541,6 @@ The design, its differences with the official code and what is left out are in [
 - `Effective Rank`: the number of directions the representations spread in, about 1 when they collapse; the headline metric without labels.
 - `Representation Standard Deviation`: a fall towards 0 shows a collapse.
 
-The sample images show every test image next to two views, with the cosine similarity of their representations. A second row holds the [patch similarity images](metrics_reference.md#patch-similarity-images) of the image.
+The sample images show `number_sample_images` fixed test images, each next to two views, with the cosine similarity of their representations. A second row holds the [patch similarity images](metrics_reference.md#patch-similarity-images) of the image.
 
 **Using the backbone.** A run of any task sets `Backbone.pretrained.experiment_folder` to the SSL run ([Transfer Between Runs](training_reference.md#transfer-between-runs)). To measure the gain, compare with a run from random weights on 1 %, 10 % and 100 % of the labels.
