@@ -1,6 +1,6 @@
 # Tools Reference
 
-If you are looking for the settings and outputs of the scripts run on a new machine or after a training, this reference completes the [Prerequisites](../../README.md#prerequisites), [Evaluating Checkpoints](../../README.md#evaluating-checkpoints), [Deployment](../../README.md#deployment) and [Pretrained Models](../../README.md#pretrained-models) sections of the README. Every setting is a command line argument of its script; `--help` lists them with their defaults.
+If you are looking for the settings and outputs of the scripts run on a new machine or after a training, this reference completes the [Prerequisites](../../README.md#prerequisites), [Evaluating Checkpoints](../../README.md#evaluating-checkpoints), [Deployment](../../README.md#deployment) and [Pretrained Models](../../README.md#pretrained-models) sections of the README. Every setting is a command line argument of its script, except the plan of the [serving benchmark](#serving-benchmark), kept in its code; `--help` lists them with their defaults.
 
 ## Table Of Content
 To find your way in this reference, the sections are:
@@ -41,7 +41,7 @@ uv run python -m vision_training.doctor --check_configs
 uv run python -m scripts.onboarding.run_smoke_pipeline --skip_tensorrt_check
 ```
 
-- **Doctor**: a missing or malformed `.env`, an unset or relative root and an invalid tracked configuration fail. A missing synthetic dataset warns with its generation command. `--check_configs` loads every tracked configuration.
+- **Doctor**: another Python version than the pinned one, a missing or malformed `.env`, an unset or relative root, an `EXPERIMENTS_ROOT` that cannot be written and an invalid tracked configuration fail. A missing GPU, little free space or a missing synthetic dataset only warn, the dataset with its generation command. `--check_configs` loads every tracked configuration.
 - **Smoke run**: it generates a 64, 16 and 16 image classification dataset, checks the configuration, trains 20 iterations, evaluates, exports TorchScript and ONNX, and runs ONNX Runtime on a test image. It takes about a minute. The export and ONNX Runtime steps need a CUDA GPU and are skipped without one. A failed step names its log in `logs/`.
 
 ## Evaluating Checkpoints
@@ -56,12 +56,12 @@ Whenever the checkpoints of a trained run must be judged again, on another split
 | `--track_evaluation` | `True` sends the evaluation to MLflow, in a run named `<run name>-evaluation` |
 | `--save_predictions` | `True` writes `predictions.csv` (CLS, M2O, M2M, CMP), `selections.csv` (SEL) or `predictions.jsonl` (DET) |
 | `--maximum_error_images_per_class_pair` | turns the error images on, at most this number per pair of classes, `100000` by default (not SEG, KPT, SSL) |
-| `--target_precisions` | one precision, or several such as `0.99 0.95 0.90`, targeted by the class thresholds |
+| `--target_precisions` | the precision targeted by the class thresholds: one for SEL, DET and INS, one or several such as `0.99 0.95 0.90` for CLS, M2O, M2M and CMP |
 | `--nms_criterion`, `--nms_distance_exponent` | another final NMS for DET or INS, `iou` or `distance_iou`, written to `<run>/Checkpoint_Evaluation_nms_<criterion>[_<exponent>]/` |
 
 The folder is laid out as the `Evaluation/` folder of the training ([Run Folder](training_reference.md#run-folder)). Every checkpoint adds its row to `evaluation_summary.csv` and redraws `evaluation_curves.png`. With `--iteration all`, the best iteration is printed for both weights: `Best Checkpoint : iteration 2000 (Accuracy 81.76 %)`.
 
-To find where a classifier fails, read its confusion matrix, then the misclassified images in `Errors/<true>-TO-<predicted>/`. Above 1,000 classes no image is drawn, and `confusion_cells.csv` lists the non-zero cells. The figures show the matrix and the error folders of the 35-class synthetic shapes classifier.
+To find where a classifier fails, read its confusion matrix, then the misclassified images in `Errors/<true>-TO-<predicted>/`. Above 1,000 classes the matrix is not drawn, and `confusion_cells.csv` lists its non-zero cells. The figures show the matrix and the error folders of the 35-class synthetic shapes classifier.
 
 <p align="center">
   <img src="../../README/confusion_matrix.png" width="80%" />
@@ -76,7 +76,7 @@ To find where a classifier fails, read its confusion matrix, then the misclassif
 Suppose a classifier is overconfident, its thresholds at high precision ending at 0.999 or above. Dividing the logits by a temperature T above 1 before the softmax spreads the probabilities without changing the predicted class. With two classes (or multi-label) the recall at a target precision stays the same and only the threshold moves.
 
 1. With `per_class_report`, every evaluation writes `temperature_explorer.html` in its iteration folder. Its slider tries temperatures from 0.5 to 10 and shows, per class, the score histogram, thresholds and recalls. Up to 100 classes, it also keeps `class_logits.npz`.
-2. Start the explorer server and open `http://127.0.0.1:8091/`. Its optional arguments are `--experiments_roots`, by default the folders of the repository root whose name holds `experiments`, and `--port`, 8091 by default. The index lists every evaluation with a page, grouped by run and iteration. With `class_logits.npz`, any temperature from 0.05 to 100 can be typed (**Show T**). Each page opens on the global metrics of the checkpoint and the best iteration of its summary. The **Score Ranges** section counts, per class, the images whose score falls between 1 to 10 cut points (default `0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99`).
+2. Start the explorer server and open `http://127.0.0.1:8091/`. Its optional arguments are `--experiments_roots`, by default the folders of the repository root whose name holds `experiments`, and `--port`, 8091 by default. The index lists every evaluation with a page, grouped by run and iteration. Each page opens on the global metrics of the checkpoint and the best iteration of its summary. Two sections need `class_logits.npz`: **Show T**, where any temperature from 0.05 to 100 can be typed, and **Score Ranges**, which counts, per class, the images whose score falls between 1 to 10 cut points (default `0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99`).
 3. Press **Save Thresholds At This Temperature**. `saved_temperature_thresholds.json` is written next to the page, in the format of `class_thresholds.json`, with `logit_temperature`. A save replaces the earlier one.
 4. In the **Export** panel, choose formats, version, batch size and precisions, then press **Export At T = …**. `vision_training/deployment/explorer_export.py` exports into `<run>/Exports/Iteration_<n>[_EMA]_T<temperature>/`, a Triton model repository with `class_thresholds.json`, `export_record.json` and `export_log.txt`. One export runs at a time; a failed one leaves its `.partial` folder.
 5. Without the page, export with `--use_saved_temperature` ([Export](#export)).
@@ -125,18 +125,18 @@ The figures show the curves drawn for the classifier above at iteration 2000.
 <p align="center"><em>First nine of the 35 classes; a dot marks the threshold reaching 99 % precision, at temperature 1 since none was saved.</em></p>
 
 ### Scoring A Large Split
-Say a rare class must be mined from a split far larger than a test split: `scripts/evaluation/score_image_split.py` scores every image with one checkpoint, without metrics or error images.
+Say a rare class must be mined from a split far larger than a test split: `scripts/evaluation/score_image_split.py` scores every image with one checkpoint of a classifier, without metrics or error images.
 
 | Option | Meaning |
 |---|---|
-| `--experiment_folder`, `--iteration` | the run folder and the scored checkpoint |
+| `--experiment_folder`, `--iteration` | required: the run folder and the scored checkpoint |
 | `--use_averaged_weights` | scores with the moving average |
-| `--test_data_folder` | the scored split, a `labels.json` and its `data/` folder (a placeholder class for unlabelled images) |
+| `--test_data_folder` | the scored split, a `labels.json` and its `data/` folder (a placeholder class for unlabelled images); required, like `--output_path`, unless `--compare_precisions` runs alone |
 | `--output_path` | the predictions file, appended to when it exists |
 | `--precision` | `float32` (default) or `bfloat16` |
 | `--batch_size`, `--number_workers` | 128 images per pass, 12 loader workers |
 | `--time_budget_hours` | the time after which no new batch is scored |
-| `--compare_precisions` | first scores the test split of the run in both precisions and prints their differences |
+| `--compare_precisions` | first scores the test split of the run in both precisions and prints their differences; without `--test_data_folder`, the script stops there |
 
 The predictions file has the columns of `predictions.csv`: `sample` and one `probability_<class>` per class. A relaunch scores only the missing images, after checking the columns and that the last row is complete. The trainer files go to `<run>/Checkpoint_Evaluation_split_<parent folder>_<split folder>/`, so no file of the run changes.
 
@@ -203,6 +203,8 @@ uv run python -m scripts.evaluation.compare_best_evaluations \
 It prints:
 
 ```text
+### <experiments>
+
 | Learning Rate | Best Iteration | Balanced Accuracy | Recall square | Recall circle | Validation Images | Train Images |
 |---|---|---|---|---|---|---|
 | 0.0002 | 1500 | 82.64 % | 62.11 % | 70.23 % | 50,000 | 500,000 |
@@ -287,9 +289,9 @@ Each time it runs, every layer is clustered again in `<source>/clusters/<layer>/
 - `clusters.csv`: every image with its cluster (-1 when isolated), distance, rank, predicted class and group.
 - `cluster_summary.csv`: every cluster with its images, kept images, error rate and groups.
 - `<category>/cluster_<k>/` and `<category>/isolated_images/`: links to the images, with a mosaic.
-- Three folders of kept images to compare by training on each: `kept_images_by_clustering/`, `kept_images_at_random/`, and `kept_images_evenly_spaced_per_group/`.
+- Folders of kept images to compare by training on each: `kept_images_by_clustering/`, `kept_images_at_random/`, and, with `--group_pattern` only, `kept_images_evenly_spaced_per_group/`.
 
-Each kept folder lists its images in `kept_images.csv`. For a labelled split it forms a split to train on, with its `labels.json`.
+Each kept folder lists its images in `kept_images.csv`. For a labelled split of images it forms a split to train on, with its `labels.json` and `data/`; a split of sequences gets the list alone, and a folder of plain images gets links to the kept images.
 
 ### Group Pattern
 To keep frames of one video together, `--group_pattern` is a regular expression searched in every file name. The group is the first capturing group, or the whole match; unmatched images form `(no group)`. The table shows examples, quoted as on the command line.
