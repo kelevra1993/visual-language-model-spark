@@ -38,7 +38,6 @@ references:
   - "vision_training/deployment/export_specifications.py · TASK_MODEL_NAMES"
   - "scripts/evaluation/evaluate_checkpoint.py"
   - "scripts/evaluation/score_image_split.py"
-  - "documentation/suggestions.md"
   - "documentation/task workflows/classification_workflow.md"
 scenes:
   - kind: title_card

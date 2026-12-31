@@ -29,7 +29,6 @@ references:
   - "documentation/task workflows/classification_workflow.md"
   - "documentation/architecture_benchmarking/experiment_plan.md"
   - "documentation/reference/training_reference.md"
-  - "documentation/suggestions.md"
 scenes:
   - kind: title_card
     heading: "From labels to logits"
