@@ -121,7 +121,7 @@ The figure compares two classifiers on an imbalanced test split.
 
 ### Macro And Micro Averages
 A per-class metric is averaged in one of two ways.
-- **Macro**: the plain mean over the classes (`Macro F1`).
+- **Macro**: the plain mean over the classes present or predicted (`Macro F1`). A class predicted without any true sample counts 0.
 - **Micro**: counts pooled first. With one class per sample it equals the accuracy, so only the multi-label report gives it (`Micro F1`).
 
 A low macro F1 next to a high accuracy points at a few weak classes, listed first in the per-class table.
@@ -213,7 +213,7 @@ Before any precision or recall is counted, each detection is declared right or w
 - This is the PASCAL VOC rule: a detection whose best ground truth is taken is a false positive. The COCO tools would match it, so numbers differ.
 - Only detections scored at least `evaluation.score_threshold` (0.05) enter, at most `Detector.inference.maximum_detections` per image. The mAP, mAR and per-class tables say so in brackets after their title, e.g. `Mean Average Precision [Score ≥ 0.05, At Most 100 Detections Per Image]`.
 
-Duplicates lower the precision. A box below the threshold counts twice, as a false positive and a missed object.
+Duplicates lower the precision. A box whose overlap stays under the IoU threshold counts twice, as a false positive and a missed object.
 
 ### Precision-Recall Curve And Average Precision Of A Class
 If one wishes to judge a detector of one class across all thresholds at once, use this curve and its area (`compute_average_precision`). Each detection, in score order, adds one point. The AP is the area under the envelope of the curve (PASCAL VOC 2010), every precision raised to the best precision at a higher recall.
@@ -249,14 +249,14 @@ Should you need to know whether objects are found at all, read the mAR: the reca
 If you are looking for the share of each class found, with its uncertainty, read the `Per Class Recall` table (`recall_50`, `recall_75` and their [intervals](#recall-intervals)). A recall at 0.75 far below the one at 0.5 means a class found but poorly boxed.
 
 ### Detection Confusion Matrix
-Suppose the deployed detector keeps only the detections reaching the threshold of their class, from `class_thresholds.json`, or `Detector.inference.score_threshold` for a class without one: this matrix shows its outcomes there (`build_confusion_matrices` of `vision_training/trainers/detection_trainer.py`, `vision_training/evaluation/detection/detection_confusion.py`, IoU 0.5). With `evaluation.target_precision: null` there are no class thresholds, and every class keeps `Detector.inference.score_threshold`. The `Kept` line of the note names that threshold with its value. False positives go to the `background` row, missed objects to the `background` column. With `error_dumps.activated`, images go to `Errors/FALSE-POSITIVE/<class>/`, `Errors/MISSED/<class>/` and `Errors/<TRUE>-TO-<PREDICTED>/`, at `Detector.inference.score_threshold` for every class, since the class thresholds are only known after the last batch.
+Suppose the deployed detector keeps only the detections reaching the threshold of their class, from `class_thresholds.json`, or `Detector.inference.score_threshold` for a class without one: this matrix shows its outcomes there (`build_confusion_matrices` of `vision_training/trainers/detection_trainer.py`, `vision_training/evaluation/detection/detection_confusion.py`), at IoU 0.5 between boxes for DET and between masks for INS. With `evaluation.target_precision: null` there are no class thresholds, and every class keeps `Detector.inference.score_threshold`. The `Kept` line of the note names that threshold with its value. False positives go to the `background` row, missed objects to the `background` column. With `error_dumps.activated`, images go to `Errors/FALSE-POSITIVE/<class>/`, `Errors/MISSED/<class>/` and `Errors/<TRUE>-TO-<PREDICTED>/`, at `Detector.inference.score_threshold` for every class, since the class thresholds are only known after the last batch.
 
 The figure shows the four outcomes on one toy image.
 
 <p align="center">
   <img src="../../README/metrics_detection_confusion_outcomes.png" width="100%" />
 </p>
-<p align="center"><em>At threshold 0.50: 2 right, 1 wrong class, 2 false positives, 1 missed. Right: the AP@0.5 of the same detections from 0.05 (62.50 %).</em></p>
+<p align="center"><em>At threshold 0.50: 2 right, 1 wrong class, 2 false positives, 1 missed. On the right side, the mAP@0.5 of the same detections from score 0.05 (62.50 %).</em></p>
 
 Right + wrong class + missed equals the test objects. Many missed objects with a high mAR mean detections scored under the threshold.
 
@@ -266,20 +266,20 @@ If you are looking for the share of returned boxes that are right, read the `Pre
 - Recall: right detections over objects (right, wrong class and missed).
 - F1: their harmonic mean.
 
-The matching is that of the confusion matrix (IoU 0.5, the right class first). The rates are also the `Precision@Score/<score>`, `Recall@Score/<score>` and `F1@Score/<score>` scalars. `class_metrics.csv` holds the precision and recall of every class at `Detector.inference.score_threshold` (`precision_at_score_threshold`, `recall_at_score_threshold`). Read the table across checkpoints: unlike the class thresholds, its scores do not move with the test split.
+The matching is that of the confusion matrix (IoU 0.5, the right class first). The rates are also the `Precision@Score/<score>`, `Recall@Score/<score>` and `F1@Score/<score>` scalars. `class_metrics.csv` holds the precision and recall of every class at `Detector.inference.score_threshold` (`precision_at_score_threshold`, `recall_at_score_threshold`). The instance segmentation puts `Mask ` before these scalars and `mask_` before these columns. Read the table across checkpoints: unlike the class thresholds, its scores do not move with the test split.
 
 ### Proposal Recall
 After a change to the anchors or proposal settings, check that proposals still cover the test objects: Recall@0.5 and Recall@0.75 overall, per size and per block, in `proposal_recall.csv` (`vision_training/evaluation/detection/region_recall.py`). The two overlaps are those of `mAP@0.5` and `mAP@0.75`, so the proposal and detection tables compare column against column; the heads refine the boxes, so a proposal recall is not a strict upper bound. A proposal recall far above the [mean average recall](#mean-average-recall) points at the heads; a low one at anchors, proposal counts or selection. The proposals have no score: the title names the raw proposals kept, the NMS overlap and the proposals kept per image, e.g. `Proposal Recall [No Score: Top 500 Proposals, NMS 0.7, Top 250 Per Image]`.
 
 ### Anchor Recall
-For the region proposal network to learn an object, an anchor must overlap it by `RegionProposal.foreground_iou_threshold.min`. The first launch of a run measures the share of training and test objects that have one, per level and [object size](#ap-and-map-by-object-size). The console prints one line per split. `anchor_recall.csv` in the run folder holds the rows, and `anchor_recall.png` draws the tables with the recalls shaded from red to green. Later launches keep both files, unless the split folders or the threshold changed. `diagnosis_modes.compute_anchor_coverage` prints the table of every split, coloured the same way, then exits ([Augmentation And Diagnosis Modes](../../README.md#augmentation-and-diagnosis-modes)).
+For the region proposal network to learn an object from several anchors, they must overlap it by at least `RegionProposal.foreground_iou_threshold.min`. An object without such an anchor only gets its single best anchor as foreground. The first launch of a run measures the share of training and test objects with an anchor reaching this threshold, per level and [object size](#ap-and-map-by-object-size). The console prints one line per split. `anchor_recall.csv` in the run folder holds the rows, and `anchor_recall.png` draws the tables with the recalls shaded from red to green. Later launches keep both files, unless the split folders or the threshold changed. `diagnosis_modes.compute_anchor_coverage` prints the table of the training, validation and test splits at its own `iou_threshold`, coloured the same way, writes no file, then exits ([Augmentation And Diagnosis Modes](../../README.md#augmentation-and-diagnosis-modes)).
 
 The figure shows five toy objects and the best anchor of each over two levels.
 
 <p align="center">
   <img src="../../README/metrics_detection_anchor_recall.png" width="100%" />
 </p>
-<p align="center"><em>Green above 0.5, red under: the 10-pixel square is too small for 16-pixel anchors, the 112-pixel square too large for 64-pixel ones.</em></p>
+<p align="center"><em>Green above 0.5, red under: the 10-pixel square is too small for 16-pixel anchors, the 112-pixel square too large for 64-pixel ones. The figure groups the objects in three sizes in pixels; the reports use the five relative sizes.</em></p>
 
 Read `All Levels` size by size: smaller scales help small objects, larger ones large objects, other aspect ratios elongated ones.
 
@@ -291,7 +291,7 @@ The next figure is the `anchor_recall.png` of the synthetic shapes detection con
 <p align="center"><em>Block 5, the finest level, gives an anchor to 8.11 % of the 150 120 Extra Small training objects (under 1/16 of the side); blocks 6 and 7 to none of them.</em></p>
 
 ### Mask IoU And Mask mAP
-Whenever an instance segmentation run is evaluated, its detections are scored by masks and by boxes. The mask IoU is the pixels in both masks over the pixels in either, after pasting the 28 x 28 masks into their boxes. The mask mAP uses the same matching and thresholds. `Mask mAP@0.5/area` picks the best checkpoint.
+Whenever an instance segmentation run is evaluated, its detections are scored by masks and by boxes. The mask IoU is the pixels in both masks over the pixels in either, after pasting the predicted masks (`MaskHead.mask_resolution`, 28 x 28 pixels in the shipped configurations) into their boxes. The mask mAP uses the same matching and thresholds. `Mask mAP@0.5/area` picks the best checkpoint.
 
 The figure compares mask IoU and box IoU on two toy shapes.
 
@@ -303,7 +303,7 @@ The figure compares mask IoU and box IoU on two toy shapes.
 A box mAP close to the mask mAP, with a low mask IoU on hollow or thin classes, points at the mask head.
 
 ### Evaluation At The Original Resolution
-So that an instance segmentation run is measured on images as they arrive in deployment, turn on `ExperimentConfiguration.evaluation.original_resolution`. Objects are rebuilt at the original size and boxes restored (`restore_detection_boxes`). Object sizes are then relative to the original image side (the square root of its area), and the size tables have no `Pixels` column. A non-square image moves objects between rows, so compare runs at the same resolution only.
+So that an instance segmentation run is measured on images as they arrive in deployment, turn on `ExperimentConfiguration.evaluation.original_resolution`. Objects are rebuilt at the original size and boxes restored (`restore_detection_boxes`). Object sizes are then relative to the original image side (the square root of its area), and the size tables have no `Pixels` column. With `Data.image_settings.keep_ratio: True`, the padding of a non-square image counts in the network input side but not in the original one, so objects can change rows. Compare runs at the same resolution only.
 
 ## Keypoint Detection (KPT)
 To find your way in a keypoint report, start from the object keypoint similarity (OKS). The OKS mAP uses it where detection uses the box IoU, and the keypoint accuracy uses it to pair objects. Everything is computed on the test split by `compute_evaluation_results` of `vision_training/trainers/keypoint_trainer.py`, in network input pixels, every grouped object kept.
