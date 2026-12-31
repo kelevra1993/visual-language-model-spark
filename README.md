@@ -655,9 +655,8 @@ To find your way in the code, the diagram follows the packages along the path of
 │   ├── presentation/                  # Slide deck of the repository: deck.json, deck.css, one HTML file per slide and the figures made for it
 │   ├── reference/                     # Training, tasks, configurations, tools, control panel and pretraining (ImageNet-22k, Open Images V7, order of the S, M and L sizes) in detail
 │   ├── task workflows/                # One run of every task followed function by function
-│   ├── improving_grade.md             # Plan and status of the larger upgrades: attention blocks, distributed training, export parity, machine paths
-│   ├── coding_standards.md            # Coding rules of the repository
-│   └── suggestions.md                 # Proposed improvements not implemented yet
+│   ├── improving_grade.md             # State of the larger upgrades, and the plans still open: export, attention benchmark, JEM
+│   └── coding_standards.md            # Coding rules of the repository
 ├── vision_training/                   # Training framework
 │   ├── main.py                        # Entry point of the trainings
 │   ├── check_configuration.py         # Check of configuration files without training, for pipelines

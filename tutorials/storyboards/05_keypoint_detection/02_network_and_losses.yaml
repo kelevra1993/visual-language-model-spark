@@ -21,7 +21,6 @@ references:
   - "vision_training/models/model_transfer.py · count_shared_backbone_blocks"
   - "vision_training/configuration_processing/keypoint_checks.py · check_high_resolution_network_configuration"
   - "vision_training/configuration_processing/run_name.py · build_keypoint_sections"
-  - "documentation/suggestions.md"
 scenes:
   - kind: title_card
     heading: "The network and its losses"
