@@ -15,7 +15,7 @@ To find your way in this reference, the sections are:
 - [MLflow Tracking](#mlflow-tracking)
 
 ## Configurations
-Before editing a configuration, know that every task has a `configuration_example.yaml` and a `configuration_synthetic_*.yaml` with the same keys. A file holds only the keys of its task, all required. The check stops at the first missing key and names its path. It refuses the [fixed settings](#fixed-settings), then every key the task does not read ([Keys Per Task](#keys-per-task)).
+Before editing a configuration, know that every task has a `configuration_example.yaml` and a `configuration_synthetic_*.yaml` with the same keys. A file holds only the keys of its task, all required. The loading first refuses the [fixed settings](#fixed-settings), then every key the task does not read ([Keys Per Task](#keys-per-task)). The check of the values then stops at the first missing key and names its path; the wrong values are listed together.
 
 The task codes are DET `object_detection`, INS `instance_segmentation`, CLS `classification`, M2O `sequence_classification`, M2M `sequence_labelling`, CMP `sequence_comparison`, SEG `semantic_segmentation`, SEL `frame_selection`, SSL `self_supervised`, KPT `keypoint_detection`.
 
@@ -28,7 +28,7 @@ Every task has `ExperimentConfiguration` (with `evaluation.per_class_report`, `e
 | `MaskHead`, `Data.instance_index_maps` | INS |
 | `evaluation.original_resolution` | INS, SEG |
 | `evaluation.size_report` | DET, INS, KPT |
-| `evaluation.target_precision`, `evaluation.error_dumps` | DET, INS, CLS, M2O, M2M, CMP, SEL (`target_precision` a list, the first the main target, for CLS, M2O, M2M, CMP; `null` for DET, INS: no class thresholds, every class at `Detector.inference.score_threshold`) |
+| `evaluation.target_precision`, `evaluation.error_dumps` | DET, INS, CLS, M2O, M2M, CMP, SEL (`target_precision` is one probability. CLS, M2O, M2M and CMP also take a list, whose first value is the main target. DET and INS also take `null`: no class thresholds, every class at `Detector.inference.score_threshold`) |
 | `ClassificationHead` | CLS, M2O, M2M, CMP, SEL |
 | `evaluation.save_predictions` | CLS, M2O, M2M, CMP, SEL, DET |
 | `ClassificationHead.decorrelation` | CLS |
@@ -59,9 +59,9 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `Backbone.modules.attention_starting_block`: `null`, or a block from 4 to the last one. Blocks from it need channels in multiples of 32. Its input map holds at most 4,096 tokens: block 5 or later at 1024 pixels, block 4 or later at 512 ([Attention Blocks](training_reference.md#attention-blocks)).
 
 **SSL**
-- `ProjectionHead.method`: `dino` or `lejepa`. The `dino` and `lejepa` blocks are both required; the three next rules apply to the block of the method only.
+- `ProjectionHead.method`: `dino` or `lejepa`. The `dino` and `lejepa` blocks are both required and their values are both checked, e.g. `lejepa.regularization_weight` between 0 and 1. The three next rules depend on the method of the run.
 - `dino`: `Optimization.exponential_moving_average.activated` is `True`, the averaged model being the teacher. `Backbone.modules.attention_starting_block` is set, the mask token entering at the first attention block. `ProjectionHead.fully_connected_normalization` is `layer` or `none`.
-- `lejepa`: `ProjectionHead.dino.gram_anchoring.activated` is `False`. `fully_connected_normalization` may also be `batch`. `lejepa.regularization_weight` is between 0 and 1.
+- `lejepa`: `ProjectionHead.dino.gram_anchoring.activated` is `False`. `ProjectionHead.fully_connected_normalization` may also be `batch`.
 - `local_view_size` of the block of the method: a multiple of 2 to the power of the number of max poolings, at most `Data.image_settings.size`.
 - `ProjectionHead.global_pooling`: `average` or `max`.
 
@@ -69,7 +69,7 @@ Whenever a task cannot use a value, its check refuses it. Keys not listed accept
 - `ClassificationHead.global_pooling`: `average`, `max` or `flatten`.
 - `ClassificationHead.output_mode`: `multi_label` for CLS only.
 - `TemporalModel.type`: `mean_pooling`, `max_pooling`, `attention_pooling`, `gru`, `lstm`, `transformer` or `temporal_convolution` for M2O and CMP. M2M and SEL need one output per frame and take the last four only.
-- `TemporalModel.causal`: `True` for M2M and SEL only. A causal module (or a GRU or LSTM that is not bidirectional) refuses `sequence` normalization, whose statistics come from the whole sequence.
+- `TemporalModel.causal`: `True` for M2M and SEL only. For these two tasks, a causal module, or a GRU or LSTM that is not bidirectional, refuses the `sequence` normalization of `Backbone`, whose statistics come from the whole sequence.
 
 **DET and INS**
 - Every level of `DetectionLevels` holds exactly `anchors`, `region_proposal` and `detector`; INS adds `mask_head`.
@@ -115,11 +115,12 @@ Should a file still hold one of these removed settings, it is refused before any
 |---|---|
 | `ExperimentConfiguration.resume_training` | A run always resumes from its last checkpoint. To start over, change `run_name_suffix` or `experiment_folder`, or move the run folder. |
 | `ExperimentConfiguration.evaluation.top_k` | Top-k accuracy counts 5 classes (`TOP_K_ACCURACY_CLASSES`). SEL keeps the key. |
-| `tracking.log_artifacts`, `diagnosis_modes.compute_model_size`, `diagnosis_modes.verbose` | Files always sent to MLflow, parameters always printed (Export Sizes panel). |
+| `tracking.log_artifacts`, `diagnosis_modes.compute_model_size`, `diagnosis_modes.verbose` | With tracking on, files are always sent to MLflow. The parameters are always printed (Export Sizes panel). The verbose mode is removed. |
 | `Optimization.mixed_precision` | Always on: forward passes in bfloat16, weights and test evaluation in float32. |
 | `Optimization.gradient_clipping_norm` | No setting clips the gradients. Only the DINO method of the self-supervised task clips them, to a norm of 3.0 on the backbone and on each head (`GRADIENT_CLIPPING_NORM` of `vision_training/trainers/dino_schedules.py`). |
 | `Data.loading` | Every loader uses 1 worker (`NUMBER_LOADER_WORKERS` of `vision_training/data/loaders.py`) and 2 prefetched batches (`PREFETCH_BATCHES`). The validation loader exists only when `validation_iteration_ratio` is above 0. |
 | `Backbone.modules.inception_starting_block` | Inception modules start at block 3 (`INCEPTION_STARTING_BLOCK`). |
+| `Backbone.modules.convnext`, `Backbone.modules.drop_path_rate` | The ConvNeXt blocks are removed, and with them the stochastic depth, which only acted on them. |
 | `batch_normalization_momentum` of every section | 0.1 (`BATCH_NORMALIZATION_MOMENTUM`). |
 | `RegionProposal.strict_fallback_assignment` | Fallback anchors target the object they overlap most, as in torchvision. |
 | `localisation_loss_beta` of `RegionProposal` and `Detector`, `RegionProposal.box_loss` | Smooth L1 with beta 1/9 (`LOCALISATION_LOSS_BETA`, `REGION_PROPOSAL_BOX_LOSS`). |
@@ -177,7 +178,7 @@ uv run python -m vision_training.check_configuration --configuration_path=<file>
 - A valid file prints its run name; an invalid one prints one line per problem.
 - The exit code is 0 when every file is valid, 1 otherwise, 2 for a malformed command line.
 - Without `--check_paths`, it reads what the loading reads: the label mapping file (and the training `labels.json` for KPT).
-- `--check_paths` also requires the three split folders, the mapping file, every `pretrained.experiment_folder` with its configuration and checkpoint, and the `Distillation` teacher run with its checkpoint and `unlabelled_data_folder`. `experiment_folder` may not exist yet.
+- `--check_paths` also requires the three split folders, each with its `labels.json` and `data/` (and `masks/` for SEG), the mapping file in `multi_class` mode, every `pretrained.experiment_folder` with its configuration and checkpoint, and the `Distillation` teacher run with its checkpoint and `unlabelled_data_folder`. `experiment_folder` may not exist yet.
 - With `--check_paths`, a published model (`pretrained_models/<name>`) is downloaded first when missing or outdated, as a new training does. A failed download is reported as the problem of its section.
 
 ### Evaluation Outputs
@@ -191,13 +192,16 @@ The table lists every output, the tasks writing it and when.
 | Per-class table and per-class Test scalars | all | `per_class_report` |
 | `Per Class Recall` table with 95 % intervals, worst first | all | `per_class_report` |
 | `class_metrics.csv` (table below) | all, SSL with labelled test images | always |
-| `keypoint_metrics.csv`, OKS size and recall tables | KPT | always |
-| Mean average precision, mean average recall, `Proposal Recall` (All Objects row), `proposal_recall.csv` | DET, INS | always |
+| `keypoint_metrics.csv`, OKS average precision and recall tables | KPT | always |
+| Mean average precision, mean average recall, `Proposal Recall` (All Objects row), `proposal_recall.csv`, precision by score | DET, INS | always |
 | Size rows of these tables (KPT: OKS tables), block rows of `Proposal Recall` | DET, INS, KPT | `size_report` |
 | `class_thresholds.json` | DET, INS, CLS, M2O, M2M, CMP, SEL | always |
-| `confusion_matrix.csv` | DET, INS, CLS multi-class, M2O, M2M, CMP, SEG, SEL | always, up to 1,000 classes |
+| `confusion_matrix.csv` | DET, INS, CLS multi-class, M2O, M2M, CMP, SEG, SEL | always, up to 1,000 classes for CLS, M2O, M2M, CMP |
 | `confusion_cells.csv`, the non-zero cells | CLS, M2O, M2M, CMP above 1,000 classes | always |
-| `confusion_matrix.png`, `roc_curves.png`, `precision_recall_curves.png`, `precision_recall_thresholds.png` | tasks with these metrics | `per_class_report` |
+| `confusion_matrix.png` | the tasks with `confusion_matrix.csv` | `per_class_report` |
+| `roc_curves.png`, `precision_recall_curves.png` | CLS, M2O, M2M, CMP, SEG | `per_class_report` |
+| `precision_recall_thresholds.png` | CLS, M2O, M2M, CMP | `per_class_report` |
+| `temperature_explorer.html`, and `class_logits.npz` up to 100 classes | CLS | `per_class_report` |
 | `predictions.csv` (`selections.csv` for SEL, `predictions.jsonl` for DET) | CLS, M2O, M2M, CMP, SEL, DET | `save_predictions` |
 | `Errors/<TRUE>-TO-<PREDICTED>/` (also `FALSE-POSITIVE/` and `MISSED/` for DET, INS; `<CLASS>/` for SEL) | DET, INS, CLS, M2O, M2M, CMP, SEL | `error_dumps.activated` |
 | `Samples/<sample>.png` (table below) | all | `number_sample_images` above 0 |
@@ -210,10 +214,10 @@ The table shows the columns of `class_metrics.csv` per task.
 
 | Tasks | Columns |
 |---|---|
-| CLS, M2O, M2M, CMP | samples, precision, recall with 95 % interval (`recall_lower`, `recall_upper`), F1, ROC AUC, threshold and recall at every target precision |
-| SEL | true frames, accuracy of both decodings with interval, top-k accuracy, mean rank, threshold and recall at the target precision |
-| DET, INS | ground truths, average precisions by size, recall at 0.5 and 0.75 with interval (`recall_50`, `recall_75`, …), `mask_` columns for INS, threshold and recall at the target precision |
-| SEG | pixels, IoU, Dice, boundary IoU, boundary F1, precision, recall with interval, ROC AUC, average precision |
+| CLS, M2O, M2M, CMP | samples, precision, recall with 95 % interval (`recall_lower`, `recall_upper`), F1, ROC AUC (with `per_class_report`), threshold and recall at every target precision |
+| SEL | true frames, accuracy of both decodings, with interval for the decoding of the run, top-k accuracy, mean rank, threshold and recall at the target precision |
+| DET, INS | ground truths, average precisions by size, recall at 0.5 and 0.75 with interval (`recall_50`, `recall_75`, …), `mask_` columns for INS, precision and recall at `Detector.inference.score_threshold`, threshold and recall at the target precision (on the masks for INS) |
+| SEG | pixels, IoU, Dice, boundary IoU, boundary F1, precision, recall with interval, ROC AUC and average precision (with `per_class_report`) |
 | SSL | labelled test images, k-NN precision, recall with interval, F1 |
 | KPT | objects, OKS average precisions, OKS recall at 0.5 and 0.75 with interval, PCK, mean OKS, mean error |
 
@@ -240,7 +244,7 @@ So that the same settings resume in the same folder and changed settings start a
 - A setting identical on every detection level is written once; otherwise the levels are joined with `+`.
 - Class counts are the foreground classes, merged categories counting once.
 
-Settings without a token may change between two resumptions; two runs differing only by them share a folder. They are the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, the `Distillation` settings other than the teacher being set and `unlabelled_images_only`, and the evaluation settings. The optimizer keeps its token, as one optimizer cannot resume the state of another.
+Settings without a token may change between two resumptions; two runs differing only by them share a folder. They include the augmentation, batch size, learning rate and schedule, `learning_rate_multiplier`, moving average, dropout rates, loss weights, the overlap and sampling settings of the proposals and detections, NMS and inference settings, `SegmentationLoss`, `Selection.decoding`, `ClassificationHead.decorrelation`, `KeypointHead.heatmap_sigma` and the tag loss weights of the keypoints, the run a `pretrained` block names, the `Distillation` settings other than the teacher being set and `unlabelled_images_only`, and the evaluation settings. To keep two such runs apart, set `run_name_suffix`. The optimizer keeps its token, as one optimizer cannot resume the state of another.
 
 The table lists every token, the setting it comes from and its tasks.
 
@@ -310,30 +314,33 @@ To see the result, the table gives the run name `build_run_name()` produces for 
 | KPT | `keypoint_detection/configuration_example.yaml` | `KPT_IN-KAR-512_SE-RES-BN-B1x64.2x64.2x64_HRSE-HRRES-HRBN-HR32.1.4.3x4_K17-HH_MC1` |
 
 ## MLflow Tracking
-In order to compare runs in one table, set `ExperimentConfiguration.tracking.activated: True`. Every run is then recorded in `<experiment_folder>/mlflow.db`, its files in `<experiment_folder>/mlartifacts/`.
+In order to compare runs in one table, set `ExperimentConfiguration.tracking.activated: True`. Every run is then recorded in `<experiment_folder>/mlflow.db`, its files in `<experiment_folder>/mlartifacts/`, or on the server of `tracking.tracking_uri` when it is set.
+- The MLflow experiment is `tracking.experiment_name`, or the name of the task when it is null.
 - A resumed training continues its MLflow run.
-- An unavailable database only prints a warning.
-- Curves are averaged over `information_dump` iterations. Checkpoints and sample images are not sent.
+- An unavailable database or server only prints a warning.
+- Curves are averaged over `information_dump` iterations. Checkpoints, predictions, error images and sample images of the evaluations are not sent.
 
 The table shows what is logged per task.
 
 | Logged | Tasks |
 |---|---|
 | Configuration as parameters, number of parameters and samples | all |
-| `train/<metric>`, `validation/<metric>`, `learning_rate`, `train/throughput` | all |
+| `train/<metric>`, `learning_rate`, `train/throughput`, `train/interval_seconds`, and `validation/<metric>` with a validation | all |
 | `train/frame_throughput` | M2O, M2M, CMP, SEL |
-| `test/best_<headline metric>`, `Results.txt`, the configuration, `evaluation_summary.csv`, `evaluation_curves.png` | all |
+| `test/best_<headline metric>`, `Results.txt`, the configuration, `evaluation_summary.csv`, `evaluation_curves.png`, `data.json` | all |
 | Input samples under `Input_Samples/<split>/` | all |
 | `test_ema/` and `test_ema_class/` metrics | all, with the moving average on |
-| The test metrics of the task under `test/` and `test_class/` (the Test scalars, [Metrics Reference](metrics_reference.md)), `class_metrics.csv`, `class_thresholds.json` and the curve images | all |
+| The test metrics of the task under `test/` and `test_class/` (the Test scalars, [Metrics Reference](metrics_reference.md)), `class_metrics.csv` | all, SSL with labelled test images |
+| `class_thresholds.json`, and the curve and confusion images | the tasks writing them ([Evaluation Outputs](#evaluation-outputs)) |
+| `proposal_recall.csv`, and the anchor recall files of the launch under `analysis/` | DET, INS |
 
 - `test_class/` metrics and the curve and confusion images need `evaluation.per_class_report: True`.
 - MLflow writes `@` as `_at_` and `[0.5:0.95]` as `0.5-0.95`.
 - `scripts/evaluation/evaluate_checkpoint.py` logs into a run of its own, `<run name>-evaluation`.
 
-Whenever a result needs explaining, open its run page, shown below. It keeps the last value of every metric and the tags: folder, transferred components, git commit, uncommitted changes and best iteration.
+Whenever a result needs explaining, open its run page, shown below. It keeps the last value of every metric and the tags: folder, transferred components, distillation teacher, git commit, uncommitted changes and best iteration.
 
 <p align="center">
   <img src="../../README/mlflow_run_page.png" width="100%" />
 </p>
-<p align="center"><em>The page of the best of the four, at the learning rate 0.0002.</em></p>
+<p align="center"><em>The page of a classification run on the synthetic shapes, at the learning rate 0.0002.</em></p>
