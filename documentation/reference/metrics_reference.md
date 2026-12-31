@@ -358,7 +358,7 @@ The figure shows how this matching and the one of the OKS mAP can disagree.
 `OKS mAP@0.5/area` (`KEYPOINT_HEADLINE_METRIC`) ranks the checkpoints. It is the mAP of [object detection](#object-detection-and-instance-segmentation-det-ins) (`summarise_average_precisions(overlap_type="keypoints")`) with these differences:
 - The overlap is the OKS.
 - Test objects without labelled keypoints are ignored, as in pycocotools.
-- Objects are ranked by their score, the mean of their keypoint scores.
+- Objects are ranked by their score: the sum of their keypoint scores over the number of keypoints of the class, so a missing keypoint lowers it.
 
 The names carry `OKS` (`OKS Mean Average Precision`, `OKS Per Class Recall`). The tutorial run reaches 96.58 % at 0.5 and 72.79 % at 0.95 at iteration 6000: once objects are found, strict thresholds tell checkpoints apart.
 
@@ -456,7 +456,7 @@ The animation grows the tolerance around a square predicted too wide.
 </p>
 <p align="center"><em>Tolerance 1 to 10 pixels: boundary F1 49.65 % to 100.00 %, boundary IoU 13.91 % to 70.56 %, region IoU 81.40 %.</em></p>
 
-Compare runs only at the same tolerance and resolution.
+A class without a true contour has no boundary metric and is left out of both means, even when it is predicted. Compare runs only at the same tolerance and resolution.
 
 ### Evaluated Resolution
 The `Labelled Pixels` note names the resolution:
@@ -467,7 +467,7 @@ The `Labelled Pixels` note names the resolution:
 `boundary_tolerance` counts pixels, so scale it with the resolution before comparing runs.
 
 ### Per Class Table
-Open it to find the class that pulls the mean IoU down. It lists every class, worst IoU first, with `ROC AUC` and `Average Precision` columns under `per_class_report`. Precision below recall means the class is painted where it is not; recall below precision means it is missed.
+Open it to find the class that pulls the mean IoU down. With `per_class_report: True`, it lists every class, worst IoU first, with its `ROC AUC` and `Average Precision`. `class_metrics.csv` holds the other metrics of every class either way. Precision below recall means the class is painted where it is not; recall below precision means it is missed.
 
 ### Pixel Recall Interval
 The 95 % interval tells whether a recall change is beyond noise. Pixels of one image are correlated, so it is a Korn-Graubard interval over the test images ([Recall Intervals](#recall-intervals)). Its width depends on the images holding the class, not on its pixels.
@@ -482,13 +482,13 @@ These are the [classification metrics](#classification-cls-m2o-cmp) on labelled 
 `Sequence Exact Match` is the share of sequences with every frame right (`compute_sequence_exact_matches`). It is the strictest metric (tutorial run: 77.16 % of frames right, 24.00 % of sequences exact). The edit score and segment F1 tell a shifted boundary from a missed event.
 
 ### Edit Score
-The edit score measures fragmentation: a flicker costs one frame but cuts an event in three. A segment is a run of frames of one class (`compute_segment_metrics` of `vision_training/evaluation/sequence/segment_metrics.py`).
+The edit score measures fragmentation: a flicker costs one frame but cuts an event in three. A segment is a run of frames of one class; a gap of unlabelled frames also ends it (`compute_segment_metrics` of `vision_training/evaluation/sequence/segment_metrics.py`).
 
 ```
 edit score of a sequence = 1 − edit distance / max(predicted segments, true segments)
 ```
 
-The edit distance is the Levenshtein distance between segment class orders, averaged over sequences. The figure compares predictions with the same frame accuracy.
+The edit distance is the Levenshtein distance between the predicted and true orders of segment classes. The reported score is the mean of the sequence scores. The figure compares predictions with the same frame accuracy.
 
 <p align="center">
   <img src="../../README/metrics_sequences_frames_versus_segments.png" width="100%" />
@@ -535,10 +535,10 @@ The Hungarian decoding maximises the labelling probability, not the right picks,
 <p align="center"><em>Hungarian 62.50 %, greedy 50.00 %; sequence 3 a background pick, sequence 4 a swap.</em></p>
 
 ### Fully Right Sequences
-`<Decoding> Fully Right Sequences` counts sequences needing no human correction. Against the selection accuracy, it shows whether wrong picks gather in few sequences.
+`<Decoding> Fully Right Sequences` is the share of sequences needing no human correction. Against the selection accuracy, it shows whether wrong picks gather in few sequences.
 
 ### Background And Swapped Picks
-`<Decoding> Background Picks` and `<Decoding> Swapped Picks` split the wrong picks. With the selection accuracy they add up to 100 %. In the README run, most wrong picks took an unselected frame (3.50 % against 0.67 %).
+`<Decoding> Background Picks` and `<Decoding> Swapped Picks` split the wrong picks. With the selection accuracy they add up to 100 %. In the tutorial run at iteration 1000, most wrong Hungarian picks took an unselected frame (3.50 % against 0.67 % swapped).
 
 ### Top-k Selection Accuracy And Mean True Frame Rank
 These tell whether a wrong pick was a near miss, before decoding (`compute_ranking_metrics`). The rank is 1 plus the frames with a higher probability for the class; `k` (`evaluation.top_k`) is also the number of candidates the deployed decoder returns. The top-k selection accuracy is written in `Results.txt` and the console report only, not in TensorBoard, MLflow or `evaluation_summary.csv`.
@@ -551,7 +551,7 @@ The figure orders the toy frames by class probability.
 <p align="center"><em>True frames in blue with their rank: top-2 selection accuracy 87.50 %, mean true frame rank 1.5000.</em></p>
 
 ### Frame Accuracy, Frame Balanced Accuracy And Frame Macro F1
-These judge the per-frame classifier before decoding ([classification](#classification-cls-m2o-cmp)). The unselected class dominates (61.56 % of README run frames), so read the balanced accuracy first.
+These judge the per-frame classifier before decoding ([classification](#classification-cls-m2o-cmp)). The unselected class dominates (61.56 % of the tutorial test frames), so read the balanced accuracy first.
 
 ### Per Class Selection Table
 The `Per Class Selection` table (`per_class_report`, also in `class_metrics.csv`) has one row per wanted class, worst first. Here it is on the toy split:
@@ -640,7 +640,7 @@ G is the number of global views (2) and L the number of local views (`compute_di
 - The KoLeo loss falls, below 0 too, while the image tokens of a batch move apart.
 - The teacher targets are balanced over the prototypes by Sinkhorn-Knopp, so a collapse onto one prototype shows as a rising loss, not a falling one.
 - The patch similarity of two positions is the cosine similarity of their final map vectors (`compute_patch_similarities`). The Gram loss is 0 when the student and the Gram teacher give every pair of positions the same similarity, and at most 4.
-- Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. From the next iteration on it compares it with the Gram teacher, a frozen copy of that teacher, so the curve goes on from the same value. It may then rise, the Gram teacher no longer following the student. A `teacher_resolution_factor` above 1 or an earlier `teacher_iteration` can make it jump at the start.
+- Up to `gram_anchoring.start_iteration` the Gram loss compares the student with the teacher of the same step. From the next iteration on it compares it with the Gram teacher, a copy of that teacher, so the curve goes on from the same value. It may then rise, the Gram teacher no longer following the student. The copy is replaced by the current teacher every `update_interval` iterations, at most `maximum_updates` times. A `teacher_resolution_factor` above 1 or an earlier `teacher_iteration` can make it jump at the start.
 - During the anchoring the weight of `DINO Local Loss` goes from its value above towards that value times `gram_anchoring.local_loss_weight`.
 
 ### LeJEPA Losses

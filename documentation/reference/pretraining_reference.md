@@ -43,7 +43,7 @@ So that a configuration trains on the download, point `train_data_folder`, `vali
 In case you compare scores with other results, note that the 18,846 held-out images are both the validation and the test split. The scores do not compare with published ImageNet-1k accuracies. Split sizes are in the [tasks reference](tasks_reference.md#classification-cls).
 
 ## Pretraining Strategy
-Before training the production models, this plan sets the order of the stages: three backbone sizes pretrained on classification, then fine-tuned for detection and instance segmentation.
+Before training the production models, this plan sets the order of the stages: three backbone sizes pretrained on classification, then fine-tuned for detection and instance segmentation. The classification models of the three sizes and the Open Images detectors of S and M are trained and [published](../../pretrained_models/README.md#published-models). The L detector and the COCO stages are still to come.
 
 ### Model Sizes
 If one wishes to pick the size of a production model, the table lists the three candidates, with blocks written as convolutions x filters. Each size doubles the filters, about 4 times the cost (1.3, 4.9 and 19.4 billion multiply-accumulates per 256 pixel image).
@@ -59,13 +59,16 @@ The files are in `vision_training/configurations/classification/`.
 ### Classification Pretraining On ImageNet-22k
 For the three sizes to compare, each trains on ImageNet-22k at 256 pixels with the same recipe: learning rate 2e-4, the best of stage 1 of the [classification benchmark](../architecture_benchmarking/experiment_plan.md#stage-1-learning-rate-10-launches).
 
+The published models were trained on ImageNet-22k merged with ImageNet-1k, which gives 21,842 classes (`MC21842` in their run names) instead of the 21,841 of the download. They are the last averaged checkpoint of each run: iteration 250,000 for S and M, 350,000 for L. Their runs ended at a learning rate of 1e-4.
+
+To train a size again, the steps are:
 1. Start from random weights, or from an earlier backbone of the same design (`Backbone.pretrained`).
 2. Keep the moving average of the weights.
 3. Choose the checkpoint on test accuracy, with the same rule for every size.
 4. Record accuracy, size and speed (`diagnosis_modes.benchmark_speed`).
 
 ### Object Detection
-Whenever a size has its pretrained backbone, the detector loads it into its 7-block backbone, the 7th block starting random. It keeps the settings of the detection benchmark.
+Once a size has its pretrained backbone, the detector loads it into its 7-block backbone, the 7th block starting random. It starts from the settings of the detection benchmark, with other levels, anchors, neck and learning rate ([Detection Configurations](#detection-configurations)).
 
 1. Convert Open Images V7 (1.74 million training images, 601 classes, boxes in `detections.csv`) into COCO `labels.json` ([Open Images V7 Splits](#open-images-v7-splits)).
 2. Pretrain the detector of each size on Open Images ([Detection Configurations](#detection-configurations)).
@@ -86,8 +89,8 @@ Should you launch the Open Images pretraining of a size, use the `configuration_
 - An Open Images image can hold hundreds of boxes, so the anchor matching takes the boxes in chunks (`MAXIMUM_ANCHOR_OVERLAPS` in `target_assignment.py`). Matched in one pass, they took up to tens of GB and grew with the most crowded image met.
 - Alone on the Spark, a Small step at batch 16 takes about 0.85 s (18.9 images per second). The anchor matching is compiled on the GPU; it took a fifth of the step before (1.05 s). The backbone takes most of what is left. Two runs share the GPU: Small and Medium side by side got about 6 images per second each.
 - Levels 3 to 7 (strides 8, 16, 32, 64, 64), 3 anchor scales and 5 ratios (0.25 to 4) per level.
-- Adam at 2e-4 for S and M (lowered from 1e-3 on 2026-11-28, after about 29,500 iterations), 1e-3 in the L file, constant until stopped (`number_iterations: 1e10`), moving average 0.9998.
-- Test on `validation_test_20000/` every 5,000 iterations, MLflow on, runs in `open_images_experiments/<size>/`.
+- Adam at 2e-4 for S and M (lowered from 1e-3 on 2026-11-28, after about 29,500 iterations), 1e-3 in the L file. The learning rate is constant, and the moving average 0.9998. S stops at 200,000 iterations, M and L train until stopped (`number_iterations: 1e10`).
+- Checkpoint every 5,000 iterations and test on `validation_test_20000/` every 100,000, without validation, MLflow on, runs in `open_images_experiments/<size>/`.
 - Blocks 1 to 6 come from the shared ImageNet model of the same size, `pretrained_models/imagenet-classification-<size>` (the last averaged checkpoint of its run in `imagenet_experiments/<size>/`), downloaded at the first launch ([Pretrained Models](../../README.md#pretrained-models)).
 
 Before choosing the anchors, the `compute_anchor_coverage` diagnosis measured the share of objects with an anchor at IoU 0.5 or more. The kept anchors cover 90.7 % of the objects and 71.9 % of those under 32 pixels a side, against 79.8 % and 40.7 % for the detection benchmark anchors. Level 3 brings most of the small-object gain, for +20 % GPU memory (S) and about 14 % fewer images per second.
@@ -99,11 +102,11 @@ So that the backbone, pyramid and proposal network are not trained twice, each m
 2. Record the mask and box mAP on the COCO validation set.
 
 ### Order And Resources
-To find problems on cheap runs first, S goes through every stage before M and L start.
+To find problems on cheap runs first, S goes through the remaining stages before M and L.
 
-1. S: classification, Open Images detection, COCO detection, instance segmentation, then a check of the whole chain.
-2. M and L: the same chain, at most 2 trainings at a time on a DGX Spark, 25 GB of memory left free.
+1. S: COCO detection, instance segmentation, then a check of the whole chain.
+2. M and L: the same chain, after the Open Images detection of L, at most 2 trainings at a time on a DGX Spark, 25 GB of memory left free.
 3. Final table per size: accuracy, box and mask mAP, speed per export format, memory and parameters.
 
 ### Open Questions
-In case you pick up the plan, one choice is still open: the number of iterations of each stage and size. The classification files and the M and L files of the Open Images detection train with a constant learning rate until stopped (`number_iterations: 1e10`). The S file of the detection stops at 200,000 iterations.
+In case you pick up the plan, one choice is still open: the number of iterations of the detection and instance segmentation stages of each size. The published Open Images detectors are at iteration 93,457 (S) and 91,764 (M). The classification files also train until stopped (`number_iterations: 1e10`); the published models stopped at 250,000 (S, M) and 350,000 (L).
