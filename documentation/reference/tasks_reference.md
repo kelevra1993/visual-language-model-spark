@@ -19,13 +19,13 @@ To find your way in this reference, the sections are:
 - [Self-Supervised Learning (SSL)](#self-supervised-learning-ssl)
 
 ## Synthetic Datasets
-Before using real data, `vision_training/data/synthetic/create_synthetic_dataset.py` generates a dataset for every task, chosen by the required `--task` (`all` for every task). It writes into the folder its synthetic configurations read under the `DATA_ROOT` of `.env` (`TASK_DEFAULT_SUBFOLDERS`), or into `--output_folder`. `--quick` writes 200 training, 40 validation and 40 test samples. `--split_sizes` writes other sizes or only some splits (`train=300 validation=30 test=30`, `test=5000`). `--seed` (0 by default) seeds the random draws, so the same seed, task and split sizes write the same files again, whatever `--number_workers`. The image size, shapes per image and frames of every task are its `TASK_*` constants. Its configurations are listed in the [Quick Start](../../README.md#quick-start-with-synthetic-data). The table shows what each dataset holds.
+Before using real data, `vision_training/data/synthetic/create_synthetic_dataset.py` generates a dataset for every task, chosen by the required `--task`. `--task=all` writes every dataset of the table except the `object_detection` one. Each dataset goes into the folder its synthetic configurations read under the `DATA_ROOT` of `.env` (`TASK_DEFAULT_SUBFOLDERS`), or into `--output_folder`, which `object_detection` needs and `all` refuses. `--quick` writes 200 training, 40 validation and 40 test samples. `--split_sizes` writes other sizes or only some splits (`train=300 validation=30 test=30`, `test=5000`). `--seed` (0 by default) seeds the random draws, so the same seed, task and split sizes write the same files again, whatever `--number_workers`. The image size, shapes per image and frames of every task are its `TASK_*` constants. Its configurations are listed in the [Quick Start](../../README.md#quick-start-with-synthetic-data). The table shows what each dataset holds.
 
 | Task | Content | Classes |
 |---|---|---|
 | CLS | one shape per image | the 35 shapes |
 | CLS | 5 to 10 shapes per image, multi-label (`--task=multi_label_classification`) | the 35 shapes |
-| DET | the INS dataset, boxes around the visible part of every shape | the 35 shapes |
+| DET | the INS dataset, read by the synthetic DET configuration, boxes around the visible part of every shape | the 35 shapes |
 | DET | 5 to 12 shapes per 1024 pixel image, whole boxes (`--task=object_detection`) | the 35 shapes |
 | INS | 5 to 6 shapes per image, compressed run length encoding of their visible part | the 35 shapes |
 | KPT | 2 to 5 upright objects per image, some keypoints hidden (v = 1) or outside | 33 classes: shapes with keypoints, `stick_figure`, `house` |
@@ -38,9 +38,9 @@ Before using real data, `vision_training/data/synthetic/create_synthetic_dataset
 
 The generation rules are:
 - **The 35 shapes**: square, circle, triangle, rectangle, pentagon, hexagon, plus sign, star, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle, annulus, capsule, L-shape, and the `hollow_<shape>` of square, triangle, rectangle, pentagon, hexagon, octagon, rhombus, parallelogram, trapezoid, kite, heptagon, nonagon, ellipse, semicircle and capsule.
-- **Sizes**: log-uniform from 16 pixels (`OBJECT_MINIMUM_SIZE`) to 80 % of the image side (`OBJECT_MAXIMUM_SIZE_FRACTION`), small shapes drawn over large ones. KPT objects start at 32 pixels. A hollow shape's hole is the shape scaled by 0.4 to 0.6.
+- **Sizes**: log-uniform from 16 pixels (`OBJECT_MINIMUM_SIZE`) to 80 % of the image side (`OBJECT_MAXIMUM_SIZE_FRACTION`), small shapes drawn over large ones. The regular polygons start larger, from 21 pixels (pentagon) to 67 (nonagon), so that their sides stay visible (`SHAPE_MINIMUM_SIZES`), and KPT objects at 32. The largest shapes of the multi-label, M2M and CMP images are smaller, so that every shape finds a place (`get_frame_shape_size_range`). A hollow shape's hole is the shape scaled by 0.4 to 0.6.
 - **Backgrounds**: half textured, half flat, a fifth of the shapes on flat ones being of low contrast.
-- **Border and overlaps**: up to 30 % of a shape may lie outside the image, and two boxes overlap by an IoU of 0.3 at most. DET, INS and KPT labels leave out a shape showing fewer than 64 pixels and less than half of itself (`keep_visible_objects`).
+- **Border and overlaps**: up to 30 % of the width and height of a shape may lie outside the image, and two boxes overlap by an IoU of 0.3 at most. DET, INS and KPT labels leave out a shape showing fewer than 64 pixels and less than half of itself (`keep_visible_objects`). The shapes of the other tasks keep at least 85 % of their pixels visible (`SHAPE_MINIMUM_VISIBLE_FRACTION`).
 - **KPT keypoints**: polygon corners, star and plus tips, capsule ends, the 11 joints of the stick figure, hole corners after outer ones. `circle`, `ellipse`, `annulus` and `hollow_ellipse` have none and are left out of `label_mapping.json`.
 - **Category identifiers**: hollow shapes are 21 to 35, `stick_figure` and `house` 36 and 37.
 - **Console**: a panel per split and one for the dataset give samples, class counts and generation speed, so a small run tells how long a full one takes.
@@ -93,7 +93,7 @@ A category missing from the mapping is left out. The table shows the effect per 
 | Task | Effect |
 |---|---|
 | CLS multi-class, M2O, CMP | its samples are skipped |
-| CLS multi-label | it is dropped from its samples' classes |
+| CLS multi-label | it is dropped from its samples' classes; a sample left without any is skipped |
 | M2M | its frames are ignored |
 | SEL | its frames become unselected |
 | DET, INS, KPT | its objects are left out (listed at launch) |
@@ -166,12 +166,13 @@ uv run python -m vision_training.data.data_retriever --dataset_name coco-2017 --
 - `RegionProposal.background_iou_threshold.min`: above 0.0, only hard negatives touching an object are sampled as background.
 - `RegionProposal.proposal_selection` (`select_best_proposals`): `joint` takes one top-k and one NMS over all levels; `per_level` suppresses each level alone, as torchvision.
 - `RegionProposal.shared` and `Detector.shared`: `True` builds one region proposal head applied to every level and one detection head reading the RoIs of every level, as Mask R-CNN; the export runs the detection head once. They need the same head settings and channels on every level (a neck), the region proposal head also the same anchors per position, and add the `RSH` and `DSH` tokens. Off in every configuration. The shared region proposal head updates its batch normalization running statistics once per level.
-- `Detector.box_loss`: `smooth_l1` on the offsets, `l1` on the offsets (smooth L1 of beta 0), or `complete_iou` (1 - CIoU, https://arxiv.org/abs/2005.03572). Every configuration uses `smooth_l1`. The audit measured `l1` with `Optimization.loss_weights.detection_regression_loss: 0.25` at +3.57 points of mAP@[0.5:0.95] (35 synthetic shape classes, 512 pixels, a shared [256, 256] detection head, one seed). At the weight 1.0 it lost 6.36 points: the regression loss is divided by the positives only.
+- `Detector.box_loss`: `smooth_l1` on the offsets, `l1` on the offsets (smooth L1 of beta 0), or `complete_iou` (1 - CIoU, https://arxiv.org/abs/2005.03572). Every configuration uses `smooth_l1`. An earlier test measured `l1` with `Optimization.loss_weights.detection_regression_loss: 0.25` at +3.57 points of mAP@[0.5:0.95] (35 synthetic shape classes, 512 pixels, a shared [256, 256] detection head, one seed). At the weight 1.0 it lost 6.36 points: the regression loss is divided by the positives only.
 - `Detector.pretrained.class_layers`: False (default) loads the heads without classifier and per-class box regressor ([transfer](training_reference.md#transfer-between-runs)). INS shares it.
 - `Detector.nms_criterion` and `nms_distance_exponent`: final NMS `iou` (greedy) or `distance_iou` (DIoU-NMS, https://arxiv.org/abs/1911.08287). The exports run the same NMS (`vision_training/models/detection/postprocessing.py`).
 
-The DET example and synthetic configurations hold the detection benchmark winners: `feature_pyramid`, background IoU 0.1, `per_level`, and `distance_iou` at 0.6. INS configurations, workflow runs and `run-1.yaml` hold `none`, 0.0, `joint` and `iou`.
 - `Optimization.loss_weights`: weights of `region_proposal_classification_loss`, `region_proposal_localisation_loss`, `detection_classification_loss` and `detection_regression_loss`, not all 0.
+
+The DET example and synthetic configurations and the INS example hold the detection benchmark winners: `feature_pyramid`, background IoU 0.1, `per_level`, and `distance_iou` at 0.6. The synthetic INS configuration and the runs of the DET and INS workflows hold `none`, 0.0, `joint` and `iou`.
 
 The excerpt shows two detection levels.
 
@@ -200,8 +201,8 @@ DetectionLevels:
 ## Instance Segmentation (INS)
 Should you need a mask per object, INS is the DET detector with one mask head per level, as in Mask R-CNN ([He et al., 2017](https://arxiv.org/abs/1703.06870)).
 - The mask head pools every box with RoI Align (`roi_align_pool_size`, 14 by default), applies convolutions, and doubles the resolution up to `MaskHead.mask_resolution` (28) with `MaskHead.upsampling`, one mask per class.
-- `MaskHead.shared: True` builds one head for all levels, as Mask R-CNN, so the export runs it once. It needs the same `mask_head` and channels on every level (a neck), and adds the `MSH` token.
-- For finer masks, the heads can read finer inputs, all off by default: U-Net skips at the pool size (`skip_blocks_at_pool_size`), an image branch on the input crop (`image_branch_convolutions`), skips at the mask resolution (`skip_blocks_at_mask_resolution`), mixed by `fusion_convolutions` (`MaskFineInputs` of `vision_training/models/instance_segmentation/mask_head.py`).
+- `MaskHead.shared: True` builds one head for all levels, as Mask R-CNN, so the export runs it once. It needs the same `mask_head` and channels on every level (a neck), and adds the `MSH` token. It is on in the example configuration.
+- For finer masks, the heads can read finer inputs: U-Net skips at the pool size (`skip_blocks_at_pool_size`), an image branch on the input crop (`image_branch_convolutions`), skips at the mask resolution (`skip_blocks_at_mask_resolution`), mixed by `fusion_convolutions` (`MaskFineInputs` of `vision_training/models/instance_segmentation/mask_head.py`). The example configuration turns the image branch on, as kept by the instance segmentation benchmark; the synthetic one turns all of them off.
 
 **Data.** The COCO `labels.json` of DET, every object having a `segmentation`: polygons (flat `[x1, y1, x2, y2, ...]` lists in pixels) or a run length encoding, compressed or not.
 
@@ -213,20 +214,20 @@ Should you need a mask per object, INS is the DET detector with one mask head pe
 ```
 
 - Masks are built at the network resolution. The box of every object is the tight box of its mask, so no `bbox` is needed.
-- `Data.instance_index_maps: True` sends one uint8 map per image, expanded on the GPU: about a ninth of the bytes and a faster loader. It needs non-overlapping run length encodings; keep it `False` for COCO.
+- `Data.instance_index_maps: True` sends one uint8 map per image, expanded on the GPU: about a ninth of the bytes on the benchmark dataset and a faster loader. It needs non-overlapping run length encodings; keep it `False` for COCO.
 - An object without `segmentation` stops the loading. After augmentation, an object keeping less than 25 % of its mask pixels is removed.
 
 **Configuration.** The keys of DET, and:
 - a `mask_head` in every level, e.g. `mask_head: { roi_align_pool_size: 14, convolutions: [4, 64] }`;
 - `MaskHead`: resolution, upsampling, finer inputs, `shared`, normalization, modules, and `inference.mask_threshold`, the probability from which a pixel belongs to its object;
-- `MaskHead.pretrained.class_layers`, as `Detector.pretrained.class_layers`;
+- `MaskHead.pretrained.class_layers`, as `Detector.pretrained.class_layers` (`MaskHead.pretrained` is refused with an image branch);
 - the `mask_loss` weight in `Optimization.loss_weights`, raised when masks lag behind boxes;
 - `Data.instance_index_maps` and `evaluation.original_resolution`.
 
 **Evaluation**
 - Mask mAP and box mAP of the same detections. `Mask mAP@0.5/area` compares checkpoints. Box metrics keep the DET names, so INS and DET runs compare; mask columns of `class_metrics.csv` start with `mask_`.
 - Masks are compared at the network resolution or, with `evaluation.original_resolution`, at the original resolution as COCO does.
-- The other DET outputs are given for masks and boxes (`Mask Per Class Recall`, `Box Per Class Recall`), detections matched by their masks.
+- The per-class recall is given for masks and boxes (`Mask Per Class Recall`, `Box Per Class Recall`). The confusion matrix, class thresholds and error images match the detections by their masks. The anchor and proposal recalls stay on the boxes, and `save_predictions` does not exist for INS.
 
 ## Keypoint Detection (KPT)
 If one wishes to find the keypoints of objects without boxes, KPT is a bottom-up detector, as in HigherHRNet ([Cheng et al., 2020](https://arxiv.org/abs/1908.10357)). It finds all keypoints of an image at once and groups them with the tags of associative embedding ([Newell et al., 2017](https://arxiv.org/abs/1611.05424)).
@@ -245,7 +246,7 @@ If one wishes to find the keypoints of objects without boxes, KPT is a bottom-up
 **Grouping**, at inference, by `group_keypoint_candidates` (`vision_training/models/keypoints/keypoint_grouping.py`):
 1. The candidates of every channel are its `inference.maximum_candidates` highest local maxima, refined as in DARK ([Zhang et al., 2020](https://arxiv.org/abs/1910.06278)).
 2. Candidates above `keypoint_threshold` are matched to objects by tag distance (Hungarian matching). One farther than `tag_threshold` starts a new object.
-3. An object scores the sum of its keypoint scores over the keypoints of its class. Evaluation keeps every object; samples and deployment keep those at or above `object_score_threshold`.
+3. The score of an object is the sum of its keypoint scores divided by the number of keypoints of its class. Evaluation keeps every object; samples and deployment keep those at or above `object_score_threshold`.
 
 **Data.** The COCO `labels.json` of DET. Every object has `keypoints`, a flat `[x1, y1, v1, ...]` list in pixels. v is 2 (visible), 1 (hidden but known, learned and scored like visible) or 0 (not labelled, written `0, 0, 0` to keep its place). Every category has its `keypoints` names and its `skeleton`, the 1-based pairs drawn as lines.
 
