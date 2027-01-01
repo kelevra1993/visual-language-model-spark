@@ -18,6 +18,7 @@ import yaml
 
 from pathlib import Path
 from typing import Dict, List
+from unittest.mock import patch
 
 from vision_training.configuration_processing.configuration_loader import load_experiment_configuration
 from vision_training.data.synthetic.create_synthetic_dataset import create_synthetic_dataset
@@ -202,6 +203,13 @@ def test_training_saves_evaluates_and_resumes(tmp_path: Path, capsys: pytest.Cap
         for keypoint_name in definition["keypoints"]]
     assert results["files"]["Class Metrics"] == evaluation_folder / "class_metrics.csv"
     assert results["files"]["Keypoint Metrics"] == evaluation_folder / "keypoint_metrics.csv"
+
+    # Both files are sent to the MLflow run with the evaluation
+    with patch.object(target=trainer, attribute="experiment_tracker") as tracker_mock:
+        trainer.track_evaluation(iteration=5, results=results)
+    assert [call.kwargs for call in tracker_mock.log_artifact.call_args_list] == [
+        {"file_path": evaluation_folder / file_name, "artifact_folder": "evaluation/iteration_5"}
+        for file_name in ["class_metrics.csv", "keypoint_metrics.csv"]]
 
     # Every test image is a sample image named after its file: its true objects next to the objects found, between
     # the caption and legend bars, the caption bar at least as wide as the two panels
