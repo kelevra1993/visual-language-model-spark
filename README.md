@@ -306,7 +306,7 @@ Backbone:
 | Classification, ImageNet (21,842 classes) | `imagenet-classification-small` | `imagenet-classification-medium` | `imagenet-classification-large` |
 | Object detection, Open Images (601 classes) | `open-images-detection-small` | `open-images-detection-medium` | not trained yet |
 
-The object detection configurations already start from the ImageNet model of their size. A detection model initialises the `Backbone`, `Neck`, `RegionProposal` and `Detector` sections the same way.
+The small, medium and large object detection configurations already start from the ImageNet model of their size. A detection model initialises the `Backbone`, `Neck`, `RegionProposal` and `Detector` sections the same way.
 
 Should you train offline, download the models first ([sizes, runs and publishing](pretrained_models/README.md)):
 

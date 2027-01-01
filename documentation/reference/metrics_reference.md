@@ -279,7 +279,7 @@ The figure shows five toy objects and the best anchor of each over two levels.
 <p align="center">
   <img src="../../README/metrics_detection_anchor_recall.png" width="100%" />
 </p>
-<p align="center"><em>Green above 0.5, red under: the 10-pixel square is too small for 16-pixel anchors, the 112-pixel square too large for 64-pixel ones. The figure groups the objects in three sizes in pixels; the reports use the five relative sizes.</em></p>
+<p align="center"><em>Green above 0.5, red under: the 10-pixel square is too small for 16-pixel anchors, the 112-pixel square too large for 64-pixel ones.</em></p>
 
 Read `All Levels` size by size: smaller scales help small objects, larger ones large objects, other aspect ratios elongated ones.
 
