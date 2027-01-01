@@ -472,7 +472,7 @@ Panel.notifyEndedJobs = function (jobs) {
     if (before && ["running", "starting"].includes(before) && !["running", "starting"].includes(job.status)) {
       const failed = !["finished", "stopped"].includes(job.status);
       if (failed) Panel.unseenFailures += 1;
-      const seconds = job.ended && job.started ? job.ended - job.started : Infinity;
+      const seconds = job.ended && job.started ? (new Date(job.ended) - new Date(job.started)) / 1000 : Infinity;
       if (!failed && seconds < 60) continue;
       const message = `${job.title}: ${job.status}`;
       Panel.toast(message, failed ? "warning" : "success");
