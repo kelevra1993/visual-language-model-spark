@@ -331,6 +331,7 @@ The table shows what is logged per task.
 | Input samples under `Input_Samples/<split>/` | all |
 | `test_ema/` and `test_ema_class/` metrics | all, with the moving average on |
 | The test metrics of the task under `test/` and `test_class/` (the Test scalars, [Metrics Reference](metrics_reference.md)), `class_metrics.csv` | all, SSL with labelled test images |
+| `keypoint_metrics.csv` | KPT |
 | `class_thresholds.json`, and the curve and confusion images | the tasks writing them ([Evaluation Outputs](#evaluation-outputs)) |
 | `proposal_recall.csv`, and the anchor recall files of the launch under `analysis/` | DET, INS |
 
