@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2027-01-02):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches are prepared and wait for the user's go: `run_4` (LeJEPA) first, then `run_3` (DINO), each followed by its two linear probes ([Launches](#launches)). JEM was chosen on 2026-12-28 as the next method to add to the comparison ([Stages](#stages)); it is not implemented
+- **Status (2027-01-02):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches started on 2027-01-02, on the user's go: `run_4` (LeJEPA) is running, then come its two linear probes, `run_3` (DINO) and its two probes ([Launches](#launches)). JEM was chosen on 2026-12-28 as the next method to add to the comparison ([Stages](#stages)); it is not implemented
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -176,7 +176,7 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 | `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Finished in 16 h 30, sharing the GPU with another training for its first minutes |
 | `run_2` | 0, LeJEPA A | `run-2.yaml` | 2026-12-26 08:32 | Finished in 14 h 30, sharing the GPU with other trainings for part of it |
 | `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml`; it follows the probes of `run_4` |
-| `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml`; the first of the two |
+| `run_4` | 0, LeJEPA B | `run-4.yaml` | 2027-01-02 18:26 | Running. The settings of `run-2.yaml`; an ImageNet training shares the GPU at its start, 31 images per second instead of 51 |
 
 In case the second launches are compared with the first ones, these points were checked on 2027-01-02 with the code of `main`:
 
