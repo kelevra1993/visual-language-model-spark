@@ -3,7 +3,7 @@
 - **Configurations:** `vision_training/configurations/self_supervised/run-<n>.yaml`, one per launch, git-ignored; `run-1.yaml` to `run-4.yaml` (stage 0) were written on 2026-12-24 from `configuration_example.yaml`, with the backbone chosen for the comparison
 - **Dataset:** ImageNet-100, `${DATA_ROOT}/classifier_data/imagenet-100`: 100 classes of ImageNet-1k, 125,689 training, 1,000 validation and 5,000 test images, written on 2026-12-24
 - **Launch folders:** `hyperparameter_experiments/self_supervised/run_<n>` at the repository root
-- **Status (2026-12-27):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches, `run_3` and `run_4`, wait for the user's word. JEM was chosen on 2026-12-28 as the next method to add to the comparison ([Stages](#stages)); it is not implemented
+- **Status (2027-01-02):** the first launch of each method is finished: a linear probe of 43.18 % for LeJEPA (`run_2`) and 30.28 % for DINO (`run_1`) ([Results](#results)). The second launches are prepared and wait for the user's go: `run_4` (LeJEPA) first, then `run_3` (DINO), each followed by its two linear probes ([Launches](#launches)). JEM was chosen on 2026-12-28 as the next method to add to the comparison ([Stages](#stages)); it is not implemented
 
 ## Table Of Content
 - [Strategy](#strategy)
@@ -34,7 +34,7 @@ So that the comparison says something about DINO and LeJEPA and not about their 
 - the score of a value is the test accuracy of its linear probe ([Linear Probe](#linear-probe)), averaged over its two launches;
 - a gap smaller than the larger gap between the two launches of either value is a tie. A tie between two values of a method keeps the earlier value. A tie between the methods keeps the faster one;
 - the losses of the two methods are never compared: they are different losses;
-- every launch is gathered in `hyperparameter_experiments/self_supervised/results.csv` by `uv run python -m scripts.evaluation.collect_experiment_results --task self_supervised` (k-NN accuracy at every checkpoint, trained and averaged weights, a mean row per pair). When a stage is recorded here, the file is copied next to this plan as `self_supervised_results.csv`;
+- every launch is gathered in `hyperparameter_experiments/self_supervised/results.csv` by `uv run python -m scripts.evaluation.collect_experiment_results --task self_supervised` (k-NN accuracy at every checkpoint, trained and averaged weights, a mean row per pair). When a stage is recorded here, the file is copied next to this plan as `results.csv`;
 - no stage starts before the user says so.
 
 ## The Dataset
@@ -175,8 +175,15 @@ To follow which launch has run, every launch is listed with its folder in `hyper
 |---|---|---|---|---|
 | `run_1` | 0, DINO A | `run-1.yaml` | 2026-12-25 13:36 | Finished in 16 h 30, sharing the GPU with another training for its first minutes |
 | `run_2` | 0, LeJEPA A | `run-2.yaml` | 2026-12-26 08:32 | Finished in 14 h 30, sharing the GPU with other trainings for part of it |
-| `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml` |
-| `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml` |
+| `run_3` | 0, DINO B | `run-3.yaml` | not yet | The settings of `run-1.yaml`; it follows the probes of `run_4` |
+| `run_4` | 0, LeJEPA B | `run-4.yaml` | not yet | The settings of `run-2.yaml`; the first of the two |
+
+In case the second launches are compared with the first ones, these points were checked on 2027-01-02 with the code of `main`:
+
+- **Launch files:** `run-3.yaml` and `run-4.yaml` are valid and give the run names of `run_1` and `run_2`. They differ from `run-1.yaml` and `run-2.yaml` by their `experiment_folder` only.
+- **Code:** the self-supervised trainer, losses, model and views have not changed since the first launches. The base trainer and the loaders have, for the knowledge distillation. Their tests pass, and two iterations of `run-4.yaml` and of a probe of `run_1` ran on the CPU at a small batch.
+- **Probes:** `run-probe-3-averaged.yaml`, `run-probe-3-trained.yaml` and the two of `run_4` are written from those of `run_1` and `run_2`, with the folders of the new launches.
+- **Time:** one launch takes about 51 GiB, so the two run one after the other: about 33 hours with their probes alone on the GPU, more while another training shares it.
 
 ## Results
 
